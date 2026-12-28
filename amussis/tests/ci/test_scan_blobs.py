@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from amussis.tests.ci._script_loader import load_script_module
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = REPO_ROOT / ".github" / "scripts"
@@ -22,12 +23,7 @@ LEGACY_SAMPLE_BYTES = 8192
 
 @pytest.fixture(scope="module")
 def scanner():
-    spec = importlib.util.spec_from_file_location("ci_scan_blobs", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_script_module("ci_scan_blobs", SCRIPT)
 
 
 def _findings(scanner, path: str, data: bytes, mode: str = "100644", allowlist=None):

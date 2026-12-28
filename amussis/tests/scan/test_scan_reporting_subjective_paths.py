@@ -3,6 +3,18 @@
 from __future__ import annotations
 
 import amussis.app.output.dimensions as scan_reporting_dimensions_mod
+from amussis.tests.scan._subjective_paths_fixtures import (
+    show_penalized_reset_paths,
+)
+
+
+def _dimension_entry(score: float) -> dict:
+    return {
+        "score": score,
+        "strict": score,
+        "failing": 0,
+        "detectors": {"subjective_assessment": {}},
+    }
 
 
 def test_show_score_model_breakdown_prints_recipe_and_drags(capsys):
@@ -107,14 +119,7 @@ def test_show_subjective_paths_prioritizes_integrity_gap(monkeypatch, capsys):
     )
     scan_reporting_dimensions_mod.show_subjective_paths_section(
         {"issues": {}, "scan_path": ".", "strict_score": 80.0},
-        {
-            "High elegance": {
-                "score": 0.0,
-                "strict": 0.0,
-                "failing": 0,
-                "detectors": {"subjective_assessment": {}},
-            },
-        },
+        {"High elegance": _dimension_entry(0.0)},
     )
     out = capsys.readouterr().out
     assert "Subjective:" in out
@@ -177,34 +182,7 @@ def test_show_subjective_paths_shows_target_match_reset_warning(monkeypatch, cap
     import amussis.state as state_mod
 
     monkeypatch.setattr(state_mod, "path_scoped_issues", lambda *_args, **_kwargs: {})
-    scan_reporting_dimensions_mod.show_subjective_paths_section(
-        {
-            "issues": {},
-            "scan_path": ".",
-            "strict_score": 94.0,
-            "subjective_integrity": {
-                "status": "penalized",
-                "target_score": 95.0,
-                "matched_count": 2,
-                "matched_dimensions": ["naming_quality", "logic_clarity"],
-                "reset_dimensions": ["naming_quality", "logic_clarity"],
-            },
-        },
-        {
-            "Naming quality": {
-                "score": 0.0,
-                "strict": 0.0,
-                "failing": 0,
-                "detectors": {"subjective_assessment": {}},
-            },
-            "Logic clarity": {
-                "score": 0.0,
-                "strict": 0.0,
-                "failing": 0,
-                "detectors": {"subjective_assessment": {}},
-            },
-        },
-    )
+    show_penalized_reset_paths()
     out = capsys.readouterr().out
     assert "were reset to 0.0 this scan" in out
     assert "Anti-gaming safeguard applied" in out
@@ -233,14 +211,7 @@ def test_show_subjective_paths_does_not_swallow_stale_only_entries(monkeypatch, 
     )
     scan_reporting_dimensions_mod.show_subjective_paths_section(
         {"issues": {}, "scan_path": "."},
-        {
-            "High Level Elegance": {
-                "score": 97.0,
-                "strict": 97.0,
-                "failing": 0,
-                "detectors": {"subjective_assessment": {}},
-            },
-        },
+        {"High Level Elegance": _dimension_entry(97.0)},
     )
     out = capsys.readouterr().out
     assert "stale" in out

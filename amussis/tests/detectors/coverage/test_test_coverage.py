@@ -6,7 +6,6 @@ import math
 
 import pytest
 
-from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine.detectors.test_coverage.mapping import (
     analyze_test_quality,
@@ -29,29 +28,12 @@ from amussis.engine.detectors.test_coverage.io import (
     coverage_read_scope,
 )
 from amussis.engine.detectors.test_coverage.metrics import _file_loc
-from amussis.engine.contracts.zones import FileZoneMap, Zone, ZoneRule
-
-
-def _make_zone_map(file_list: list[str]) -> FileZoneMap:
-    """Build a minimal FileZoneMap with standard test-detection rules.
-
-    ``rel_fn=rel_to_project`` mirrors production
-    (``engine/scan.py::_build_zone_map``): zone rules match
-    project-relative, ``/``-separated paths, so classifying on raw absolute
-    paths would make every ``/tests/``-style rule miss on Windows.
-    """
-    rules = [
-        ZoneRule(Zone.TEST, ["test_", ".test.", ".spec.", "/tests/", "/__tests__/"])
-    ]
-    return FileZoneMap(file_list, rules, rel_fn=rel_to_project)
-
-
-def _write_file(tmp_path, relpath: str, content: str = "") -> str:
-    """Write a file under tmp_path and return its absolute path."""
-    p = tmp_path / relpath
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(content)
-    return str(p)
+from amussis.engine.contracts.zones import FileZoneMap
+from amussis.tests.detectors.coverage._coverage_test_support import (
+    make_zone_map as _make_zone_map,
+    transitive_fixture as _transitive_fixture,
+    write_file as _write_file,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -925,24 +907,7 @@ class TestDetectTestCoverage:
 
     def test_transitive_only_issue(self, tmp_path):
         """Production file covered only transitively → transitive_only issue."""
-        prod_a = _write_file(
-            tmp_path, "a.py", "import b\ndef run():\n    pass\n" + "# code\n" * 13
-        )
-        prod_b = _write_file(
-            tmp_path, "b.py", "def helper():\n    pass\n" + "# code\n" * 13
-        )
-        test_a = _write_file(
-            tmp_path,
-            "test_a.py",
-            "def test_a():\n    assert True\n    assert True\n    assert True\n",
-        )
-        all_files = [prod_a, prod_b, test_a]
-        zone_map = _make_zone_map(all_files)
-        graph = {
-            prod_a: {"imports": {prod_b}, "importer_count": 0},
-            prod_b: {"imports": set(), "importer_count": 1},
-            test_a: {"imports": {prod_a}},
-        }
+        _, prod_b, _, graph, zone_map = _transitive_fixture(tmp_path)
         entries, potential = detect_test_coverage(graph, zone_map, "python")
         assert potential > 0
         trans_entries = [e for e in entries if e["detail"]["kind"] == "transitive_only"]

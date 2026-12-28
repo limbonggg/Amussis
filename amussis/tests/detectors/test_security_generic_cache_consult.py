@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import amussis.languages._framework.base.shared_phases_review as review_mod
 from amussis.engine.detectors.security.detector import SecurityScanCount
 from amussis.languages._framework.base.types import LangSecurityResult
+from amussis.tests.detectors._security_phase_helpers import make_security_lang
 
 _CROSS_ENTRY = {
     "file": "src/cross.py",
@@ -37,29 +38,27 @@ def _lang(review_cache, *, lang_calls: list[int]) -> SimpleNamespace:
         lang_calls.append(1)
         return LangSecurityResult(entries=[dict(_LANG_ENTRY)], files_scanned=1)
 
-    return SimpleNamespace(
-        zone_map=None,
-        name="python",
-        file_finder=lambda _path: ["src/app.py"],
-        review_cache=review_cache,
-        runtime_cache={},
-        detector_coverage={},
-        detect_lang_security_detailed=detect_lang_security,
-    )
+    return make_security_lang(review_cache, detect_lang_security)
+
+
+def _unchanged_entries(_zones, entries, _detector):
+    return entries
+
+
+def _issues_from_entries(detector, entries, **_kwargs):
+    return [{"detector": detector, "file": entry["file"]} for entry in entries]
+
+
+def _silent_phase_summary(*_args, **_kwargs):
+    return None
 
 
 def _patch_output(monkeypatch) -> None:
+    monkeypatch.setattr(review_mod, "filter_entries", _unchanged_entries)
     monkeypatch.setattr(
-        review_mod, "filter_entries", lambda _zones, entries, _detector: entries
+        review_mod, "_entries_to_issues", _issues_from_entries
     )
-    monkeypatch.setattr(
-        review_mod,
-        "_entries_to_issues",
-        lambda detector, entries, **_kwargs: [
-            {"detector": detector, "file": entry["file"]} for entry in entries
-        ],
-    )
-    monkeypatch.setattr(review_mod, "_log_phase_summary", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(review_mod, "_log_phase_summary", _silent_phase_summary)
 
 
 def _project(tmp_path):

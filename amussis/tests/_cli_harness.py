@@ -201,6 +201,27 @@ def _is_ignored(relative: str, ignored: tuple[str, ...]) -> bool:
     )
 
 
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _child_entry(child: Path, *, include_dir_mtime: bool) -> tuple[str, bool]:
+    if child.is_symlink():
+        return f"symlink:{os.readlink(child)}", False
+    if child.is_dir():
+        stat = child.stat()
+        if include_dir_mtime:
+            return f"dir:{stat.st_mtime_ns}", True
+        return "dir", True
+    if child.is_file():
+        return f"file:{_file_sha256(child)}", False
+    return "special", False
+
+
 def _tree_entries(
     root: Path,
     *,
@@ -218,22 +239,12 @@ def _tree_entries(
             relative = f"{prefix}{child.name}"
             if _is_ignored(relative, ignore):
                 continue
-            if child.is_symlink():
-                entries[relative] = f"symlink:{os.readlink(child)}"
-            elif child.is_dir():
-                stat = child.stat()
-                entries[relative] = (
-                    f"dir:{stat.st_mtime_ns}" if include_dir_mtime else "dir"
-                )
+            value, is_dir = _child_entry(
+                child, include_dir_mtime=include_dir_mtime
+            )
+            entries[relative] = value
+            if is_dir:
                 pending.append((child, f"{relative}/"))
-            elif child.is_file():
-                digest = hashlib.sha256()
-                with child.open("rb") as handle:
-                    for chunk in iter(lambda: handle.read(65536), b""):
-                        digest.update(chunk)
-                entries[relative] = f"file:{digest.hexdigest()}"
-            else:
-                entries[relative] = "special"
     return entries
 
 

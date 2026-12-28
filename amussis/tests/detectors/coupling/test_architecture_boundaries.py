@@ -34,36 +34,57 @@ def _detector_files() -> list[Path]:
     return files
 
 
+def _is_language_module(module: str) -> bool:
+    return module == "amussis.languages" or module.startswith("amussis.languages.")
+
+
+def _is_relative_language_module(relative_module: str) -> bool:
+    return relative_module.startswith("..lang") or relative_module.startswith(".lang")
+
+
+def _import_alias_offenders(file_path: Path, node: ast.Import) -> list[str]:
+    offenders: list[str] = []
+    for alias in node.names:
+        if _is_language_module(alias.name):
+            offenders.append(f"{file_path}:{node.lineno} imports {alias.name}")
+    return offenders
+
+
+def _import_from_offender(
+    file_path: Path, node: ast.ImportFrom
+) -> str | None:
+    module = node.module or ""
+    if _is_language_module(module):
+        return f"{file_path}:{node.lineno} imports from {module}"
+    relative_module = "." * (node.level or 0) + module
+    if _is_relative_language_module(relative_module):
+        return (
+            f"{file_path}:{node.lineno} imports from relative module {relative_module}"
+        )
+    return None
+
+
+def _node_import_offenders(file_path: Path, node: ast.AST) -> list[str]:
+    if isinstance(node, ast.Import):
+        return _import_alias_offenders(file_path, node)
+    if isinstance(node, ast.ImportFrom):
+        offender = _import_from_offender(file_path, node)
+        return [offender] if offender is not None else []
+    return []
+
+
+def _file_import_offenders(file_path: Path) -> list[str]:
+    tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+    offenders: list[str] = []
+    for node in ast.walk(tree):
+        offenders.extend(_node_import_offenders(file_path, node))
+    return offenders
+
+
 def test_detectors_do_not_import_language_modules() -> None:
     offenders: list[str] = []
-
     for file_path in _detector_files():
-        tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    name = alias.name
-                    if name == "amussis.languages" or name.startswith("amussis.languages."):
-                        offenders.append(f"{file_path}:{node.lineno} imports {name}")
-                continue
-
-            if not isinstance(node, ast.ImportFrom):
-                continue
-
-            module = node.module or ""
-            level = node.level or 0
-            if module == "amussis.languages" or module.startswith("amussis.languages."):
-                offenders.append(f"{file_path}:{node.lineno} imports from {module}")
-                continue
-
-            relative_module = "." * level + module
-            if relative_module.startswith("..lang") or relative_module.startswith(
-                ".lang"
-            ):
-                offenders.append(
-                    f"{file_path}:{node.lineno} imports from relative module {relative_module}"
-                )
-
+        offenders.extend(_file_import_offenders(file_path))
     assert not offenders, "\n".join(offenders)
 
 
@@ -137,6 +158,87 @@ def test_engine_has_no_dynamic_app_import_strings() -> None:
     assert not offenders, "\n".join(offenders)
 
 
+def _is_app_layer_import(imported: str) -> bool:
+    return imported == "amussis.app" or imported.startswith("amussis.app.")
+
+
+def _is_colorize_import(imported: str) -> bool:
+    return imported == "colorize" or imported.endswith(".colorize")
+
+
+def _is_terminal_ui_import(imported: str) -> bool:
+    return ".dashboard" in imported or ".rendering" in imported
+
+
+def _record_boundary_import_offenders(
+    offenders: list[str], module_path: Path, imported: str
+) -> None:
+    message = f"{module_path}:{module_path.name} imports {imported}"
+    if _is_app_layer_import(imported):
+        offenders.append(message)
+    if _is_colorize_import(imported):
+        offenders.append(message)
+    if _is_terminal_ui_import(imported):
+        offenders.append(message)
+
+
+def _module_import_offenders(module_path: Path) -> list[str]:
+    package_parts = module_path.relative_to(_REPO_ROOT).with_suffix("").parent.parts
+    imports = absolute_imports(module_path, package=".".join(package_parts))
+    offenders: list[str] = []
+    for imported in sorted(imports):
+        _record_boundary_import_offenders(offenders, module_path, imported)
+    return offenders
+
+
+def _name_reference_offender(node: ast.AST, module_path: Path) -> str | None:
+    if isinstance(node, ast.Name) and node.id in {"print", "colorize"}:
+        return f"{module_path}:{node.lineno} references {node.id}"
+    return None
+
+
+def _attribute_reference_offender(node: ast.AST, module_path: Path) -> str | None:
+    if isinstance(node, ast.Attribute) and node.attr in {"print", "colorize"}:
+        return f"{module_path}:{node.lineno} references {node.attr}"
+    return None
+
+
+def _string_reference_offender(node: ast.AST, module_path: Path) -> str | None:
+    if (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and _APP_IMPORT_PATTERN.search(node.value)
+    ):
+        return f"{module_path}:{node.lineno} contains string {node.value!r}"
+    return None
+
+
+def _node_reference_offenders(node: ast.AST, module_path: Path) -> list[str]:
+    offenders: list[str] = []
+    for offender in (
+        _name_reference_offender(node, module_path),
+        _attribute_reference_offender(node, module_path),
+        _string_reference_offender(node, module_path),
+    ):
+        if offender is not None:
+            offenders.append(offender)
+    return offenders
+
+
+def _module_reference_offenders(module_path: Path) -> list[str]:
+    tree = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
+    offenders: list[str] = []
+    for node in ast.walk(tree):
+        offenders.extend(_node_reference_offenders(node, module_path))
+    return offenders
+
+
+def _module_purity_offenders(module_path: Path) -> list[str]:
+    offenders = _module_import_offenders(module_path)
+    offenders.extend(_module_reference_offenders(module_path))
+    return offenders
+
+
 def _assert_enrich_validation_domain_is_pure(module_dir: Path) -> None:
     module_paths = [module_dir / name for name in _ENRICH_VALIDATION_MODULES]
     missing = [str(path) for path in module_paths if not path.is_file()]
@@ -144,30 +246,7 @@ def _assert_enrich_validation_domain_is_pure(module_dir: Path) -> None:
 
     offenders: list[str] = []
     for module_path in module_paths:
-        package_parts = module_path.relative_to(_REPO_ROOT).with_suffix("").parent.parts
-        imports = absolute_imports(module_path, package=".".join(package_parts))
-        for imported in sorted(imports):
-            if imported == "amussis.app" or imported.startswith("amussis.app."):
-                offenders.append(f"{module_path}:{module_path.name} imports {imported}")
-            if imported == "colorize" or imported.endswith(".colorize"):
-                offenders.append(f"{module_path}:{module_path.name} imports {imported}")
-            if ".dashboard" in imported or ".rendering" in imported:
-                offenders.append(f"{module_path}:{module_path.name} imports {imported}")
-
-        tree = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name) and node.id in {"print", "colorize"}:
-                offenders.append(f"{module_path}:{node.lineno} references {node.id}")
-            if isinstance(node, ast.Attribute) and node.attr in {"print", "colorize"}:
-                offenders.append(f"{module_path}:{node.lineno} references {node.attr}")
-            if (
-                isinstance(node, ast.Constant)
-                and isinstance(node.value, str)
-                and _APP_IMPORT_PATTERN.search(node.value)
-            ):
-                offenders.append(
-                    f"{module_path}:{node.lineno} contains string {node.value!r}"
-                )
+        offenders.extend(_module_purity_offenders(module_path))
     assert not offenders, "\n".join(offenders)
 
 

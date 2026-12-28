@@ -24,27 +24,15 @@ from amussis.engine.detectors.test_coverage.io import (
     clear_coverage_read_warning_cache_for_tests,
 )
 from amussis.engine.detectors.test_coverage.metrics import _loc_weight
-from amussis.engine.contracts.zones import FileZoneMap, Zone, ZoneRule
 from amussis.languages.python.test_coverage import _strip_py_comment
 from amussis.languages.typescript.test_coverage import (
     has_testable_logic as ts_has_testable_logic,
 )
-
-
-def _make_zone_map(file_list: list[str]) -> FileZoneMap:
-    """Build a minimal FileZoneMap with standard test-detection rules."""
-    rules = [
-        ZoneRule(Zone.TEST, ["test_", ".test.", ".spec.", "/tests/", "/__tests__/"])
-    ]
-    return FileZoneMap(file_list, rules)
-
-
-def _write_file(tmp_path, relpath: str, content: str = "") -> str:
-    """Write a file under tmp_path and return its absolute path."""
-    p = tmp_path / relpath
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(content)
-    return str(p)
+from amussis.tests.detectors.coverage._coverage_test_support import (
+    make_zone_map as _make_zone_map,
+    transitive_fixture as _transitive_fixture,
+    write_file as _write_file,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -564,24 +552,9 @@ class TestRTLPatterns:
 class TestTransitiveSemantics:
     def test_transitive_high_importers_tier_2(self, tmp_path):
         """Transitive-only file with >=10 importers gets tier 2."""
-        prod_a = _write_file(
-            tmp_path, "a.py", "import b\ndef run():\n    pass\n" + "# code\n" * 13
+        _, _, _, graph, zone_map = _transitive_fixture(
+            tmp_path, helper_importers=15
         )
-        prod_b = _write_file(
-            tmp_path, "b.py", "def helper():\n    pass\n" + "# code\n" * 13
-        )
-        test_a = _write_file(
-            tmp_path,
-            "test_a.py",
-            "def test_a():\n    assert True\n    assert True\n    assert True\n",
-        )
-        all_files = [prod_a, prod_b, test_a]
-        zone_map = _make_zone_map(all_files)
-        graph = {
-            prod_a: {"imports": {prod_b}, "importer_count": 0},
-            prod_b: {"imports": set(), "importer_count": 15},
-            test_a: {"imports": {prod_a}},
-        }
         entries, potential = detect_test_coverage(graph, zone_map, "python")
         trans = [e for e in entries if e["detail"]["kind"] == "transitive_only"]
         assert len(trans) == 1
@@ -590,24 +563,7 @@ class TestTransitiveSemantics:
 
     def test_transitive_low_importers_tier_3(self, tmp_path):
         """Transitive-only file with <10 importers stays at tier 3."""
-        prod_a = _write_file(
-            tmp_path, "a.py", "import b\ndef run():\n    pass\n" + "# code\n" * 13
-        )
-        prod_b = _write_file(
-            tmp_path, "b.py", "def helper():\n    pass\n" + "# code\n" * 13
-        )
-        test_a = _write_file(
-            tmp_path,
-            "test_a.py",
-            "def test_a():\n    assert True\n    assert True\n    assert True\n",
-        )
-        all_files = [prod_a, prod_b, test_a]
-        zone_map = _make_zone_map(all_files)
-        graph = {
-            prod_a: {"imports": {prod_b}, "importer_count": 0},
-            prod_b: {"imports": set(), "importer_count": 2},
-            test_a: {"imports": {prod_a}},
-        }
+        _, _, _, graph, zone_map = _transitive_fixture(tmp_path, helper_importers=2)
         entries, potential = detect_test_coverage(graph, zone_map, "python")
         trans = [e for e in entries if e["detail"]["kind"] == "transitive_only"]
         assert len(trans) == 1
@@ -615,24 +571,7 @@ class TestTransitiveSemantics:
 
     def test_transitive_summary_text(self, tmp_path):
         """Transitive issue summary has clarified text."""
-        prod_a = _write_file(
-            tmp_path, "a.py", "import b\ndef run():\n    pass\n" + "# code\n" * 13
-        )
-        prod_b = _write_file(
-            tmp_path, "b.py", "def helper():\n    pass\n" + "# code\n" * 13
-        )
-        test_a = _write_file(
-            tmp_path,
-            "test_a.py",
-            "def test_a():\n    assert True\n    assert True\n    assert True\n",
-        )
-        all_files = [prod_a, prod_b, test_a]
-        zone_map = _make_zone_map(all_files)
-        graph = {
-            prod_a: {"imports": {prod_b}, "importer_count": 0},
-            prod_b: {"imports": set(), "importer_count": 1},
-            test_a: {"imports": {prod_a}},
-        }
+        _, _, _, graph, zone_map = _transitive_fixture(tmp_path)
         entries, _ = detect_test_coverage(graph, zone_map, "python")
         trans = [e for e in entries if e["detail"]["kind"] == "transitive_only"]
         assert len(trans) == 1
@@ -677,24 +616,9 @@ class TestComplexityTierUpgrade:
 
     def test_transitive_complex_file_tier_2(self, tmp_path):
         """Transitive-only file with high complexity → tier 2."""
-        prod_a = _write_file(
-            tmp_path, "a.py", "import b\ndef run():\n    pass\n" + "# code\n" * 13
+        _, prod_b, _, graph, zone_map = _transitive_fixture(
+            tmp_path, helper_importers=2, helper_tail="# code\n" * 18
         )
-        prod_b = _write_file(
-            tmp_path, "b.py", "def helper():\n    pass\n" + "# code\n" * 18
-        )
-        test_a = _write_file(
-            tmp_path,
-            "test_a.py",
-            "def test_a():\n    assert True\n    assert True\n    assert True\n",
-        )
-        all_files = [prod_a, prod_b, test_a]
-        zone_map = _make_zone_map(all_files)
-        graph = {
-            prod_a: {"imports": {prod_b}, "importer_count": 0},
-            prod_b: {"imports": set(), "importer_count": 2},
-            test_a: {"imports": {prod_a}},
-        }
         cmap = {prod_b: 30}
         entries, _ = detect_test_coverage(
             graph, zone_map, "python", complexity_map=cmap

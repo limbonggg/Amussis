@@ -574,6 +574,106 @@ def test_verbatim_string_end_matcher_shape_rules():
     assert utils_text_mod._verbatim_string_end('$"not verbatim"', 2) is None
 
 
+_REFERENCE_INTERPOLATED_PREFIXES = {"$", "$@", "@$", "f", "fr", "rf"}
+
+
+def _reference_prefix(text: str, index: int) -> str:
+    prefix_start = index - 1
+    while prefix_start >= 0 and (
+        text[prefix_start].isalpha() or text[prefix_start] in ("$", "@")
+    ):
+        prefix_start -= 1
+    return text[prefix_start + 1 : index].lower()
+
+
+def _reference_is_verbatim_interpolated(prefix: str) -> bool:
+    return prefix in {"$", "$@", "@$"} or prefix.rstrip("@") in {"f", "fr", "rf"}
+
+
+def _reference_prefixed_quote_end(
+    text: str, masked: list, index: int
+) -> int | None:
+    raw_end = utils_text_mod._raw_string_end(text, index)
+    if raw_end is not None:
+        utils_text_mod._mask_range(masked, index, raw_end)
+        return raw_end
+    verbatim_end = utils_text_mod._verbatim_string_end(text, index)
+    if verbatim_end is None:
+        return None
+    utils_text_mod._mask_range(masked, index, verbatim_end)
+    prefix = _reference_prefix(text, index)
+    if _reference_is_verbatim_interpolated(prefix):
+        _reference_restore_interpolations(text, masked, index, verbatim_end, "{")
+    return verbatim_end
+
+
+def _reference_line_limit(text: str, start: int) -> tuple[int, int]:
+    boundary = text.find("\n", start)
+    if boundary == -1:
+        return -1, len(text)
+    limit = boundary
+    while limit != -1:
+        run = 0
+        scan = limit - 1
+        while scan >= start and text[scan] == "\\":
+            run += 1
+            scan -= 1
+        if run % 2 == 1:
+            limit = text.find("\n", limit + 1)
+        else:
+            break
+    if limit == -1:
+        limit = len(text)
+    return boundary, limit
+
+
+def _reference_scan_quote_end(
+    text: str, cursor: int, limit: int, delimiter: str
+) -> int | None:
+    length = len(text)
+    while cursor < limit:
+        if text[cursor] == "\\":
+            cursor += 1
+            if cursor < length and text[cursor] == "\n":
+                cursor += 1
+                continue
+            cursor += 1
+            continue
+        if text.startswith(delimiter, cursor):
+            return cursor + len(delimiter)
+        cursor += 1
+    return None
+
+
+def _reference_restore_if_interpolated(
+    text: str, masked: list, index: int, end: int, quote: str
+) -> None:
+    prefix = _reference_prefix(text, index)
+    interpolated = quote == "`" or prefix in _REFERENCE_INTERPOLATED_PREFIXES
+    if interpolated:
+        _reference_restore_interpolations(
+            text, masked, index, end, "${" if quote == "`" else "{"
+        )
+
+
+def _reference_scan_quote(
+    text: str, masked: list, index: int, quote: str
+) -> int:
+    triple = text.startswith(quote * 3, index)
+    delimiter = quote * 3 if triple else quote
+    cursor = index + len(delimiter)
+    if triple:
+        boundary, limit = -1, len(text)
+    else:
+        boundary, limit = _reference_line_limit(text, cursor)
+    end = _reference_scan_quote_end(text, cursor, limit, delimiter)
+    if end is None:
+        return boundary + 1 if boundary != -1 else len(text)
+    utils_text_mod._mask_range(masked, index, end)
+    _reference_restore_if_interpolated(text, masked, index, end, quote)
+    return end
+
+
 def _reference_mask_string_literals(text: str) -> str:
     """Pre-optimization character-walking implementation, kept as the oracle.
 
@@ -592,80 +692,35 @@ def _reference_mask_string_literals(text: str) -> str:
             continue
 
         if quote == '"':
-            raw_end = utils_text_mod._raw_string_end(text, index)
-            if raw_end is not None:
-                utils_text_mod._mask_range(masked, index, raw_end)
-                index = raw_end
-                continue
-            verbatim_end = utils_text_mod._verbatim_string_end(text, index)
-            if verbatim_end is not None:
-                utils_text_mod._mask_range(masked, index, verbatim_end)
-                prefix_start = index - 1
-                while prefix_start >= 0 and (
-                    text[prefix_start].isalpha()
-                    or text[prefix_start] in ("$", "@")
-                ):
-                    prefix_start -= 1
-                prefix = text[prefix_start + 1 : index].lower()
-                is_interpolated = prefix in {"$", "$@", "@$"} or (
-                    prefix.rstrip("@") in {"f", "fr", "rf"}
-                )
-                if is_interpolated:
-                    _reference_restore_interpolations(
-                        text, masked, index, verbatim_end, "{"
-                    )
-                index = verbatim_end
+            prefixed_end = _reference_prefixed_quote_end(text, masked, index)
+            if prefixed_end is not None:
+                index = prefixed_end
                 continue
 
-        triple = text.startswith(quote * 3, index)
-        delimiter = quote * 3 if triple else quote
-        cursor = index + len(delimiter)
-        boundary = text.find("\n", cursor) if not triple else -1
-        if boundary != -1:
-            limit = boundary
-            while limit != -1:
-                run = 0
-                scan = limit - 1
-                while scan >= index + len(delimiter) and text[scan] == "\\":
-                    run += 1
-                    scan -= 1
-                if run % 2 == 1:
-                    limit = text.find("\n", limit + 1)
-                else:
-                    break
-            if limit == -1:
-                limit = length
-        else:
-            limit = length
-        while cursor < limit:
-            if text[cursor] == "\\":
-                cursor += 1
-                if cursor < length and text[cursor] == "\n":
-                    cursor += 1
-                    continue
-                cursor += 1
-                continue
-            if text.startswith(delimiter, cursor):
-                cursor += len(delimiter)
-                break
-            cursor += 1
-        else:
-            index = boundary + 1 if boundary != -1 else length
-            continue
-        utils_text_mod._mask_range(masked, index, cursor)
-        prefix_start = index - 1
-        while prefix_start >= 0 and (
-            text[prefix_start].isalpha()
-            or text[prefix_start] in ("$", "@")
-        ):
-            prefix_start -= 1
-        prefix = text[prefix_start + 1 : index].lower()
-        if quote == "`" or prefix in {"f", "fr", "rf", "$", "$@", "@$"}:
-            _reference_restore_interpolations(
-                text, masked, index, cursor, "${" if quote == "`" else "{"
-            )
-        index = cursor
+        index = _reference_scan_quote(text, masked, index, quote)
     return "".join(masked)
+
+
+def _opens_interpolation(source: str, cursor: int) -> bool:
+    return source[cursor] == "{" and not source.startswith("{{", cursor)
+
+
+def _closes_interpolation(source: str, cursor: int) -> bool:
+    return source[cursor] == "}" and not source.startswith("}}", cursor)
+
+
+def _reference_balanced_end(source: str, start: int, end: int) -> int | None:
+    depth = 1
+    cursor = start
+    while cursor < end and depth:
+        if _opens_interpolation(source, cursor):
+            depth += 1
+        elif _closes_interpolation(source, cursor):
+            depth -= 1
+        cursor += 1
+    if depth == 0:
+        return cursor
+    return None
 
 
 def _reference_restore_interpolations(
@@ -673,24 +728,19 @@ def _reference_restore_interpolations(
 ) -> None:
     """Absolute-coordinate interpolation restore of the reference oracle."""
     index = start
-    while index < end - len(opener) + 1:
+    limit = end - len(opener) + 1
+    while index < limit:
         if not source.startswith(opener, index):
             index += 1
             continue
-        depth = 1
-        cursor = index + len(opener)
-        while cursor < end and depth:
-            if source[cursor] == "{" and not source.startswith("{{", cursor):
-                depth += 1
-            elif source[cursor] == "}" and not source.startswith("}}", cursor):
-                depth -= 1
-            cursor += 1
-        if depth == 0:
-            for position in range(index, cursor):
-                masked[position] = source[position]
-            index = cursor
-        else:
+        balanced_end = _reference_balanced_end(
+            source, index + len(opener), end
+        )
+        if balanced_end is None:
             index += len(opener)
+            continue
+        masked[index:balanced_end] = source[index:balanced_end]
+        index = balanced_end
 
 
 _MASK_EQUIVALENCE_CORPUS = [
