@@ -277,30 +277,47 @@ def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
     return blind
 
 
-def _strip_blind_nested_sections(blind: dict[str, Any]) -> None:
-    """Drop prior-verdict subsections and redirect workflow/config in place."""
+def _strip_review_context(blind: dict[str, Any]) -> None:
     review_context = blind.get("review_context")
-    if isinstance(review_context, dict):
-        for drop_key in _BLIND_REVIEW_CONTEXT_DROP_KEYS:
-            review_context.pop(drop_key, None)
-    batches = blind.get("investigation_batches")
-    if isinstance(batches, list):
-        blind["investigation_batches"] = [
-            _allowlisted_batch(batch) if isinstance(batch, dict) else batch
-            for batch in batches
-        ]
+    if not isinstance(review_context, dict):
+        return
+    for drop_key in _BLIND_REVIEW_CONTEXT_DROP_KEYS:
+        review_context.pop(drop_key, None)
 
+
+def _replace_investigation_batches(blind: dict[str, Any]) -> None:
+    batches = blind.get("investigation_batches")
+    if not isinstance(batches, list):
+        return
+    blind["investigation_batches"] = [
+        _allowlisted_batch(batch) if isinstance(batch, dict) else batch
+        for batch in batches
+    ]
+
+
+def _replace_workflow(blind: dict[str, Any]) -> None:
     workflow = blind.get("workflow")
     if isinstance(workflow, list):
         blind["workflow"] = blind_workflow(workflow)
 
+
+def _replace_config(blind: dict[str, Any]) -> None:
     config = blind.get("config")
-    if isinstance(config, dict):
-        sanitized = _sanitize_blind_config(config)
-        if sanitized:
-            blind["config"] = sanitized
-        else:
-            blind.pop("config", None)
+    if not isinstance(config, dict):
+        return
+    sanitized = _sanitize_blind_config(config)
+    if sanitized:
+        blind["config"] = sanitized
+    else:
+        blind.pop("config", None)
+
+
+def _strip_blind_nested_sections(blind: dict[str, Any]) -> None:
+    """Drop prior-verdict subsections and redirect workflow/config in place."""
+    _strip_review_context(blind)
+    _replace_investigation_batches(blind)
+    _replace_workflow(blind)
+    _replace_config(blind)
 
 
 def build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:

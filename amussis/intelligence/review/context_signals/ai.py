@@ -16,6 +16,34 @@ _GUARD_RE = re.compile(
 _FUNC_BODY_RE = re.compile(r"(?:def\s+\w+|function\s+\w+|=>\s*\{)", re.MULTILINE)
 
 
+def _file_ai_debt_signals(
+    content: str,
+) -> tuple[float | None, dict[str, float]]:
+    lines = content.splitlines()
+    if not lines:
+        return None, {}
+
+    total = len(lines)
+    comment_lines = sum(1 for line in lines if _COMMENT_RE.match(line))
+    comment_ratio = comment_lines / total
+
+    log_count = len(_LOG_RE.findall(content))
+    func_count = len(_FUNC_BODY_RE.findall(content))
+    log_density = log_count / max(func_count, 1)
+
+    guard_count = len(_GUARD_RE.findall(content))
+    guard_density = guard_count / max(func_count, 1)
+
+    signals: dict[str, float] = {}
+    if comment_ratio > 0.3:
+        signals["comment_ratio"] = round(comment_ratio, 2)
+    if log_density > 3.0:
+        signals["log_density"] = round(log_density, 1)
+    if guard_density > 2.0:
+        signals["guard_density"] = round(guard_density, 1)
+    return comment_ratio, signals
+
+
 def gather_ai_debt_signals(
     file_contents: dict[str, str],
     *,
@@ -31,31 +59,10 @@ def gather_ai_debt_signals(
 
     for filepath, content in file_contents.items():
         rpath = rel_fn(filepath)
-        lines = content.splitlines()
-        if not lines:
+        comment_ratio, signals = _file_ai_debt_signals(content)
+        if comment_ratio is None:
             continue
-
-        total = len(lines)
-        comment_lines = sum(1 for line in lines if _COMMENT_RE.match(line))
-        comment_ratio = comment_lines / total
-
         all_ratios.append(comment_ratio)
-
-        log_count = len(_LOG_RE.findall(content))
-        func_count = len(_FUNC_BODY_RE.findall(content))
-        log_density = log_count / max(func_count, 1)
-
-        guard_count = len(_GUARD_RE.findall(content))
-        guard_density = guard_count / max(func_count, 1)
-
-        signals: dict[str, float] = {}
-        if comment_ratio > 0.3:
-            signals["comment_ratio"] = round(comment_ratio, 2)
-        if log_density > 3.0:
-            signals["log_density"] = round(log_density, 1)
-        if guard_density > 2.0:
-            signals["guard_density"] = round(guard_density, 1)
-
         if signals:
             file_signals[rpath] = signals
 

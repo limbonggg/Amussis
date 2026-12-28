@@ -17,7 +17,10 @@ from amussis.engine._scoring.policy.core import (
 )
 from amussis.engine._scoring.results.core import compute_dimension_scores
 from amussis.engine._scoring.state_integration import recompute_stats
-from amussis.engine.state_api import potential_value
+from amussis.tests.review._review_payload_helpers import (
+    assert_review_potentials_preserved,
+    review_issue_entry,
+)
 from amussis.intelligence.review import (
     import_holistic_issues,
     import_review_issues,
@@ -38,15 +41,13 @@ def _load_import_payload(
     """Load an import payload through the CLI import door."""
     payload_path = tmp_path / "issues.json"
     payload_path.write_text(json.dumps(payload))
-    return load_import_issues_data(
-        str(payload_path),
-        options=ImportParseOptions(
-            lang_name=lang_name,
-            trusted_assessment_source=True,
-            trusted_assessment_label="test",
-            manual_attest=_ATTEST,
-        ),
+    options = ImportParseOptions(
+        lang_name=lang_name,
+        trusted_assessment_source=True,
+        trusted_assessment_label="test",
+        manual_attest=_ATTEST,
     )
+    return load_import_issues_data(str(payload_path), options=options)
 
 
 class TestImportReviewIssues:
@@ -109,9 +110,10 @@ class TestImportReviewIssues:
     def test_import_updates_review_cache(
         self, empty_state, sample_issues_data, tmp_path
     ):
-        (tmp_path / "src").mkdir(exist_ok=True)
-        (tmp_path / "src" / "foo.ts").write_text("content")
-        (tmp_path / "src" / "bar.ts").write_text("content")
+        src = tmp_path / "src"
+        src.mkdir(exist_ok=True)
+        for name in ("foo.ts", "bar.ts"):
+            (src / name).write_text("content")
         import_review_issues(
             _as_review_payload(sample_issues_data),
             empty_state,
@@ -133,14 +135,11 @@ class TestImportReviewIssues:
         empty_state["potentials"] = {"typescript": {"unused": 10, "smells": 25}}
         import_review_issues(_as_review_payload(sample_issues_data), empty_state, "typescript")
 
-        pots = empty_state["potentials"]["typescript"]
-        assert pots["unused"] == 10
-        assert pots["smells"] == 25
-        review = pots.get("review")
-        assert potential_value(review) > 0
-        assert review["unit"] == "file"
-        assert review["scope"] == "project"
-        assert review["complete"] is True
+        assert_review_potentials_preserved(
+            empty_state["potentials"]["typescript"], unused=10, smells=25
+        )
+        assert empty_state["potentials"]["typescript"]["unused"] == 10
+        assert empty_state["potentials"]["typescript"]["smells"] == 25
 
     def test_import_preserves_wontfix_issues(self, empty_state, sample_issues_data):
         import_review_issues(_as_review_payload(sample_issues_data), empty_state, "typescript")
@@ -273,15 +272,7 @@ class TestAssessmentImport:
         state = build_empty_state()
         data = {
             "assessments": {"naming_quality": 75, "logic_clarity": 85},
-            "issues": [
-                {
-                    "file": "src/foo.ts",
-                    "dimension": "naming_quality",
-                    "identifier": "x",
-                    "summary": "bad name",
-                    "confidence": "high",
-                },
-            ],
+            "issues": [review_issue_entry()],
         }
         diff = import_review_issues(_as_review_payload(data), state, "typescript")
         assert diff["new"] == 1
@@ -377,17 +368,7 @@ class TestAssessmentImport:
 
     def test_import_dict_without_assessments(self):
         state = build_empty_state()
-        data = {
-            "issues": [
-                {
-                    "file": "src/foo.ts",
-                    "dimension": "naming_quality",
-                    "identifier": "x",
-                    "summary": "bad name",
-                    "confidence": "high",
-                },
-            ],
-        }
+        data = {"issues": [review_issue_entry()]}
         diff = import_review_issues(_as_review_payload(data), state, "typescript")
         assert diff["new"] == 1
         assert state.get("subjective_assessments", {}) == {}

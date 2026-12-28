@@ -99,6 +99,28 @@ def _badge_reminder(strict_score: float | None, badge: BadgeStatus) -> list[Remi
     ]
 
 
+def _wontfix_age_days(resolved_at: str) -> int:
+    try:
+        return (_dt.now(UTC) - _dt.fromisoformat(resolved_at)).days
+    except (ValueError, TypeError) as exc:
+        log_best_effort_failure(logger, f"parse wontfix timestamp {resolved_at!r}", exc)
+        return 0
+
+
+def _stale_wontfix_issues(state: StateModel) -> list[dict]:
+    stale: list[dict] = []
+    issues = (work_items_of(state) or coerce_mapping(state.get("issues"))).values()
+    for issue in issues:
+        if issue.get("status") != "wontfix":
+            continue
+        resolved_at = issue.get("resolved_at")
+        if not resolved_at:
+            continue
+        if _wontfix_age_days(resolved_at) > 60:
+            stale.append(issue)
+    return stale
+
+
 def _wontfix_debt_reminders(
     state: StateModel,
     debt: DebtAnalysis,
@@ -121,21 +143,7 @@ def _wontfix_debt_reminders(
     if scan_count < 20 or command != "scan":
         return reminders
 
-    stale_wontfix = []
-    for issue in (work_items_of(state) or coerce_mapping(state.get("issues"))).values():
-        if issue.get("status") != "wontfix":
-            continue
-        resolved_at = issue.get("resolved_at")
-        if not resolved_at:
-            continue
-        try:
-            age_days = (_dt.now(UTC) - _dt.fromisoformat(resolved_at)).days
-        except (ValueError, TypeError) as exc:
-            log_best_effort_failure(logger, f"parse wontfix timestamp {resolved_at!r}", exc)
-            continue
-        if age_days > 60:
-            stale_wontfix.append(issue)
-
+    stale_wontfix = _stale_wontfix_issues(state)
     if stale_wontfix:
         reminders.append(
             {

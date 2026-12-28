@@ -20,7 +20,11 @@ from amussis.intelligence.review._context.patterns import (
 from amussis.intelligence.review._context.patterns import (
     extract_imported_names as _extract_imported_names,
 )
-from amussis.intelligence.review.context import dep_graph_lookup, file_excerpt, importer_count
+from amussis.intelligence.review.context import (
+    dep_graph_lookup,
+    file_excerpt,
+    importer_count,
+)
 
 if TYPE_CHECKING:
     from amussis.languages.framework import LangRuntimeContract

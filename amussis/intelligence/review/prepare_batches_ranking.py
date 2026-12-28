@@ -16,15 +16,12 @@ returns the pool in collector order (never worse than family order).
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
-if TYPE_CHECKING:
-    from amussis.intelligence.review._context.models import HolisticContext
-
-ScoreFn = Callable[[str, Any], float]
-
-
-
+from .prepare_batches_ranking_conventions import (
+    _score_convention_outlier,
+    _score_naming_quality,
+)
 from .prepare_batches_ranking_helpers import (
     _complexity_scores,
     _exclusivity,
@@ -34,20 +31,32 @@ from .prepare_batches_ranking_helpers import (
     _signal_density,
 )
 
+if TYPE_CHECKING:
+    from amussis.intelligence.review._context.models import HolisticContext
+
+ScoreFn = Callable[[str, Any], float]
+
+
+class _EntryScoreRule(NamedTuple):
+    """One evidence-array award: matching key, base award, optional field term."""
+
+    key: str
+    base: float
+    field: str | None = None
+    scale: float = 1.0
+
+
 def _add_file_entry_scores(
     score: float,
     section: Mapping[str, Any],
-    key: str,
     path: str,
-    base: float,
-    field: str | None = None,
-    scale: float = 1.0,
+    rule: _EntryScoreRule,
 ) -> float:
-    for entry in _items(section, key):
+    for entry in _items(section, rule.key):
         if entry.get("file") == path:
-            award = base
-            if field is not None:
-                award += _num(entry.get(field)) * scale
+            award = rule.base
+            if rule.field is not None:
+                award += _num(entry.get(rule.field)) * rule.scale
             score += award
     return score
 
@@ -69,27 +78,41 @@ def _score_abstraction_fitness(path: str, ctx: HolisticContext) -> float:
     abstractions = ctx.abstractions
     score = 0.0
     score = _add_file_entry_scores(
-        score, abstractions, "pass_through_wrappers", path, 10.0, "count"
+        score,
+        abstractions,
+        path,
+        _EntryScoreRule("pass_through_wrappers", 10.0, "count"),
     )
     score = _add_one_impl_interface_score(score, abstractions, path)
-    score = _add_file_entry_scores(score, abstractions, "util_files", path, 8.0)
     score = _add_file_entry_scores(
-        score, abstractions, "wide_param_bags", path, 8.0, "wide_functions"
+        score,
+        abstractions,
+        path,
+        _EntryScoreRule("util_files", 8.0),
     )
     score = _add_file_entry_scores(
         score,
         abstractions,
-        "delegation_heavy_classes",
         path,
-        8.0,
-        "delegation_ratio",
-        10.0,
+        _EntryScoreRule("wide_param_bags", 8.0, "wide_functions"),
     )
     score = _add_file_entry_scores(
-        score, abstractions, "facade_modules", path, 8.0, "re_export_ratio", 10.0
+        score,
+        abstractions,
+        path,
+        _EntryScoreRule("delegation_heavy_classes", 8.0, "delegation_ratio", 10.0),
     )
     score = _add_file_entry_scores(
-        score, abstractions, "indirection_hotspots", path, 4.0, "max_chain_depth"
+        score,
+        abstractions,
+        path,
+        _EntryScoreRule("facade_modules", 8.0, "re_export_ratio", 10.0),
+    )
+    score = _add_file_entry_scores(
+        score,
+        abstractions,
+        path,
+        _EntryScoreRule("indirection_hotspots", 4.0, "max_chain_depth"),
     )
     return score
 
@@ -190,75 +213,6 @@ def _score_low_level_elegance(path: str, ctx: HolisticContext) -> float:
     return complexity * 0.1 + _signal_density(ctx).get(path, 0.0) * 0.5
 
 
-def _sibling_outlier_award(outlier: object, path: str) -> float:
-    if not isinstance(outlier, Mapping) or outlier.get("file") != path:
-        return 0.0
-    return 10.0 + len(outlier.get("missing", []) or [])
-
-
-def _add_sibling_outlier_scores(
-    score: float, ctx: HolisticContext, path: str
-) -> float:
-    sibling = ctx.conventions.get("sibling_behavior", {})
-    if not isinstance(sibling, Mapping):
-        return score
-    for dim_info in sibling.values():
-        if not isinstance(dim_info, Mapping):
-            continue
-        for outlier in dim_info.get("outliers", []) or []:
-            score += _sibling_outlier_award(outlier, path)
-    return score
-
-
-def _naming_drift_profile_names(
-    ctx: HolisticContext, directory: str
-) -> list[Any] | None:
-    profiles = ctx.structure.get("directory_profiles", {})
-    if not isinstance(profiles, Mapping):
-        return None
-    profile = profiles.get(directory)
-    if not isinstance(profile, Mapping):
-        return None
-    names = profile.get("files", [])
-    return names if isinstance(names, list) else None
-
-
-def _add_naming_drift_entry_scores(
-    score: float, ctx: HolisticContext, entry: object, path: str
-) -> float:
-    if not isinstance(entry, Mapping):
-        return score
-    directory = str(entry.get("directory", ""))
-    names = _naming_drift_profile_names(ctx, directory)
-    if names is None:
-        return score
-    base = directory.rstrip("/")
-    for fname in names:
-        if isinstance(fname, str) and (
-            f"{base}/{fname}" == path or fname == path.rsplit("/", 1)[-1]
-        ):
-            score += 8.0
-    return score
-
-
-def _add_naming_drift_scores(
-    score: float, ctx: HolisticContext, path: str
-) -> float:
-    files = ctx.conventions.get("naming_drift", [])
-    if isinstance(files, list):
-        for entry in files:
-            score = _add_naming_drift_entry_scores(score, ctx, entry, path)
-    return score
-
-
-def _score_naming_quality(path: str, ctx: HolisticContext) -> float:
-    """Rubric: vocabulary divergence from codebase norms, name/behaviour
-    mismatch. Naming-drift directories and sibling outliers are the signal;
-    a drift-directory representative outranks a duplicate-cluster file."""
-    score = _add_sibling_outlier_scores(0.0, ctx, path)
-    return _add_naming_drift_scores(score, ctx, path)
-
-
 def _score_error_consistency(path: str, ctx: HolisticContext) -> float:
     """Rubric: mixed error strategies, context lost at boundaries, swallowing.
     Exception hotspots in mixed-strategy directories come first. Mixedness is
@@ -279,18 +233,6 @@ def _score_error_consistency(path: str, ctx: HolisticContext) -> float:
             dir_entry = strategies.get(dir_key)
             if isinstance(dir_entry, Mapping):
                 score += float(len(dir_entry))
-    return score
-
-
-def _score_convention_outlier(path: str, ctx: HolisticContext) -> float:
-    """Rubric: style islands, sibling protocol drift, mixed export patterns.
-    Sibling outliers first (behavioural drift), then duplicate-cluster
-    representatives (copy-paste islands)."""
-    score = _score_naming_quality(path, ctx)
-    for entry in _items(ctx.conventions, "duplicate_clusters"):
-        files = entry.get("files", [])
-        if isinstance(files, list) and path in files:
-            score += 6.0
     return score
 
 

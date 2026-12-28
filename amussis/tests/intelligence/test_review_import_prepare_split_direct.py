@@ -19,6 +19,7 @@ import amussis.intelligence.review.prepare_holistic_batches as holistic_batches_
 import amussis.intelligence.review.prepare_holistic_orchestration as orchestration_mod
 import amussis.intelligence.review.prepare_holistic_payload_parts as payload_parts_mod
 import amussis.intelligence.review.prepare_holistic_scope as scope_mod
+from amussis.tests._holistic_deps import minimal_batch_assembly_deps
 
 
 def test_contract_validation_accepts_valid_payload_and_dismissed_entries() -> None:
@@ -608,14 +609,7 @@ def test_prepare_holistic_payload_compacts_batch_dimension_contexts() -> None:
                 "why": "seed",
             }
         ],
-        holistic_batch_deps=holistic_batches_mod.HolisticBatchAssemblyDependencies(
-            build_investigation_batches_fn=lambda *_args, **_kwargs: [],
-            batch_concerns_fn=lambda *_args, **_kwargs: None,
-            filter_batches_to_dimensions_fn=lambda batches, _dims, **_kwargs: batches,
-            append_full_sweep_batch_fn=lambda **_kwargs: None,
-            log_best_effort_failure_fn=lambda *_args, **_kwargs: None,
-            logger=object(),
-        ),
+        holistic_batch_deps=minimal_batch_assembly_deps(),
         serialize_context_fn=lambda _ctx: {},
     )
     payload = orchestration_mod.prepare_holistic_review_payload(
@@ -659,7 +653,7 @@ def test_prepare_holistic_payload_compacts_batch_dimension_contexts() -> None:
 
 
 def test_holistic_batch_assembly_skips_concerns_for_inactive_dimension() -> None:
-    deps = holistic_batches_mod.HolisticBatchAssemblyDependencies(
+    deps = minimal_batch_assembly_deps(
         build_investigation_batches_fn=lambda *_args, **_kwargs: [
             {
                 "name": "high_level_elegance",
@@ -671,10 +665,6 @@ def test_holistic_batch_assembly_skips_concerns_for_inactive_dimension() -> None
         batch_concerns_fn=lambda *_args, **_kwargs: (_ for _ in ()).throw(
             AssertionError("concern batching should stay inactive")
         ),
-        filter_batches_to_dimensions_fn=lambda batches, _dims, **_kwargs: batches,
-        append_full_sweep_batch_fn=lambda **_kwargs: None,
-        log_best_effort_failure_fn=lambda *_args, **_kwargs: None,
-        logger=object(),
     )
 
     batches = holistic_batches_mod.assemble_holistic_batches(
@@ -881,14 +871,7 @@ def _insight_cap_deps() -> orchestration_mod.HolisticPrepareDependencies:
                 "why": "seed",
             }
         ],
-        holistic_batch_deps=holistic_batches_mod.HolisticBatchAssemblyDependencies(
-            build_investigation_batches_fn=lambda *_args, **_kwargs: [],
-            batch_concerns_fn=lambda *_args, **_kwargs: None,
-            filter_batches_to_dimensions_fn=lambda batches, _dims, **_kwargs: batches,
-            append_full_sweep_batch_fn=lambda **_kwargs: None,
-            log_best_effort_failure_fn=lambda *_args, **_kwargs: None,
-            logger=object(),
-        ),
+        holistic_batch_deps=minimal_batch_assembly_deps(),
         serialize_context_fn=lambda _ctx: {},
     )
 

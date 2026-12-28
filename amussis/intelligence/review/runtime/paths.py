@@ -122,6 +122,66 @@ def _referenced_review_packets(packet_dir: Path) -> set[Path]:
     return protected
 
 
+def _resolve_protected_packets(
+    protected: set[Path] | frozenset[Path],
+) -> set[Path]:
+    protected_paths: set[Path] = set()
+    for path in protected:
+        try:
+            protected_paths.add(path.resolve())
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return protected_paths
+
+
+def _packet_entries(packet_dir: Path) -> list[tuple[float, Path]] | None:
+    try:
+        candidates = list(packet_dir.glob(_PACKET_GLOB))
+    except OSError as exc:
+        logger.debug("Skipping review packet pruning for %s: %s", packet_dir, exc)
+        return None
+    entries: list[tuple[float, Path]] = []
+    for packet in candidates:
+        try:
+            entries.append((packet.lstat().st_mtime, packet))
+        except OSError as exc:
+            logger.debug("Skipping unreadable review packet %s: %s", packet, exc)
+    return entries
+
+
+def _is_protected_or_unresolvable(
+    packet: Path, protected_paths: set[Path]
+) -> bool:
+    try:
+        return packet.resolve() in protected_paths
+    except (OSError, RuntimeError, ValueError):
+        return True
+
+
+def _prune_stale_packets(
+    ordered: list[tuple[float, Path]],
+    *,
+    cutoff_ts: float,
+    protected_paths: set[Path],
+) -> list[Path]:
+    pruned: list[Path] = []
+    for index, (mtime, packet) in enumerate(ordered):
+        if index == 0:
+            continue
+        if _is_protected_or_unresolvable(packet, protected_paths):
+            continue
+        if mtime >= cutoff_ts:
+            continue
+        try:
+            packet.unlink()
+            packet.with_suffix(".hmac").unlink(missing_ok=True)
+        except OSError as exc:
+            logger.debug("Could not prune stale review packet %s: %s", packet, exc)
+            continue
+        pruned.append(packet)
+    return pruned
+
+
 def prune_review_packets(
     packet_dir: Path,
     *,
@@ -139,45 +199,16 @@ def prune_review_packets(
     if max_age_days <= 0:
         return []
     cutoff = (now or datetime.now(UTC)) - timedelta(days=max_age_days)
-    protected_paths: set[Path] = set()
-    for path in protected:
-        try:
-            protected_paths.add(path.resolve())
-        except (OSError, RuntimeError, ValueError):
-            continue
-    entries: list[tuple[float, Path]] = []
-    try:
-        candidates = list(packet_dir.glob(_PACKET_GLOB))
-    except OSError as exc:
-        logger.debug("Skipping review packet pruning for %s: %s", packet_dir, exc)
+    protected_paths = _resolve_protected_packets(protected)
+    entries = _packet_entries(packet_dir)
+    if entries is None:
         return []
-    for packet in candidates:
-        try:
-            entries.append((packet.lstat().st_mtime, packet))
-        except OSError as exc:
-            logger.debug("Skipping unreadable review packet %s: %s", packet, exc)
     ordered = sorted(entries, key=lambda item: item[0], reverse=True)
-    cutoff_ts = cutoff.timestamp()
-
-    pruned: list[Path] = []
-    for index, (mtime, packet) in enumerate(ordered):
-        if index == 0:
-            continue
-        try:
-            if packet.resolve() in protected_paths:
-                continue
-        except (OSError, RuntimeError, ValueError):
-            continue
-        if mtime >= cutoff_ts:
-            continue
-        try:
-            packet.unlink()
-            packet.with_suffix(".hmac").unlink(missing_ok=True)
-        except OSError as exc:
-            logger.debug("Could not prune stale review packet %s: %s", packet, exc)
-            continue
-        pruned.append(packet)
-    return pruned
+    return _prune_stale_packets(
+        ordered,
+        cutoff_ts=cutoff.timestamp(),
+        protected_paths=protected_paths,
+    )
 
 
 def validate_path_token(token: object, *, label: str) -> str:

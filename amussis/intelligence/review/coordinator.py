@@ -190,20 +190,32 @@ def _packet_hash_drift_reason(
     return "review packet content changed"
 
 
+def _expected_git_value(raw: object) -> str:
+    # ``None`` (JSON null) is unknown, not a value: ``str(None)`` would
+    # fabricate the literal head/status ``"None"`` and compare against
+    # a later observation. Non-string/missing expected values skip
+    # their comparison entirely.
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def _git_drift_reason(
+    expected: str,
+    observed: str | None,
+    message: str,
+) -> str | None:
+    if expected and observed and observed != expected:
+        return message
+    return None
+
+
 def _git_drift_reasons(
     expected: Mapping[str, Any],
     *,
     project_root: Path,
     subprocess_run,
 ) -> list[str]:
-    # ``None`` (JSON null) is unknown, not a value: ``str(None)`` would
-    # fabricate the literal head/status ``"None"`` and compare against
-    # a later observation. Non-string/missing expected values skip
-    # their comparison entirely.
-    raw_head = expected.get("git_head")
-    raw_status = expected.get("git_status_sha256")
-    expected_head = raw_head.strip() if isinstance(raw_head, str) else ""
-    expected_status = raw_status.strip() if isinstance(raw_status, str) else ""
+    expected_head = _expected_git_value(expected.get("git_head"))
+    expected_status = _expected_git_value(expected.get("git_status_sha256"))
     if not (expected_head or expected_status):
         return []
     observed_head, observed_status = git_baseline(
@@ -211,10 +223,16 @@ def _git_drift_reasons(
         subprocess_run=subprocess_run,
     )
     reasons: list[str] = []
-    if expected_head and observed_head and observed_head != expected_head:
-        reasons.append("git HEAD changed")
-    if expected_status and observed_status and observed_status != expected_status:
-        reasons.append("git working tree status changed")
+    for reason in (
+        _git_drift_reason(expected_head, observed_head, "git HEAD changed"),
+        _git_drift_reason(
+            expected_status,
+            observed_status,
+            "git working tree status changed",
+        ),
+    ):
+        if reason is not None:
+            reasons.append(reason)
     return reasons
 
 

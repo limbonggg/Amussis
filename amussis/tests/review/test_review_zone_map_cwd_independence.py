@@ -19,24 +19,19 @@ import pytest
 from amussis.app.commands.review.runtime.setup import setup_lang_concrete
 from amussis.engine.contracts.zones import Zone
 from amussis.languages.python import PythonConfig
+from amussis.tests._zone_project_support import (
+    ZONE_OVERRIDES,
+    assert_zone_overrides,
+    build_zone_project,
+)
 
-OVERRIDES = {"src/real.py": "vendor"}
+OVERRIDES = dict(ZONE_OVERRIDES)
 
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Project root with a src tree, plus a CWD outside the root."""
-    root = tmp_path / "root"
-    (root / "src").mkdir(parents=True)
-    (root / "sub").mkdir()
-    (root / "src" / "real.py").write_text("x = 1\n", encoding="utf-8")
-    (root / "sub" / "helper.py").write_text("y = 2\n", encoding="utf-8")
-
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-
-    monkeypatch.setenv("AMUSSIS_ROOT", str(root))
-    return SimpleNamespace(root=root, outside=outside, sub=root / "sub")
+    return build_zone_project(tmp_path, monkeypatch)
 
 
 def test_review_zone_override_applies_from_foreign_cwd(project, monkeypatch):
@@ -47,9 +42,7 @@ def test_review_zone_override_applies_from_foreign_cwd(project, monkeypatch):
     )
 
     assert "src/real.py" in files
-    assert run.zone_map is not None
-    assert run.zone_map.get("src/real.py") is Zone.VENDOR
-    assert run.zone_map.get("sub/helper.py") is Zone.PRODUCTION
+    assert_zone_overrides(run.zone_map)
 
 
 def test_review_zone_override_applies_from_project_subdirectory(project, monkeypatch):
@@ -59,6 +52,6 @@ def test_review_zone_override_applies_from_project_subdirectory(project, monkeyp
         PythonConfig(), project.root, {"zone_overrides": dict(OVERRIDES)}
     )
 
+    assert_zone_overrides(run.zone_map)
     assert run.zone_map is not None
     assert run.zone_map.get("src/real.py") is Zone.VENDOR
-    assert run.zone_map.get("sub/helper.py") is Zone.PRODUCTION

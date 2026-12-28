@@ -80,27 +80,38 @@ def build_holistic_packet(
     return packet, lang_name
 
 
-def _attach_plan_deferral_context(
-    packet: dict[str, Any],
-    *,
-    state_path: Path | None,
-) -> None:
-    """Attach subjective_defer_meta from plan to investigation batches."""
+def _load_plan_for_state(state_path: Path | None) -> object | None:
     try:
         from amussis.engine.plan_state import load_plan
 
-        plan = load_plan(
+        return load_plan(
             plan_path_for_state(state_path) if state_path is not None else None
         )
     except PLAN_LOAD_EXCEPTIONS:
-        return
-    defer_meta = plan.get("subjective_defer_meta") if isinstance(plan, dict) else None
+        return None
+
+
+def _defer_meta_from_plan(plan: object) -> dict | None:
+    if not isinstance(plan, dict):
+        return None
+    defer_meta = plan.get("subjective_defer_meta")
     if not isinstance(defer_meta, dict) or not defer_meta:
-        return
+        return None
+    return defer_meta
+
+
+def _valid_defer_count(defer_meta: dict) -> int | None:
     defer_count = defer_meta.get("defer_count", 0)
     if not isinstance(defer_count, int) or defer_count < 1:
-        return
-    deferred_ids = set(defer_meta.get("deferred_review_ids", []))
+        return None
+    return defer_count
+
+
+def _apply_defer_meta_to_batches(
+    packet: dict[str, Any],
+    defer_count: int,
+    deferred_ids: set[Any],
+) -> None:
     batches = packet.get("investigation_batches")
     if not isinstance(batches, list):
         return
@@ -110,6 +121,26 @@ def _attach_plan_deferral_context(
         batch_defer = _batch_defer_meta(batch, defer_count, deferred_ids)
         if batch_defer:
             batch["subjective_defer_meta"] = batch_defer
+
+
+def _attach_plan_deferral_context(
+    packet: dict[str, Any],
+    *,
+    state_path: Path | None,
+) -> None:
+    """Attach subjective_defer_meta from plan to investigation batches."""
+    plan = _load_plan_for_state(state_path)
+    defer_meta = _defer_meta_from_plan(plan)
+    if defer_meta is None:
+        return
+    defer_count = _valid_defer_count(defer_meta)
+    if defer_count is None:
+        return
+    _apply_defer_meta_to_batches(
+        packet,
+        defer_count,
+        set(defer_meta.get("deferred_review_ids", [])),
+    )
 
 
 def _batch_defer_meta(

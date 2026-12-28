@@ -1010,6 +1010,47 @@ def _consolidate_batches(batches, allowed, *, test_zone_files=None):
     )
 
 
+def _expected_family_names(mapping: dict[str, str]) -> set[str]:
+    names: set[str] = set()
+    for family in set(mapping.values()):
+        members = [dim for dim, mapped in mapping.items() if mapped == family]
+        names.add(family if len(members) > 1 else members[0])
+    return names
+
+
+def _assert_merged_family(
+    batch: dict,
+    snapshot: dict,
+    expected_dims: list[str],
+) -> None:
+    assert "evidence_files" not in batch
+    assert "evidence_files_truncated" not in batch
+    assert "evidence_collector_error" not in batch
+    for dim in expected_dims:
+        files, truncated, _collector = snapshot[dim]
+        assert batch["evidence_by_dimension"][dim] == files
+        if truncated is None:
+            assert dim not in batch.get("evidence_truncated_by_dimension", {})
+        else:
+            assert batch["evidence_truncated_by_dimension"][dim] == truncated
+
+
+def _assert_family_batch(
+    batch: dict,
+    family: str,
+    snapshot: dict,
+    expected_dims: list[str],
+) -> None:
+    assert batch["dimensions"] == expected_dims
+    assert batch["evidence_collector"] == family
+    if len(expected_dims) == 1:
+        dim = expected_dims[0]
+        assert batch["evidence_files"] == snapshot[dim][0]
+        assert "evidence_by_dimension" not in batch
+        return
+    _assert_merged_family(batch, snapshot, expected_dims)
+
+
 def test_default_twenty_dimensions_consolidate_into_nine_family_batches() -> None:
     ctx = _context()
     batches = builders.build_investigation_batches(ctx, object())
@@ -1031,34 +1072,12 @@ def test_default_twenty_dimensions_consolidate_into_nine_family_batches() -> Non
     families = {f for f in mapping.values()}
     # Multi-dimension families take the family name; singleton families keep
     # their untouched single-dimension batch (name and shape included).
-    expected_names = {
-        family
-        if sum(1 for f in mapping.values() if f == family) > 1
-        else next(d for d, f in mapping.items() if f == family)
-        for family in families
-    }
-    assert {batch["name"] for batch in merged} == expected_names
+    assert {batch["name"] for batch in merged} == _expected_family_names(mapping)
     by_name = {batch["name"]: batch for batch in merged}
     for family in families:
         expected_dims = [d for d, f in mapping.items() if f == family]
         batch = by_name[family if len(expected_dims) > 1 else expected_dims[0]]
-        assert batch["dimensions"] == expected_dims
-        assert batch["evidence_collector"] == family
-        if len(expected_dims) == 1:
-            dim = expected_dims[0]
-            assert batch["evidence_files"] == snapshot[dim][0]
-            assert "evidence_by_dimension" not in batch
-        else:
-            assert "evidence_files" not in batch
-            assert "evidence_files_truncated" not in batch
-            assert "evidence_collector_error" not in batch
-            for dim in expected_dims:
-                files, truncated, _collector = snapshot[dim]
-                assert batch["evidence_by_dimension"][dim] == files
-                if truncated is None:
-                    assert dim not in batch.get("evidence_truncated_by_dimension", {})
-                else:
-                    assert batch["evidence_truncated_by_dimension"][dim] == truncated
+        _assert_family_batch(batch, family, snapshot, expected_dims)
 
 
 def test_full_sweep_batch_survives_family_consolidation() -> None:

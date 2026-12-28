@@ -3,33 +3,12 @@
 from __future__ import annotations
 
 from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine._work_queue.core import build_work_queue as _build_work_queue
-
-
-def build_work_queue(state, **kwargs):
-    return _build_work_queue(state, options=QueueBuildOptions(**kwargs))
-
-
-def _issue(
-    fid: str,
-    *,
-    detector: str = "smells",
-    file: str = "src/a.py",
-    tier: int = 3,
-    confidence: str = "medium",
-    status: str = "open",
-    detail: dict | None = None,
-) -> dict:
-    return {
-        "id": fid,
-        "detector": detector,
-        "file": file,
-        "tier": tier,
-        "confidence": confidence,
-        "summary": fid,
-        "status": status,
-        "detail": detail or {},
-    }
+from amussis.tests.review._queue_case_helpers import (
+    build_work_queue,
+    make_issue as _issue,
+    stale_naming_fixture,
+    subjective_dimension,
+)
 
 
 def _state(issues: list[dict], *, dimension_scores: dict | None = None) -> dict:
@@ -271,17 +250,9 @@ def test_stale_subjective_item_uses_show_review_when_matching_review_issues_exis
     state = _state(
         [review],
         dimension_scores={
-            "Init coupling": {
-                "score": 42.2,
-                "strict": 42.2,
-                "failing": 1,
-                "checks": 1,
-                "detectors": {
-                    "subjective_assessment": {
-                        "dimension_key": "initialization_coupling",
-                    }
-                },
-            },
+            "Init coupling": subjective_dimension(
+                "initialization_coupling", score=42.2, failing=1, checks=1
+            ),
         },
     )
     state["subjective_assessments"] = {
@@ -537,30 +508,9 @@ def test_chronic_mode_excludes_subjective_items():
 
 def test_stale_subjective_gated_when_objective_backlog_exists():
     """Stale subjective items are suppressed while objective backlog exists."""
-    objective_issues = [
-        _issue(f"smells::src/{c}.py::x", detector="smells", tier=3)
-        for c in "abcd"
-    ]
-    state = _state(
-        objective_issues,
-        dimension_scores={
-            "Naming quality": {
-                "score": 70.0,
-                "strict": 70.0,
-                "failing": 1,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "naming_quality"},
-                },
-            },
-        },
-    )
-    state["subjective_assessments"] = {
-        "naming_quality": {
-            "score": 70.0,
-            "needs_review_refresh": True,
-            "stale_since": "2026-01-01T00:00:00+00:00",
-        }
-    }
+    objective_issues, dimension_scores, assessments = stale_naming_fixture()
+    state = _state(objective_issues, dimension_scores=dimension_scores)
+    state["subjective_assessments"] = assessments
 
     queue = build_work_queue(state, count=None, include_subjective=True)
     ids = [item["id"] for item in queue["items"]]
@@ -572,26 +522,11 @@ def test_stale_subjective_gated_when_objective_backlog_exists():
 
 def test_stale_subjective_appear_when_no_objective_backlog():
     """Stale subjective items surface when no objective issues remain."""
-    state = _state(
-        [],
-        dimension_scores={
-            "Naming quality": {
-                "score": 70.0,
-                "strict": 70.0,
-                "failing": 1,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "naming_quality"},
-                },
-            },
-        },
+    _, dimension_scores, assessments = stale_naming_fixture(
+        objective_backlog=False
     )
-    state["subjective_assessments"] = {
-        "naming_quality": {
-            "score": 70.0,
-            "needs_review_refresh": True,
-            "stale_since": "2026-01-01T00:00:00+00:00",
-        }
-    }
+    state = _state([], dimension_scores=dimension_scores)
+    state["subjective_assessments"] = assessments
 
     queue = build_work_queue(state, count=None, include_subjective=True)
     ids = [item["id"] for item in queue["items"]]
@@ -606,23 +541,12 @@ def test_under_target_subjective_appear_when_no_objective_backlog():
     state = _state(
         [],
         dimension_scores={
-            "Naming quality": {
-                "score": 70.0,
-                "strict": 70.0,
-                "failing": 1,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "naming_quality"},
-                },
-            },
-            "Design coherence": {
-                "score": 68.0,
-                "strict": 68.0,
-                "failing": 1,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "design_coherence"},
-                },
-                "stale": True,
-            },
+            "Naming quality": subjective_dimension(
+                "naming_quality", score=70.0, failing=1
+            ),
+            "Design coherence": subjective_dimension(
+                "design_coherence", score=68.0, failing=1, stale=True
+            ),
         },
     )
     state["subjective_assessments"] = {
@@ -656,17 +580,9 @@ def test_unassessed_subjective_visible_with_objective_backlog():
     state = _state(
         objective_issues,
         dimension_scores={
-            "Naming quality": {
-                "score": 0.0,
-                "strict": 0.0,
-                "failing": 0,
-                "detectors": {
-                    "subjective_assessment": {
-                        "dimension_key": "naming_quality",
-                        "placeholder": True,
-                    },
-                },
-            },
+            "Naming quality": subjective_dimension(
+                "naming_quality", score=0.0, placeholder=True
+            ),
         },
     )
     state["subjective_assessments"] = {

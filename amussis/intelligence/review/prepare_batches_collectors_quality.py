@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from amussis.intelligence.review._context.models import HolisticContext
 
 from .prepare_batches_core import _collect_unique_files, _representative_files_for_directory
@@ -24,18 +26,16 @@ def _arch_coupling_files(
     )
 
 
-def _conventions_files(
-    ctx: HolisticContext,
-    *,
-    max_files: int | None = None,
-) -> list[str]:
-    """Files relevant to conventions/errors dimensions."""
+def _sibling_outlier_files(ctx: HolisticContext) -> list[dict[str, str]]:
     sibling = ctx.conventions.get("sibling_behavior", {})
-    outlier_files = [
+    return [
         {"file": outlier["file"]}
         for dim_info in sibling.values()
         for outlier in dim_info.get("outliers", [])
     ]
+
+
+def _mixed_strategy_files(ctx: HolisticContext) -> list[dict[str, str]]:
     error_dirs = ctx.errors.get("strategy_by_directory", {})
     mixed_dir_files: list[dict[str, str]] = []
     for directory, strategies in error_dirs.items():
@@ -43,17 +43,26 @@ def _conventions_files(
             continue
         for filepath in _representative_files_for_directory(ctx, directory):
             mixed_dir_files.append({"file": filepath})
+    return mixed_dir_files
 
-    exception_files = [
+
+def _exception_hotspot_files(ctx: HolisticContext) -> list[dict[str, str]]:
+    return [
         {"file": item.get("file", "")}
         for item in ctx.errors.get("exception_hotspots", [])
         if isinstance(item, dict)
     ]
-    dupe_files = [
+
+
+def _duplicate_cluster_files(ctx: HolisticContext) -> list[dict[str, str]]:
+    return [
         {"file": item.get("files", [""])[0]}
         for item in ctx.conventions.get("duplicate_clusters", [])
         if isinstance(item, dict) and item.get("files")
     ]
+
+
+def _naming_drift_files(ctx: HolisticContext) -> list[dict[str, str]]:
     naming_drift_files: list[dict[str, str]] = []
     for entry in ctx.conventions.get("naming_drift", []):
         if not isinstance(entry, dict):
@@ -61,17 +70,64 @@ def _conventions_files(
         directory = entry.get("directory", "")
         for filepath in _representative_files_for_directory(ctx, directory):
             naming_drift_files.append({"file": filepath})
+    return naming_drift_files
 
+
+def _conventions_files(
+    ctx: HolisticContext,
+    *,
+    max_files: int | None = None,
+) -> list[str]:
+    """Files relevant to conventions/errors dimensions."""
     return _collect_unique_files(
         [
-            outlier_files,
-            mixed_dir_files,
-            exception_files,
-            dupe_files,
-            naming_drift_files,
+            _sibling_outlier_files(ctx),
+            _mixed_strategy_files(ctx),
+            _exception_hotspot_files(ctx),
+            _duplicate_cluster_files(ctx),
+            _naming_drift_files(ctx),
         ],
         max_files=max_files,
     )
+
+
+def _dict_file_entries(items: list[Any]) -> list[dict[str, str]]:
+    return [
+        {"file": item.get("file", "")}
+        for item in items
+        if isinstance(item, dict)
+    ]
+
+
+def _abstraction_interface_files(ctx: HolisticContext) -> list[dict[str, str]]:
+    interface_files: list[dict[str, str]] = []
+    for item in ctx.abstractions.get("one_impl_interfaces", []):
+        if not isinstance(item, dict):
+            continue
+        for group in ("declared_in", "implemented_in"):
+            for filepath in item.get(group, []):
+                interface_files.append({"file": filepath})
+    return interface_files
+
+
+def _type_shape_file_entries(ctx: HolisticContext) -> list[dict[str, str]]:
+    type_shape_files: list[dict[str, str]] = []
+    for item in ctx.abstractions.get("type_shape_clusters", []):
+        if not isinstance(item, dict):
+            continue
+        for filepath in item.get("files", []):
+            if isinstance(filepath, str):
+                type_shape_files.append({"file": filepath})
+    return type_shape_files
+
+
+def _cycle_file_entries(ctx: HolisticContext) -> list[dict]:
+    cycle_files: list[dict] = []
+    for summary in ctx.dependencies.get("cycle_summaries", []):
+        for token in summary.split():
+            if "/" in token and "." in token:
+                cycle_files.append({"file": token.strip(",\'\"")})
+    return cycle_files
 
 
 def _abstractions_files(
@@ -80,81 +136,78 @@ def _abstractions_files(
     max_files: int | None = None,
 ) -> list[str]:
     """Files relevant to abstractions/dependencies dimensions."""
-    util_files = ctx.abstractions.get("util_files", [])
-    wrapper_files = [
-        {"file": item.get("file", "")}
-        for item in ctx.abstractions.get("pass_through_wrappers", [])
-        if isinstance(item, dict)
-    ]
-    indirection_files = [
-        {"file": item.get("file", "")}
-        for item in ctx.abstractions.get("indirection_hotspots", [])
-        if isinstance(item, dict)
-    ]
-    param_bag_files = [
-        {"file": item.get("file", "")}
-        for item in ctx.abstractions.get("wide_param_bags", [])
-        if isinstance(item, dict)
-    ]
-    interface_files: list[dict[str, str]] = []
-    for item in ctx.abstractions.get("one_impl_interfaces", []):
-        if not isinstance(item, dict):
-            continue
-        for group in ("declared_in", "implemented_in"):
-            for filepath in item.get(group, []):
-                interface_files.append({"file": filepath})
-
-    delegation_files = [
-        {"file": item.get("file", "")}
-        for item in ctx.abstractions.get("delegation_heavy_classes", [])
-        if isinstance(item, dict)
-    ]
-    facade_files = [
-        {"file": item.get("file", "")}
-        for item in ctx.abstractions.get("facade_modules", [])
-        if isinstance(item, dict)
-    ]
-    type_violation_files = [
-        {"file": item.get("file", "")}
-        for item in ctx.abstractions.get("typed_dict_violations", [])
-        if isinstance(item, dict)
-    ]
-    type_shape_files = [
-        {"file": filepath}
-        for item in ctx.abstractions.get("type_shape_clusters", [])
-        if isinstance(item, dict)
-        for filepath in item.get("files", [])
-        if isinstance(filepath, str)
-    ]
-    complexity_files = [
-        {"file": item.get("file", "")}
-        for item in ctx.abstractions.get("complexity_hotspots", [])
-        if isinstance(item, dict)
-    ]
-    cycle_files: list[dict] = []
-    for summary in ctx.dependencies.get("cycle_summaries", []):
-        for token in summary.split():
-            if "/" in token and "." in token:
-                cycle_files.append({"file": token.strip(",\'\"")})
-
+    abstractions = ctx.abstractions
     return _collect_unique_files(
         [
-            util_files,
-            wrapper_files,
-            indirection_files,
-            param_bag_files,
-            interface_files,
-            delegation_files,
-            facade_files,
-            type_violation_files,
-            type_shape_files,
-            complexity_files,
-            cycle_files,
+            abstractions.get("util_files", []),
+            _dict_file_entries(abstractions.get("pass_through_wrappers", [])),
+            _dict_file_entries(abstractions.get("indirection_hotspots", [])),
+            _dict_file_entries(abstractions.get("wide_param_bags", [])),
+            _abstraction_interface_files(ctx),
+            _dict_file_entries(abstractions.get("delegation_heavy_classes", [])),
+            _dict_file_entries(abstractions.get("facade_modules", [])),
+            _dict_file_entries(abstractions.get("typed_dict_violations", [])),
+            _type_shape_file_entries(ctx),
+            _dict_file_entries(abstractions.get("complexity_hotspots", [])),
+            _cycle_file_entries(ctx),
         ],
         max_files=max_files,
     )
 
 _DEFINITION_FILES_LIMIT = 30
+
+
+def _group_paths_by_parent(paths: list[str]) -> dict[str, list[str]]:
+    by_dir: dict[str, list[str]] = {}
+    for path in sorted(paths):
+        parent = path.rsplit("/", 1)[0] if "/" in path else "."
+        by_dir.setdefault(parent, []).append(path)
+    return by_dir
+
+
+def _strided_directory_files(
+    by_dir: dict[str, list[str]], ordered_dirs: list[str], limit: int
+) -> list[str]:
+    # More directories than slots: a plain round-robin first round would
+    # fill the cap in sorted order and starve every later directory.
+    # Stride across the sorted directory list instead, keeping one file
+    # (the first) per strided directory so the slice still spans the
+    # whole tree deterministically.
+    stride = len(ordered_dirs) / limit
+    return [
+        by_dir[ordered_dirs[int(index * stride)]][0] for index in range(limit)
+    ]
+
+
+def _append_round(
+    by_dir: dict[str, list[str]],
+    ordered_dirs: list[str],
+    depth: int,
+    out: list[str],
+    limit: int,
+) -> bool:
+    progressed = False
+    for directory in ordered_dirs:
+        files = by_dir[directory]
+        if depth < len(files):
+            out.append(files[depth])
+            progressed = True
+            if len(out) >= limit:
+                break
+    return progressed
+
+
+def _round_robin_directory_files(
+    by_dir: dict[str, list[str]], ordered_dirs: list[str], limit: int
+) -> list[str]:
+    out: list[str] = []
+    depth = 0
+    while len(out) < limit:
+        progressed = _append_round(by_dir, ordered_dirs, depth, out, limit)
+        if len(out) >= limit or not progressed:
+            break
+        depth += 1
+    return out
 
 
 def _directory_diverse_files(paths: list[str], limit: int) -> list[str]:
@@ -170,36 +223,11 @@ def _directory_diverse_files(paths: list[str], limit: int) -> list[str]:
         return []
     if len(paths) <= limit:
         return list(paths)
-    by_dir: dict[str, list[str]] = {}
-    for path in sorted(paths):
-        parent = path.rsplit("/", 1)[0] if "/" in path else "."
-        by_dir.setdefault(parent, []).append(path)
+    by_dir = _group_paths_by_parent(paths)
     ordered_dirs = sorted(by_dir)
     if len(ordered_dirs) >= limit:
-        # More directories than slots: a plain round-robin first round would
-        # fill the cap in sorted order and starve every later directory.
-        # Stride across the sorted directory list instead, keeping one file
-        # (the first) per strided directory so the slice still spans the
-        # whole tree deterministically.
-        stride = len(ordered_dirs) / limit
-        return [
-            by_dir[ordered_dirs[int(index * stride)]][0] for index in range(limit)
-        ]
-    out: list[str] = []
-    depth = 0
-    while len(out) < limit:
-        progressed = False
-        for directory in ordered_dirs:
-            files = by_dir[directory]
-            if depth < len(files):
-                out.append(files[depth])
-                progressed = True
-                if len(out) >= limit:
-                    return out
-        if not progressed:
-            break
-        depth += 1
-    return out
+        return _strided_directory_files(by_dir, ordered_dirs, limit)
+    return _round_robin_directory_files(by_dir, ordered_dirs, limit)
 
 
 def _testing_api_files(

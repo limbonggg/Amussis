@@ -29,15 +29,21 @@ into the state entry so coverage display never re-reads packet artifacts.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import math
-import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from amussis.intelligence.review.dimensions import normalize_dimension_name
+from amussis.intelligence.review.importing.coverage_helpers import (
+    _clean_runner_entry,
+    _contained_absolute_identity,
+    _coverage_store,
+    _normalized_scan_count,
+    _supplied_packet_identity,
+    _usage_store,
+    _validate_dimension_files,
+    _validate_dimension_key,
+    _verify_packet_hmac,
+)
 from amussis.intelligence.review.importing.evidence_fanout import (
     _is_non_negative_int,
     _join_expected_dimension,
@@ -52,8 +58,6 @@ from amussis.intelligence.review.runtime.paths import review_packet_dir
 
 _DIMENSION_COVERAGE_SHAPE_ERROR = "dimension_coverage must be an object when provided"
 _RUNNER_USAGE_SHAPE_ERROR = "runner_usage must be an object when provided"
-
-_SHA256_HEX_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
 
 _MAX_RUNNER_MODEL_CHARS = 256
 
@@ -125,18 +129,12 @@ def _contained_file_identity(
         return None
     candidate = Path(file_path)
     if candidate.is_absolute():
-        try:
-            resolved = candidate.resolve()
-        except (OSError, RuntimeError, ValueError):
+        relative = _contained_absolute_identity(candidate, root)
+        if relative is None:
             return None
-        if not resolved.is_relative_to(root):
-            return None
-        relative = resolved.relative_to(root).as_posix()
-        if not relative or relative == ".":
-            return None
-        normalized, _reason = _normalize_file_entry(relative, project_root=root)
     else:
-        normalized, _reason = _normalize_file_entry(file_path, project_root=root)
+        relative = file_path
+    normalized, _reason = _normalize_file_entry(relative, project_root=root)
     if normalized is None or normalized in {"", "."}:
         return None
     return root, normalized
@@ -173,27 +171,11 @@ def validate_dimension_coverage(
     seen_dimensions: set[str] = set()
     for raw_dimension, entry in raw.items():
         label = f"dimension_coverage[{raw_dimension!r}]"
-        canonical = (
-            normalize_dimension_name(raw_dimension)
-            if isinstance(raw_dimension, str)
-            else ""
+        canonical, problem = _validate_dimension_key(
+            raw_dimension, seen_dimensions, valid_dimensions
         )
-        if not canonical:
-            problems.append(f"{label}: dimension name is empty or unusable")
-            continue
-        if canonical in seen_dimensions:
-            problems.append(
-                f"dimension_coverage contains multiple spellings for "
-                f"{canonical!r} (duplicate {raw_dimension!r}); keep exactly one "
-                "spelling so one import cannot silently overwrite another"
-            )
-            continue
-        if valid_dimensions and canonical not in valid_dimensions:
-            valid_rendered = ", ".join(sorted(valid_dimensions))
-            problems.append(
-                f"{label}: {canonical!r} is not a dimension this language "
-                f"scores; valid dimensions: {valid_rendered}"
-            )
+        if problem is not None:
+            problems.append(problem)
             continue
         if not isinstance(entry, Mapping):
             problems.append(f"{label}: entry must be an object")
@@ -205,32 +187,10 @@ def validate_dimension_coverage(
             )
             continue
         seen_dimensions.add(canonical)
-
-        files: list[str] = []
-        seen_files: set[str] = set()
-        for index, raw_file in enumerate(raw_files):
-            normalized, reason = _normalize_file_entry(raw_file, project_root=root)
-            if normalized is None:
-                problems.append(
-                    f"{label}.files_read[{index}]: {reason}: {raw_file!r}"
-                )
-                continue
-            if normalized in seen_files:
-                continue
-            seen_files.add(normalized)
-            files.append(normalized)
+        files, file_problems = _validate_dimension_files(raw_files, label, root)
+        problems.extend(file_problems)
         cleaned[canonical] = {"files_read": files}
     return cleaned, problems
-
-
-def _is_finite_non_negative_number(value: object) -> bool:
-    if isinstance(value, bool):
-        return False
-    if isinstance(value, int):
-        return value >= 0
-    if isinstance(value, float):
-        return math.isfinite(value) and value >= 0
-    return False
 
 
 def validate_runner_usage(
@@ -258,88 +218,12 @@ def validate_runner_usage(
         if not isinstance(entry, Mapping):
             problems.append(f"{label}: entry must be an object")
             continue
-
-        clean: dict[str, Any] = {}
-        invalid: list[str] = []
-        if "model" in entry:
-            if isinstance(entry["model"], str):
-                model = entry["model"]
-                if len(model) > _MAX_RUNNER_MODEL_CHARS:
-                    problems.append(
-                        f"{label}.model exceeds {_MAX_RUNNER_MODEL_CHARS} "
-                        f"characters (got {len(model)}); "
-                        f"truncated to {_MAX_RUNNER_MODEL_CHARS}"
-                    )
-                    model = model[:_MAX_RUNNER_MODEL_CHARS]
-                clean["model"] = model
-            else:
-                invalid.append("'model' must be a string")
-        for field_name in ("tokens_in", "tokens_out"):
-            if field_name in entry:
-                if _is_non_negative_int(entry[field_name]):
-                    clean[field_name] = entry[field_name]
-                else:
-                    invalid.append(
-                        f"{field_name!r} must be a non-negative integer"
-                    )
-        if "wall_seconds" in entry:
-            if _is_finite_non_negative_number(entry["wall_seconds"]):
-                clean["wall_seconds"] = entry["wall_seconds"]
-            else:
-                invalid.append(
-                    "'wall_seconds' must be a finite non-negative number"
-                )
-        if invalid:
-            problems.append(f"{label}: " + "; ".join(invalid))
-            continue
-        cleaned[raw_key] = clean
+        clean = _clean_runner_entry(
+            entry, label, problems, max_model_chars=_MAX_RUNNER_MODEL_CHARS
+        )
+        if clean is not None:
+            cleaned[raw_key] = clean
     return cleaned, problems
-
-
-def _hex64(value: object) -> str | None:
-    """Normalize one SHA-256/HMAC hex value, or reject it as malformed."""
-    if not isinstance(value, str) or not _SHA256_HEX_PATTERN.fullmatch(value):
-        return None
-    return value.lower()
-
-
-def _supplied_packet_identity(
-    import_payload: object,
-) -> tuple[str | None, str | None, bool]:
-    """Extract reviewer-supplied packet identity and whether it is ambiguous.
-
-    Trusted provenance already names the blind packet it used. The explicit
-    ``reviewed_packet`` object gives issues-only harnesses the same binding
-    without pretending that the identity is assessment provenance. Reusing the
-    same ``packet_sha256``/``packet_hmac`` key names keeps one identity shape;
-    both blocks may be present only when they agree.
-    """
-    if not isinstance(import_payload, Mapping):
-        return None, None, False
-    sha_values: list[str] = []
-    hmac_values: list[str] = []
-    malformed = False
-    for block_name in ("reviewed_packet", "provenance"):
-        block = import_payload.get(block_name)
-        if not isinstance(block, Mapping):
-            continue
-        if "packet_sha256" in block:
-            sha = _hex64(block.get("packet_sha256"))
-            if sha is None:
-                malformed = True
-            elif sha not in sha_values:
-                sha_values.append(sha)
-        if "packet_hmac" in block:
-            packet_hmac = _hex64(block.get("packet_hmac"))
-            if packet_hmac is None:
-                malformed = True
-            elif packet_hmac not in hmac_values:
-                hmac_values.append(packet_hmac)
-
-    ambiguous = len(sha_values) > 1 or len(hmac_values) > 1
-    sha = sha_values[0] if len(sha_values) == 1 else None
-    packet_hmac = hmac_values[0] if len(hmac_values) == 1 else None
-    return sha, packet_hmac, malformed or ambiguous
 
 
 def expected_evidence_from_packet(
@@ -387,6 +271,29 @@ def expected_evidence_from_packet(
                 truncated_label=trunc_label,
             )
     return ExpectedEvidenceExtraction(evidence=expected, warnings=warnings)
+
+
+def _load_bound_packet(
+    directory: Path, supplied_sha: str
+) -> tuple[bytes, dict] | ExpectedEvidenceExtraction:
+    packet_bytes = _read_sha256_matched_bytes(directory, supplied_sha)
+    if packet_bytes is None:
+        return ExpectedEvidenceExtraction.empty(
+            [
+                "reviewed packet identity does not match any retained prepared "
+                "packet; recording coverage expectations as unknown"
+            ],
+            identity_failed=True,
+        )
+    packet = _parse_retained_packet(packet_bytes)
+    if packet is None:
+        return ExpectedEvidenceExtraction.empty(
+            [
+                "the matched retained packet is not readable packet JSON; "
+                "recording coverage expectations as unknown"
+            ]
+        )
+    return packet_bytes, packet
 
 
 def bind_expected_evidence_to_reviewed_packet(
@@ -447,42 +354,16 @@ def bind_expected_evidence_to_reviewed_packet(
         if packet_dir is not None
         else review_packet_dir(project_root_override=root)
     )
-    packet_bytes = _read_sha256_matched_bytes(directory, supplied_sha)
-    if packet_bytes is None:
-        return ExpectedEvidenceExtraction.empty(
-            [
-                "reviewed packet identity does not match any retained prepared "
-                "packet; recording coverage expectations as unknown"
-            ],
-            identity_failed=True,
-        )
-    packet = _parse_retained_packet(packet_bytes)
-    if packet is None:
-        return ExpectedEvidenceExtraction.empty(
-            [
-                "the matched retained packet is not readable packet JSON; "
-                "recording coverage expectations as unknown"
-            ]
-        )
+    loaded = _load_bound_packet(directory, supplied_sha)
+    if isinstance(loaded, ExpectedEvidenceExtraction):
+        return loaded
+    packet_bytes, packet = loaded
 
     binding = "sha_only"
     if supplied_hmac is not None:
-        if anchor_key is None:
-            return ExpectedEvidenceExtraction.empty(
-                [
-                    "reviewed packet HMAC cannot be verified because the "
-                    "operator anchor key (AMUSSIS_REVIEW_ANCHOR_KEY or `review --init-key`) "
-                    "is unset or too short; recording coverage expectations as unknown"
-                ]
-            )
-        computed = hmac.new(anchor_key, packet_bytes, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(computed, supplied_hmac):
-            return ExpectedEvidenceExtraction.empty(
-                [
-                    "reviewed packet HMAC does not match the prepared packet "
-                    "it names; recording coverage expectations as unknown"
-                ]
-            )
+        hmac_failure = _verify_packet_hmac(packet_bytes, supplied_hmac, anchor_key)
+        if hmac_failure is not None:
+            return ExpectedEvidenceExtraction.empty([hmac_failure])
         binding = "hmac"
 
     joined = expected_evidence_from_packet(packet, project_root=root)
@@ -529,6 +410,86 @@ def _known_expected_evidence(entry: object) -> tuple[list[str], int] | None:
     return [], total
 
 
+class _CoveragePersistenceContext(NamedTuple):
+    expected_evidence: Mapping[str, tuple[list[str], int]]
+    packet_binding: str
+    scan_count: int
+    imported_at: str
+    coverage_store: dict[str, Any]
+
+
+def _persisted_coverage_entry(
+    dimension: str,
+    files_read: list[Any],
+    context: _CoveragePersistenceContext,
+) -> dict[str, Any]:
+    expected_files, files_expected = _coerce_expected_evidence(
+        context.expected_evidence.get(dimension)
+    )
+    if files_expected is None:
+        preserved = _known_expected_evidence(context.coverage_store.get(dimension))
+        if preserved is not None:
+            expected_files, files_expected = preserved
+    # A preserved legacy expectation was not bound by
+    # this import's packet join, so it records "none" honestly.
+    entry_binding = context.packet_binding
+    if (
+        files_expected is not None
+        and context.expected_evidence.get(dimension) is None
+    ):
+        entry_binding = "none"
+    persisted: dict[str, Any] = {
+        "files_read": list(files_read),
+        "expected_evidence_files": expected_files,
+        "files_expected": files_expected,
+        "self_reported": True,
+        "imported_at": context.imported_at,
+        "reviewed_scan_count": context.scan_count,
+    }
+    # An unbound join ("none") is the historical default
+    # and stays absent so legacy entry shapes are unchanged; a
+    # real binding (hmac/sha_only) is always recorded.
+    if entry_binding != "none":
+        persisted["packet_binding"] = entry_binding
+    return persisted
+
+
+def _write_coverage(
+    state: dict[str, Any],
+    coverage: Mapping[str, Mapping[str, Any]],
+    expected_evidence: Mapping[str, tuple[list[str], int]],
+    *,
+    packet_binding: str,
+    scan_count: int,
+    imported_at: str,
+) -> None:
+    coverage_store = _coverage_store(state)
+    context = _CoveragePersistenceContext(
+        expected_evidence=expected_evidence,
+        packet_binding=packet_binding,
+        scan_count=scan_count,
+        imported_at=imported_at,
+        coverage_store=coverage_store,
+    )
+    for dimension, entry in coverage.items():
+        files_read = entry.get("files_read")
+        if not isinstance(files_read, list):
+            continue
+        coverage_store[dimension] = _persisted_coverage_entry(
+            dimension, files_read, context
+        )
+
+
+def _write_usage(
+    state: dict[str, Any],
+    usage: Mapping[str, Mapping[str, Any]],
+    imported_at: str,
+) -> None:
+    usage_store = _usage_store(state)
+    for batch_key, entry in usage.items():
+        usage_store[batch_key] = {**entry, "imported_at": imported_at}
+
+
 def persist_coverage_and_usage(
     state: dict[str, Any],
     coverage: Mapping[str, Mapping[str, Any]],
@@ -559,60 +520,14 @@ def persist_coverage_and_usage(
         return
 
     imported_at = utc_now_fn()
-    raw_scan_count = state.get("scan_count", 0)
-    scan_count = (
-        raw_scan_count
-        if isinstance(raw_scan_count, int)
-        and not isinstance(raw_scan_count, bool)
-        and raw_scan_count >= 0
-        else 0
-    )
-
+    scan_count = _normalized_scan_count(state.get("scan_count", 0))
     if coverage:
-        coverage_store = state.get("dimension_coverage")
-        if not isinstance(coverage_store, dict):
-            coverage_store = {}
-            state["dimension_coverage"] = coverage_store
-        for dimension, entry in coverage.items():
-            files_read = entry.get("files_read")
-            if not isinstance(files_read, list):
-                continue
-            expected_files, files_expected = _coerce_expected_evidence(
-                expected_evidence.get(dimension)
-            )
-            if files_expected is None:
-                preserved = _known_expected_evidence(
-                    coverage_store.get(dimension)
-                )
-                if preserved is not None:
-                    expected_files, files_expected = preserved
-            # A preserved legacy expectation was not bound by
-            # this import's packet join, so it records "none" honestly.
-            entry_binding = packet_binding
-            if files_expected is not None and expected_evidence.get(dimension) is None:
-                entry_binding = "none"
-            _persisted_entry: dict[str, Any] = {
-                "files_read": list(files_read),
-                "expected_evidence_files": expected_files,
-                "files_expected": files_expected,
-                "self_reported": True,
-                "imported_at": imported_at,
-                "reviewed_scan_count": scan_count,
-            }
-            # An unbound join ("none") is the historical default
-            # and stays absent so legacy entry shapes are unchanged; a
-            # real binding (hmac/sha_only) is always recorded.
-            if entry_binding != "none":
-                _persisted_entry["packet_binding"] = entry_binding
-            coverage_store[dimension] = _persisted_entry
-
+        _write_coverage(
+            state, coverage, expected_evidence,
+            packet_binding=packet_binding, scan_count=scan_count, imported_at=imported_at,
+        )
     if usage:
-        usage_store = state.get("runner_usage")
-        if not isinstance(usage_store, dict):
-            usage_store = {}
-            state["runner_usage"] = usage_store
-        for batch_key, entry in usage.items():
-            usage_store[batch_key] = {**entry, "imported_at": imported_at}
+        _write_usage(state, usage, imported_at)
 
 
 __all__ = [

@@ -19,6 +19,7 @@ from amussis.intelligence.review import (
     DIMENSIONS as REVIEW_DIMENSIONS,
 )
 from amussis.intelligence.review.context import serialize_context
+from amussis.tests.review._hook_fixtures import write_hook_modules
 from amussis.tests.review.shared_review_fixtures import _as_review_payload
 
 
@@ -176,28 +177,18 @@ class TestLangGuidance:
 
 class TestSiblingConventions:
     def test_sibling_conventions_populated(self, mock_lang, empty_state, tmp_path):
-        hooks = tmp_path / "hooks"
-        hooks.mkdir()
-        for i in range(4):
-            (hooks / f"hook{i}.ts").write_text(
-                f"export function useHook{i}() {{}}\nfunction handleEvent{i}() {{}}\n"
-            )
-        mock_lang.file_finder = MagicMock(
-            return_value=[str(hooks / f"hook{i}.ts") for i in range(4)]
+        files = write_hook_modules(
+            tmp_path, "export function useHook{i}() {}\nfunction handleEvent{i}() {}\n"
         )
+        mock_lang.file_finder = MagicMock(return_value=files)
         ctx = build_review_context(tmp_path, mock_lang, empty_state)
         assert "hooks/" in ctx.sibling_conventions
         assert "use" in ctx.sibling_conventions["hooks/"]
         assert "handle" in ctx.sibling_conventions["hooks/"]
 
     def test_sibling_conventions_serialized(self, mock_lang, empty_state, tmp_path):
-        hooks = tmp_path / "hooks"
-        hooks.mkdir()
-        for i in range(4):
-            (hooks / f"hook{i}.ts").write_text(f"function getData{i}() {{}}\n")
-        mock_lang.file_finder = MagicMock(
-            return_value=[str(hooks / f"hook{i}.ts") for i in range(4)]
-        )
+        files = write_hook_modules(tmp_path, "function getData{i}() {}\n")
+        mock_lang.file_finder = MagicMock(return_value=files)
         ctx = build_review_context(tmp_path, mock_lang, empty_state)
         serialized = serialize_context(ctx)
         assert "sibling_conventions" in serialized

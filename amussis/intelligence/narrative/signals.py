@@ -169,20 +169,24 @@ def compute_strict_target(
     }
 
 
+def _count_issue_for_detector(by_detector: dict[str, int], issue: dict) -> None:
+    detector = issue.get("detector", "unknown")
+    if detector in STRUCTURAL_MERGE:
+        detector = "structural"
+    by_detector[detector] = by_detector.get(detector, 0) + 1
+    if is_review_defect_work_item(issue) and coerce_mapping(issue.get("detail")).get("holistic"):
+        by_detector["review_holistic"] = by_detector.get("review_holistic", 0) + 1
+    if is_assessment_request(issue):
+        by_detector["assessment_request"] = by_detector.get("assessment_request", 0) + 1
+
+
 def count_open_by_detector(issues: dict) -> dict[str, int]:
     """Count open issues by detector, merging structural sub-detectors."""
     by_detector: dict[str, int] = {}
     for issue in issues.values():
         if issue["status"] != "open" or issue.get("suppressed"):
             continue
-        detector = issue.get("detector", "unknown")
-        if detector in STRUCTURAL_MERGE:
-            detector = "structural"
-        by_detector[detector] = by_detector.get(detector, 0) + 1
-        if is_review_defect_work_item(issue) and coerce_mapping(issue.get("detail")).get("holistic"):
-            by_detector["review_holistic"] = by_detector.get("review_holistic", 0) + 1
-        if is_assessment_request(issue):
-            by_detector["assessment_request"] = by_detector.get("assessment_request", 0) + 1
+        _count_issue_for_detector(by_detector, issue)
     if by_detector.get("review", 0) > 0:
         by_detector["review_uninvestigated"] = _count_uninvestigated_review(issues)
     return by_detector
