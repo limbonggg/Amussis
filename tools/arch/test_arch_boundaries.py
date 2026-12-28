@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import ast
 import json
-import os
 import subprocess
 import sys
 import tomllib
@@ -44,13 +43,12 @@ from pathlib import Path
 
 import pytest
 
-from amussis.tests._hermetic_state import child_sandbox_env
-
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 
 import arch_graph  # noqa: E402
 import facade_lint  # noqa: E402
+from _probe import run_python_probe
 from repo_root import repo_root  # noqa: E402
 
 REPO = repo_root(__file__)
@@ -166,14 +164,7 @@ def test_type_checking_guards_do_not_import_at_runtime() -> None:
             f"import sys, importlib; importlib.import_module({module!r});"
             "print(sum(1 for m in sys.modules if m.startswith('amussis.languages')))"
         )
-        proc = subprocess.run(
-            [sys.executable, "-c", code],
-            cwd=REPO,
-            env={**os.environ, **child_sandbox_env()},
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
+        proc = run_python_probe(("-c", code))
         assert proc.returncode == 0, proc.stderr[:500]
         assert proc.stdout.strip() == "0", (
             f"{module} still loads {proc.stdout.strip()} amussis.languages "
@@ -336,14 +327,7 @@ def test_lang_manifest_matches_registry() -> None:
         "print(json.dumps({'manifest': sorted(LANG_NAMES),"
         " 'registry': sorted(available_langs())}))"
     )
-    proc = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=REPO,
-        env={**os.environ, **child_sandbox_env()},
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    proc = run_python_probe(("-c", code))
     assert proc.returncode == 0, proc.stderr[:500]
     payload = json.loads(proc.stdout)
     real = payload["registry"]
@@ -359,14 +343,7 @@ def test_help_text_lists_every_language() -> None:
     """``--help`` must advertise every language the manifest knows."""
     from amussis.app.cli_support.lang_manifest import LANG_NAMES
 
-    proc = subprocess.run(
-        [sys.executable, "-m", "amussis", "--help"],
-        cwd=REPO,
-        env={**os.environ, **child_sandbox_env()},
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    proc = run_python_probe(("-m", "amussis", "--help"))
     assert proc.returncode == 0, proc.stderr[:500]
     missing = [name for name in LANG_NAMES if name not in proc.stdout]
     assert not missing, f"--help omits languages: {missing}"
@@ -720,6 +697,17 @@ def _is_collectable_test_class(node: ast.ClassDef) -> bool:
     )
 
 
+def _class_test_names(node: ast.ClassDef) -> set[str]:
+    if not _is_collectable_test_class(node):
+        return set()
+    return {
+        f"{node.name}::{item.name}"
+        for item in node.body
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and item.name.startswith("test_")
+    }
+
+
 def _defined_test_names(path: Path) -> set[str]:
     """Pytest-collectable test ids defined in *path*, qualified by class.
 
@@ -736,13 +724,8 @@ def _defined_test_names(path: Path) -> set[str]:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if node.name.startswith("test_"):
                 names.add(node.name)
-        elif isinstance(node, ast.ClassDef) and _is_collectable_test_class(node):
-            for item in node.body:
-                if (
-                    isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and item.name.startswith("test_")
-                ):
-                    names.add(f"{node.name}::{item.name}")
+        elif isinstance(node, ast.ClassDef):
+            names |= _class_test_names(node)
     return names
 
 
@@ -945,19 +928,7 @@ def test_ratchet_census_detects_class_and_async_guards(
     ]
 
 
-def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
-    """Every listed guard must run, not merely exist as source text.
-
-    ``test_ratchet_assertions_still_exist`` checks ``def name(`` text; this
-    runs the ratchet modules in a child pytest and reads its JUnit report,
-    proving each listed test is collected, executed, and not skipped on this
-    tree.  The child excludes this test to avoid recursing into itself.
-
-    The 120 s bound is the pinned probe contract enforced by
-    ``amussis/tests/ci/test_arch_probe_timeouts.py``.  It equals the typecheck
-    guards' own per-mypy allowance, so a hung mypy is cut by whichever bound
-    fires first; either way the failure names the file set and captured output.
-    """
+def _ratchet_configured_rel_files() -> list[str]:
     rel_files = list(_RATCHET_MODULES)
     configured = set(
         tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))[
@@ -969,7 +940,10 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
         "ratchet guard file(s) missing from pyproject.toml testpaths: "
         f"{missing_paths}"
     )
+    return rel_files
 
+
+def _ratchet_expected_modules() -> tuple[dict[str, str], set[str]]:
     assert len(RATCHET_TESTS) == sum(
         len(names) for names in _RATCHET_MODULES.values()
     ), "ratchet guard partition overlaps"
@@ -984,22 +958,19 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
         "ratchet guard module map is incomplete: "
         f"{sorted(expected_names - set(expected))}"
     )
-    expected_keys = {
-        _junit_test_key(module, name)
-        for name, module in expected.items()
-    }
-    expected_counts = {
-        _junit_test_key(module, name): _RATCHET_PARAMETER_COUNTS.get(name, 1)
-        for name, module in expected.items()
-    }
+    return expected, expected_names
 
-    junit = tmp_path / "ratchet.xml"
+
+def _run_ratchet_pytest(
+    rel_files: list[str],
+    junit: Path,
+    expected_names: set[str],
+) -> None:
     selected = {name.rpartition("::")[2] for name in expected_names}
     k_expr = " or ".join(sorted(selected))
     try:
-        proc = subprocess.run(
-            [
-                sys.executable,
+        proc = run_python_probe(
+            (
                 "-m",
                 "pytest",
                 "-q",
@@ -1008,12 +979,7 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
                 "-k",
                 k_expr,
                 f"--junitxml={junit}",
-            ],
-            cwd=REPO,
-            env={**os.environ, **child_sandbox_env()},
-            capture_output=True,
-            text=True,
-            timeout=120,
+            )
         )
     except subprocess.TimeoutExpired as exc:
         raise AssertionError(
@@ -1022,6 +988,10 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
         ) from exc
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
+
+def _parse_ratchet_junit(
+    junit: Path,
+) -> tuple[dict[tuple[str, str], set[str]], dict[tuple[str, str], set[str]]]:
     executed: dict[tuple[str, str], set[str]] = {}
     skipped: dict[tuple[str, str], set[str]] = {}
     for case in ET.parse(junit).iter("testcase"):
@@ -1034,7 +1004,15 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
             skipped.setdefault(key, set()).add(full_name)
             continue
         executed.setdefault(key, set()).add(full_name)
+    return executed, skipped
 
+
+def _ratchet_result_problems(
+    expected_keys: set[tuple[str, str]],
+    expected_counts: dict[tuple[str, str], int],
+    executed: dict[tuple[str, str], set[str]],
+    skipped: dict[tuple[str, str], set[str]],
+) -> list[str]:
     problems: list[str] = []
     for module, name in sorted(expected_keys):
         key = (module, name)
@@ -1049,6 +1027,38 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
                 f"{module}::{name} expected {expected_count} case(s), "
                 f"executed {len(ran)}"
             )
+    return problems
+
+
+def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
+    """Every listed guard must run, not merely exist as source text.
+
+    ``test_ratchet_assertions_still_exist`` checks ``def name(`` text; this
+    runs the ratchet modules in a child pytest and reads its JUnit report,
+    proving each listed test is collected, executed, and not skipped on this
+    tree.  The child excludes this test to avoid recursing into itself.
+
+    The 120 s bound is the pinned probe contract enforced by
+    ``amussis/tests/ci/test_arch_probe_timeouts.py``.  It equals the typecheck
+    guards' own per-mypy allowance, so a hung mypy is cut by whichever bound
+    fires first; either way the failure names the file set and captured output.
+    """
+    rel_files = _ratchet_configured_rel_files()
+    expected, expected_names = _ratchet_expected_modules()
+    expected_keys = {
+        _junit_test_key(module, name)
+        for name, module in expected.items()
+    }
+    expected_counts = {
+        _junit_test_key(module, name): _RATCHET_PARAMETER_COUNTS.get(name, 1)
+        for name, module in expected.items()
+    }
+    junit = tmp_path / "ratchet.xml"
+    _run_ratchet_pytest(rel_files, junit, expected_names)
+    executed, skipped = _parse_ratchet_junit(junit)
+    problems = _ratchet_result_problems(
+        expected_keys, expected_counts, executed, skipped
+    )
     assert not problems, (
         f"{len(problems)} architecture guard(s) were not fully executed:\n  "
         + "\n  ".join(problems)

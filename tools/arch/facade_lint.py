@@ -52,16 +52,30 @@ import argparse
 import ast
 import json
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from repo_root import repo_root
+from source_scan import (
+    absolute_base as _absolute_base,
+    iter_source_files as _scan_source_files,
+    module_name as _module_name,
+    parse_file as _parse_file,
+)
 
 REPO = repo_root(__file__)
 PKG = REPO / "amussis"
 BASELINE = Path(__file__).with_name("facade_baseline.json")
 EXCLUDE_DIRS = {"tests", "data", "__pycache__"}
 
-RULES: list[dict[str, object]] = [
+class Rule(TypedDict):
+    name: str
+    private: str
+    facades: list[str]
+    exempt: NotRequired[list[str]]
+    deprecated: NotRequired[bool]
+
+
+RULES: list[Rule] = [
     {
         "name": "work_queue",
         "private": "amussis.engine._work_queue",
@@ -149,48 +163,34 @@ RULES: list[dict[str, object]] = [
 
 
 def iter_source_files(root: Path = PKG) -> list[Path]:
-    if not root.is_dir():
-        raise SystemExit(f"facade_lint: package root {root} is missing")
-    out = []
-    for path in root.rglob("*.py"):
-        rel = path.relative_to(root)
-        if any(part in EXCLUDE_DIRS for part in rel.parts):
-            continue
-        out.append(path)
-    if not out:
-        raise SystemExit(
-            f"facade_lint: no Python files under {root}; refusing an empty ratchet scan"
-        )
-    return sorted(out)
+    return _scan_source_files(
+        root,
+        exclude_dirs=frozenset(EXCLUDE_DIRS),
+        tool_name="facade_lint",
+        empty_refusal="refusing an empty ratchet scan",
+    )
 
 
 def module_name(path: Path) -> str:
-    parts = list(path.relative_to(REPO).with_suffix("").parts)
-    if parts[-1] == "__init__":
-        parts.pop()
-    return ".".join(parts)
+    return _module_name(path, REPO)
 
 
-def _absolute_base(node: ast.ImportFrom, me: str, is_package: bool) -> str:
-    if not node.level:
-        return node.module or ""
-    parts = me.split(".")
-    pkg_parts = parts if is_package else parts[:-1]
-    keep = len(pkg_parts) - (node.level - 1)
-    if keep <= 0:
-        return node.module or ""
-    base = ".".join(pkg_parts[:keep])
-    return f"{base}.{node.module}" if node.module else base
+def _import_statements_from_tree(
+    tree: ast.Module,
+) -> list[ast.Import | ast.ImportFrom]:
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+    ]
 
 
 def import_statements(path: Path) -> list[ast.Import | ast.ImportFrom]:
     """Every import statement in ``path``: module scope, nested, TYPE_CHECKING."""
-    src = path.read_text(encoding="utf-8", errors="replace")
-    try:
-        tree = ast.parse(src, filename=str(path))
-    except SyntaxError:
+    tree = _parse_file(path)
+    if tree is None:
         return []
-    return [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))]
+    return _import_statements_from_tree(tree)
 
 
 def _targets(node: ast.Import | ast.ImportFrom, me: str, is_package: bool) -> list[str]:
@@ -211,6 +211,24 @@ def _matches(target: str, prefix: str, exempt: tuple[str, ...]) -> bool:
     return not any(target == e or target.startswith(e + ".") for e in exempt)
 
 
+def _is_dynamic_import_call(node: ast.Call) -> bool:
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id == "__import__"
+    if isinstance(func, ast.Attribute):
+        return func.attr == "import_module"
+    return False
+
+
+def _string_literal_argument(node: ast.Call) -> str | None:
+    if not node.args:
+        return None
+    first = node.args[0]
+    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+        return first.value
+    return None
+
+
 def _dynamic_import_targets(tree: ast.Module) -> list[str]:
     """String-literal module names passed to dynamic import calls.
 
@@ -222,27 +240,14 @@ def _dynamic_import_targets(tree: ast.Module) -> list[str]:
     """
     targets: list[str] = []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not node.args:
+        if not isinstance(node, ast.Call):
             continue
-        func = node.func
-        is_dynamic = (
-            (isinstance(func, ast.Name) and func.id == "__import__")
-            or (isinstance(func, ast.Attribute) and func.attr == "import_module")
-        )
-        if not is_dynamic:
+        if not _is_dynamic_import_call(node):
             continue
-        first = node.args[0]
-        if isinstance(first, ast.Constant) and isinstance(first.value, str):
-            targets.append(first.value)
+        literal = _string_literal_argument(node)
+        if literal is not None:
+            targets.append(literal)
     return targets
-
-
-def _parse_file(path: Path) -> ast.Module | None:
-    src = path.read_text(encoding="utf-8", errors="replace")
-    try:
-        return ast.parse(src, filename=str(path))
-    except SyntaxError:
-        return None
 
 
 class RuleMetrics(TypedDict):
@@ -261,47 +266,94 @@ def _bucket() -> RuleMetrics:
     return RuleMetrics(pairs=set(), stmts=0, files=set())
 
 
+def _is_own_or_submodule(me: str, prefix: str) -> bool:
+    return me == prefix or me.startswith(prefix + ".")
+
+
+def _in_prefixes(me: str, prefixes: tuple[str, ...]) -> bool:
+    return any(_is_own_or_submodule(me, prefix) for prefix in prefixes)
+
+
+def _rule_applies(me: str, rule: Rule) -> bool:
+    private = rule["private"]
+    if _is_own_or_submodule(me, private):
+        return False
+    facades = tuple(rule["facades"])
+    if me in facades:
+        return False
+    exempt = tuple(rule.get("exempt", ()))
+    return not _in_prefixes(me, exempt)
+
+
+def _record_import_statement(
+    bucket: RuleMetrics,
+    me: str,
+    path: Path,
+    node: ast.Import | ast.ImportFrom,
+    is_package: bool,
+    private: str,
+    exempt: tuple[str, ...],
+) -> None:
+    hit = False
+    for target in _targets(node, me, is_package):
+        if _matches(target, private, exempt):
+            bucket["pairs"].add(f"{me} -> {target}")
+            hit = True
+    if hit:
+        bucket["stmts"] += 1
+        bucket["files"].add(str(path))
+
+
+def _record_dynamic_targets(
+    bucket: RuleMetrics,
+    me: str,
+    path: Path,
+    dynamic_targets: list[str],
+    private: str,
+    exempt: tuple[str, ...],
+) -> None:
+    for target in dynamic_targets:
+        if _matches(target, private, exempt):
+            bucket["pairs"].add(f"{me} -> {target}")
+            bucket["stmts"] += 1
+            bucket["files"].add(str(path))
+
+
+def _collect_file_metrics(out: dict[str, RuleMetrics], path: Path) -> None:
+    me = module_name(path)
+    tree = _parse_file(path)
+    if tree is None:
+        return
+    statements = _import_statements_from_tree(tree)
+    dynamic_targets = _dynamic_import_targets(tree)
+    if not statements and not dynamic_targets:
+        return
+    is_package = path.name == "__init__.py"
+    for rule in RULES:
+        if not _rule_applies(me, rule):
+            continue
+        name = rule["name"]
+        private = rule["private"]
+        exempt = tuple(rule.get("exempt", ()))
+        bucket = out[name]
+        for node in statements:
+            _record_import_statement(
+                bucket, me, path, node, is_package, private, exempt
+            )
+        _record_dynamic_targets(
+            bucket, me, path, dynamic_targets, private, exempt
+        )
+
+
 def collect_metrics() -> dict[str, RuleMetrics]:
     """Per-rule bypass detail: pairs, statements, files.
 
     ``stmts`` counts statements that yield at least one bypass pair, so a
     multi-alias import is one statement and several pairs.
     """
-    out: dict[str, RuleMetrics] = {str(rule["name"]): _bucket() for rule in RULES}
+    out: dict[str, RuleMetrics] = {rule["name"]: _bucket() for rule in RULES}
     for path in iter_source_files():
-        me = module_name(path)
-        statements = import_statements(path)
-        tree = _parse_file(path)
-        dynamic_targets = _dynamic_import_targets(tree) if tree is not None else []
-        if not statements and not dynamic_targets:
-            continue
-        is_package = path.name == "__init__.py"
-        for rule in RULES:
-            name = str(rule["name"])
-            private = str(rule["private"])
-            if me == private or me.startswith(private + "."):
-                continue
-            facades = tuple(str(f) for f in rule["facades"])  # type: ignore[union-attr]
-            if me in facades:
-                continue
-            exempt = tuple(rule.get("exempt", ()))  # type: ignore[arg-type]
-            if any(me == e or me.startswith(e + ".") for e in exempt):
-                continue
-            bucket = out[name]
-            for node in statements:
-                hit = False
-                for target in _targets(node, me, is_package):
-                    if _matches(target, private, exempt):
-                        bucket["pairs"].add(f"{me} -> {target}")
-                        hit = True
-                if hit:
-                    bucket["stmts"] += 1
-                    bucket["files"].add(str(path))
-            for target in dynamic_targets:
-                if _matches(target, private, exempt):
-                    bucket["pairs"].add(f"{me} -> {target}")
-                    bucket["stmts"] += 1
-                    bucket["files"].add(str(path))
+        _collect_file_metrics(out, path)
     return out
 
 
@@ -312,19 +364,19 @@ def collect(metrics: dict[str, RuleMetrics] | None = None) -> dict[str, list[str
     for rule in RULES:
         if rule.get("deprecated"):
             continue
-        name = str(rule["name"])
+        name = rule["name"]
         out[name] = sorted(resolved[name]["pairs"])
     return out
 
 
 def _totals(
-    metrics: dict[str, RuleMetrics], rules: list[dict[str, object]]
+    metrics: dict[str, RuleMetrics], rules: list[Rule]
 ) -> tuple[int, int, int, int]:
     """(pairs, stmts, distinct files, rule-file incidences)."""
     pairs = stmts = rule_file = 0
     files: set[str] = set()
     for rule in rules:
-        m = metrics[str(rule["name"])]
+        m = metrics[rule["name"]]
         pairs += len(m["pairs"])
         stmts += m["stmts"]
         files |= m["files"]
@@ -338,6 +390,73 @@ def load_baseline() -> dict[str, list[str]]:
     return json.loads(BASELINE.read_text(encoding="utf-8"))
 
 
+def _write_baseline(current: dict[str, list[str]]) -> int:
+    BASELINE.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"wrote {BASELINE}")
+    for name, sites in current.items():
+        print(f"  {name}: {len(sites)} baseline bypass sites")
+    return 0
+
+
+def _print_rule_report(
+    metrics: dict[str, RuleMetrics], rule: Rule
+) -> None:
+    name = rule["name"]
+    m = metrics[name]
+    print(
+        f"\n[{name}] private={rule['private']}  pairs={len(m['pairs'])}  "
+        f"stmts={m['stmts']}  files={len(m['files'])}"
+    )
+    for site in sorted(m["pairs"]):
+        print(f"  {site}")
+
+
+def _print_report(
+    metrics: dict[str, RuleMetrics], ratcheted: list[Rule]
+) -> int:
+    pairs, stmts, files, rule_file = _totals(metrics, ratcheted)
+    print(
+        f"TOTAL {pairs} pairs / {stmts} stmts / {files} files "
+        f"({rule_file} rule-file incidences)"
+    )
+    print("  pair  one 'importer -> target' symbol reference")
+    print("  stmt  one import statement; 'from x import a, b' is 1 stmt, 3 pairs")
+    print("  files distinct files; a file bypassing two rules counts once here")
+    for rule in ratcheted:
+        _print_rule_report(metrics, rule)
+    return 0
+
+
+def _report_rule_drift(
+    name: str, sites: list[str], allowed: set[str]
+) -> int:
+    now = set(sites)
+    added = sorted(now - allowed)
+    removed = sorted(allowed - now)
+    print(f"[{name}] current={len(now)} baseline={len(allowed)}")
+    if removed:
+        print(f"  ratchet may tighten by {len(removed)} (update the baseline):")
+        for s in removed[:10]:
+            print(f"    - {s}")
+    if added:
+        print(f"  NEW BYPASS SITES ({len(added)}) — import the public facade instead:")
+        for s in added:
+            print(f"    + {s}")
+    return len(added)
+
+
+def _check_baseline(current: dict[str, list[str]]) -> int:
+    baseline = load_baseline()
+    failures = 0
+    for name, sites in current.items():
+        failures += _report_rule_drift(name, sites, set(baseline.get(name, [])))
+    if failures:
+        print(f"\nFAIL: {failures} new facade bypass site(s)")
+        return 1
+    print("\nOK: no new facade bypass sites")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--report", action="store_true")
@@ -347,60 +466,12 @@ def main(argv: list[str] | None = None) -> int:
 
     metrics = collect_metrics()
     current = collect(metrics)
-
     if args.write_baseline:
-        BASELINE.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        print(f"wrote {BASELINE}")
-        for name, sites in current.items():
-            print(f"  {name}: {len(sites)} baseline bypass sites")
-        return 0
-
+        return _write_baseline(current)
     ratcheted = [r for r in RULES if not r.get("deprecated")]
-
     if args.report or not args.check:
-        pairs, stmts, files, rule_file = _totals(metrics, ratcheted)
-        print(
-            f"TOTAL {pairs} pairs / {stmts} stmts / {files} files "
-            f"({rule_file} rule-file incidences)"
-        )
-        print("  pair  one 'importer -> target' symbol reference")
-        print("  stmt  one import statement; 'from x import a, b' is 1 stmt, 3 pairs")
-        print("  files distinct files; a file bypassing two rules counts once here")
-        for rule in ratcheted:
-            name = str(rule["name"])
-            m = metrics[name]
-            print(
-                f"\n[{name}] private={rule['private']}  pairs={len(m['pairs'])}  "
-                f"stmts={m['stmts']}  files={len(m['files'])}"
-            )
-            for site in sorted(m["pairs"]):
-                print(f"  {site}")
-        return 0
-
-    baseline = load_baseline()
-    failures = 0
-    for name, sites in current.items():
-        allowed = set(baseline.get(name, []))
-        now = set(sites)
-        added = sorted(now - allowed)
-        removed = sorted(allowed - now)
-        print(f"[{name}] current={len(now)} baseline={len(allowed)}")
-        if removed:
-            print(f"  ratchet may tighten by {len(removed)} (update the baseline):")
-            for s in removed[:10]:
-                print(f"    - {s}")
-        if added:
-            failures += len(added)
-            print(f"  NEW BYPASS SITES ({len(added)}) — import the public facade instead:")
-            for s in added:
-                print(f"    + {s}")
-
-    if failures:
-        parts = [f"{failures} new facade bypass site(s)"]
-        print("\nFAIL: " + "; ".join(parts))
-        return 1
-    print("\nOK: no new facade bypass sites")
-    return 0
+        return _print_report(metrics, ratcheted)
+    return _check_baseline(current)
 
 
 if __name__ == "__main__":

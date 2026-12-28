@@ -24,6 +24,12 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from repo_root import repo_root
+from source_scan import (
+    absolute_base,
+    iter_source_files as _iter_source_files,
+    module_name as _module_name,
+    parse_file,
+)
 
 REPO = repo_root(__file__)
 PKG = REPO / "amussis"
@@ -93,27 +99,16 @@ def layer_of(module: str) -> int:
 
 
 def iter_source_files(root: Path) -> list[Path]:
-    if not root.is_dir():
-        raise SystemExit(f"arch_graph: package root {root} is missing")
-    out = []
-    for path in root.rglob("*.py"):
-        rel = path.relative_to(root)
-        if any(part in EXCLUDE_DIRS for part in rel.parts):
-            continue
-        out.append(path)
-    if not out:
-        raise SystemExit(
-            f"arch_graph: no Python files under {root}; refusing an empty graph"
-        )
-    return sorted(out)
+    return _iter_source_files(
+        root,
+        exclude_dirs=frozenset(EXCLUDE_DIRS),
+        tool_name="arch_graph",
+        empty_refusal="refusing an empty graph",
+    )
 
 
 def module_name(path: Path) -> str:
-    rel = path.relative_to(REPO).with_suffix("")
-    parts = list(rel.parts)
-    if parts[-1] == "__init__":
-        parts.pop()
-    return ".".join(parts)
+    return _module_name(path, REPO)
 
 
 class _Visitor(ast.NodeVisitor):
@@ -198,17 +193,7 @@ class _Visitor(ast.NodeVisitor):
             )
 
     def _absolute_base(self, node: ast.ImportFrom) -> str:
-        if not node.level:
-            return node.module or ""
-        parts = self.me.split(".")
-        pkg_parts = parts if self.is_package else parts[:-1]
-        keep = len(pkg_parts) - (node.level - 1)
-        if keep <= 0:
-            return node.module or ""
-        base = ".".join(pkg_parts[:keep])
-        if node.module:
-            base = f"{base}.{node.module}"
-        return base
+        return absolute_base(node, self.me, self.is_package)
 
 
 def _is_type_checking(test: ast.AST) -> bool:
@@ -237,10 +222,8 @@ def build_graph(root: Path = PKG) -> tuple[dict[str, set[str]], dict[tuple[str, 
     adjacency: dict[str, set[str]] = {m: set() for m in known}
     scopes: dict[tuple[str, str], set[str]] = defaultdict(set)
     for path in files:
-        src = path.read_text(encoding="utf-8", errors="replace")
-        try:
-            tree = ast.parse(src, filename=str(path))
-        except SyntaxError:
+        tree = parse_file(path)
+        if tree is None:
             continue
         me = module_name(path)
         visitor = _Visitor(known, me, is_package=path.name == "__init__.py")
@@ -251,6 +234,79 @@ def build_graph(root: Path = PKG) -> tuple[dict[str, set[str]], dict[tuple[str, 
             adjacency[me].add(target)
             scopes[(me, target)].add(scope)
     return adjacency, scopes
+
+
+def _discover_node(
+    node: str,
+    adjacency: dict[str, set[str]],
+    index: dict[str, int],
+    low: dict[str, int],
+    on_stack: dict[str, bool],
+    stack: list[str],
+    work: list[tuple[str, Iterator[str]]],
+    counter: list[int],
+) -> None:
+    index[node] = low[node] = counter[0]
+    counter[0] += 1
+    stack.append(node)
+    on_stack[node] = True
+    work.append((node, iter(sorted(adjacency.get(node, ())))))
+
+
+def _advance_child(
+    node: str,
+    child: str,
+    adjacency: dict[str, set[str]],
+    index: dict[str, int],
+    low: dict[str, int],
+    on_stack: dict[str, bool],
+    stack: list[str],
+    work: list[tuple[str, Iterator[str]]],
+    counter: list[int],
+) -> bool:
+    """Process one child edge; return True when a new child was pushed."""
+    if child not in adjacency:
+        return False
+    if child not in index:
+        _discover_node(
+            child, adjacency, index, low, on_stack, stack, work, counter
+        )
+        return True
+    if on_stack.get(child):
+        low[node] = min(low[node], index[child])
+    return False
+
+
+def _descend_or_finish(
+    node: str,
+    children: Iterator[str],
+    adjacency: dict[str, set[str]],
+    index: dict[str, int],
+    low: dict[str, int],
+    on_stack: dict[str, bool],
+    stack: list[str],
+    work: list[tuple[str, Iterator[str]]],
+    counter: list[int],
+) -> bool:
+    for child in children:
+        if _advance_child(
+            node, child, adjacency, index, low, on_stack, stack, work, counter
+        ):
+            return True
+    return False
+
+
+def _pop_scc(
+    node: str, stack: list[str], on_stack: dict[str, bool]
+) -> list[str]:
+    comp: list[str] = []
+    while True:
+        w = stack.pop()
+        on_stack[w] = False
+        comp.append(w)
+        if w == node:
+            break
+    return comp
 
 
 def tarjan(adjacency: dict[str, set[str]]) -> list[list[str]]:
@@ -264,44 +320,22 @@ def tarjan(adjacency: dict[str, set[str]]) -> list[list[str]]:
     for start in adjacency:
         if start in index:
             continue
-        work: list[tuple[str, Iterator[str]]] = [
-            (start, iter(sorted(adjacency.get(start, ()))))
-        ]
-        index[start] = low[start] = counter[0]
-        counter[0] += 1
-        stack.append(start)
-        on_stack[start] = True
+        work: list[tuple[str, Iterator[str]]] = []
+        _discover_node(
+            start, adjacency, index, low, on_stack, stack, work, counter
+        )
         while work:
             node, children = work[-1]
-            advanced = False
-            for child in children:
-                if child not in adjacency:
-                    continue
-                if child not in index:
-                    index[child] = low[child] = counter[0]
-                    counter[0] += 1
-                    stack.append(child)
-                    on_stack[child] = True
-                    work.append((child, iter(sorted(adjacency.get(child, ())))))
-                    advanced = True
-                    break
-                if on_stack.get(child):
-                    low[node] = min(low[node], index[child])
-            if advanced:
+            if _descend_or_finish(
+                node, children, adjacency, index, low, on_stack, stack, work, counter
+            ):
                 continue
             work.pop()
             if work:
                 parent = work[-1][0]
                 low[parent] = min(low[parent], low[node])
             if low[node] == index[node]:
-                comp = []
-                while True:
-                    w = stack.pop()
-                    on_stack[w] = False
-                    comp.append(w)
-                    if w == node:
-                        break
-                sccs.append(comp)
+                sccs.append(_pop_scc(node, stack, on_stack))
     return sccs
 
 
@@ -403,7 +437,7 @@ def report(adjacency: dict[str, set[str]], scopes: dict, *, scope_filter: str) -
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--scope", default="all", choices=["all", "runtime", "module", "module+tc"]
@@ -411,10 +445,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--drop", action="append", default=[], metavar="SRC->DST")
     ap.add_argument("--show-sccs", action="store_true")
-    args = ap.parse_args(argv)
+    return ap
 
-    adjacency, scopes = build_graph()
-    for spec in args.drop:
+
+def _apply_drops(adjacency: dict[str, set[str]], specs: list[str]) -> None:
+    for spec in specs:
         src, _, dst = spec.partition("->")
         src, dst = src.strip(), dst.strip()
         if dst in adjacency.get(src, set()):
@@ -422,40 +457,65 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"!! no edge {src} -> {dst}", file=sys.stderr)
 
-    data = report(adjacency, scopes, scope_filter=args.scope)
 
-    if args.json:
-        print(json.dumps(data, indent=2))
-        return 0
-
-    print(f"scope={args.scope}  modules={data['modules']}  edges={data['edges']}")
-    print(f"SCCs>1={data['sccs_gt1']}  modules_in_cycles={data['modules_in_cycles']}  "
-          f"largest={data['largest_scc']}")
-    print(f"cross-layer SCCs={len(data['cross_layer_sccs'])}  "
-          f"modules={data['cross_layer_module_count']}")
+def _print_cross_layer_sccs(data: dict) -> None:
     for comp in data["cross_layer_sccs"]:
         by_layer: dict[str, int] = defaultdict(int)
         for m in comp:
             by_layer[LAYER_NAMES[layer_of(m)]] += 1
         print(f"  SCC[{len(comp)}] {dict(sorted(by_layer.items()))}")
+
+
+def _print_root_edges(data: dict, scope: str) -> None:
+    if not data["root_edges"]:
+        return
+    budgets = data["root_edge_budgets"]
+    scope_note = (
+        f"budgets pinned for scope={next(iter(MAX_ROOT_EDGES))}"
+        if budgets
+        else f"no budgets pinned for scope={scope}"
+    )
+    print(f"\nedges into unplaced (ROOT) modules, by source layer ({scope_note}):")
+    for name, n in data["root_edges"].items():
+        status = f"budget {budgets[name]}" if name in budgets else "unbudgeted"
+        print(f"  {name:28s} {n:5d}  ({status})")
+
+
+def _print_sccs(data: dict) -> None:
+    for comp in data["multi_sccs"]:
+        print(f"\nSCC[{len(comp)}]")
+        for m in comp:
+            print(f"   {m}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+
+    adjacency, scopes = build_graph()
+    _apply_drops(adjacency, args.drop)
+
+    data = report(adjacency, scopes, scope_filter=args.scope)
+    if args.json:
+        print(json.dumps(data, indent=2))
+        return 0
+
+    print(f"scope={args.scope}  modules={data['modules']}  edges={data['edges']}")
+    print(
+        f"SCCs>1={data['sccs_gt1']}  modules_in_cycles={data['modules_in_cycles']}  "
+        f"largest={data['largest_scc']}"
+    )
+    print(
+        f"cross-layer SCCs={len(data['cross_layer_sccs'])}  "
+        f"modules={data['cross_layer_module_count']}"
+    )
+    _print_cross_layer_sccs(data)
     print("\nlayer matrix (upward edges highlighted by 'upward_violations'):")
     for key, n in data["layer_matrix"].items():
         print(f"  {key:58s} {n:5d}")
     print(f"\nupward violations: {len(data['upward_violations'])}")
-    if data["root_edges"]:
-        budgets = data["root_edge_budgets"]
-        scope_note = f"budgets pinned for scope={next(iter(MAX_ROOT_EDGES))}" if budgets else (
-            f"no budgets pinned for scope={args.scope}"
-        )
-        print(f"\nedges into unplaced (ROOT) modules, by source layer ({scope_note}):")
-        for name, n in data["root_edges"].items():
-            status = f"budget {budgets[name]}" if name in budgets else "unbudgeted"
-            print(f"  {name:28s} {n:5d}  ({status})")
+    _print_root_edges(data, args.scope)
     if args.show_sccs:
-        for comp in data["multi_sccs"]:
-            print(f"\nSCC[{len(comp)}]")
-            for m in comp:
-                print(f"   {m}")
+        _print_sccs(data)
     return 0
 
 
