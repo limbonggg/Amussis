@@ -38,6 +38,102 @@ def _is_conftest_import(source_file: str, target_file: str) -> bool:
     return os.path.basename(target_file) == "conftest.py"
 
 
+def _excluded_by_zone(filepath: str, zone_map) -> bool:
+    if zone_map is None:
+        return False
+    zone = zone_map.get(filepath)
+    if zone == Zone.PRODUCTION:
+        zone = zone_map.get(rel_to_project(filepath))
+    return zone in EXCLUDED_ZONES
+
+
+def _skipped_source(filepath: str, zone_map) -> bool:
+    if not filepath.endswith(".py"):
+        return True
+    if is_test_file(filepath):
+        return True
+    return _excluded_by_zone(filepath, zone_map)
+
+
+def _parse_imports_tree(content: str, filepath: str):
+    try:
+        return parse_python_ast(content, filename=filepath)
+    except SyntaxError as exc:
+        logger.debug(
+            "Skipping unparseable python file %s in private-import detector: %s",
+            filepath,
+            exc,
+        )
+        return None
+
+
+def _is_cross_module_target(filepath: str, target: str, *, is_test: bool) -> bool:
+    if _same_package(filepath, target):
+        return False
+    if is_test and _is_conftest_import(filepath, target):
+        return False
+    return True
+
+
+def _private_import_entries(
+    filepath: str,
+    ast_node: ast.ImportFrom,
+    target_files: dict[str, list[str]],
+    *,
+    is_test: bool,
+) -> list[dict]:
+    entries: list[dict] = []
+    for alias in ast_node.names:
+        name = alias.name
+        if not name.startswith("_") or _is_dunder(name):
+            continue
+        for target in target_files.get(name, ()):
+            if not _is_cross_module_target(filepath, target, is_test=is_test):
+                continue
+            rfile = rel_to_project(filepath)
+            rtarget = rel_to_project(target)
+            entries.append(
+                {
+                    "file": rfile,
+                    "name": f"{name}::from::{rtarget}",
+                    "tier": 3,
+                    "confidence": "medium",
+                    "summary": (
+                        f"Cross-module private import: `{name}` "
+                        f"from {rtarget}"
+                    ),
+                    "detail": {
+                        "symbol": name,
+                        "source_file": rfile,
+                        "target_file": rtarget,
+                        "source_module": ast_node.module,
+                    },
+                }
+            )
+    return entries
+
+
+def _module_import_entries(
+    filepath: str,
+    ast_node: ast.ImportFrom,
+    project_files: set[str],
+    dep_graph: dict,
+    *,
+    is_test: bool,
+) -> list[dict]:
+    if ast_node.module is None or ast_node.names is None:
+        return []
+    target_files = _resolve_import_target(
+        filepath,
+        ast_node.module,
+        ast_node.level or 0,
+        [alias.name for alias in ast_node.names],
+        project_files,
+        dep_graph,
+    )
+    return _private_import_entries(filepath, ast_node, target_files, is_test=is_test)
+
+
 def detect_private_imports(
     dep_graph: dict,
     zone_map=None,
@@ -48,82 +144,24 @@ def detect_private_imports(
     project_files = set(dep_graph.keys()) if dep_graph else set()
 
     for filepath in dep_graph:
-        if not filepath.endswith(".py"):
+        if _skipped_source(filepath, zone_map):
             continue
-        if is_test_file(filepath):
-            continue
-
-        basename = os.path.basename(filepath)
-        is_test = is_test_basename(basename)
-
-        if zone_map is not None:
-            zone = zone_map.get(filepath)
-            if zone == Zone.PRODUCTION:
-                zone = zone_map.get(rel_to_project(filepath))
-            if zone in EXCLUDED_ZONES:
-                continue
-
         content = read_python_source(filepath)
         if content is None:
             continue
-
         files_checked += 1
-
-        try:
-            tree = parse_python_ast(content, filename=filepath)
-        except SyntaxError as exc:
-            logger.debug(
-                "Skipping unparseable python file %s in private-import detector: %s",
-                filepath,
-                exc,
-            )
+        tree = _parse_imports_tree(content, filepath)
+        if tree is None:
             continue
-
+        is_test = is_test_basename(os.path.basename(filepath))
         for ast_node in walk_nodes(tree):
-            if isinstance(ast_node, ast.ImportFrom):
-                if ast_node.module is None or ast_node.names is None:
-                    continue
-
-                target_files = _resolve_import_target(
-                    filepath,
-                    ast_node.module,
-                    ast_node.level or 0,
-                    [alias.name for alias in ast_node.names],
-                    project_files,
-                    dep_graph,
+            if not isinstance(ast_node, ast.ImportFrom):
+                continue
+            entries.extend(
+                _module_import_entries(
+                    filepath, ast_node, project_files, dep_graph, is_test=is_test
                 )
-
-                for alias in ast_node.names:
-                    name = alias.name
-                    if not name.startswith("_") or _is_dunder(name):
-                        continue
-
-                    for target in target_files.get(name, ()):
-                        if _same_package(filepath, target):
-                            continue
-                        if is_test and _is_conftest_import(filepath, target):
-                            continue
-
-                        rfile = rel_to_project(filepath)
-                        rtarget = rel_to_project(target)
-                        entries.append(
-                            {
-                                "file": rfile,
-                                "name": f"{name}::from::{rtarget}",
-                                "tier": 3,
-                                "confidence": "medium",
-                                "summary": (
-                                    f"Cross-module private import: `{name}` "
-                                    f"from {rtarget}"
-                                ),
-                                "detail": {
-                                    "symbol": name,
-                                    "source_file": rfile,
-                                    "target_file": rtarget,
-                                    "source_module": ast_node.module,
-                                },
-                            }
-                        )
+            )
 
     return entries, files_checked
 
@@ -157,6 +195,54 @@ def _module_components(filepath: str, anchor: Path | None = None) -> tuple[str, 
     )
 
 
+def _resolve_relative_targets(
+    candidates: list[str],
+    names: list[str],
+    source_file: str,
+    level: int,
+    parts: tuple[str, ...],
+) -> dict[str, list[str]]:
+    anchor = get_project_root()
+
+    def _anchored_parts(filepath: str) -> tuple[str, ...]:
+        return _path_parts(filepath, anchor)
+
+    def _anchored_module_parts(filepath: str) -> tuple[str, ...]:
+        return _module_components(filepath, anchor)
+
+    base_parts = list(_anchored_parts(source_file))[:-1]
+    for _ in range(level - 1):
+        if base_parts:
+            base_parts.pop()
+    expected = tuple(base_parts) + parts
+    resolved: dict[str, list[str]] = {name: [] for name in names}
+    for imp_file in candidates:
+        comps = _anchored_module_parts(imp_file)
+        for name in names:
+            if comps == expected or comps == expected + (name,):
+                resolved[name].append(imp_file)
+    return resolved
+
+
+def _resolve_absolute_targets(
+    candidates: list[str],
+    names: list[str],
+    wanted: tuple[str, ...],
+) -> dict[str, list[str]]:
+    resolved: dict[str, list[str]] = {name: [] for name in names}
+    width = len(wanted)
+    for imp_file in candidates:
+        comps = _module_components(imp_file)
+        if comps[-width:] == wanted:
+            for name in names:
+                resolved[name].append(imp_file)
+            continue
+        for name in names:
+            if comps[-(width + 1) :] == wanted + (name,):
+                resolved[name].append(imp_file)
+    return resolved
+
+
 def _resolve_import_target(
     source_file: str,
     module_path: str,
@@ -174,10 +260,8 @@ def _resolve_import_target(
     path components, never substrings.
     """
     source_imports = dep_graph.get(source_file, {}).get("imports", set())
-    resolved: dict[str, list[str]] = {name: [] for name in names}
     if not source_imports or not module_path:
-        return resolved
-
+        return {name: [] for name in names}
     candidates = sorted(
         imp_file
         for imp_file in source_imports
@@ -185,54 +269,9 @@ def _resolve_import_target(
     )
     parts = tuple(p for p in module_path.split(".") if p)
     if not parts:
-        return resolved
-
+        return {name: [] for name in names}
     if level:
-        anchor = get_project_root()
-
-        def _anchored_parts(filepath: str) -> tuple[str, ...]:
-            path = Path(filepath)
-            if not path.is_absolute():
-                path = anchor / path
-            return tuple(
-                part for part in path.parts if part not in (os.sep, os.altsep)
-            )
-
-        base_parts = list(_anchored_parts(source_file))[:-1]
-        for _ in range(level - 1):
-            if base_parts:
-                base_parts.pop()
-        expected = tuple(base_parts) + parts
-
-        def _anchored_module_parts(filepath: str) -> tuple[str, ...]:
-            path = Path(filepath)
-            if not path.is_absolute():
-                path = anchor / path
-            normalized = os.path.normpath(str(path))
-            if normalized.endswith(".py"):
-                normalized = normalized[:-3]
-            if os.path.basename(normalized) == "__init__":
-                normalized = os.path.dirname(normalized)
-            return tuple(
-                part for part in Path(normalized).parts if part not in (os.sep, os.altsep)
-            )
-
-        for imp_file in candidates:
-            comps = _anchored_module_parts(imp_file)
-            for name in names:
-                if comps == expected or comps == expected + (name,):
-                    resolved[name].append(imp_file)
-        return resolved
-
-    wanted = parts
-    width = len(wanted)
-    for imp_file in candidates:
-        comps = _module_components(imp_file)
-        if comps[-width:] == wanted:
-            for name in names:
-                resolved[name].append(imp_file)
-            continue
-        for name in names:
-            if comps[-(width + 1) :] == wanted + (name,):
-                resolved[name].append(imp_file)
-    return resolved
+        return _resolve_relative_targets(
+            candidates, names, source_file, level, parts
+        )
+    return _resolve_absolute_targets(candidates, names, parts)

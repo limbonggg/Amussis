@@ -1,27 +1,15 @@
 """Tests for amussis.languages.typescript.detectors.logs — tagged console.log detection."""
 
-from pathlib import Path
-
-import pytest
-
 from amussis.languages.typescript.detectors.logs import TAG_EXTRACT_RE, detect_logs_result
+from amussis.languages.typescript.tests._detector_support import (
+    _root as _root,
+    detect_entries,
+    write_source as _write,
+)
 
 
-@pytest.fixture(autouse=True)
-def _root(set_project_root):
-    """Point PROJECT_ROOT at the tmp directory via RuntimeContext."""
-
-
-def _write(tmp_path: Path, name: str, content: str) -> Path:
-    p = tmp_path / name
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(content)
-    return p
-
-
-def _detect(path: Path) -> tuple[list[dict], int]:
-    result = detect_logs_result(path)
-    return result.entries, result.population_size
+def _detect(path):
+    return detect_entries(detect_logs_result, path)
 
 
 class TestDetectLogs:

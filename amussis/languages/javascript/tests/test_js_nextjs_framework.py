@@ -3,33 +3,20 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 import amussis.languages.javascript  # noqa: F401 (registration side effect)
 from amussis.languages.framework import get_lang
+from amussis.languages.typescript.tests.test_ts_nextjs_framework import (
+    _FakeLang,
+    _write,
+)
 
 
 @pytest.fixture(autouse=True)
 def _root(tmp_path, set_project_root):
     """Point PROJECT_ROOT at the tmp directory via RuntimeContext."""
-
-
-def _write(tmp_path: Path, name: str, content: str) -> Path:
-    p = tmp_path / name
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(content)
-    return p
-
-
-class _FakeLang(SimpleNamespace):
-    zone_map = None
-    dep_graph = None
-    file_finder = None
-
-    def __init__(self):
-        super().__init__(review_cache={}, detector_coverage={}, coverage_warnings=[])
 
 
 def test_javascript_plugin_includes_nextjs_framework_phases_and_next_lint_is_slow():

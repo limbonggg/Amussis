@@ -36,6 +36,40 @@ _BASH_DEFINITION_QUERY = """
 """
 
 
+def _resolve_sourced_path(
+    raw_path: str,
+    filepath: str,
+    spec: TreeSitterLangSpec,
+    scan_path: str | os.PathLike[str] | None,
+) -> str | None:
+    resolver = spec.resolve_import
+    if resolver is None:
+        return None
+    source_path = resolve_path(filepath)
+    try:
+        resolved = resolver(
+            raw_path, source_path, str(scan_path or get_project_root())
+        )
+    except (OSError, ValueError):
+        return None
+    if not resolved:
+        return None
+    return resolve_path(resolved)
+
+
+def _extract_defined_names(tree_root, language) -> frozenset[str]:
+    definition_query = _make_query(language, _BASH_DEFINITION_QUERY)
+    names: set[str] = set()
+    for _pattern_idx, captures in _run_query(definition_query, tree_root):
+        name_node = _unwrap_node(captures.get("name"))
+        if name_node is None:
+            continue
+        text = _node_text(name_node)
+        if text:
+            names.add(text)
+    return frozenset(names)
+
+
 def _bash_sourced_symbols(
     raw_path: str,
     filepath: str,
@@ -52,20 +86,9 @@ def _bash_sourced_symbols(
     set when the sourced file cannot be resolved (variable-based paths,
     missing files) so the caller falls back to the basename heuristic.
     """
-    resolver = spec.resolve_import
-    if resolver is None:
+    resolved = _resolve_sourced_path(raw_path, filepath, spec, scan_path)
+    if resolved is None:
         return frozenset()
-    source_path = resolve_path(filepath)
-    try:
-        resolved = resolver(
-            raw_path, source_path, str(scan_path or get_project_root())
-        )
-    except (OSError, ValueError):
-        return frozenset()
-    if not resolved:
-        return frozenset()
-
-    resolved = resolve_path(resolved)
     cached_symbols = cache.get(resolved)
     if cached_symbols is not None:
         return cached_symbols
@@ -74,16 +97,7 @@ def _bash_sourced_symbols(
     parsed = get_or_parse_tree(resolved, parser, spec.grammar)
     if parsed is not None:
         _source, tree = parsed
-        definition_query = _make_query(language, _BASH_DEFINITION_QUERY)
-        names: set[str] = set()
-        for _pattern_idx, captures in _run_query(definition_query, tree.root_node):
-            name_node = _unwrap_node(captures.get("name"))
-            if name_node is None:
-                continue
-            text = _node_text(name_node)
-            if text:
-                names.add(text)
-        symbols = frozenset(names)
+        symbols = _extract_defined_names(tree.root_node, language)
 
     cache[resolved] = symbols
     return symbols

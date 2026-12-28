@@ -1,29 +1,19 @@
 """Tests for AST-based Python code smell detectors."""
 
-import textwrap
 from pathlib import Path
 
 from amussis.languages.python.detectors.smells import detect_smells
-
-
-def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
-    """Write a Python file and return the directory containing it."""
-    f = tmp_path / filename
-    f.write_text(textwrap.dedent(code))
-    return tmp_path
-
-
-def _smell_ids(entries: list[dict]) -> set[str]:
-    """Extract the set of smell IDs from detect_smells output."""
-    return {e["id"] for e in entries}
+from amussis.languages.python.tests._smell_helpers import (
+    find_smell,
+    smell_ids as _smell_ids,
+    write_py as _write_py,
+)
 
 
 def _smell_matches(entries: list[dict], smell_id: str) -> list[dict]:
     """Extract match rows for one smell ID from detect_smells output."""
-    for entry in entries:
-        if entry["id"] == smell_id:
-            return entry["matches"]
-    return []
+    smell = find_smell(entries, smell_id)
+    return smell["matches"] if smell is not None else []
 
 
 class TestEmptyExcept:

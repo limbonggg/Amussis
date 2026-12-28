@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable, Iterator
+from typing import TypeGuard
+
+from amussis.languages.python._ast_literals import string_constant as _string_constant
 
 _PATH_TRACE_DEPTH_LIMIT = 8
 
@@ -19,12 +22,6 @@ def _callee_name(func: ast.expr) -> str | None:
     if isinstance(func, ast.Attribute):
         return func.attr
     return getattr(func, "id", None)
-
-
-def _string_constant(node: ast.AST | None) -> str | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    return None
 
 
 def _literal_truth(node: ast.AST) -> bool | None:
@@ -37,18 +34,23 @@ def _literal_truth(node: ast.AST) -> bool | None:
     return None
 
 
+def _is_proven_dead_in_if(node: ast.AST, parent: ast.If) -> bool:
+    truth = _literal_truth(parent.test)
+    if truth is False:
+        return node in parent.body
+    if truth is True:
+        return node in parent.orelse
+    return False
+
+
 def _is_proven_dead_branch(
     node: ast.AST, parents: dict[ast.AST, ast.AST]
 ) -> bool:
     """Whether a literal ``if`` condition makes this AST node unreachable."""
     parent = parents.get(node)
     while parent is not None:
-        if isinstance(parent, ast.If):
-            truth = _literal_truth(parent.test)
-            if (truth is False and node in parent.body) or (
-                truth is True and node in parent.orelse
-            ):
-                return True
+        if isinstance(parent, ast.If) and _is_proven_dead_in_if(node, parent):
+            return True
         node = parent
         parent = parents.get(node)
     return False
@@ -146,12 +148,17 @@ def _resolved_parametrize_rows(
         yield row
 
 
+def _single_row_value(row: ast.expr) -> str | None:
+    value = _string_constant(row)
+    if value is None and isinstance(row, (ast.Tuple, ast.List)) and row.elts:
+        value = _string_constant(row.elts[0])
+    return value
+
+
 def _row_spec_values(row: ast.expr, names: list[str]) -> Iterator[tuple[str, str]]:
     """Literal parameter values one parametrize row binds in ``names`` order."""
     if len(names) == 1:
-        value = _string_constant(row)
-        if value is None and isinstance(row, (ast.Tuple, ast.List)) and row.elts:
-            value = _string_constant(row.elts[0])
+        value = _single_row_value(row)
         if value is not None:
             yield names[0], value
         return
@@ -182,6 +189,20 @@ def _parametrize_rows_by_name(
     return rows_by_name
 
 
+def _is_emittable_dynamic_call(
+    call: ast.AST,
+    call_names: frozenset[str],
+    parents: dict[ast.AST, ast.AST],
+) -> TypeGuard[ast.Call]:
+    if not isinstance(call, ast.Call):
+        return False
+    if _is_proven_dead_branch(call, parents):
+        return False
+    if _callee_name(call.func) not in call_names or not call.args:
+        return False
+    return True
+
+
 def _emit_parametrize_call_specs(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
     rows_by_name: dict[str, list[str]],
@@ -191,11 +212,9 @@ def _emit_parametrize_call_specs(
 ) -> None:
     """Emit row specs consumed by dynamic-load calls inside one test function."""
     for call in ast.walk(node):
-        if not isinstance(call, ast.Call) or _is_proven_dead_branch(call, parents):
-            continue
-        if _callee_name(call.func) not in call_names or not call.args:
+        if not _is_emittable_dynamic_call(call, call_names, parents):
             continue
         arg = call.args[0]
-        if isinstance(arg, ast.Name) and arg.id in rows_by_name:
-            for spec in rows_by_name[arg.id]:
+        if isinstance(arg, ast.Name):
+            for spec in rows_by_name.get(arg.id, ()):
                 emit(spec)

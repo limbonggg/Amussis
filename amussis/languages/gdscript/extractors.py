@@ -10,10 +10,11 @@ from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.engine.detectors.base import FunctionInfo
 from amussis.languages._framework.base.parse_helpers import (
-    body_digest,
     collapse_body_lines,
+    extract_functions_from_directory,
     iter_param_tokens,
-    make_function_info,
+    make_extracted_function,
+    read_source_text,
 )
 
 GDSCRIPT_FILE_EXCLUSIONS = [
@@ -70,10 +71,10 @@ def _block_end_line(lines: list[str], start_index: int, base_indent: int) -> int
 
 def extract_gdscript_functions(filepath: str) -> list[FunctionInfo]:
     """Extract GDScript functions from one file."""
-    try:
-        content = Path(resolve_path(filepath)).read_text(errors="replace")
-    except OSError:
+    source = read_source_text(filepath, resolve_path)
+    if source is None:
         return []
+    resolved, content = source
     lines = content.splitlines()
     functions: list[FunctionInfo] = []
 
@@ -87,17 +88,16 @@ def extract_gdscript_functions(filepath: str) -> list[FunctionInfo]:
         end_index = _block_end_line(lines, start_index, indent)
         end_line = end_index + 1
         body = "\n".join(lines[start_index : end_index + 1])
-        normalized = _normalize_body(body)
         functions.append(
-            make_function_info(
+            make_extracted_function(
                 name=name,
-                file=resolve_path(filepath),
+                file=resolved,
                 start_line=start_line,
                 end_line=end_line,
                 body=body,
-                normalized=normalized,
-                body_hash=body_digest(normalized, size=12),
+                normalized=_normalize_body(body),
                 params=params,
+                digest_size=12,
             )
         )
     return functions
@@ -105,7 +105,6 @@ def extract_gdscript_functions(filepath: str) -> list[FunctionInfo]:
 
 def extract_functions(path: Path) -> list[FunctionInfo]:
     """Extract all GDScript functions below a directory path."""
-    functions: list[FunctionInfo] = []
-    for filepath in find_gdscript_files(path):
-        functions.extend(extract_gdscript_functions(filepath))
-    return functions
+    return extract_functions_from_directory(
+        path, find_gdscript_files, extract_gdscript_functions
+    )

@@ -60,6 +60,34 @@ class SmellEntry:
         }
 
 
+def _normalize_match_line(raw: Mapping[str, Any]) -> int:
+    line_value = raw.get("line")
+    if isinstance(line_value, bool):
+        raise ValueError("smell match line must be an integer")
+    if isinstance(line_value, int):
+        return line_value
+    if line_value is None:
+        raise ValueError("smell match line must be an integer")
+    try:
+        return int(line_value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("smell match line must be an integer") from exc
+
+
+def _normalize_match_content(
+    raw: Mapping[str, Any],
+    *,
+    content_key: str,
+    default_content: str,
+) -> str:
+    content_value = raw.get(content_key, default_content)
+    if content_value is None:
+        content_value = default_content
+    if not isinstance(content_value, str):
+        return str(content_value)
+    return content_value
+
+
 def normalize_smell_matches(
     raw_matches: Iterable[Mapping[str, Any]],
     *,
@@ -72,56 +100,58 @@ def normalize_smell_matches(
         file_value = raw.get("file")
         if not isinstance(file_value, str) or not file_value:
             raise ValueError("smell match missing string file")
-
-        line_value = raw.get("line")
-        if isinstance(line_value, bool):
-            raise ValueError("smell match line must be an integer")
-        if not isinstance(line_value, int):
-            if line_value is None:
-                raise ValueError("smell match line must be an integer")
-            try:
-                line_value = int(line_value)
-            except (TypeError, ValueError) as exc:
-                raise ValueError("smell match line must be an integer") from exc
-
-        content_value = raw.get(content_key, default_content)
-        if content_value is None:
-            content_value = default_content
-        if not isinstance(content_value, str):
-            content_value = str(content_value)
-
         normalized.append(
             SmellMatch(
                 file=file_value,
-                line=line_value,
-                content=content_value,
+                line=_normalize_match_line(raw),
+                content=_normalize_match_content(
+                    raw,
+                    content_key=content_key,
+                    default_content=default_content,
+                ),
             )
         )
     return normalized
+
+
+def _smell_entry_id(raw: Mapping[str, Any]) -> str:
+    smell_id = raw.get("id")
+    if not isinstance(smell_id, str) or not smell_id:
+        raise ValueError("smell entry missing string id")
+    return smell_id
+
+
+def _smell_entry_label(raw: Mapping[str, Any], smell_id: str) -> str:
+    label = raw.get("label")
+    if not isinstance(label, str) or not label:
+        raise ValueError(f"smell entry {smell_id!r} missing string label")
+    return label
+
+
+def _smell_entry_severity(raw: Mapping[str, Any], smell_id: str) -> SmellSeverity:
+    severity_raw = raw.get("severity")
+    if not isinstance(severity_raw, str) or severity_raw not in _VALID_SEVERITIES:
+        raise ValueError(f"smell entry {smell_id!r} has invalid severity")
+    return Confidence(severity_raw)
+
+
+def _smell_entry_matches(
+    raw: Mapping[str, Any], smell_id: str
+) -> tuple[SmellMatch, ...]:
+    matches_raw = raw.get("matches", [])
+    if not isinstance(matches_raw, list):
+        raise ValueError(f"smell entry {smell_id!r} matches must be a list")
+    return tuple(normalize_smell_matches(matches_raw))
 
 
 def normalize_smell_entries(raw_entries: Iterable[Mapping[str, Any]]) -> list[SmellEntry]:
     """Normalize smell detector entries and validate required contract keys."""
     normalized: list[SmellEntry] = []
     for raw in raw_entries:
-        smell_id = raw.get("id")
-        if not isinstance(smell_id, str) or not smell_id:
-            raise ValueError("smell entry missing string id")
-
-        label = raw.get("label")
-        if not isinstance(label, str) or not label:
-            raise ValueError(f"smell entry {smell_id!r} missing string label")
-
-        severity_raw = raw.get("severity")
-        if not isinstance(severity_raw, str) or severity_raw not in _VALID_SEVERITIES:
-            raise ValueError(f"smell entry {smell_id!r} has invalid severity")
-        severity = Confidence(severity_raw)
-
-        matches_raw = raw.get("matches", [])
-        if not isinstance(matches_raw, list):
-            raise ValueError(f"smell entry {smell_id!r} matches must be a list")
-
-        matches = tuple(normalize_smell_matches(matches_raw))
+        smell_id = _smell_entry_id(raw)
+        label = _smell_entry_label(raw, smell_id)
+        severity = _smell_entry_severity(raw, smell_id)
+        matches = _smell_entry_matches(raw, smell_id)
         normalized.append(
             SmellEntry(
                 smell_id=smell_id,

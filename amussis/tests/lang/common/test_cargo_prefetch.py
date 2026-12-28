@@ -15,7 +15,6 @@ execute each cargo subprocess exactly once per scan.
 from __future__ import annotations
 
 import concurrent.futures
-import hashlib
 import threading
 import time
 from pathlib import Path
@@ -24,8 +23,8 @@ from types import SimpleNamespace
 import amussis.engine.detectors.dupes as dupes_mod
 import amussis.languages._framework.base.shared_phases_prefetch as prefetch_mod
 import amussis.languages._framework.base.shared_phases_review as review_mod
-from amussis.engine.detectors.base import FunctionInfo
 from amussis.engine.scan import _run_phases
+from amussis.tests._dupes_test_support import make_function_info
 from amussis.languages._framework.base.types import DetectorPhase
 from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 
@@ -363,29 +362,17 @@ def test_proxy_isolates_real_langrun_state(tmp_path: Path) -> None:
     assert lang.detector_coverage["clippy_warning"]["status"] == "reduced"
 
 
-def _make_fn(name: str, lines: list[str]) -> FunctionInfo:
-    normalized = "\n".join(line.strip() for line in lines)
-    return FunctionInfo(
-        name=name,
-        file=f"{name}.py",
-        line=1,
-        end_line=len(lines) + 1,
-        loc=len(lines),
-        body="\n".join(lines),
-        normalized=normalized,
-        body_hash=hashlib.sha256(normalized.encode()).hexdigest(),
-    )
-
-
 def test_truncated_dupes_surfaces_reduced_coverage(monkeypatch) -> None:
     monkeypatch.setattr(dupes_mod, "_DUPES_CACHE_MAX_NEAR_PAIRS", 1)
     functions = []
     for index in range(2):
         base = [f"pair{index}_stmt_{k} = compute({k})" for k in range(20)]
-        functions.append(_make_fn(f"p{index}a", base))
+        functions.append(make_function_info(f"p{index}a", f"p{index}a.py", base))
         mutated = base[:]
         mutated[-1] = f"pair{index}_other = compute({index})"
-        functions.append(_make_fn(f"p{index}b", mutated))
+        functions.append(
+            make_function_info(f"p{index}b", f"p{index}b.py", mutated)
+        )
 
     lang = SimpleNamespace(
         name="python",
@@ -405,7 +392,10 @@ def test_truncated_dupes_surfaces_reduced_coverage(monkeypatch) -> None:
 
 def test_dupes_phase_records_no_coverage_when_nothing_truncated() -> None:
     base = [f"stmt_{k} = compute({k})" for k in range(20)]
-    functions = [_make_fn("a", base), _make_fn("b", base[:19] + ["other = compute(0)"])]
+    functions = [
+        make_function_info("a", "a.py", base),
+        make_function_info("b", "b.py", base[:19] + ["other = compute(0)"]),
+    ]
     lang = SimpleNamespace(
         name="python",
         zone_map=None,

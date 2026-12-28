@@ -11,10 +11,12 @@ import pytest
 
 from amussis.intelligence.review import DIMENSION_PROMPTS
 from amussis.languages import available_langs, get_lang
-from amussis.languages._framework.generic_support import capabilities
 from amussis.languages._framework.generic_support.capabilities import (
     capability_report,
     tool_phase_labels,
+)
+from amussis.tests.lang.common._capability_registry import (
+    restore_capability_registries as restore_capability_registries,
 )
 from amussis.tests.lang_contracts import full_langs
 
@@ -194,18 +196,6 @@ def _assert_detect_command_contract(lang: str, cfg) -> None:
         )
 
 
-@pytest.fixture
-def _restore_probe_capability_registries():
-    """Restore tool-label/spec registries probe registrations write to."""
-    labels = dict(capabilities._TOOL_LABELS)
-    owners = dict(capabilities._SPEC_OWNERS)
-    yield
-    capabilities._TOOL_LABELS.clear()
-    capabilities._TOOL_LABELS.update(labels)
-    capabilities._SPEC_OWNERS.clear()
-    capabilities._SPEC_OWNERS.update(owners)
-
-
 def test_detect_command_keys_use_canonical_snake_case():
     for lang in available_langs():
         cfg = get_lang(lang)
@@ -213,7 +203,7 @@ def test_detect_command_keys_use_canonical_snake_case():
 
 
 @pytest.mark.usefixtures(
-    "clean_generic_registry", "_restore_probe_capability_registries"
+    "clean_generic_registry", "restore_capability_registries"
 )
 def test_toolless_generic_probe_registers_without_detect_commands():
     """``tools=[]`` is valid: discovery-only, with linting honestly missing."""
@@ -237,7 +227,7 @@ def test_toolless_generic_probe_registers_without_detect_commands():
 
 
 @pytest.mark.usefixtures(
-    "clean_generic_registry", "_restore_probe_capability_registries"
+    "clean_generic_registry", "restore_capability_registries"
 )
 def test_generic_probe_with_tools_still_requires_detect_commands():
     """Counter-case: declaring tools keeps the non-empty requirement."""

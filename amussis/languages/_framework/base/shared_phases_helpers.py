@@ -11,11 +11,10 @@ from typing import Any
 from amussis.base.coercions import coerce_confidence, coerce_mapping
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.base.output.terminal import log
 from amussis.base.rounding import rounded_confidence
 from amussis.engine.contracts.issues import Issue, make_issue
-from amussis.engine.contracts.zones import Zone, classify_file, should_skip_issue
+from amussis.engine.contracts.zones import should_skip_issue
 from amussis.languages._framework.base.shared_phases_coverage import (
     _coverage_payload_dict,
     _coverage_record_fields,
@@ -30,6 +29,11 @@ from amussis.languages._framework.base.types import (
 )
 from amussis.languages._framework.base.types_shared import (
     PHASE_FAILURE_REASON,
+)
+from amussis.languages._framework.base.shared_phases_helpers_helpers import (
+    _add_directory_test_files,
+    _discover_test_root_candidates,
+    _match_test_root_candidate,
 )
 
 
@@ -154,38 +158,22 @@ def _find_test_root_files(
     regexes = [_glob_to_regex(p) for p in patterns if isinstance(p, str) and p.strip()]
     if not regexes:
         return set()
-    if lang.file_finder is not None:
-        candidates = lang.file_finder(project_root)
-    else:
-        exclusions = getattr(lang, "exclusions", None) or []
-        candidates = find_source_files(
-            project_root,
-            list(exts),
-            SourceDiscoveryOptions(
-                exclusions=tuple(exclusions), project_root=project_root
-            ),
-        )
+    candidates = _discover_test_root_candidates(project_root, exts, lang)
     zone_rules = getattr(lang, "zone_rules", None) or []
     found: set[str] = set()
     ignored_non_test = 0
     for candidate in candidates:
-        if not candidate.endswith(exts):
-            continue
-        full = Path(candidate)
-        if not full.is_absolute():
-            full = project_root / full
-        if full.resolve().is_relative_to(path_root):
-            continue
-        try:
-            rel_path = full.relative_to(project_root).as_posix()
-        except ValueError:
-            continue
-        if not any(rx.match(rel_path) for rx in regexes):
-            continue
-        if classify_file(rel_path, zone_rules) != Zone.TEST:
-            ignored_non_test += 1
-            continue
-        found.add(str(full))
+        matched, ignored = _match_test_root_candidate(
+            candidate,
+            path_root=path_root,
+            project_root=project_root,
+            exts=exts,
+            regexes=regexes,
+            zone_rules=zone_rules,
+        )
+        if matched is not None:
+            found.add(matched)
+        ignored_non_test += ignored
     if ignored_non_test:
         log(
             "         test_roots: "
@@ -201,26 +189,20 @@ def _find_external_test_files(
     get_project_root_fn: Callable[[], Path] = get_project_root,
 ) -> set[str]:
     """Find test files absent from the scanned language's source inventory."""
-    extra = set()
+    extra: set[str] = set()
     path_root = path.resolve()
     project_root = get_project_root_fn()
     test_dirs = lang.external_test_dirs or ["tests", "test"]
     exts = tuple(lang.test_file_extensions or lang.extensions)
     for test_dir in test_dirs:
-        directory = project_root / test_dir
-        if not directory.is_dir():
-            continue
-        directory_exts = exts
-        if directory.resolve().is_relative_to(path_root):
-            directory_exts = tuple(ext for ext in exts if ext not in lang.extensions)
-        if not directory_exts:
-            continue
-        for filename in find_source_files(
-            directory,
-            list(directory_exts),
-            SourceDiscoveryOptions(project_root=project_root),
-        ):
-            extra.add(str(project_root / filename))
+        _add_directory_test_files(
+            extra,
+            project_root / test_dir,
+            project_root=project_root,
+            exts=exts,
+            lang=lang,
+            path_root=path_root,
+        )
     test_roots = getattr(lang, "test_roots", None)
     if isinstance(test_roots, list) and test_roots:
         extra |= _find_test_root_files(
@@ -381,6 +363,10 @@ def _publish_coverage_warning(
 _COVERAGE_LOCK = threading.RLock()
 
 
+def _normalized_detector_id(record: DetectorCoverageRecord) -> str:
+    return str(record.get("detector") or "").strip()
+
+
 def _record_detector_coverage(
     lang: LangRuntimeContract | None,
     coverage: DetectorCoverageStatus | DetectorCoverageRecord | Mapping[str, Any] | None,
@@ -410,14 +396,18 @@ def _record_detector_coverage(
     if normalized is None:
         return
 
-    detector = str(normalized.get("detector") or "").strip()
+    detector = _normalized_detector_id(normalized)
     if not detector:
         return
     normalized["detector"] = detector
 
     with _COVERAGE_LOCK:
         existing = coverage_map.get(detector)
-        merged = _merge_detector_coverage(existing, normalized) if isinstance(existing, dict) else normalized
+        merged = (
+            _merge_detector_coverage(existing, normalized)
+            if isinstance(existing, dict)
+            else normalized
+        )
         merged["detector"] = detector
         coverage_map[detector] = merged
 

@@ -6,7 +6,7 @@ Node layer so they can be used by framework scanners across JS/TS plugins.
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator, Iterable
 
 from amussis.base.text_utils import strip_c_style_comments
 
@@ -41,13 +41,22 @@ def scan_code(text: str) -> Generator[tuple[int, str, bool], None, None]:
         i += 1
 
 
-def code_text(text: str) -> str:
-    """Blank string literals and ``//`` comments to spaces, preserving positions."""
+def blank_non_code(
+    text: str,
+    scan: Callable[[str], Iterable[tuple[int, str, bool]]],
+) -> str:
+    """Blank characters the scanner marks as non-code to spaces.
+
+    The scanner decides what counts as non-code: :func:`scan_code` treats
+    string literals as non-code and the ``//`` comment branch is handled
+    here; the TypeScript scanner also masks ``/* */`` comments as non-code
+    and reaches the same output through this loop.
+    """
     out = list(text)
     in_line_comment = False
     prev_code_idx = -2
     prev_code_ch = ""
-    for i, ch, in_s in scan_code(text):
+    for i, ch, in_s in scan(text):
         if ch == "\n":
             in_line_comment = False
             prev_code_ch = ""
@@ -69,7 +78,13 @@ def code_text(text: str) -> str:
     return "".join(out)
 
 
+def code_text(text: str) -> str:
+    """Blank string literals and ``//`` comments to spaces, preserving positions."""
+    return blank_non_code(text, scan_code)
+
+
 __all__ = [
+    "blank_non_code",
     "code_text",
     "scan_code",
     "strip_js_ts_comments",

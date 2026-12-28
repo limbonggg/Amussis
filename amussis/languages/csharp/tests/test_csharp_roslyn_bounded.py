@@ -25,138 +25,43 @@ from amussis.languages.csharp.detectors.deps import (
     build_dep_graph,
     build_dep_graph_with_status,
 )
-
-
-def _proc(payload: bytes, *, returncode: int = 0, **extra: object):
-    from types import SimpleNamespace
-
-    fields: dict[str, object] = {"stderr": b""}
-    fields.update(extra)
-    return SimpleNamespace(returncode=returncode, stdout=payload, **fields)
+import amussis.tests.lang.csharp._roslyn_support as _roslyn
 
 
 def test_build_dep_graph_uses_roslyn_payload_when_available(tmp_path, monkeypatch):
-    source = (tmp_path / "Program.cs").resolve()
-    target = (tmp_path / "Services" / "Greeter.cs").resolve()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(
-        {
-            "files": [
-                {"file": str(source), "imports": [str(target)]},
-                {"file": str(target), "imports": []},
-            ]
-        }
-    ).encode("utf-8")
-
-    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
-    monkeypatch.setattr(deps_mod, "run_bounded", lambda *a, **k: _proc(payload))
-
+    source, target = _roslyn.two_file_roslyn_setup(tmp_path, monkeypatch)
     graph = build_dep_graph(tmp_path)
-
-    assert str(source) in graph
-    assert str(target) in graph
-    assert str(target) in graph[str(source)]["imports"]
+    _roslyn.assert_import_edge(graph, source, target)
+    assert str(target.resolve()) in graph[str(source.resolve())]["imports"]
 
 
 def test_build_dep_graph_roslyn_invokes_runner_without_shell(tmp_path, monkeypatch):
-    source = (tmp_path / "Program.cs").resolve()
-    payload = json.dumps(
-        {"files": [{"file": str(source), "imports": []}]}
-    ).encode("utf-8")
-    captured: dict[str, object] = {}
-
-    def _fake_run(*args, **kwargs):
-        captured["args"] = args
-        captured["kwargs"] = kwargs
-        return _proc(payload)
-
-    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn --json")
-    monkeypatch.setattr(deps_mod, "run_bounded", _fake_run)
-
-    build_dep_graph(tmp_path)
-
-    cmd = captured["args"][0]
+    captured = _roslyn.capture_roslyn_invocation(tmp_path, monkeypatch)
+    _roslyn.assert_roslyn_runner_contract(captured, tmp_path)
     kwargs = captured["kwargs"]
-    assert isinstance(cmd, list)
-    assert kwargs["shell"] is False
-    assert kwargs["text"] is False
-    assert kwargs["timeout"] >= 1
     assert kwargs["max_output_bytes"] >= 1
     assert kwargs["scan_root"] == tmp_path
-    assert cmd[-1] == str(tmp_path)
 
 
 def test_build_dep_graph_prefers_explicit_roslyn_cmd_over_env(tmp_path, monkeypatch):
-    source = (tmp_path / "Program.cs").resolve()
-    payload = json.dumps(
-        {"files": [{"file": str(source), "imports": []}]}
-    ).encode("utf-8")
-    captured: dict[str, object] = {}
-
-    def _fake_run(*args, **kwargs):
-        captured["args"] = args
-        return _proc(payload)
-
-    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "env-roslyn --json")
-    monkeypatch.setattr(deps_mod, "run_bounded", _fake_run)
-
-    build_dep_graph(tmp_path, roslyn_cmd="explicit-roslyn --json")
-
-    cmd = captured["args"][0]
-    assert isinstance(cmd, list)
+    cmd = _roslyn.check_explicit_roslyn_preference(tmp_path, monkeypatch)
     assert cmd[0] == "explicit-roslyn"
-    assert "env-roslyn" not in " ".join(cmd)
-
-
-def _write_heuristic_sources(tmp_path: Path) -> tuple[Path, Path]:
-    program = tmp_path / "Program.cs"
-    service = tmp_path / "Services" / "Greeter.cs"
-    service.parent.mkdir(parents=True, exist_ok=True)
-    program.write_text(
-        "\n".join(
-            ["using Demo.Services;", "namespace DemoApp;", "class Program { Greeter greeter; }"]
-        )
-    )
-    service.write_text(
-        "\n".join(["namespace Demo.Services;", "class Greeter {}"])
-    )
-    return program, service
-
-
-def _assert_heuristic_edge(graph, program: Path, service: Path) -> None:
-    program_key = str(program.resolve())
-    service_key = str(service.resolve())
-    assert program_key in graph
-    assert service_key in graph
-    assert service_key in graph[program_key]["imports"]
 
 
 def test_build_dep_graph_falls_back_when_roslyn_command_fails(tmp_path, monkeypatch):
-    program, service = _write_heuristic_sources(tmp_path)
-    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
-    monkeypatch.setattr(
-        deps_mod,
-        "run_bounded",
-        lambda *a, **k: _proc(b"", returncode=1, stderr=b"failed"),
+    graph, program, service = _roslyn.check_heuristic_fallback_after_roslyn_failure(
+        tmp_path, monkeypatch
     )
-
-    graph = build_dep_graph(tmp_path)
-
-    _assert_heuristic_edge(graph, program, service)
+    assert str(service.resolve()) in graph[str(program.resolve())]["imports"]
 
 
 def test_build_dep_graph_with_status_reports_roslyn_failure(tmp_path, monkeypatch):
-    program, service = _write_heuristic_sources(tmp_path)
-    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
-    monkeypatch.setattr(
-        deps_mod,
-        "run_bounded",
-        lambda *a, **k: _proc(b"", returncode=1, stderr=b"failed"),
-    )
+    program, service = _roslyn.write_heuristic_sources(tmp_path)
+    _roslyn.install_roslyn_failure_runner(monkeypatch)
 
     graph, failure = build_dep_graph_with_status(tmp_path)
 
-    _assert_heuristic_edge(graph, program, service)
+    _roslyn.assert_import_edge(graph, program, service)
     assert failure == "the Roslyn command exited with status 1"
 
 
@@ -178,7 +83,7 @@ def test_roslyn_timeout_reports_effective_timeout_not_configured(
 
 
 def test_roslyn_unsafe_batch_shim_is_reported_as_failure(tmp_path, monkeypatch):
-    program, service = _write_heuristic_sources(tmp_path)
+    program, service = _roslyn.write_heuristic_sources(tmp_path)
     monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
 
     def _refuse(*args, **kwargs):
@@ -190,7 +95,7 @@ def test_roslyn_unsafe_batch_shim_is_reported_as_failure(tmp_path, monkeypatch):
 
     graph, failure = build_dep_graph_with_status(tmp_path)
 
-    _assert_heuristic_edge(graph, program, service)
+    _roslyn.assert_import_edge(graph, program, service)
     assert failure is not None
     assert "batch shim invocation refused" in failure
 
@@ -198,19 +103,7 @@ def test_roslyn_unsafe_batch_shim_is_reported_as_failure(tmp_path, monkeypatch):
 def test_build_dep_graph_with_status_is_clean_when_roslyn_succeeds(
     tmp_path, monkeypatch
 ):
-    source = (tmp_path / "Program.cs").resolve()
-    target = (tmp_path / "Services" / "Greeter.cs").resolve()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(
-        {
-            "files": [
-                {"file": str(source), "imports": [str(target)]},
-                {"file": str(target), "imports": []},
-            ]
-        }
-    ).encode("utf-8")
-    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
-    monkeypatch.setattr(deps_mod, "run_bounded", lambda *a, **k: _proc(payload))
+    source, target = _roslyn.two_file_roslyn_setup(tmp_path, monkeypatch)
 
     graph, failure = build_dep_graph_with_status(tmp_path)
 
@@ -219,7 +112,7 @@ def test_build_dep_graph_with_status_is_clean_when_roslyn_succeeds(
 
 
 def test_build_dep_graph_with_status_without_roslyn_is_clean(tmp_path, monkeypatch):
-    _write_heuristic_sources(tmp_path)
+    _roslyn.write_heuristic_sources(tmp_path)
     monkeypatch.delenv("AMUSSIS_CSHARP_ROSLYN_CMD", raising=False)
 
     _graph, failure = build_dep_graph_with_status(tmp_path)
@@ -230,20 +123,12 @@ def test_build_dep_graph_with_status_without_roslyn_is_clean(tmp_path, monkeypat
 def test_build_dep_graph_uses_fallback_when_roslyn_payload_truncated(
     tmp_path, monkeypatch
 ):
-    program, service = _write_heuristic_sources(tmp_path)
-    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
-    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_MAX_OUTPUT_BYTES", "128")
-    monkeypatch.setattr(
-        deps_mod,
-        "run_bounded",
-        lambda *a, **k: _proc(
-            b"{" + b"x" * 2048 + b"}", output_truncated=True
-        ),
+    graph, program, service = _roslyn.heuristic_fallback_with_oversize_output(
+        tmp_path, monkeypatch, output_truncated=True
     )
 
-    graph = build_dep_graph(tmp_path)
-
-    _assert_heuristic_edge(graph, program, service)
+    _roslyn.assert_import_edge(graph, program, service)
+    assert str(service.resolve()) in graph[str(program.resolve())]["imports"]
 
 
 def _roslyn_script_cmd(tmp_path: Path, payload: bytes) -> str:
@@ -321,56 +206,19 @@ def test_roslyn_invalid_utf8_within_budget_falls_back(tmp_path, monkeypatch):
     assert reason
 
 
-@pytest.mark.parametrize(
-    "allowed", [frozenset(), frozenset({"executes_project_build"})]
-)
+@pytest.mark.parametrize("allowed", _roslyn.UNTRUSTED_CAPABILITY_CASES)
 def test_untrusted_roslyn_cli_refused_before_spawn(tmp_path, monkeypatch, allowed):
     """The configured-CLI (cli) capability is the Roslyn consent."""
-    from amussis.base.runtime_state import RuntimeContext, runtime_scope
-
-    calls: list = []
-
-    def _fake_run(*args, **kwargs):
-        calls.append(args)
-        return _proc(b'{"files": []}')
-
-    monkeypatch.setattr(deps_mod, "run_bounded", _fake_run)
-    runtime = RuntimeContext(
-        project_root=tmp_path,
-        untrusted_project=True,
-        allowed_tool_capabilities=allowed,
+    graph, reason, calls = _roslyn.check_untrusted_roslyn_refusal(
+        tmp_path, monkeypatch, allowed
     )
-    with runtime_scope(runtime):
-        graph, reason = _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
-
     assert graph is None
     assert reason is None
     assert calls == []
 
 
 def test_untrusted_roslyn_allowed_invokes_existing_runner(tmp_path, monkeypatch):
-    from amussis.base.runtime_state import RuntimeContext, runtime_scope
-
-    source = (tmp_path / "Program.cs").resolve()
-    source.write_text("class Program {}\n")
-    payload = json.dumps(
-        {"files": [{"file": str(source), "imports": []}]}
-    ).encode()
-    calls: list = []
-
-    def _fake_run(*args, **kwargs):
-        calls.append(args)
-        return _proc(payload)
-
-    monkeypatch.setattr(deps_mod, "run_bounded", _fake_run)
-    monkeypatch.delenv("AMUSSIS_CSHARP_ROSLYN_CMD", raising=False)
-    runtime = RuntimeContext(
-        project_root=tmp_path,
-        untrusted_project=True,
-        allowed_tool_capabilities=frozenset({"cli"}),
-    )
-    with runtime_scope(runtime):
-        _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
+    _graph, calls = _roslyn.exercise_untrusted_roslyn_allowed(tmp_path, monkeypatch)
 
     assert len(calls) == 1
 
@@ -392,7 +240,7 @@ def test_roslyn_edge_limit_reports_edge_budget_failure(tmp_path, monkeypatch, sh
     monkeypatch.setattr(
         deps_mod,
         "run_bounded",
-        lambda *a, **k: _proc(json.dumps(payload).encode("utf-8")),
+        lambda *a, **k: _roslyn.roslyn_proc(json.dumps(payload).encode("utf-8")),
     )
 
     graph, reason = _build_dep_graph_roslyn(tmp_path)
@@ -406,9 +254,9 @@ def test_roslyn_edge_limit_reports_edge_budget_failure(tmp_path, monkeypatch, sh
 
 @pytest.mark.parametrize("payload", [b'{"files": []}', b'{"edges": []}'])
 def test_roslyn_empty_report_is_clean_not_fallback(tmp_path, monkeypatch, payload):
-    _write_heuristic_sources(tmp_path)
+    _roslyn.write_heuristic_sources(tmp_path)
     monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
-    monkeypatch.setattr(deps_mod, "run_bounded", lambda *a, **k: _proc(payload))
+    monkeypatch.setattr(deps_mod, "run_bounded", lambda *a, **k: _roslyn.roslyn_proc(payload))
 
     graph, failure = _build_dep_graph_roslyn(tmp_path)
     assert graph == {}
@@ -446,18 +294,13 @@ def test_untrusted_unparseable_roslyn_template_refused_before_argv(
 
 
 def test_build_dep_graph_logs_static_fallback_warning(tmp_path, monkeypatch, caplog):
-    program, service = _write_heuristic_sources(tmp_path)
-    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
-    monkeypatch.setattr(
-        deps_mod,
-        "run_bounded",
-        lambda *a, **k: _proc(b"", returncode=1, stderr=b"failed"),
-    )
+    program, service = _roslyn.write_heuristic_sources(tmp_path)
+    _roslyn.install_roslyn_failure_runner(monkeypatch)
     caplog.set_level(logging.WARNING, logger=deps_mod.__name__)
 
     graph = build_dep_graph(tmp_path)
 
-    _assert_heuristic_edge(graph, program, service)
+    _roslyn.assert_import_edge(graph, program, service)
     assert any(
         "the Roslyn command exited with status 1" in record.getMessage()
         and "static fallback" in record.getMessage()

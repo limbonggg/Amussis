@@ -361,19 +361,7 @@ def test_all_treesitter_phases_excludes_imports_when_no_import_query():
     assert "Unused imports" not in labels
 
 
-def test_every_shipped_phase_declares_the_detector_ids_it_emits():
-    """Invariant 1 at the phase layer: a crashed phase must name real ids.
-
-    The ids are what ``record_phase_failure`` publishes coverage under, so a
-    shipped phase that omits them would let its crash look clean. Every phase
-    here is instantiated from its shipped factory or config directly -- never
-    through ``available_langs()`` -- so import-order mutation of the global
-    plugin registry cannot change what this audit sees. The expected ids are
-    the phases' own emitted potential keys, not registry membership: generic
-    tool/framework ids (``golangci_lint``, ``astro``, ...) are not in the
-    static detector catalog and adding them is a non-goal.
-    """
-    from amussis.languages._framework.frameworks.phases import framework_phases
+def _assert_shared_phase_detector_ids() -> None:
     from amussis.languages._framework.generic_parts.tool_factories import (
         make_tool_phase,
     )
@@ -382,19 +370,6 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
         _make_structural_phase,
     )
     from amussis.languages._framework.treesitter import JS_SPEC
-    from amussis.languages._framework.treesitter.phases import (
-        make_ast_smells_phase,
-        make_cohesion_phase,
-        make_unused_imports_phase,
-    )
-    from amussis.languages.csharp import CSharpConfig
-    from amussis.languages.cxx import CxxConfig
-    from amussis.languages.dart import DartConfig
-    from amussis.languages.gdscript import GdscriptConfig
-    from amussis.languages.go import GoConfig
-    from amussis.languages.python import PythonConfig
-    from amussis.languages.rust import RustConfig
-    from amussis.languages.typescript import TypeScriptConfig
 
     expected_shared = {
         "Test coverage": {"test_coverage"},
@@ -429,6 +404,16 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
     )
     assert tool_phase.detector_ids == ("golangci_lint",)
 
+
+def _assert_treesitter_and_framework_detector_ids() -> None:
+    from amussis.languages._framework.frameworks.phases import framework_phases
+    from amussis.languages._framework.treesitter import JS_SPEC
+    from amussis.languages._framework.treesitter.phases import (
+        make_ast_smells_phase,
+        make_cohesion_phase,
+        make_unused_imports_phase,
+    )
+
     treesitter = {
         phase.label: set(phase.detector_ids)
         for phase in (
@@ -453,6 +438,17 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
         "Svelte framework smells": {"svelte"},
         "Vue framework smells": {"vue"},
     }
+
+
+def _assert_language_configs_declare_detector_ids() -> None:
+    from amussis.languages.csharp import CSharpConfig
+    from amussis.languages.cxx import CxxConfig
+    from amussis.languages.dart import DartConfig
+    from amussis.languages.gdscript import GdscriptConfig
+    from amussis.languages.go import GoConfig
+    from amussis.languages.python import PythonConfig
+    from amussis.languages.rust import RustConfig
+    from amussis.languages.typescript import TypeScriptConfig
 
     configs = [
         PythonConfig(),
@@ -501,3 +497,20 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
 
     custom = DetectorPhase("Custom detector", lambda _path, _lang: ([], {}))
     assert custom.detector_ids == ()
+
+
+def test_every_shipped_phase_declares_the_detector_ids_it_emits():
+    """Invariant 1 at the phase layer: a crashed phase must name real ids.
+
+    The ids are what ``record_phase_failure`` publishes coverage under, so a
+    shipped phase that omits them would let its crash look clean. Every phase
+    here is instantiated from its shipped factory or config directly -- never
+    through ``available_langs()`` -- so import-order mutation of the global
+    plugin registry cannot change what this audit sees. The expected ids are
+    the phases' own emitted potential keys, not registry membership: generic
+    tool/framework ids (``golangci_lint``, ``astro``, ...) are not in the
+    static detector catalog and adding them is a non-goal.
+    """
+    _assert_shared_phase_detector_ids()
+    _assert_treesitter_and_framework_detector_ids()
+    _assert_language_configs_declare_detector_ids()

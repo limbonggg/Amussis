@@ -25,18 +25,10 @@ from amussis.languages.typescript.detectors.unused import (
     _categorize_unused,
     detect_unused,
 )
-
-
-@pytest.fixture(autouse=True)
-def _root(tmp_path, set_project_root):
-    """Point PROJECT_ROOT at the tmp directory via RuntimeContext."""
-
-
-def _write(tmp_path: Path, name: str, content: str) -> Path:
-    p = tmp_path / name
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(content)
-    return p
+from amussis.languages.typescript.tests._ts_test_helpers import (
+    _root,
+    write_fixture as _write,
+)
 
 
 def _tree_snapshot(root: Path) -> dict[str, tuple[object, ...]]:
@@ -70,6 +62,66 @@ def _tree_snapshot(root: Path) -> dict[str, tuple[object, ...]]:
                 hashlib.sha256(entry.read_bytes()).hexdigest(),
             )
     return snapshot
+
+
+def _read_only_fake_run(compiled: list[Path]):
+    def _fake_run(*args, **kwargs):
+        argv = args[0]
+        config_arg = Path(argv[4])
+        if "--showConfig" in argv:
+            if config_arg.name == "tsconfig.json":
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    json.dumps(
+                        {
+                            "files": ["src/app.ts"],
+                            "references": [{"path": "./tsconfig.lib.json"}],
+                            "compilerOptions": {},
+                        }
+                    ),
+                    "",
+                )
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                json.dumps({"files": [], "references": []}),
+                "",
+            )
+        compiled.append(config_arg)
+        if config_arg.name == "tsconfig.amussis.json":
+            return subprocess.CompletedProcess(
+                argv,
+                1,
+                "src/app.ts(1,7): error TS6133: 'unused' is declared but its value is never read.\n",
+                "",
+            )
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    return _fake_run
+
+
+def _snapshot_permissions(project: Path) -> list[tuple[Path, int]]:
+    permissions: list[tuple[Path, int]] = []
+    entries = sorted(
+        project.rglob("*"),
+        key=lambda path: len(path.parts),
+        reverse=True,
+    )
+    for path in entries:
+        permissions.append((path, stat.S_IMODE(path.stat().st_mode)))
+    permissions.append((project, stat.S_IMODE(project.stat().st_mode)))
+    return permissions
+
+
+def _make_read_only(permissions: list[tuple[Path, int]]) -> None:
+    for path, _ in permissions:
+        path.chmod(0o555 if path.is_dir() else 0o444)
+
+
+def _restore_permissions(permissions: list[tuple[Path, int]]) -> None:
+    for path, mode in permissions:
+        path.chmod(mode)
 
 
 class TestErrorRegex:
@@ -1398,67 +1450,21 @@ class TestReadOnlyScanSafety:
         _write(project, "tsconfig.lib.json", "{}\n")
         _write(project, "src/app.ts", "const unused = 1;\n")
         compiled: list[Path] = []
-
-        def _fake_run(*args, **kwargs):
-            argv = args[0]
-            config_arg = Path(argv[4])
-            if "--showConfig" in argv:
-                if config_arg.name == "tsconfig.json":
-                    return subprocess.CompletedProcess(
-                        argv,
-                        0,
-                        json.dumps(
-                            {
-                                "files": ["src/app.ts"],
-                                "references": [
-                                    {"path": "./tsconfig.lib.json"}
-                                ],
-                                "compilerOptions": {},
-                            }
-                        ),
-                        "",
-                    )
-                return subprocess.CompletedProcess(
-                    argv,
-                    0,
-                    json.dumps({"files": [], "references": []}),
-                    "",
-                )
-            compiled.append(config_arg)
-            if config_arg.name == "tsconfig.amussis.json":
-                return subprocess.CompletedProcess(
-                    argv,
-                    1,
-                    "src/app.ts(1,7): error TS6133: 'unused' is declared but its value is never read.\n",
-                    "",
-                )
-            return subprocess.CompletedProcess(argv, 0, "", "")
-
         monkeypatch.setattr(
             ts_unused_mod,
             "resolve_tool_path",
             lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
         )
-        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+        monkeypatch.setattr(
+            ts_unused_mod, "run_bounded", _read_only_fake_run(compiled)
+        )
 
-        permissions: list[tuple[Path, int]] = []
-        entries = sorted(
-            project.rglob("*"),
-            key=lambda path: len(path.parts),
-            reverse=True,
-        )
-        for path in entries:
-            permissions.append((path, stat.S_IMODE(path.stat().st_mode)))
-        permissions.append(
-            (project, stat.S_IMODE(project.stat().st_mode))
-        )
+        permissions = _snapshot_permissions(project)
         try:
-            for path, _ in permissions:
-                path.chmod(0o555 if path.is_dir() else 0o444)
+            _make_read_only(permissions)
             found, _ = detect_unused(project)
         finally:
-            for path, mode in permissions:
-                path.chmod(mode)
+            _restore_permissions(permissions)
 
         assert [entry["name"] for entry in found] == ["unused"]
         wrappers = [

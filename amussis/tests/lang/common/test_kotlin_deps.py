@@ -10,13 +10,7 @@ from amussis.languages.kotlin.deps import (
     strip_comments_and_strings,
     top_level_names,
 )
-
-
-def _write(root: Path, rel: str, text: str) -> str:
-    path = root / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return str(path)
+from amussis.tests.lang.common._source_writer import write_source
 
 
 def _imports(graph: dict, path: str) -> set[str]:
@@ -71,33 +65,33 @@ def test_strip_keeps_template_references_and_drops_comments() -> None:
 
 
 def test_graph_links_imports_same_package_and_wildcards(tmp_path: Path) -> None:
-    model = _write(
+    model = write_source(
         tmp_path,
         "app/src/main/java/com/acme/model/Models.kt",
         "package com.acme.model\n\nclass Book(val title: String)\nenum class Kind { A, B }\n",
     )
-    helpers = _write(
+    helpers = write_source(
         tmp_path,
         "app/src/main/java/com/acme/model/Helpers.kt",
         "package com.acme.model\n\nfun Book.shout() = title.uppercase()\n",
     )
-    unrelated = _write(
+    unrelated = write_source(
         tmp_path,
         "app/src/main/java/com/acme/model/Unused.kt",
         "package com.acme.model\n\nclass Unused\n",
     )
-    explicit = _write(
+    explicit = write_source(
         tmp_path,
         "app/src/main/java/com/acme/ui/Screen.kt",
         "package com.acme.ui\n\nimport com.acme.model.Book\nimport com.acme.model.Kind.A\n"
         "import com.acme.model.shout as loud\n\nfun show(book: Book) = book.loud()\n",
     )
-    wildcard = _write(
+    wildcard = write_source(
         tmp_path,
         "app/src/main/java/com/acme/ui/List.kt",
         "package com.acme.ui\n\nimport com.acme.model.*\n\nfun list(books: List<Book>) = show(books[0])\n",
     )
-    same_package_test = _write(
+    same_package_test = write_source(
         tmp_path,
         "app/src/test/java/com/acme/model/BookTest.kt",
         "package com.acme.model\n\nclass BookTest { fun t() = Book(\"x\").shout() }\n",
@@ -117,8 +111,8 @@ def test_graph_links_imports_same_package_and_wildcards(tmp_path: Path) -> None:
 
 
 def test_names_in_comments_and_strings_do_not_link(tmp_path: Path) -> None:
-    target = _write(tmp_path, "src/a/Target.kt", "package a\n\nclass Target\n")
-    user = _write(
+    target = write_source(tmp_path, "src/a/Target.kt", "package a\n\nclass Target\n")
+    user = write_source(
         tmp_path,
         "src/a/User.kt",
         'package a\n\n// Target is mentioned here\nval label = "Target"\n',
@@ -128,12 +122,12 @@ def test_names_in_comments_and_strings_do_not_link(tmp_path: Path) -> None:
 
 
 def test_private_top_level_names_do_not_link_files(tmp_path: Path) -> None:
-    measurer = _write(
+    measurer = write_source(
         tmp_path,
         "src/text/Measurer.kt",
         "package text\n\nprivate fun Layout.lines() = 1\nclass Measurer { fun m(p: Pager) = p }\n",
     )
-    pager = _write(
+    pager = write_source(
         tmp_path,
         "src/text/Pager.kt",
         "package text\n\nclass Pager { fun page() { val lines = 3 } }\n",
@@ -144,12 +138,12 @@ def test_private_top_level_names_do_not_link_files(tmp_path: Path) -> None:
 
 
 def test_manifest_components_are_entry_points(tmp_path: Path) -> None:
-    _write(
+    write_source(
         tmp_path,
         "app/build.gradle.kts",
         'android {\n    namespace = "com.acme.app"\n}\n',
     )
-    _write(
+    write_source(
         tmp_path,
         "app/src/main/AndroidManifest.xml",
         '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
@@ -158,23 +152,23 @@ def test_manifest_components_are_entry_points(tmp_path: Path) -> None:
         '    <service android:name="com.acme.app.sync.SyncService" />\n'
         "  </application>\n</manifest>\n",
     )
-    app = _write(tmp_path, "app/src/main/java/com/acme/app/App.kt", "package com.acme.app\n\nclass App\n")
-    activity = _write(
+    app = write_source(tmp_path, "app/src/main/java/com/acme/app/App.kt", "package com.acme.app\n\nclass App\n")
+    activity = write_source(
         tmp_path,
         "app/src/main/java/com/acme/app/MainActivity.kt",
         "package com.acme.app\n\nclass MainActivity\n",
     )
-    service = _write(
+    service = write_source(
         tmp_path,
         "app/src/main/java/com/acme/app/sync/Sync.kt",
         "package com.acme.app.sync\n\nclass SyncService\n",
     )
-    other = _write(
+    other = write_source(
         tmp_path,
         "app/src/main/java/com/acme/app/Other.kt",
         "package com.acme.app\n\nclass Other\n",
     )
-    _write(
+    write_source(
         tmp_path,
         "app/build/intermediates/AndroidManifest.xml",
         '<manifest><application><activity android:name="com.acme.app.Other" /></application></manifest>',
@@ -191,8 +185,8 @@ def test_kotlin_plugin_uses_package_aware_graph(tmp_path: Path) -> None:
     from amussis.languages import get_lang
 
     lang = get_lang("kotlin")
-    a = _write(tmp_path, "src/main/kotlin/p/A.kt", "package p\n\nfun helper() = 1\n")
-    b = _write(tmp_path, "src/main/kotlin/p/B.kt", "package p\n\nval x = helper()\n")
+    a = write_source(tmp_path, "src/main/kotlin/p/A.kt", "package p\n\nfun helper() = 1\n")
+    b = write_source(tmp_path, "src/main/kotlin/p/B.kt", "package p\n\nval x = helper()\n")
     graph = lang.build_dep_graph(tmp_path)
     resolved = {Path(k).resolve(): v for k, v in graph.items()}
     assert resolved[Path(a).resolve()]["importer_count"] == 1

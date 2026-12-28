@@ -39,6 +39,7 @@ from amussis.tests._import_edges import (
     imported_modules,
     imports_under,
 )
+from amussis.tests.lang._split_direct_support import capture_printed_output
 
 
 def test_scaffold_defaults_and_registry_builder() -> None:
@@ -172,23 +173,30 @@ def test_treesitter_grouped_namespaces_are_canonical() -> None:
     assert not (package_root / "compat").exists()
 
 
+def _treesitter_group_module_paths(package_root: Path):
+    for group in ("analysis", "imports", "specs"):
+        yield from (package_root / group).rglob("*.py")
+
+
+def _assert_no_legacy_treesitter_imports(node: ast.AST, module_name: str) -> None:
+    if isinstance(node, ast.ImportFrom):
+        target = node.module or ""
+        assert "treesitter._" not in target, module_name
+        assert not (node.level and target.startswith("_")), (
+            f"{module_name} imports legacy flat module {target!r}"
+        )
+    elif isinstance(node, ast.Import):
+        for alias in node.names:
+            assert "treesitter._" not in alias.name, module_name
+
+
 def test_treesitter_grouped_modules_avoid_legacy_module_path_imports() -> None:
     """Grouped modules must not import the flat `_*.py` modules they replaced."""
     package_root = Path(__file__).resolve().parents[3] / "languages/_framework/treesitter"
-    for group in ("analysis", "imports", "specs"):
-        for module_path in (package_root / group).rglob("*.py"):
-            tree = ast.parse(module_path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom):
-                    assert "treesitter._" not in (node.module or ""), module_path.name
-                    if node.level and (node.module or "").startswith("_"):
-                        raise AssertionError(
-                            f"{module_path.name} imports legacy flat module "
-                            f"{node.module!r}"
-                        )
-                elif isinstance(node, ast.Import):
-                    for alias in node.names:
-                        assert "treesitter._" not in alias.name, module_path.name
+    for module_path in _treesitter_group_module_paths(package_root):
+        tree = ast.parse(module_path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            _assert_no_legacy_treesitter_imports(node, module_path.name)
 
 
 def test_dart_go_commands_use_one_factory_composition_pattern() -> None:
@@ -256,10 +264,7 @@ def test_make_cmd_deps_json_and_text_paths(monkeypatch, tmp_path) -> None:
         top_imports_label="Top imports",
     )
 
-    printed: list[str] = []
-    monkeypatch.setattr("builtins.print", lambda *args, **kwargs: printed.append(" ".join(str(a) for a in args)))
-    monkeypatch.setattr(registry_cmd_mod, "colorize", lambda text, _style: text)
-    monkeypatch.setattr(registry_cmd_mod, "print_table", lambda *args, **kwargs: printed.append("TABLE"))
+    printed = capture_printed_output(monkeypatch, registry_cmd_mod, table=True)
 
     cmd(SimpleNamespace(path=str(tmp_path), json=True, top=5))
     payload = json.loads(printed[-1])
@@ -290,10 +295,7 @@ def test_make_cmd_cycles_orphaned_and_dupes(monkeypatch, tmp_path) -> None:
         file_b: {"imports": set(), "importers": {file_a}, "import_count": 0, "importer_count": 1},
     }
 
-    printed: list[str] = []
-    monkeypatch.setattr("builtins.print", lambda *args, **kwargs: printed.append(" ".join(str(a) for a in args)))
-    monkeypatch.setattr(registry_cmd_mod, "colorize", lambda text, _style: text)
-    monkeypatch.setattr(registry_cmd_mod, "print_table", lambda *args, **kwargs: printed.append("TABLE"))
+    printed = capture_printed_output(monkeypatch, registry_cmd_mod, table=True)
 
     cycle_entries = [{"length": 2, "files": [file_a, file_b]}]
     monkeypatch.setattr(registry_cmd_mod, "detect_cycles", lambda _graph: (cycle_entries, 2))

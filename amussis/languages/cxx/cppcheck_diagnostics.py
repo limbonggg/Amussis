@@ -8,6 +8,27 @@ from pathlib import Path
 from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 
 _CONFIGURATION_IDS = frozenset({"missingInclude", "missingIncludeSystem", "unknownMacro"})
+_CPP_HEADER_SUFFIXES = frozenset({".h", ".hh", ".hpp", ".hxx"})
+
+
+def _is_cpp_header_as_c(message: str, file_value: object) -> bool:
+    return (
+        "invalid C code" in message
+        and Path(str(file_value)).suffix.lower() in _CPP_HEADER_SUFFIXES
+    )
+
+
+def _configuration_problem_message(entry: dict) -> str | None:
+    message = str(entry.get("message", ""))
+    if entry.get("check_id") in _CONFIGURATION_IDS:
+        return message
+    if "Include file:" in message and "not found" in message:
+        return message
+    if "unknown macro here" in message and "configure" in message:
+        return message
+    if _is_cpp_header_as_c(message, entry.get("file", "")):
+        return message
+    return None
 
 
 def configuration_checked_result(result: ToolRunResult) -> ToolRunResult:
@@ -20,16 +41,16 @@ def configuration_checked_result(result: ToolRunResult) -> ToolRunResult:
     if result.status == "error":
         return result
     for entry in result.entries:
-        message = str(entry.get("message", ""))
-        is_missing_include = "Include file:" in message and "not found" in message
-        is_unknown_macro = "unknown macro here" in message and "configure" in message
-        is_cpp_header_as_c = (
-            "invalid C code" in message
-            and Path(str(entry.get("file", ""))).suffix.lower() in {".h", ".hh", ".hpp", ".hxx"}
-        )
-        if entry.get("check_id") in _CONFIGURATION_IDS or is_missing_include or is_unknown_macro or is_cpp_header_as_c:
+        message = _configuration_problem_message(entry)
+        if message is not None:
             return replace(
-                result, entries=[], status="error", error_kind="tool_configuration",
-                message=f"cppcheck requires include paths, macro definitions or language configuration: {message}",
+                result,
+                entries=[],
+                status="error",
+                error_kind="tool_configuration",
+                message=(
+                    "cppcheck requires include paths, macro definitions or "
+                    f"language configuration: {message}"
+                ),
             )
     return result

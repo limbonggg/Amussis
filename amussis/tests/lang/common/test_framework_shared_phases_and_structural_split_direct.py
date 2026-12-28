@@ -16,6 +16,7 @@ import amussis.languages._framework.generic_support.structural as generic_struct
 from amussis.engine.contracts.zones import Zone
 from amussis.engine.detectors.jscpd_adapter import JscpdResult
 from amussis.languages._framework.base.types import LangSecurityResult
+from amussis.tests.lang.common._boilerplate_entries import run_rust_boilerplate_phase
 
 
 def test_phase_dupes_filters_non_production_functions(monkeypatch) -> None:
@@ -90,27 +91,8 @@ def test_phase_boilerplate_duplication_handles_none_and_entries(monkeypatch) -> 
 
 
 def test_phase_boilerplate_duplication_honors_language_minimum(monkeypatch) -> None:
-    entries = [
-        {
-            "id": f"cluster-{window}",
-            "distinct_files": 2,
-            "window_size": window,
-            "sample": ["x = 1"],
-            "locations": [
-                {"file": "src/a.rs", "line": 1},
-                {"file": "src/b.rs", "line": 2},
-            ],
-        }
-        for window in (7, 8)
-    ]
     lang = SimpleNamespace(zone_map=None, boilerplate_min_lines=8)
-    monkeypatch.setattr(
-        review_mod,
-        "detect_with_jscpd_result",
-        lambda _path: JscpdResult(entries=entries),
-    )
-
-    issues, _potentials = review_mod.phase_boilerplate_duplication(Path("."), lang)
+    issues = run_rust_boilerplate_phase(monkeypatch, lang)
 
     assert [issue["id"].rsplit("::", 1)[-1] for issue in issues] == ["cluster-8"]
 

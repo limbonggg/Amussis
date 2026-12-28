@@ -71,28 +71,42 @@ cmd_dupes = make_cmd_dupes(
 )
 
 
+def _refusal_detail_and_advice(
+    label: str, kind: str, result: ToolRunResult
+) -> tuple[str, str]:
+    if kind == "tool_not_found":
+        return (
+            f"`{label}` is not installed (nothing named `{label}` is on PATH)",
+            f"install {label}, then re-run",
+        )
+    if kind == "tool_configuration":
+        return (
+            result.message or "the tool was not given what it needs",
+            "the tool was not given what it needs to check this tree",
+        )
+    return (
+        result.message or "the tool produced no detail",
+        f"see the message above; {label} did not finish",
+    )
+
+
 def _tool_refusal_message(label: str, result: ToolRunResult) -> str:
     """Explain a failed tool run so it cannot be read as a clean result."""
     kind = result.error_kind or "error"
-    if kind == "tool_not_found":
-        detail = f"`{label}` is not installed (nothing named `{label}` is on PATH)"
-        advice = f"install {label}, then re-run"
-    elif kind == "tool_configuration":
-        detail = result.message or "the tool was not given what it needs"
-        advice = "the tool was not given what it needs to check this tree"
-    else:
-        detail = result.message or "the tool produced no detail"
-        advice = f"see the message above; {label} did not finish"
+    detail, advice = _refusal_detail_and_advice(label, kind, result)
     message = (
         f"{label} did not run to completion ({kind}): {detail}\n"
         f"  This is NOT a clean result: {advice}."
     )
     if result.entries:
         count = len(result.entries)
-        noun = "finding" if count == 1 else "findings"
+        if count == 1:
+            noun, verb = "finding", "comes"
+        else:
+            noun, verb = "findings", "come"
         message += (
             f"\n  The {count} parsed {noun} above "
-            f"{'comes' if count == 1 else 'come'} from the incomplete run."
+            f"{verb} from the incomplete run."
         )
     return message
 

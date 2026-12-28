@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from amussis.base.discovery.source import find_source_files
@@ -77,9 +78,12 @@ def detect_smells(path: Path) -> tuple[list[dict], int]:
 
         stripped = _strip_r_comments(content)
         scan_pattern_smells(R_SMELL_CHECKS, filepath, content, stripped, smell_counts)
-        _detect_library_in_function(filepath, content, stripped, smell_counts)
-        _detect_lowercase_extension(filepath, content, stripped, smell_counts)
-        _detect_unnecessary_return(filepath, content, stripped, smell_counts)
+        for detector in (
+            _detect_library_in_function,
+            _detect_lowercase_extension,
+            _detect_unnecessary_return,
+        ):
+            detector(filepath, content, stripped, smell_counts)
 
     entries = build_sorted_entries(R_SMELL_CHECKS, smell_counts, SEVERITY_ORDER)
     return entries, total_files
@@ -111,47 +115,80 @@ def _detect_library_in_function(
         cursor = QueryCursor(fn_query)
         fn_matches = cursor.matches(tree.root_node)
 
-        seen_lines: set[int] = set()
-
+        scan = _LibraryTreeScan(source, filepath, raw_content, smell_counts)
         for _pattern_idx, captures in fn_matches:
             body_node = captures.get("body")
             if not body_node:
                 continue
             body_node = body_node[0] if isinstance(body_node, list) else body_node
-
-            _find_library_calls_in_node(body_node, source, filepath, raw_content, smell_counts, seen_lines)
+            scan.visit(body_node)
 
     except Exception as exc:
         logger.debug("tree-sitter parse failed for %s: %s", filepath, exc)
         _detect_library_in_function_fallback(filepath, raw_content, stripped_content, smell_counts)
 
 
-def _find_library_calls_in_node(node, source: bytes, filepath: str, raw_content: str, smell_counts: dict[str, list[dict]], seen_lines: set[int]) -> None:
-    """Recursively find library()/require() calls inside a node."""
-    stack = [node]
-    while stack:
-        current = stack.pop()
-        
-        if current.type == "call":
-            fn_child = current.child_by_field_name("function")
-            if fn_child and fn_child.type == "identifier":
-                fn_name = source[fn_child.start_byte:fn_child.end_byte].decode(
-                    "utf-8", errors="replace"
-                )
-                if fn_name in ("library", "require"):
-                    line = current.start_point[0] + 1
-                    if line not in seen_lines:
-                        seen_lines.add(line)
-                        smell_counts[_LIBRARY_IN_FN_CHECK_ID].append(
-                            {
-                                "file": filepath,
-                                "line": line,
-                                "content": line_preview(raw_content, line),
-                            }
-                        )
-        
-        for child in current.children:
-            stack.append(child)
+@dataclass
+class _LibraryTreeScan:
+    source: bytes
+    filepath: str
+    raw_content: str
+    smell_counts: dict[str, list[dict]]
+    seen_lines: set[int] = field(default_factory=set)
+
+    def visit(self, node) -> None:
+        """Walk ``node`` and record library()/require() calls inside it."""
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            self._record_call(current)
+            stack.extend(current.children)
+
+    def _record_call(self, current) -> None:
+        if current.type != "call":
+            return
+        fn_child = current.child_by_field_name("function")
+        if not fn_child or fn_child.type != "identifier":
+            return
+        fn_name = self.source[fn_child.start_byte : fn_child.end_byte].decode(
+            "utf-8", errors="replace"
+        )
+        if fn_name not in ("library", "require"):
+            return
+        line = current.start_point[0] + 1
+        if line in self.seen_lines:
+            return
+        self.seen_lines.add(line)
+        self.smell_counts[_LIBRARY_IN_FN_CHECK_ID].append(
+            {
+                "file": self.filepath,
+                "line": line,
+                "content": line_preview(self.raw_content, line),
+            }
+        )
+
+
+def _scan_function_body_end(content: str, brace_start: int) -> int:
+    depth = 1
+    pos = brace_start + 1
+    while pos < len(content) and depth > 0:
+        if content[pos] == "{":
+            depth += 1
+        elif content[pos] == "}":
+            depth -= 1
+        pos += 1
+    return pos
+
+
+def _function_body_ranges(content: str) -> list[tuple[int, int]]:
+    fn_ranges: list[tuple[int, int]] = []
+    for match in _FUNCTION_DEF_RE.finditer(content):
+        start = match.start()
+        brace_start = content.find("{", start)
+        if brace_start == -1:
+            continue
+        fn_ranges.append((brace_start, _scan_function_body_end(content, brace_start)))
+    return fn_ranges
 
 
 def _detect_library_in_function_fallback(
@@ -167,26 +204,7 @@ def _detect_library_in_function_fallback(
     are considered function body braces.
     """
     content = stripped_content
-    
-    fn_ranges: list[tuple[int, int]] = []
-    
-    for match in _FUNCTION_DEF_RE.finditer(content):
-        start = match.start()
-        brace_start = content.find("{", start)
-        if brace_start == -1:
-            continue
-        
-        depth = 1
-        pos = brace_start + 1
-        while pos < len(content) and depth > 0:
-            if content[pos] == "{":
-                depth += 1
-            elif content[pos] == "}":
-                depth -= 1
-            pos += 1
-        
-        fn_ranges.append((brace_start, pos))
-    
+    fn_ranges = _function_body_ranges(content)
     for match in _LIBRARY_IN_FN_RE.finditer(content):
         pos = match.start()
         for start, end in fn_ranges:
@@ -196,7 +214,7 @@ def _detect_library_in_function_fallback(
                     {
                         "file": filepath,
                         "line": line,
-                                "content": line_preview(raw_content, line),
+                        "content": line_preview(raw_content, line),
                     }
                 )
                 break
@@ -222,6 +240,45 @@ def _detect_lowercase_extension(
         )
 
 
+@dataclass
+class _ReturnScan:
+    filepath: str
+    raw_content: str
+    lines: list[str]
+    smell_counts: dict[str, list[dict]]
+    fn_depth: int = 0
+    last_non_empty: dict[int, int] = field(default_factory=dict)
+
+    def open_scopes(self, count: int) -> None:
+        for _ in range(count):
+            self.fn_depth += 1
+            self.last_non_empty[self.fn_depth] = -1
+
+    def close_scopes(self, count: int) -> None:
+        for _ in range(count):
+            if self.fn_depth <= 0:
+                self.fn_depth = 0
+                continue
+            last_line = self.last_non_empty.get(self.fn_depth, -1)
+            self._emit_unnecessary_return(last_line)
+            del self.last_non_empty[self.fn_depth]
+            self.fn_depth -= 1
+
+    def _emit_unnecessary_return(self, last_line: int) -> None:
+        if last_line < 0:
+            return
+        last_stripped = self.lines[last_line].strip()
+        if not (last_stripped.startswith("return(") and last_stripped.endswith(")")):
+            return
+        self.smell_counts[_UNNECESSARY_RETURN_CHECK_ID].append(
+            {
+                "file": self.filepath,
+                "line": last_line + 1,
+                "content": line_preview(self.raw_content, last_line + 1),
+            }
+        )
+
+
 def _detect_unnecessary_return(
     filepath: str,
     raw_content: str,
@@ -232,37 +289,20 @@ def _detect_unnecessary_return(
     if _UNNECESSARY_RETURN_CHECK_ID not in smell_counts:
         return
 
-    lines = stripped_content.splitlines()
-    fn_depth = 0
-    last_non_empty: dict[int, int] = {}
-
-    for i, line in enumerate(lines):
-        stripped = line.strip()
+    scan = _ReturnScan(
+        filepath=filepath,
+        raw_content=raw_content,
+        lines=stripped_content.splitlines(),
+        smell_counts=smell_counts,
+    )
+    for i, line in enumerate(scan.lines):
         opens = line.count("{") - line.count("}")
-
         if opens > 0:
-            for _ in range(opens):
-                fn_depth += 1
-                last_non_empty[fn_depth] = -1
+            scan.open_scopes(opens)
         elif opens < 0:
-            for _ in range(-opens):
-                if fn_depth > 0:
-                    last_line = last_non_empty.get(fn_depth, -1)
-                    if last_line >= 0:
-                        last_stripped = lines[last_line].strip()
-                        if last_stripped.startswith("return(") and last_stripped.endswith(")"):
-                            smell_counts[_UNNECESSARY_RETURN_CHECK_ID].append(
-                                {
-                                    "file": filepath,
-                                    "line": last_line + 1,
-                                    "content": line_preview(raw_content, last_line + 1),
-                                }
-                            )
-                    del last_non_empty[fn_depth]
-                fn_depth = max(0, fn_depth - 1)
-
-        if stripped and fn_depth > 0:
-            last_non_empty[fn_depth] = i
+            scan.close_scopes(-opens)
+        if line.strip() and scan.fn_depth > 0:
+            scan.last_non_empty[scan.fn_depth] = i
 
 
 def _find_r_files(path: Path) -> list[str]:

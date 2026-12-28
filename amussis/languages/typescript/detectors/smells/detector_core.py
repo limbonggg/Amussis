@@ -113,6 +113,95 @@ def _find_opening_brace_line(
     return None
 
 
+class _BodyStartScanner:
+    __slots__ = (
+        "paren_depth",
+        "bracket_depth",
+        "signature_brace_depth",
+        "parameter_list_started",
+        "parameters_closed",
+        "previous_code_character",
+    )
+
+    def __init__(self) -> None:
+        self.paren_depth = 0
+        self.bracket_depth = 0
+        self.signature_brace_depth = 0
+        self.parameter_list_started = False
+        self.parameters_closed = False
+        self.previous_code_character = ""
+
+    def find_body_start(self, code: str) -> int | None:
+        for index, character in enumerate(code):
+            body_start = self._step(character, index)
+            if body_start is not None:
+                return body_start
+        return None
+
+    def _step(self, character: str, index: int) -> int | None:
+        if character == "{":
+            body_start = self._open_brace(index)
+        elif character == "}":
+            if self.signature_brace_depth > 0:
+                self.signature_brace_depth -= 1
+            body_start = None
+        else:
+            self._track_delimiters(character)
+            body_start = None
+        if body_start is None and not character.isspace():
+            self.previous_code_character = character
+        return body_start
+
+    def _track_delimiters(self, character: str) -> None:
+        if character == "(":
+            self.parameter_list_started = True
+            self.paren_depth += 1
+        elif character == ")":
+            self._close_paren()
+        elif character == "[":
+            self.bracket_depth += 1
+        elif character == "]" and self.bracket_depth > 0:
+            self.bracket_depth -= 1
+
+    def _close_paren(self) -> None:
+        if self.paren_depth <= 0:
+            return
+        self.paren_depth -= 1
+        if self.parameter_list_started and self.paren_depth == 0:
+            self.parameters_closed = True
+
+    def _in_signature_context(self) -> bool:
+        return (
+            self.paren_depth == 0
+            and self.bracket_depth == 0
+            and self.parameters_closed
+        )
+
+    def _open_brace(self, index: int) -> int | None:
+        if not self._in_signature_context():
+            return None
+        if self.signature_brace_depth > 0:
+            self.signature_brace_depth += 1
+            return None
+        if self.previous_code_character in ":<|&,(=[":
+            self.signature_brace_depth = 1
+            return None
+        return index
+
+
+def _matching_body_end(code: str, body_start: int) -> int | None:
+    depth = 0
+    for index in range(body_start, len(code)):
+        character = code[index]
+        if character == "{":
+            depth += 1
+        elif character == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
 def _extract_function_body(
     lines: list[str],
     start_line: int,
@@ -122,56 +211,13 @@ def _extract_function_body(
     """Extract the inner body text of a function starting at start_line."""
     segment = "\n".join(lines[start_line : min(start_line + max_scan, len(lines))])
     code = _code_text(segment)
-    paren_depth = 0
-    bracket_depth = 0
-    signature_brace_depth = 0
-    parameter_list_started = False
-    parameters_closed = False
-    previous_code_character = ""
-    body_start: int | None = None
-
-    for index, character in enumerate(code):
-        if character == "(":
-            parameter_list_started = True
-            paren_depth += 1
-        elif character == ")" and paren_depth > 0:
-            paren_depth -= 1
-            if parameter_list_started and paren_depth == 0:
-                parameters_closed = True
-        elif character == "[":
-            bracket_depth += 1
-        elif character == "]" and bracket_depth > 0:
-            bracket_depth -= 1
-        elif character == "{" and paren_depth == 0 and bracket_depth == 0:
-            if not parameters_closed:
-                pass
-            elif signature_brace_depth > 0:
-                signature_brace_depth += 1
-            elif previous_code_character in ":<|&,(=[":
-                signature_brace_depth = 1
-            else:
-                body_start = index
-                break
-        elif character == "}" and signature_brace_depth > 0:
-            signature_brace_depth -= 1
-
-        if not character.isspace():
-            previous_code_character = character
-
+    body_start = _BodyStartScanner().find_body_start(code)
     if body_start is None:
         return None
-
-    depth = 0
-    for index in range(body_start, len(code)):
-        character = code[index]
-        if character == "{":
-            depth += 1
-        elif character == "}":
-            depth -= 1
-            if depth == 0:
-                return segment[body_start + 1 : index]
-
-    return None
+    body_end = _matching_body_end(code, body_start)
+    if body_end is None:
+        return None
+    return segment[body_start + 1 : body_end]
 
 
 def _count_pattern_in_body(body: str, pattern: re.Pattern[str]) -> int:

@@ -1,17 +1,9 @@
 """Tests for responsibility cohesion detector."""
 
-from pathlib import Path
-
 from amussis.languages.python.detectors.responsibility_cohesion import (
     detect_responsibility_cohesion,
 )
-
-
-def _write(tmp_path: Path, rel: str, content: str) -> Path:
-    path = tmp_path / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content)
-    return path
+from amussis.tests.lang.common._source_writer import write_source as _write
 
 
 def _padding_lines(count: int) -> str:

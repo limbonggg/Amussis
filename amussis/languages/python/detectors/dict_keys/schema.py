@@ -178,42 +178,79 @@ def _closest_consensus_key(outlier_key: str, consensus: set[str]) -> str | None:
     return min(candidates)[1] if candidates else None
 
 
+def _schema_drift_issue(
+    *,
+    cluster_size: int,
+    consensus: set[str],
+    key_freq: dict[str, int],
+    member: dict,
+    outlier_key: str,
+) -> dict:
+    close_match = _closest_consensus_key(outlier_key, consensus)
+    present = key_freq[outlier_key]
+    tier = 2 if cluster_size >= 5 else 3
+    confidence = "high" if cluster_size >= 5 else "medium"
+    suggestion = f' Did you mean "{close_match}"?' if close_match else ""
+    return {
+        "file": member["file"],
+        "kind": "schema_drift",
+        "key": outlier_key,
+        "line": member["line"],
+        "tier": tier,
+        "confidence": confidence,
+        "summary": (
+            f"Schema drift: {cluster_size - present}/{cluster_size} dict literals use different "
+            f'key, but {member["file"]}:{member["line"]} uses "{outlier_key}".{suggestion}'
+        ),
+        "detail": (
+            f'Cluster of {cluster_size} similar dict literals. Key "{outlier_key}" appears in '
+            f"only {present}. Consensus keys: {sorted(consensus)}"
+        ),
+    }
+
+
+def _member_drift_issues(
+    member: dict,
+    *,
+    cluster_size: int,
+    consensus: set[str],
+    key_freq: dict[str, int],
+) -> list[dict]:
+    return [
+        _schema_drift_issue(
+            cluster_size=cluster_size,
+            consensus=consensus,
+            key_freq=key_freq,
+            member=member,
+            outlier_key=outlier_key,
+        )
+        for outlier_key in sorted(member["keys"] - consensus)
+    ]
+
+
+def _cluster_drift_issues(cluster: list[dict]) -> list[dict]:
+    if len(cluster) < 3:
+        return []
+    key_freq = _cluster_key_frequency(cluster)
+    threshold = 0.3 * len(cluster)
+    consensus = {key for key, count in key_freq.items() if count >= threshold}
+    issues: list[dict] = []
+    for member in cluster:
+        issues.extend(
+            _member_drift_issues(
+                member,
+                cluster_size=len(cluster),
+                consensus=consensus,
+                key_freq=key_freq,
+            )
+        )
+    return issues
+
+
 def _build_schema_drift_issues(clusters: list[list[dict]]) -> list[dict]:
     issues: list[dict] = []
     for cluster in clusters:
-        if len(cluster) < 3:
-            continue
-
-        key_freq = _cluster_key_frequency(cluster)
-        threshold = 0.3 * len(cluster)
-        consensus = {key for key, count in key_freq.items() if count >= threshold}
-
-        for member in cluster:
-            outlier_keys = member["keys"] - consensus
-            for outlier_key in sorted(outlier_keys):
-                close_match = _closest_consensus_key(outlier_key, consensus)
-                present = key_freq[outlier_key]
-                tier = 2 if len(cluster) >= 5 else 3
-                confidence = "high" if len(cluster) >= 5 else "medium"
-                suggestion = f' Did you mean "{close_match}"?' if close_match else ""
-                issues.append(
-                    {
-                        "file": member["file"],
-                        "kind": "schema_drift",
-                        "key": outlier_key,
-                        "line": member["line"],
-                        "tier": tier,
-                        "confidence": confidence,
-                        "summary": (
-                            f"Schema drift: {len(cluster) - present}/{len(cluster)} dict literals use different "
-                            f'key, but {member["file"]}:{member["line"]} uses "{outlier_key}".{suggestion}'
-                        ),
-                        "detail": (
-                            f'Cluster of {len(cluster)} similar dict literals. Key "{outlier_key}" appears in '
-                            f"only {present}. Consensus keys: {sorted(consensus)}"
-                        ),
-                    }
-                )
+        issues.extend(_cluster_drift_issues(cluster))
     return issues
 
 
@@ -221,6 +258,84 @@ def _issue_locator(issue: dict) -> tuple[str, int, str]:
     """Return the stable locator shared by schema-drift findings and literals."""
 
     return str(issue["file"]), int(issue["line"]), str(issue["key"])
+
+
+def _schema_literal_indices(literals: list[dict]) -> list[int]:
+    return [
+        literal_idx
+        for literal_idx, literal in enumerate(literals)
+        if literal.get("comparison_scope", "generic").startswith(
+            "schema-constructor:"
+        )
+    ]
+
+
+def _is_cross_scope_similar(
+    literal: dict, candidate: dict, comparison_scope: str
+) -> bool:
+    if candidate.get("comparison_scope", "generic") == comparison_scope:
+        return False
+    return _jaccard(literal["keys"], candidate["keys"]) >= 0.8
+
+
+def _cross_scope_candidate_indices(
+    literals: list[dict],
+    index: _PrefixIndex,
+    literal_idx: int,
+) -> list[int]:
+    literal = literals[literal_idx]
+    comparison_scope = literal.get("comparison_scope", "generic")
+    candidates = {
+        candidate_idx
+        for token in index.prefixes[literal_idx]
+        for candidate_idx in index.postings[token]
+        if candidate_idx != literal_idx
+        and _is_cross_scope_similar(
+            literal, literals[candidate_idx], comparison_scope
+        )
+    }
+    return sorted(candidates)
+
+
+def _locator_matches_literal(locator: tuple[str, int, str], literal: dict) -> bool:
+    return (
+        locator[0] == literal["file"]
+        and locator[1] == literal["line"]
+        and locator[2] in literal["keys"]
+    )
+
+
+def _schema_scope_corrections(
+    literal: dict,
+    cross_scope_indices: list[int],
+    literals: list[dict],
+    scoped_locators: set[tuple[str, int, str]],
+) -> list[dict]:
+    comparison_scope = literal.get("comparison_scope", "generic")
+    cross_scope_cluster = [
+        literal,
+        *(literals[candidate_idx] for candidate_idx in cross_scope_indices),
+    ]
+    corrections: list[dict] = []
+    for issue in _build_schema_drift_issues([cross_scope_cluster]):
+        locator = _issue_locator(issue)
+        if locator in scoped_locators:
+            continue
+        if not _locator_matches_literal(locator, literal):
+            continue
+        corrections.append(
+            {
+                "file": locator[0],
+                "line": locator[1],
+                "key": locator[2],
+                "tier": issue["tier"],
+                "confidence": issue["confidence"],
+                "summary": issue["summary"],
+                "comparison_scope": comparison_scope,
+                "rule": _SCHEMA_CONSTRUCTOR_SCOPE_CORRECTION_RULE,
+            }
+        )
+    return corrections
 
 
 def _semantic_correction_entries(
@@ -237,60 +352,24 @@ def _semantic_correction_entries(
 
     scoped_locators = {_issue_locator(issue) for issue in scoped_issues}
     corrections: list[dict] = []
-    schema_indices = [
-        literal_idx
-        for literal_idx, literal in enumerate(literals)
-        if literal.get("comparison_scope", "generic").startswith(
-            "schema-constructor:"
-        )
-    ]
+    schema_indices = _schema_literal_indices(literals)
     if not schema_indices:
         return corrections
     index = _PrefixIndex(literals, 0.8)
 
     for literal_idx in schema_indices:
         literal = literals[literal_idx]
-        comparison_scope = literal.get("comparison_scope", "generic")
-        cross_scope_indices = sorted(
-            {
-                candidate_idx
-                for token in index.prefixes[literal_idx]
-                for candidate_idx in index.postings[token]
-                if candidate_idx != literal_idx
-                and literals[candidate_idx].get("comparison_scope", "generic")
-                != comparison_scope
-                and _jaccard(literal["keys"], literals[candidate_idx]["keys"]) >= 0.8
-            }
+        cross_scope_indices = _cross_scope_candidate_indices(
+            literals, index, literal_idx
         )
         if len(cross_scope_indices) < 2:
             # A cluster needs three members before it can report drift.
             continue
-        cross_scope_cluster = [
-            literal,
-            *(literals[candidate_idx] for candidate_idx in cross_scope_indices),
-        ]
-        for issue in _build_schema_drift_issues([cross_scope_cluster]):
-            locator = _issue_locator(issue)
-            if locator in scoped_locators:
-                continue
-            if (
-                locator[0] != literal["file"]
-                or locator[1] != literal["line"]
-                or locator[2] not in literal["keys"]
-            ):
-                continue
-            corrections.append(
-                {
-                    "file": locator[0],
-                    "line": locator[1],
-                    "key": locator[2],
-                    "tier": issue["tier"],
-                    "confidence": issue["confidence"],
-                    "summary": issue["summary"],
-                    "comparison_scope": comparison_scope,
-                    "rule": _SCHEMA_CONSTRUCTOR_SCOPE_CORRECTION_RULE,
-                }
+        corrections.extend(
+            _schema_scope_corrections(
+                literal, cross_scope_indices, literals, scoped_locators
             )
+        )
 
     return corrections
 

@@ -79,42 +79,74 @@ def _parse_command_tokens(entry: dict[str, Any]) -> list[str]:
     return arguments
 
 
-def load_compile_commands(path: Path) -> list[CompileCommand]:
-    """Read root metadata once; ignore malformed entries without losing peers."""
-    root = path.resolve()
+def _read_compile_commands_payload(root: Path) -> list[Any] | None:
     try:
         payload = json.loads((root / "compile_commands.json").read_text())
     except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-        return []
-    if not isinstance(payload, list):
-        return []
+        return None
+    return payload if isinstance(payload, list) else None
 
+
+def _valid_compile_entry_paths(
+    entry: dict[str, Any],
+) -> tuple[str, object] | None:
+    file_value = entry.get("file")
+    directory_value = entry.get("directory")
+    if not isinstance(file_value, str) or not file_value.strip():
+        return None
+    if "\0" in file_value:
+        return None
+    if isinstance(directory_value, str) and "\0" in directory_value:
+        return None
+    return file_value, directory_value
+
+
+def _resolve_entry_directory(directory_value: object, root: Path) -> Path:
+    directory = (
+        Path(directory_value)
+        if isinstance(directory_value, str) and directory_value.strip()
+        else root
+    )
+    if not directory.is_absolute():
+        directory = root / directory
+    return directory.resolve()
+
+
+def _absolute_source_path(file_value: str, directory: Path) -> Path:
+    source = Path(file_value)
+    if not source.is_absolute():
+        source = directory / source
+    return source
+
+
+def _compile_command_for_entry(
+    entry: dict[str, Any], root: Path
+) -> CompileCommand | None:
+    paths = _valid_compile_entry_paths(entry)
+    if paths is None:
+        return None
+    file_value, directory_value = paths
+    try:
+        directory = _resolve_entry_directory(directory_value, root)
+        source = _absolute_source_path(file_value, directory)
+        arguments = _parse_command_tokens(entry)
+        source = source.resolve()
+    except (ValueError, OSError):
+        return None
+    return CompileCommand(str(source), directory, arguments)
+
+
+def load_compile_commands(path: Path) -> list[CompileCommand]:
+    """Read root metadata once; ignore malformed entries without losing peers."""
+    root = path.resolve()
+    payload = _read_compile_commands_payload(root)
+    if payload is None:
+        return []
     commands: list[CompileCommand] = []
     for entry in payload:
         if not isinstance(entry, dict):
             continue
-        file_value = entry.get("file")
-        directory_value = entry.get("directory")
-        if not isinstance(file_value, str) or not file_value.strip():
-            continue
-        if "\0" in file_value or (
-            isinstance(directory_value, str) and "\0" in directory_value
-        ):
-            continue
-        try:
-            directory = (
-                Path(directory_value)
-                if isinstance(directory_value, str) and directory_value.strip()
-                else root
-            )
-            if not directory.is_absolute():
-                directory = root / directory
-            directory = directory.resolve()
-            source = Path(file_value)
-            if not source.is_absolute():
-                source = directory / source
-            arguments = _parse_command_tokens(entry)
-            commands.append(CompileCommand(str(source.resolve()), directory, arguments))
-        except (ValueError, OSError):
-            continue
+        command = _compile_command_for_entry(entry, root)
+        if command is not None:
+            commands.append(command)
     return commands

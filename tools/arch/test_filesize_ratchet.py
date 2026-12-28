@@ -36,7 +36,7 @@ import filesize_lint  # noqa: E402
 # and may only shrink as modules are split and leave the baseline.
 # Raising it is a policy decision: it admits a brand-new oversized
 # module to the grandfathered set instead of forcing the split.
-MAX_BASELINE_FILES = 44
+MAX_BASELINE_FILES = 41
 
 # Per-file size ceilings for the grandfathered census (the analogue of
 # the facade ratchet's ``MAX_BASELINE_PAIRS``).  ``--write-baseline``
@@ -78,18 +78,15 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/intelligence/review/importing/coverage.py": 625,
     "amussis/intelligence/review/importing/parse.py": 891,
     "amussis/intelligence/review/importing/policy.py": 533,
-    "amussis/languages/_framework/base/shared_phases_helpers.py": 543,
-    "amussis/languages/_framework/base/shared_phases_review.py": 562,
+    "amussis/languages/_framework/base/shared_phases_helpers.py": 533,
+    "amussis/languages/_framework/base/shared_phases_review.py": 524,
     "amussis/languages/_framework/frameworks/specs/nextjs.py": 599,
-    "amussis/languages/_framework/generic_support/capabilities.py": 558,
+    "amussis/languages/_framework/generic_support/capabilities.py": 545,
     "amussis/languages/_framework/registry/discovery.py": 560,
-    "amussis/languages/python/detectors/bandit_adapter.py": 539,
-    "amussis/languages/python/detectors/import_linter_adapter.py": 803,
+    "amussis/languages/python/detectors/import_linter_adapter.py": 800,
     "amussis/languages/python/test_coverage.py": 553,
-    "amussis/languages/rust/detectors/api.py": 553,
+    "amussis/languages/rust/detectors/api.py": 508,
     "amussis/languages/rust/review.py": 567,
-    "amussis/languages/rust/tools.py": 680,
-    "amussis/languages/rust/tools_messages.py": 532,
 }
 
 

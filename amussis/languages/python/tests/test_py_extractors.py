@@ -247,6 +247,31 @@ class TestExtractPyClasses:
         assert cls.loc >= 50
         assert len(cls.methods) >= 10
 
+    def test_small_class_skipped(self, tmp_path):
+        code = "class Small:\n    x = 1\n    def foo(self): pass\n"
+        fp = tmp_path / "small.py"
+        fp.write_text(code)
+        classes = extract_py_classes(tmp_path)
+        names = {c.name for c in classes}
+        assert "Small" not in names
+
+    def test_base_classes_extracted(self, tmp_path):
+        methods = "\n".join(
+            f"    def m{i}(self):\n"
+            + "\n".join(f"        x_{j} = {j}" for j in range(5))
+            for i in range(10)
+        )
+        code = f"class Child(Parent, SomeMixin):\n{methods}\n"
+        fp = tmp_path / "child.py"
+        fp.write_text(code)
+        classes = extract_py_classes(tmp_path)
+        if classes:
+            cls = classes[0]
+            assert "Parent" in cls.base_classes
+            assert "SomeMixin" not in cls.base_classes
+
+
+class TestExtractPyClassAttributes:
     def test_class_with_init_attributes(self, tmp_path):
         body = "\n".join(f"        self.attr_{i} = {i}" for i in range(8))
         methods = "\n".join(
@@ -304,29 +329,6 @@ class TestExtractPyClasses:
         if classes:
             cls = classes[0]
             assert {"code", "retries"}.issubset(set(cls.attributes))
-
-    def test_small_class_skipped(self, tmp_path):
-        code = "class Small:\n    x = 1\n    def foo(self): pass\n"
-        fp = tmp_path / "small.py"
-        fp.write_text(code)
-        classes = extract_py_classes(tmp_path)
-        names = {c.name for c in classes}
-        assert "Small" not in names
-
-    def test_base_classes_extracted(self, tmp_path):
-        methods = "\n".join(
-            f"    def m{i}(self):\n"
-            + "\n".join(f"        x_{j} = {j}" for j in range(5))
-            for i in range(10)
-        )
-        code = f"class Child(Parent, SomeMixin):\n{methods}\n"
-        fp = tmp_path / "child.py"
-        fp.write_text(code)
-        classes = extract_py_classes(tmp_path)
-        if classes:
-            cls = classes[0]
-            assert "Parent" in cls.base_classes
-            assert "SomeMixin" not in cls.base_classes
 
 
 class TestDetectPassthrough:

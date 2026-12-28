@@ -6,15 +6,8 @@ from amussis.languages.python.detectors.facade import (
     detect_reexport_facades,
     detect_py_facade,
 )
-
-
-def _make_graph_entry(importer_count: int = 0) -> dict:
-    return {
-        "imports": set(),
-        "importers": set(),
-        "import_count": 0,
-        "importer_count": importer_count,
-    }
+from amussis.tests.detectors._graph_test_helpers import graph_entry as _make_graph_entry
+from amussis.tests.lang.common._source_writer import write_source
 
 
 class TestIsPyFacade:
@@ -109,19 +102,17 @@ class TestDetectReexportFacades:
         assert total == 1
 
     def test_too_many_importers_excluded(self, tmp_path):
-        f = tmp_path / "facade.py"
-        f.write_text("from .core import A, B\n")
+        f = write_source(tmp_path, "facade.py", "from .core import A, B\n")
 
-        graph = {str(f): _make_graph_entry(importer_count=21)}
+        graph = {f: _make_graph_entry(importer_count=21)}
         entries, total = detect_reexport_facades(graph)
         assert entries == []
         assert total == 1
 
     def test_default_threshold_allows_moderate_importers(self, tmp_path):
-        f = tmp_path / "facade.py"
-        f.write_text("from .core import A\n")
+        f = write_source(tmp_path, "facade.py", "from .core import A\n")
 
-        graph = {str(f): _make_graph_entry(importer_count=3)}
+        graph = {f: _make_graph_entry(importer_count=3)}
         entries, total = detect_reexport_facades(graph)
         assert len(entries) == 1
         assert total == 1

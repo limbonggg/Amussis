@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import amussis.languages.python._helpers as python_helpers_mod
+from amussis.tests.lang._split_direct_support import stub_discovered_functions
 
 
 def test_py_extract_functions_aggregates_from_discovered_files(monkeypatch) -> None:
-    monkeypatch.setattr(python_helpers_mod, "find_py_files", lambda _path: ["src/a.py", "src/b.py"])
-    monkeypatch.setattr(
+    stub_discovered_functions(
+        monkeypatch,
         python_helpers_mod,
-        "extract_py_functions",
-        lambda filepath: [SimpleNamespace(name=f"fn-{Path(filepath).stem}")],
+        find_attr="find_py_files",
+        extract_attr="extract_py_functions",
+        files=["src/a.py", "src/b.py"],
     )
 
     functions = python_helpers_mod.py_extract_functions(Path("."))

@@ -18,18 +18,12 @@ import amussis.languages.typescript.detectors.react.state_sync as react_state_sy
 import amussis.languages.typescript.detectors.smells as smells_detector_mod
 
 
-def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
-    smell_entries, total_smell_files = smells_detector_mod.detect_smells(path)
-    normalized_smells = normalize_smell_entries(smell_entries)
-    results = make_smell_issues(
-        [entry.to_mapping() for entry in normalized_smells],
-        log,
-    )
-
-    react_entries, total_effects = react_state_sync_mod.detect_state_sync(path)
-    for entry in react_entries:
+def _state_sync_issues(path: Path) -> tuple[list[Issue], int]:
+    entries, total_effects = react_state_sync_mod.detect_state_sync(path)
+    issues: list[Issue] = []
+    for entry in entries:
         setter_str = ", ".join(entry["setters"])
-        results.append(
+        issues.append(
             make_issue(
                 "react",
                 entry["file"],
@@ -40,13 +34,17 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
                 detail={"line": entry["line"], "setters": entry["setters"]},
             )
         )
-    if react_entries:
-        log(f"         react: {len(react_entries)} state sync anti-patterns")
+    if entries:
+        log(f"         react: {len(entries)} state sync anti-patterns")
+    return issues, total_effects
 
-    nesting_entries, _ = react_context_mod.detect_context_nesting(path)
-    for entry in nesting_entries:
+
+def _context_nesting_issues(path: Path) -> list[Issue]:
+    entries, _ = react_context_mod.detect_context_nesting(path)
+    issues: list[Issue] = []
+    for entry in entries:
         providers_str = " → ".join(entry["providers"][:5])
-        results.append(
+        issues.append(
             make_issue(
                 "react",
                 entry["file"],
@@ -57,12 +55,16 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
                 detail={"depth": entry["depth"], "providers": entry["providers"]},
             )
         )
-    if nesting_entries:
-        log(f"         react: {len(nesting_entries)} deep provider nesting")
+    if entries:
+        log(f"         react: {len(entries)} deep provider nesting")
+    return issues
 
-    hook_entries, _ = react_hook_bloat_mod.detect_hook_return_bloat(path)
-    for entry in hook_entries:
-        results.append(
+
+def _hook_bloat_issues(path: Path) -> list[Issue]:
+    entries, _ = react_hook_bloat_mod.detect_hook_return_bloat(path)
+    issues: list[Issue] = []
+    for entry in entries:
+        issues.append(
             make_issue(
                 "react",
                 entry["file"],
@@ -77,13 +79,17 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
                 },
             )
         )
-    if hook_entries:
-        log(f"         react: {len(hook_entries)} bloated hook returns")
+    if entries:
+        log(f"         react: {len(entries)} bloated hook returns")
+    return issues
 
-    bool_entries, _ = react_hook_bloat_mod.detect_boolean_state_explosion(path)
-    for entry in bool_entries:
+
+def _bool_state_issues(path: Path) -> list[Issue]:
+    entries, _ = react_hook_bloat_mod.detect_boolean_state_explosion(path)
+    issues: list[Issue] = []
+    for entry in entries:
         states_str = ", ".join(entry["states"][:5])
-        results.append(
+        issues.append(
             make_issue(
                 "react",
                 entry["file"],
@@ -102,8 +108,24 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
                 },
             )
         )
-    if bool_entries:
-        log(f"         react: {len(bool_entries)} boolean state explosions")
+    if entries:
+        log(f"         react: {len(entries)} boolean state explosions")
+    return issues
+
+
+def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
+    smell_entries, total_smell_files = smells_detector_mod.detect_smells(path)
+    normalized_smells = normalize_smell_entries(smell_entries)
+    results = make_smell_issues(
+        [entry.to_mapping() for entry in normalized_smells],
+        log,
+    )
+
+    state_sync_issues, total_effects = _state_sync_issues(path)
+    results.extend(state_sync_issues)
+    results.extend(_context_nesting_issues(path))
+    results.extend(_hook_bloat_issues(path))
+    results.extend(_bool_state_issues(path))
 
     potentials: dict[str, int] = {
         "smells": adjust_potential(lang.zone_map, total_smell_files),

@@ -6,15 +6,19 @@ from pathlib import Path
 
 from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
-from amussis.engine.detectors import complexity as complexity_detector_mod
 from amussis.engine.detectors import flat_dirs as flat_dirs_detector_mod
 from amussis.engine.detectors import gods as gods_detector_mod
 from amussis.engine.detectors import graph as graph_detector_mod
-from amussis.engine.detectors import large as large_detector_mod
-from amussis.engine.detectors import orphaned as orphaned_detector_mod
 from amussis.engine.detectors import satd as satd_detector_mod
-from amussis.engine.detectors import single_use as single_use_detector_mod
 from amussis.engine.detectors.base import ComplexitySignal, GodRule
+from amussis.languages._framework.base.shared_phases_structural import (
+    _CouplingScan,
+    _collect_flat_dir_signals,
+    _collect_orphaned_coupling,
+    _collect_satd_signals,
+    _collect_single_use_coupling,
+    collect_base_structural_signals,
+)
 from amussis.languages._framework.base.structural import (
     add_structural_signal,
     merge_structural_signals,
@@ -22,11 +26,7 @@ from amussis.languages._framework.base.structural import (
 from amussis.languages._framework.issue_factories import (
     make_cycle_issues,
     make_facade_issues,
-    make_flat_dir_issues,
-    make_orphaned_issues,
     make_passthrough_issues,
-    make_satd_issues,
-    make_single_use_issues,
 )
 from amussis.languages._framework.runtime_support.runtime import LangRun
 from amussis.languages.python._source_cache import source_cache_scope
@@ -49,32 +49,9 @@ def run_phase_structural(
 ) -> tuple[list[Issue], dict[str, int]]:
     """Merge large + complexity + god classes into structural issues."""
     structural: dict[str, dict] = {}
-
-    large_entries, file_count = large_detector_mod.detect_large_files(
-        path, file_finder=lang.file_finder, threshold=lang.large_threshold
+    file_count = collect_base_structural_signals(
+        path, lang, structural, complexity_signals
     )
-    for entry in large_entries:
-        add_structural_signal(
-            structural,
-            entry["file"],
-            f"large ({entry['loc']} LOC)",
-            {"loc": entry["loc"]},
-        )
-
-    complexity_entries, _ = complexity_detector_mod.detect_complexity(
-        path,
-        signals=complexity_signals,
-        file_finder=lang.file_finder,
-        threshold=lang.complexity_threshold,
-    )
-    for entry in complexity_entries:
-        add_structural_signal(
-            structural,
-            entry["file"],
-            f"complexity score {entry['score']}",
-            {"complexity_score": entry["score"], "complexity_signals": entry["signals"]},
-        )
-        lang.complexity_map[entry["file"]] = entry["score"]
 
     god_entries, _ = gods_detector_mod.detect_gods(extract_py_classes(path), god_rules)
     for entry in god_entries:
@@ -86,13 +63,10 @@ def run_phase_structural(
         )
 
     results = merge_structural_signals(structural, log_fn)
-
-    flat_entries, dir_count = flat_dirs_detector_mod.detect_flat_dirs(
-        path,
-        file_finder=lang.file_finder,
-        config=flat_dirs_detector_mod.FlatDirDetectionConfig(),
+    flat_issues, dir_count = _collect_flat_dir_signals(
+        path, lang, log_fn, flat_dirs_detector_mod.detect_flat_dirs
     )
-    results.extend(make_flat_dir_issues(flat_entries, log_fn))
+    results.extend(flat_issues)
 
     passthrough_entries = detect_passthrough_functions(path)
     results.extend(
@@ -104,11 +78,10 @@ def run_phase_structural(
         )
     )
 
-    satd_entries, satd_examined = satd_detector_mod.detect_satd(
-        path, lang.file_finder
+    satd_issues, satd_examined = _collect_satd_signals(
+        path, lang, log_fn, satd_detector_mod.detect_satd
     )
-    satd_entries = filter_entries(lang.zone_map, satd_entries, "satd")
-    results.extend(make_satd_issues(satd_entries, log_fn))
+    results.extend(satd_issues)
 
     potentials = {
         "structural": adjust_potential(lang.zone_map, file_count),
@@ -125,39 +98,54 @@ def run_phase_coupling(path: Path, lang: LangRun, *, log_fn) -> tuple[list[Issue
         return _run_phase_coupling(path, lang, log_fn=log_fn)
 
 
+def _mixin_contract_issue(entry: dict) -> Issue:
+    attr_preview = ", ".join(entry["required_attrs"][:4])
+    if len(entry["required_attrs"]) > 4:
+        attr_preview += f", +{len(entry['required_attrs']) - 4} more"
+    required_count = entry["required_count"]
+    tier = 4 if required_count >= 6 else 3
+    confidence = "high" if required_count >= 6 else "medium"
+    return make_issue(
+        "coupling",
+        entry["file"],
+        entry["class"],
+        tier=tier,
+        confidence=confidence,
+        summary=(
+            f"Implicit host contract: {entry['class']} depends on {required_count} "
+            f"undeclared self attrs ({attr_preview})"
+        ),
+        detail={
+            "subtype": "implicit_mixin_contract",
+            "required_attrs": entry["required_attrs"],
+            "required_count": required_count,
+            "line": entry.get("line"),
+        },
+    )
+
+
 def _run_phase_coupling(
     path: Path, lang: LangRun, *, log_fn
 ) -> tuple[list[Issue], dict[str, int]]:
     graph = deps_detector_mod.build_dep_graph(path)
     lang.dep_graph = graph
     zone_map = lang.zone_map
-
-    single_entries, single_candidates = (
-        single_use_detector_mod.detect_single_use_abstractions(
-            path, graph, barrel_names=lang.barrel_names
-        )
+    scan = _CouplingScan(
+        path,
+        graph,
+        lang,
+        log_fn,
+        dynamic_import_finder=deps_detector_mod.find_python_dynamic_imports,
+        skip_dir_names={"commands"},
     )
-    single_entries = filter_entries(zone_map, single_entries, "single_use")
-    results = make_single_use_issues(
-        single_entries, lang.get_area, skip_dir_names={"commands"}, stderr_fn=log_fn
-    )
+    results, single_candidates = _collect_single_use_coupling(scan)
 
     cycle_entries, _ = graph_detector_mod.detect_cycles(graph)
     cycle_entries = filter_entries(zone_map, cycle_entries, "cycles", file_key="files")
     results.extend(make_cycle_issues(cycle_entries, log_fn))
 
-    orphan_entries, total_graph_files = orphaned_detector_mod.detect_orphaned_files(
-        path,
-        graph,
-        extensions=lang.extensions,
-        options=orphaned_detector_mod.OrphanedDetectionOptions(
-            extra_entry_patterns=lang.entry_patterns,
-            extra_barrel_names=lang.barrel_names,
-            dynamic_import_finder=deps_detector_mod.find_python_dynamic_imports,
-        ),
-    )
-    orphan_entries = filter_entries(zone_map, orphan_entries, "orphaned")
-    results.extend(make_orphaned_issues(orphan_entries, log_fn))
+    orphan_issues, total_graph_files = _collect_orphaned_coupling(scan)
+    results.extend(orphan_issues)
 
     facade_entries, _ = facade_detector_mod.detect_reexport_facades(graph)
     facade_entries = filter_entries(zone_map, facade_entries, "facade")
@@ -168,31 +156,7 @@ def _run_phase_coupling(
     )
     mixin_entries = filter_entries(zone_map, mixin_entries, "coupling")
     for entry in mixin_entries:
-        attr_preview = ", ".join(entry["required_attrs"][:4])
-        if len(entry["required_attrs"]) > 4:
-            attr_preview += f", +{len(entry['required_attrs']) - 4} more"
-        required_count = entry["required_count"]
-        tier = 4 if required_count >= 6 else 3
-        confidence = "high" if required_count >= 6 else "medium"
-        results.append(
-            make_issue(
-                "coupling",
-                entry["file"],
-                entry["class"],
-                tier=tier,
-                confidence=confidence,
-                summary=(
-                    f"Implicit host contract: {entry['class']} depends on {required_count} "
-                    f"undeclared self attrs ({attr_preview})"
-                ),
-                detail={
-                    "subtype": "implicit_mixin_contract",
-                    "required_attrs": entry["required_attrs"],
-                    "required_count": required_count,
-                    "line": entry.get("line"),
-                },
-            )
-        )
+        results.append(_mixin_contract_issue(entry))
 
     log_fn(f"         -> {len(results)} coupling/structural issues total")
     potentials = {

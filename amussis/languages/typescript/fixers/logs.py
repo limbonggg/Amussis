@@ -143,6 +143,72 @@ def _standalone_log_end(
     return None
 
 
+def _warn_skip(entry: dict, reason: str) -> None:
+    print(
+        colorize(
+            f"  Warn: skipping {rel(entry['file'])}:{entry['line']} — {reason}",
+            "yellow",
+        ),
+        file=sys.stderr,
+    )
+
+
+def _entry_removal_end(
+    entry: dict,
+    lines: list[str],
+    masked_lines: list[str],
+    group_depths: list[tuple[int, int]],
+    control_index: BracelessControlIndex,
+) -> tuple[int, int] | None:
+    start = entry["line"] - 1
+    if start < 0 or start >= len(lines):
+        return None
+    if is_logger_wrapper_context(lines, start):
+        return None
+    if control_index.is_braceless(start):
+        _warn_skip(entry, "it is the body of a braceless control header")
+        return None
+    end = _standalone_log_end(masked_lines, start, group_depths)
+    if end is None:
+        _warn_skip(entry, "log call is not a standalone statement")
+        return None
+    region = "".join(lines[start : end + 1])
+    if region.count("(") > 1 or _ASSIGN_IN_ARGS_RE.search(region):
+        _warn_skip(entry, "arguments carry side effects")
+        return None
+    return start, end
+
+
+def _prospective_removal(
+    entry: dict,
+    lines: list[str],
+    masked_lines: list[str],
+    group_depths: list[tuple[int, int]],
+    control_index: BracelessControlIndex,
+    asi_guard: AsiJoinGuard,
+    lines_to_remove: set[int],
+) -> set[int] | None:
+    bounds = _entry_removal_end(
+        entry, lines, masked_lines, group_depths, control_index
+    )
+    if bounds is None:
+        return None
+    start, end = bounds
+    prospective = set(lines_to_remove)
+    prospective.update(range(start, end + 1))
+    mark_orphaned_comments(lines, start, prospective)
+    previous_idx, following_idx = remaining_neighbors(
+        masked_lines, prospective, start, end
+    )
+    if asi_guard.joins_across_asi(previous_idx, following_idx):
+        _warn_skip(
+            entry,
+            "removing it would join lines and trigger automatic semicolon insertion (ASI)",
+        )
+        return None
+    return prospective
+
+
 def fix_debug_logs(
     entries: list[dict], *, dry_run: bool = False, path: Path | None = None
 ) -> FixResult:
@@ -158,74 +224,17 @@ def fix_debug_logs(
         asi_guard = AsiJoinGuard(lines, masked_lines)
         lines_to_remove: set[int] = set()
         for entry in file_entries:
-            start = entry["line"] - 1
-            if start < 0 or start >= len(lines):
-                continue
-            if is_logger_wrapper_context(lines, start):
-                continue
-            # Guard: a log that is the whole body of a braceless
-            # control header must not be deleted — the next statement
-            # would silently fall under the header.
-            if control_index.is_braceless(start):
-                print(
-                    colorize(
-                        (
-                            f"  Warn: skipping {rel(entry['file'])}:{entry['line']} "
-                            "— it is the body of a braceless control header"
-                        ),
-                        "yellow",
-                    ),
-                    file=sys.stderr,
-                )
-                continue
-            end = _standalone_log_end(masked_lines, start, group_depths)
-            if end is None:
-                print(
-                    colorize(
-                        (
-                            f"  Warn: skipping {rel(entry['file'])}:{entry['line']} "
-                            "— log call is not a standalone statement"
-                        ),
-                        "yellow",
-                    ),
-                    file=sys.stderr,
-                )
-                continue
-            # Guard: nested calls or assignments inside the removed
-            # statement carry side effects that must not be deleted.
-            region = "".join(lines[start : end + 1])
-            if region.count("(") > 1 or _ASSIGN_IN_ARGS_RE.search(region):
-                print(
-                    colorize(
-                        (
-                            f"  Warn: skipping {rel(entry['file'])}:{entry['line']} "
-                            "— arguments carry side effects"
-                        ),
-                        "yellow",
-                    ),
-                    file=sys.stderr,
-                )
-                continue
-            prospective = set(lines_to_remove)
-            prospective.update(range(start, end + 1))
-            mark_orphaned_comments(lines, start, prospective)
-            previous_idx, following_idx = remaining_neighbors(
-                masked_lines, prospective, start, end
+            prospective = _prospective_removal(
+                entry,
+                lines,
+                masked_lines,
+                group_depths,
+                control_index,
+                asi_guard,
+                lines_to_remove,
             )
-            if asi_guard.joins_across_asi(previous_idx, following_idx):
-                print(
-                    colorize(
-                        (
-                            f"  Warn: skipping {rel(entry['file'])}:{entry['line']} "
-                            "— removing it would join lines and trigger "
-                            "automatic semicolon insertion (ASI)"
-                        ),
-                        "yellow",
-                    ),
-                    file=sys.stderr,
-                )
-                continue
-            lines_to_remove = prospective
+            if prospective is not None:
+                lines_to_remove = prospective
 
         lines_to_remove |= find_dead_log_variables(
             lines,

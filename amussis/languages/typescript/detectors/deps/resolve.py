@@ -49,6 +49,47 @@ def find_tsconfig_root(scan_path: Path, project_root: Path) -> Path:
     return resolved_root
 
 
+def _load_tsconfig_data(config_path: Path) -> tuple[bool, Any]:
+    try:
+        return True, json.loads(config_path.read_text(errors="replace"))
+    except (json.JSONDecodeError, OSError) as exc:
+        log_best_effort_failure(
+            logger,
+            f"parse TypeScript config file {config_path}",
+            exc,
+        )
+        return False, None
+
+
+def _inherited_paths(config_path: Path, data: dict[str, Any]) -> dict[str, str] | None:
+    extends = data.get("extends")
+    if not isinstance(extends, str) or extends.startswith("@"):
+        return None
+    parent_path = (config_path.parent / extends).resolve()
+    if not parent_path.is_file():
+        return None
+    try:
+        parent_data = json.loads(parent_path.read_text(errors="replace"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    return extract_paths(parent_data, parent_path.parent)
+
+
+def _paths_from_config(
+    config_path: Path,
+    data: dict[str, Any],
+    project_root: Path,
+    fallback: dict[str, str],
+) -> dict[str, str]:
+    result = extract_paths(data, project_root)
+    if result is not None:
+        return result
+    inherited = _inherited_paths(config_path, data)
+    if inherited is not None:
+        return inherited
+    return fallback
+
+
 def parse_tsconfig_paths(project_root: Path) -> dict[str, str]:
     """Parse tsconfig paths from disk. Internal — use ``load_tsconfig_paths``."""
     fallback = {"@/": "src/"}
@@ -57,32 +98,25 @@ def parse_tsconfig_paths(project_root: Path) -> dict[str, str]:
         config_path = project_root / name
         if not config_path.is_file():
             continue
-        try:
-            data = json.loads(config_path.read_text(errors="replace"))
-        except (json.JSONDecodeError, OSError) as exc:
-            log_best_effort_failure(
-                logger,
-                f"parse TypeScript config file {config_path}",
-                exc,
-            )
+        loaded, data = _load_tsconfig_data(config_path)
+        if not loaded:
             continue
-        result = extract_paths(data, project_root)
-        if result is not None:
-            return result
-        extends = data.get("extends")
-        if isinstance(extends, str) and not extends.startswith("@"):
-            parent_path = (config_path.parent / extends).resolve()
-            if parent_path.is_file():
-                try:
-                    parent_data = json.loads(parent_path.read_text(errors="replace"))
-                except (json.JSONDecodeError, OSError):
-                    return fallback
-                parent_result = extract_paths(parent_data, parent_path.parent)
-                if parent_result is not None:
-                    return parent_result
-        return fallback
+        return _paths_from_config(config_path, data, project_root, fallback)
 
     return fallback
+
+
+def _normalize_path_target(targets: object, base_url: str) -> str | None:
+    if not isinstance(targets, list) or not targets:
+        return None
+    target = targets[0]
+    if not isinstance(target, str):
+        return None
+    target_dir = target.removesuffix("*").removeprefix("./")
+    if base_url != ".":
+        base = base_url.rstrip("/")
+        target_dir = base + "/" + target_dir if target_dir else base + "/"
+    return target_dir
 
 
 def extract_paths(data: dict[str, Any], base_dir: Path) -> dict[str, str] | None:
@@ -101,18 +135,9 @@ def extract_paths(data: dict[str, Any], base_dir: Path) -> dict[str, str] | None
 
     result: dict[str, str] = {}
     for alias, targets in paths.items():
-        if not isinstance(targets, list) or not targets:
-            continue
-        target = targets[0]
-        if not isinstance(target, str):
-            continue
-        alias_prefix = alias.removesuffix("*")
-        target_prefix = target.removesuffix("*")
-        target_dir = target_prefix.removeprefix("./")
-        if base_url != ".":
-            base = base_url.rstrip("/")
-            target_dir = base + "/" + target_dir if target_dir else base + "/"
-        result[alias_prefix] = target_dir
+        target_dir = _normalize_path_target(targets, base_url)
+        if target_dir is not None:
+            result[alias.removesuffix("*")] = target_dir
     return result if result else None
 
 

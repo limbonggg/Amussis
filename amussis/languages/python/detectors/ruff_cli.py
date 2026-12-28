@@ -230,28 +230,25 @@ def _missing_ruff_module(stderr: object) -> bool:
     return _MISSING_RUFF_RE.search(stderr) is not None
 
 
-def _decode(result: subprocess.CompletedProcess[str]) -> RuffReport:
-    """Classify one completed run. Only a decoded report may read as clean."""
-    stdout = (result.stdout or "").strip()
-    stderr = _stderr_note(result.stderr)
-    exit_note = f"exit {result.returncode}{stderr}"
-
-    if _missing_ruff_module(result.stderr):
-        return RuffReport("missing_tool", detail="ruff module is not importable")
-    if (
+def _is_truncated(result: subprocess.CompletedProcess[str]) -> bool:
+    return (
         getattr(result, "output_truncated", False) is True
         or getattr(result, "stderr_truncated", False) is True
         or getattr(result, "truncated", False) is True
-    ):
-        return RuffReport(
-            "parse_error", detail=f"output truncated on {exit_note}"
-        )
-    if result.returncode not in (_CLEAN_EXIT, _VIOLATIONS_EXIT):
-        return RuffReport("execution_error", detail=exit_note)
-    if not stdout:
-        if result.returncode == _CLEAN_EXIT:
-            return RuffReport("ran", diagnostics=[])
-        return RuffReport("parse_error", detail=f"no report on {exit_note}")
+    )
+
+
+def _empty_output_report(
+    result: subprocess.CompletedProcess[str], exit_note: str
+) -> RuffReport:
+    if result.returncode == _CLEAN_EXIT:
+        return RuffReport("ran", diagnostics=[])
+    return RuffReport("parse_error", detail=f"no report on {exit_note}")
+
+
+def _decode_payload_report(
+    stdout: str, returncode: int, exit_note: str
+) -> RuffReport:
     try:
         payload = json.loads(stdout)
     except json.JSONDecodeError as exc:
@@ -260,9 +257,28 @@ def _decode(result: subprocess.CompletedProcess[str]) -> RuffReport:
         isinstance(item, dict) for item in payload
     ):
         return RuffReport("parse_error", detail=f"unexpected JSON shape on {exit_note}")
-    if result.returncode == _VIOLATIONS_EXIT and not payload:
+    if returncode == _VIOLATIONS_EXIT and not payload:
         return RuffReport("parse_error", detail=f"empty report on {exit_note}")
     return RuffReport("ran", diagnostics=payload)
+
+
+def _decode(result: subprocess.CompletedProcess[str]) -> RuffReport:
+    """Classify one completed run. Only a decoded report may read as clean."""
+    stdout = (result.stdout or "").strip()
+    stderr = _stderr_note(result.stderr)
+    exit_note = f"exit {result.returncode}{stderr}"
+
+    if _missing_ruff_module(result.stderr):
+        return RuffReport("missing_tool", detail="ruff module is not importable")
+    if _is_truncated(result):
+        return RuffReport(
+            "parse_error", detail=f"output truncated on {exit_note}"
+        )
+    if result.returncode not in (_CLEAN_EXIT, _VIOLATIONS_EXIT):
+        return RuffReport("execution_error", detail=exit_note)
+    if not stdout:
+        return _empty_output_report(result, exit_note)
+    return _decode_payload_report(stdout, result.returncode, exit_note)
 
 
 def _stderr_note(stderr: str | None, *, limit: int = 200) -> str:

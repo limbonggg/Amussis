@@ -1,7 +1,6 @@
 """Tests for amussis.languages.python.detectors.dict_keys — dict key flow analysis."""
 
 import textwrap
-from pathlib import Path
 from types import SimpleNamespace
 
 from amussis.languages.python import phases_quality as phases_quality_mod
@@ -13,13 +12,7 @@ from amussis.languages.python.detectors.dict_keys import (
 from amussis.languages.python.detectors.dict_keys.schema import (
     detect_schema_drift_with_semantic_corrections,
 )
-
-
-def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
-    """Write a Python file and return the directory containing it."""
-    f = tmp_path / filename
-    f.write_text(textwrap.dedent(code))
-    return tmp_path
+from amussis.languages.python.tests._smell_helpers import write_py as _write_py
 
 
 def _kinds(issues: list[dict]) -> set[str]:

@@ -38,6 +38,93 @@ KTLINT_COMMAND = "ktlint --reporter=json --log-level=none"
 KTLINT_CAPABILITIES = ("reads_project_config",)
 
 
+def _run_ktlint_pass(
+    ktlint_path: str,
+    filepath: Path,
+    root: Path,
+    argv_tail: list[str],
+    payload: str,
+    *,
+    run_subprocess: SubprocessRun | None,
+) -> subprocess.CompletedProcess[str]:
+    common = [ktlint_path, "--stdin", "--stdin-path", str(filepath), "--log-level=none"]
+    if run_subprocess is not None:
+        # Explicit fake: today's exact call shape and kwargs.
+        return run_subprocess(
+            prepare_spawn_command([*common, *argv_tail]),
+            input=payload,
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=build_child_env(),
+        )
+    # Default: bounded runner (stdin fed under the input cap,
+    # per-stream output caps, timeout tree-kill, scrubbed env).
+    return run_bounded(
+        [*common, *argv_tail],
+        input=payload,
+        timeout=120,
+        cwd=str(root),
+    )
+
+
+def _formatting_output_valid(formatted: subprocess.CompletedProcess[str]) -> bool:
+    return (
+        not getattr(formatted, "truncated", False)
+        and formatted.returncode in (0, 1)
+        and bool(formatted.stdout)
+    )
+
+
+def _run_ktlint_passes(
+    ktlint_path: str,
+    filepath: Path,
+    root: Path,
+    source: str,
+    run_subprocess: SubprocessRun | None,
+) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]] | None:
+    try:
+        formatted = _run_ktlint_pass(
+            ktlint_path,
+            filepath,
+            root,
+            ["--format"],
+            source,
+            run_subprocess=run_subprocess,
+        )
+        # Truncated formatting output is not the formatted source:
+        # refuse it instead of writing a prefix as if complete.
+        if not _formatting_output_valid(formatted):
+            return None
+        checked = _run_ktlint_pass(
+            ktlint_path,
+            filepath,
+            root,
+            ["--reporter=json"],
+            formatted.stdout,
+            run_subprocess=run_subprocess,
+        )
+        # A truncated JSON report must never parse as "clean".
+        if getattr(checked, "truncated", False):
+            return None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # Oversized stdin, spawn IO errors, and timeouts all surface as
+        # the fixer's existing tool_failed skip, never a clean verdict.
+        return None
+    return formatted, checked
+
+
+def _ktlint_report_ok(
+    checked: subprocess.CompletedProcess[str], remaining: list[dict]
+) -> bool:
+    if checked.returncode not in (0, 1):
+        return False
+    if checked.returncode == 1 and not remaining:
+        return False
+    return all(entry["detail"]["rule"] for entry in remaining)
+
+
 def _format_source(
     filepath: Path,
     source: str,
@@ -59,54 +146,95 @@ def _format_source(
     # included. W4 consent/refusal behavior is unchanged.
     if tool_execution_refusal(KTLINT_CAPABILITIES) is not None:
         return None
-    common = [ktlint_path, "--stdin", "--stdin-path", str(filepath), "--log-level=none"]
-
-    def run_pass(argv_tail: list[str], payload: str):
-        if run_subprocess is not None:
-            # Explicit fake: today's exact call shape and kwargs.
-            return run_subprocess(
-                prepare_spawn_command([*common, *argv_tail]),
-                input=payload,
-                cwd=str(root),
-                capture_output=True,
-                text=True,
-                timeout=120,
-                env=build_child_env(),
-            )
-        # Default: bounded runner (stdin fed under the input cap,
-        # per-stream output caps, timeout tree-kill, scrubbed env).
-        return run_bounded(
-            [*common, *argv_tail],
-            input=payload,
-            timeout=120,
-            cwd=str(root),
-        )
-
-    try:
-        formatted = run_pass(["--format"], source)
-        # Truncated formatting output is not the formatted source:
-        # refuse it instead of writing a prefix as if complete.
-        if getattr(formatted, "truncated", False):
-            return None
-        if formatted.returncode not in (0, 1) or not formatted.stdout:
-            return None
-        checked = run_pass(["--reporter=json"], formatted.stdout)
-        # A truncated JSON report must never parse as "clean".
-        if getattr(checked, "truncated", False):
-            return None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        # Oversized stdin, spawn IO errors, and timeouts all surface as
-        # the fixer's existing tool_failed skip, never a clean verdict.
+    passes = _run_ktlint_passes(
+        ktlint_path, filepath, root, source, run_subprocess
+    )
+    if passes is None:
         return None
+    formatted, checked = passes
     report = checked.stdout if checked.stdout.strip() else checked.stderr
     remaining = parse_ktlint(report, root)
-    if (
-        checked.returncode not in (0, 1)
-        or (checked.returncode == 1 and not remaining)
-        or any(not entry["detail"]["rule"] for entry in remaining)
-    ):
+    if not _ktlint_report_ok(checked, remaining):
         return None
     return formatted.stdout, not remaining
+
+
+def _group_eligible_entries(
+    entries: list[dict], eligible: set[Path]
+) -> tuple[dict[Path, list[dict]], Counter[str]]:
+    grouped: dict[Path, list[dict]] = {}
+    skipped: Counter[str] = Counter()
+    for entry in entries:
+        filepath = resolve_scan_file(entry["file"])
+        if filepath not in eligible:
+            skipped["excluded_file"] += 1
+            continue
+        grouped.setdefault(filepath, []).append(entry)
+    return grouped, skipped
+
+
+def _consent_refusal_result(
+    grouped: dict[Path, list[dict]], skipped: Counter[str]
+) -> FixResult | None:
+    # Consent gate once for the whole fix: a refusal is its own
+    # skip bucket naming the remedy, not a misleading tool failure.
+    # (_format_source re-checks as defence in depth.)
+    if tool_execution_refusal(KTLINT_CAPABILITIES) is None:
+        return None
+    refused_total = sum(len(items) for items in grouped.values())
+    if refused_total:
+        skipped["tool_execution_refused"] = refused_total
+    return FixResult(entries=[], skip_reasons=dict(skipped))
+
+
+def _fix_result_entry(
+    filepath: Path, file_entries: list[dict], *, clean: bool
+) -> dict[str, object]:
+    result: dict[str, object] = {
+        "file": str(filepath),
+        "summary": "Formatted with ktlint",
+    }
+    if clean:
+        result["removed"] = [
+            entry.get("id", f"ktlint_violation::{entry['line']}")
+            for entry in file_entries
+        ]
+    else:
+        result["summary"] = f"{result['summary']}; remaining violations require a rescan"
+    return result
+
+
+def _format_grouped_file(
+    filepath: Path,
+    file_entries: list[dict],
+    root: Path,
+    *,
+    dry_run: bool,
+    skipped: Counter[str],
+    run_subprocess: SubprocessRun | None,
+) -> dict[str, object] | None:
+    try:
+        with filepath.open(encoding="utf-8", newline="") as handle:
+            source = handle.read()
+        formatted = _format_source(
+            filepath, source, root, run_subprocess=run_subprocess
+        )
+        if formatted is None:
+            skipped["tool_failed"] += len(file_entries)
+            return None
+        updated, clean = formatted
+        if updated == source:
+            skipped["no_change"] += len(file_entries)
+            return None
+        if not dry_run and filepath.read_bytes().decode("utf-8") != source:
+            skipped["file_changed"] += len(file_entries)
+            return None
+        if not dry_run:
+            safe_write_text(filepath, updated)
+    except (OSError, UnicodeError, subprocess.TimeoutExpired, ToolParserError):
+        skipped["tool_failed"] += len(file_entries)
+        return None
+    return _fix_result_entry(filepath, file_entries, clean=clean)
 
 
 def make_ktlint_fixer(
@@ -160,59 +288,22 @@ def make_ktlint_fixer(
     ) -> FixResult:
         root = get_project_root()
         eligible = eligible_files(root)
-        grouped: dict[Path, list[dict]] = {}
-        skipped: Counter[str] = Counter()
-        for entry in entries:
-            filepath = resolve_scan_file(entry["file"])
-            if filepath not in eligible:
-                skipped["excluded_file"] += 1
-                continue
-            grouped.setdefault(filepath, []).append(entry)
-
-        # Consent gate once for the whole fix: a refusal is its own
-        # skip bucket naming the remedy, not a misleading tool failure.
-        # (_format_source re-checks as defence in depth.)
-        if tool_execution_refusal(KTLINT_CAPABILITIES) is not None:
-            refused_total = sum(len(items) for items in grouped.values())
-            if refused_total:
-                skipped["tool_execution_refused"] = refused_total
-            return FixResult(entries=[], skip_reasons=dict(skipped))
-
+        grouped, skipped = _group_eligible_entries(entries, eligible)
+        refused = _consent_refusal_result(grouped, skipped)
+        if refused is not None:
+            return refused
         results = []
         for filepath, file_entries in grouped.items():
-            try:
-                with filepath.open(encoding="utf-8", newline="") as handle:
-                    source = handle.read()
-                formatted = _format_source(
-                    filepath, source, root, run_subprocess=run_subprocess
-                )
-                if formatted is None:
-                    skipped["tool_failed"] += len(file_entries)
-                    continue
-                updated, clean = formatted
-                if updated == source:
-                    skipped["no_change"] += len(file_entries)
-                    continue
-                if not dry_run:
-                    if filepath.read_bytes().decode("utf-8") != source:
-                        skipped["file_changed"] += len(file_entries)
-                        continue
-                    safe_write_text(filepath, updated)
-            except (OSError, UnicodeError, subprocess.TimeoutExpired, ToolParserError):
-                skipped["tool_failed"] += len(file_entries)
-                continue
-            result: dict[str, object] = {
-                "file": str(filepath),
-                "summary": "Formatted with ktlint",
-            }
-            if clean:
-                result["removed"] = [
-                    entry.get("id", f"ktlint_violation::{entry['line']}")
-                    for entry in file_entries
-                ]
-            else:
-                result["summary"] = f"{result['summary']}; remaining violations require a rescan"
-            results.append(result)
+            result = _format_grouped_file(
+                filepath,
+                file_entries,
+                root,
+                dry_run=dry_run,
+                skipped=skipped,
+                run_subprocess=run_subprocess,
+            )
+            if result is not None:
+                results.append(result)
         return FixResult(entries=results, skip_reasons=dict(skipped))
 
     return FixerConfig(

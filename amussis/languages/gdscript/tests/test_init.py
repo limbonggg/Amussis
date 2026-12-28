@@ -12,20 +12,20 @@ def test_config_name():
 
 def test_config_extensions():
     cfg = GdscriptConfig()
-    assert cfg.extensions == [".gd"]
+    assert tuple(cfg.extensions) == (".gd",)
 
 
 def test_config_detect_commands_populated():
     cfg = GdscriptConfig()
     for name in ("deps", "cycles", "orphaned", "dupes", "large", "complexity"):
-        assert name in cfg.detect_commands
+        assert name in cfg.detect_commands, name
 
 
 def test_config_has_core_phases():
     cfg = GdscriptConfig()
-    labels = [phase.label for phase in cfg.phases]
-    assert "Structural analysis" in labels
+    labels = [str(phase.label) for phase in cfg.phases]
     assert "Coupling + cycles + orphaned" in labels
+    assert "Structural analysis" in labels
 
 
 def test_file_finder_skips_godot_artifacts(tmp_path):

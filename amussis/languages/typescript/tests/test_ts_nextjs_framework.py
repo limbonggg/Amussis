@@ -27,6 +27,7 @@ from amussis.languages._framework.node.frameworks.nextjs.scanners import (
     scan_nextjs_pages_api_route_handlers,
     scan_nextjs_pages_router_apis_in_app_router,
     scan_nextjs_pages_router_artifacts_in_app_router,
+    scan_nextjs_route_handlers_and_middleware_misuse,
     scan_nextjs_server_exports_in_client,
     scan_nextjs_server_modules_in_pages_router,
     scan_nextjs_server_navigation_apis_in_client,
@@ -778,4 +779,37 @@ def test_rule_mixed_routers_reports_both_trees(tmp_path: Path):
     assert issue["id"].endswith("::package.json::mixed_routers")
     assert issue["detail"]["app_roots"] == ["app"]
     assert issue["detail"]["pages_roots"] == ["pages"]
+
+
+def test_rule_middleware_misuse_skipped_without_app_router(tmp_path: Path):
+    _write(
+        tmp_path,
+        "middleware.ts",
+        "'use client'\nimport React from 'react'\nexport function middleware(){ return null }\n",
+    )
+    info = _info_for(tmp_path, ["pages"])
+    entries, scanned = scan_nextjs_route_handlers_and_middleware_misuse(tmp_path, info)
+    assert (entries, scanned) == ([], 0)
+
+
+def test_rule_middleware_misuse_scans_only_conventional_middleware_paths(tmp_path: Path):
+    _write(
+        tmp_path,
+        "src/lib/middleware.ts",
+        "'use client'\nimport React from 'react'\nexport function nested(){ return null }\n",
+    )
+    _write(
+        tmp_path,
+        "middleware.ts",
+        "'use client'\nimport React from 'react'\nexport function middleware(){ return null }\n",
+    )
+    _write(
+        tmp_path,
+        "src/middleware.js",
+        "import fs from 'node:fs'\nexport function middleware(){ return fs }\n",
+    )
+    info = _info_for(tmp_path, ["app"])
+    entries, scanned = scan_nextjs_route_handlers_and_middleware_misuse(tmp_path, info)
+    assert sorted(e["file"] for e in entries) == ["middleware.ts", "src/middleware.js"]
+    assert scanned == 2
 

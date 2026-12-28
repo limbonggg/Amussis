@@ -9,6 +9,13 @@ from typing import Any
 
 from amussis.base.discovery.file_paths import rel, resolve_path
 from amussis.languages.rust import tools as rust_tools
+from amussis.languages.rust.detectors._shared_helpers import (
+    attribute_span_ending_at,
+    depths_zero,
+    skip_backward_whitespace,
+    skip_rust_opaque,
+    update_depth,
+)
 from amussis.languages.rust._source_cache import masked_views_of
 from amussis.languages.rust.support import (
     describe_rust_file,
@@ -114,39 +121,14 @@ def _preceding_attributes_delimiter_aware(masked: str, start: int) -> str:
     cursor = start
     while cursor > 0:
         # Skip trailing whitespace/newlines back to the previous token end.
-        probe = cursor - 1
-        while probe >= 0 and masked[probe] in " \t\r\n":
-            probe -= 1
-        if probe < 0:
+        probe = skip_backward_whitespace(masked, cursor)
+        if probe < 0 or masked[probe] != "]":
             break
-        if masked[probe] == "]":
-            depth = 0
-            idx = probe
-            opening = -1
-            while idx >= 0:
-                char = masked[idx]
-                if char == "]":
-                    depth += 1
-                elif char == "[":
-                    depth -= 1
-                    if depth == 0:
-                        opening = idx
-                        break
-                idx -= 1
-            if opening == -1 or opening == 0 or masked[opening - 1] != "#":
-                break
-            collected.append(masked[opening - 1 : probe + 1])
-            cursor = opening - 1
-            continue
-        # Doc-comment line directly above: collect it and keep walking so an
-        # attribute above the doc block is still seen (metadata adjacency).
-        line_start = masked.rfind("\n", 0, probe + 1) + 1
-        line = masked[line_start : probe + 1].strip()
-        if line.startswith("///") or line.startswith("//!"):
-            # masked text blanks doc comments away; real docs live in the
-            # original, handled by _preceding_metadata callers for preamble.
+        span = attribute_span_ending_at(masked, probe)
+        if span is None:
             break
-        break
+        collected.append(masked[span[0] : span[1]])
+        cursor = span[0]
     return "\n".join(reversed(collected))
 
 
@@ -160,28 +142,14 @@ def _attr_text_for(content: str, masked: str, start: int) -> str:
     spans: list[tuple[int, int]] = []
     cursor = start
     while cursor > 0:
-        probe = cursor - 1
-        while probe >= 0 and masked[probe] in " \t\r\n":
-            probe -= 1
+        probe = skip_backward_whitespace(masked, cursor)
         if probe < 0 or masked[probe] != "]":
             break
-        depth = 0
-        idx = probe
-        opening = -1
-        while idx >= 0:
-            char = masked[idx]
-            if char == "]":
-                depth += 1
-            elif char == "[":
-                depth -= 1
-                if depth == 0:
-                    opening = idx
-                    break
-            idx -= 1
-        if opening == -1 or opening == 0 or masked[opening - 1] != "#":
+        span = attribute_span_ending_at(masked, probe)
+        if span is None:
             break
-        spans.append((opening - 1, probe + 1))
-        cursor = opening - 1
+        spans.append(span)
+        cursor = span[0]
     return "\n".join(content[s : e] for s, e in reversed(spans))
 
 
@@ -338,36 +306,16 @@ def _find_block_start(content: str, index: int) -> int | None:
     cursor = index
     while cursor < len(content):
         char = content[cursor]
-        if content.startswith("//", cursor):
-            cursor = rust_tools._line_end(content, cursor)
+        skipped = skip_rust_opaque(content, cursor, char)
+        if skipped is not None:
+            cursor = skipped
             continue
-        if content.startswith("/*", cursor):
-            cursor = rust_tools._block_comment_end(content, cursor)
-            continue
-        if char == '"':
-            cursor = rust_tools._quoted_string_end(content, cursor, '"')
-            continue
-        if char == "'" and rust_tools._looks_like_char_literal_start(content, cursor):
-            cursor = rust_tools._quoted_string_end(content, cursor, "'")
-            continue
-        if char == "r" and rust_tools._looks_like_raw_string_start(content, cursor):
-            cursor = rust_tools._raw_string_end(content, cursor)
-            continue
-        if char == "(":
-            paren_depth += 1
-        elif char == ")":
-            paren_depth = max(0, paren_depth - 1)
-        elif char == "[":
-            bracket_depth += 1
-        elif char == "]":
-            bracket_depth = max(0, bracket_depth - 1)
-        elif char == "<":
-            angle_depth += 1
-        elif char == ">":
-            angle_depth = max(0, angle_depth - 1)
-        elif char == ";" and paren_depth == bracket_depth == angle_depth == 0:
+        paren_depth = update_depth(paren_depth, char, "(", ")")
+        bracket_depth = update_depth(bracket_depth, char, "[", "]")
+        angle_depth = update_depth(angle_depth, char, "<", ">")
+        if char == ";" and depths_zero(paren_depth, bracket_depth, angle_depth):
             return None
-        elif char == "{" and paren_depth == bracket_depth == angle_depth == 0:
+        if char == "{" and depths_zero(paren_depth, bracket_depth, angle_depth):
             return cursor
         cursor += 1
     return None

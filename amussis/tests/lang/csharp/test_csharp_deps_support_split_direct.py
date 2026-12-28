@@ -9,14 +9,19 @@ from types import SimpleNamespace
 import amussis.languages.csharp._helpers as csharp_helpers_mod
 import amussis.languages.csharp.detectors.deps_support_metadata as metadata_mod
 import amussis.languages.csharp.detectors.deps_support_render as render_mod
+from amussis.tests.lang._split_direct_support import (
+    capture_printed_output,
+    stub_discovered_functions,
+)
 
 
 def test_extract_all_csharp_functions_aggregates_per_file(monkeypatch) -> None:
-    monkeypatch.setattr(csharp_helpers_mod, "find_csharp_files", lambda _path: ["src/A.cs", "src/B.cs"])
-    monkeypatch.setattr(
+    stub_discovered_functions(
+        monkeypatch,
         csharp_helpers_mod,
-        "extract_csharp_functions",
-        lambda filepath: [SimpleNamespace(name=f"fn-{Path(filepath).stem}")],
+        find_attr="find_csharp_files",
+        extract_attr="extract_csharp_functions",
+        files=["src/A.cs", "src/B.cs"],
     )
 
     functions = csharp_helpers_mod.extract_all_csharp_functions(Path("."))
@@ -88,10 +93,7 @@ def test_render_graph_helpers_cover_json_and_text_paths(monkeypatch, tmp_path) -
     assert source in graph[target]["importers"]
     assert source not in graph[source]["imports"]
 
-    printed: list[str] = []
-    monkeypatch.setattr("builtins.print", lambda *args, **kwargs: printed.append(" ".join(str(a) for a in args)))
-    monkeypatch.setattr(render_mod, "colorize", lambda text, _style: text)
-    monkeypatch.setattr(render_mod, "print_table", lambda *args, **kwargs: printed.append("TABLE"))
+    printed = capture_printed_output(monkeypatch, render_mod, table=True)
 
     render_mod.render_deps_for_graph(
         SimpleNamespace(file=source, json=True, top=5),
@@ -118,9 +120,7 @@ def test_render_cycles_for_graph_handles_json_and_clean_paths(monkeypatch, tmp_p
         target: {"imports": {source}, "importers": {source}, "import_count": 1, "importer_count": 1},
     }
 
-    printed: list[str] = []
-    monkeypatch.setattr("builtins.print", lambda *args, **kwargs: printed.append(" ".join(str(a) for a in args)))
-    monkeypatch.setattr(render_mod, "colorize", lambda text, _style: text)
+    printed = capture_printed_output(monkeypatch, render_mod)
 
     monkeypatch.setattr(render_mod, "detect_cycles", lambda _graph: ([{"length": 2, "files": [source, target]}], 2))
     render_mod.render_cycles_for_graph(SimpleNamespace(json=True, top=5), graph=graph)

@@ -79,48 +79,56 @@ def clear_rust_text_cache() -> None:
     _content_views_bytes = 0
 
 
-def _entry_for(filepath: str | Path) -> _RustTextEntry | None:
+def _store_cache_entry(key: str, entry: _RustTextEntry) -> None:
     global _cache_bytes
-    key = _cache_key(filepath)
-    if is_file_cache_enabled():
-        hit = _cache.get(key)
-        if hit is not None and hit.fingerprint == _fingerprint(key):
-            _cache.move_to_end(key)
-            return hit
-        if hit is not None:
-            del _cache[key]
-            _cache_bytes -= hit.cost
-            # Fingerprint changed: the scan pass cache may hold the old
-            # text too, so read directly rather than through it.
-            raw = _direct_read_text(key)
-            if raw is not None:
-                entry = _RustTextEntry(raw, _fingerprint(key))
-                if entry.cost <= _MAX_BYTES:
-                    _cache[key] = entry
-                    _cache_bytes += entry.cost
-                    while _cache_bytes > _MAX_BYTES and _cache:
-                        _, evicted = _cache.popitem(last=False)
-                        _cache_bytes -= evicted.cost
-                return entry
-        raw = read_file_text(key)
-        if raw is None:
-            # Fall back to the direct reader for paths the scan cache
-            # resolved differently (e.g. project-external fixtures); the
-            # returned text is identical either way.
-            raw = _direct_read_text(key)
-        if raw is None:
-            return None
-        entry = _RustTextEntry(raw, _fingerprint(key))
-        if entry.cost <= _MAX_BYTES:
-            _cache[key] = entry
-            _cache_bytes += entry.cost
-            while _cache_bytes > _MAX_BYTES and _cache:
-                _, evicted = _cache.popitem(last=False)
-                _cache_bytes -= evicted.cost
-        return entry
+    if entry.cost > _MAX_BYTES:
+        return
+    _cache[key] = entry
+    _cache_bytes += entry.cost
+    while _cache_bytes > _MAX_BYTES and _cache:
+        _, evicted = _cache.popitem(last=False)
+        _cache_bytes -= evicted.cost
+
+
+def _read_raw_text(key: str) -> str | None:
     raw = read_file_text(key)
     if raw is None:
+        # Fall back to the direct reader for paths the scan cache
+        # resolved differently (e.g. project-external fixtures); the
+        # returned text is identical either way.
         raw = _direct_read_text(key)
+    return raw
+
+
+def _cached_entry(key: str) -> _RustTextEntry | None:
+    global _cache_bytes
+    hit = _cache.get(key)
+    if hit is not None and hit.fingerprint == _fingerprint(key):
+        _cache.move_to_end(key)
+        return hit
+    if hit is not None:
+        del _cache[key]
+        _cache_bytes -= hit.cost
+        # Fingerprint changed: the scan pass cache may hold the old
+        # text too, so read directly rather than through it.
+        raw = _direct_read_text(key)
+        if raw is not None:
+            entry = _RustTextEntry(raw, _fingerprint(key))
+            _store_cache_entry(key, entry)
+            return entry
+    raw = _read_raw_text(key)
+    if raw is None:
+        return None
+    entry = _RustTextEntry(raw, _fingerprint(key))
+    _store_cache_entry(key, entry)
+    return entry
+
+
+def _entry_for(filepath: str | Path) -> _RustTextEntry | None:
+    key = _cache_key(filepath)
+    if is_file_cache_enabled():
+        return _cached_entry(key)
+    raw = _read_raw_text(key)
     if raw is None:
         return None
     return _RustTextEntry(raw, None)

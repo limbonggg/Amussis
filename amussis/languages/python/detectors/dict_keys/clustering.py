@@ -108,6 +108,25 @@ def _index_member(
         pointers[token] = len(postings)
 
 
+def _unseen_members(members: list[int], seen: set[int]) -> list[int]:
+    unseen: list[int] = []
+    for member_idx in reversed(members):
+        if member_idx in seen:
+            continue
+        seen.add(member_idx)
+        unseen.append(member_idx)
+    return unseen
+
+
+def _size_bound_allows(
+    member_size: int, candidate_size: int, threshold: float
+) -> bool:
+    # Jaccard >= t requires max(|a|, |b|) <= min(|a|, |b|) / t.
+    larger = max(member_size, candidate_size)
+    smaller = min(member_size, candidate_size)
+    return larger * threshold <= smaller + 1e-9
+
+
 def _shares_similar_member(
     candidate_idx: int,
     literals: list[dict],
@@ -122,20 +141,12 @@ def _shares_similar_member(
     candidate_keys = literals[candidate_idx]["keys"]
     candidate_size = sizes[candidate_idx]
     seen: set[int] = set()
-    seen_add = seen.add
     for token in index.prefixes[candidate_idx]:
         members = member_tokens.get(token)
         if not members:
             continue
-        for member_idx in reversed(members):
-            if member_idx in seen:
-                continue
-            seen_add(member_idx)
-            member_size = sizes[member_idx]
-            # Jaccard >= t requires max(|a|, |b|) <= min(|a|, |b|) / t.
-            larger = member_size if member_size > candidate_size else candidate_size
-            smaller = candidate_size if member_size > candidate_size else member_size
-            if larger * threshold > smaller + 1e-9:
+        for member_idx in _unseen_members(members, seen):
+            if not _size_bound_allows(sizes[member_idx], candidate_size, threshold):
                 continue
             if jaccard(literals[member_idx]["keys"], candidate_keys) >= threshold:
                 return True

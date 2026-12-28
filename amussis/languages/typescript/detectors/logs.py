@@ -57,6 +57,52 @@ def detect_logs_result(path: Path) -> DetectorResult[dict]:
     return DetectorResult(entries=entries, population_kind="files", population_size=total_files)
 
 
+def _entries_by_file(entries: list[dict]) -> dict[str, list]:
+    by_file: dict[str, list] = defaultdict(list)
+    for entry in entries:
+        by_file[entry["file"]].append(entry)
+    return by_file
+
+
+def _entry_counts_by_tag(entries: list[dict]) -> dict[str, int]:
+    by_tag: dict[str, int] = defaultdict(int)
+    for entry in entries:
+        by_tag[entry["tag"]] += 1
+    return by_tag
+
+
+def _print_logs_summary(
+    entries: list[dict], by_file: dict[str, list], *, top: int
+) -> None:
+    by_tag = _entry_counts_by_tag(entries)
+    print(
+        colorize(
+            f"\nTagged console.logs: {len(entries)} across {len(by_file)} files\n",
+            "bold",
+        )
+    )
+    print(colorize("Top tags:", "cyan"))
+    for tag, count in sorted(by_tag.items(), key=lambda x: -x[1])[:10]:
+        print(f"  [{tag}] × {count}")
+    print()
+    print(colorize("Top files:", "cyan"))
+    rows = []
+    for filepath, file_entries in sorted(by_file.items(), key=lambda x: -len(x[1]))[
+        :top
+    ]:
+        rows.append([rel(filepath), str(len(file_entries))])
+    print_table(["File", "Count"], rows, [70, 6])
+
+
+def _prompt_fix_logs(entries: list[dict], by_file: dict[str, list]) -> None:
+    print(colorize(f"\n--fix: Will remove {len(entries)} tagged log lines.", "yellow"))
+    confirm = input("Proceed? [y/N] ").strip().lower()
+    if confirm == "y":
+        _fix_logs(by_file)
+    else:
+        print("Aborted.")
+
+
 def cmd_logs(args: argparse.Namespace) -> None:
     result = detect_logs_result(Path(args.path))
     entries = result.entries
@@ -68,40 +114,10 @@ def cmd_logs(args: argparse.Namespace) -> None:
         print(colorize("No tagged console.logs found.", "green"))
         return
 
-    by_file: dict[str, list] = defaultdict(list)
-    for e in entries:
-        by_file[e["file"]].append(e)
-    sorted_files = sorted(by_file.items(), key=lambda x: -len(x[1]))
-
-    by_tag: dict[str, int] = defaultdict(int)
-    for e in entries:
-        by_tag[e["tag"]] += 1
-
-    print(
-        colorize(
-            f"\nTagged console.logs: {len(entries)} across {len(by_file)} files\n",
-            "bold",
-        )
-    )
-
-    print(colorize("Top tags:", "cyan"))
-    for tag, count in sorted(by_tag.items(), key=lambda x: -x[1])[:10]:
-        print(f"  [{tag}] × {count}")
-    print()
-
-    print(colorize("Top files:", "cyan"))
-    rows = []
-    for filepath, file_entries in sorted_files[: args.top]:
-        rows.append([rel(filepath), str(len(file_entries))])
-    print_table(["File", "Count"], rows, [70, 6])
-
+    by_file = _entries_by_file(entries)
+    _print_logs_summary(entries, by_file, top=args.top)
     if args.fix:
-        print(colorize(f"\n--fix: Will remove {len(entries)} tagged log lines.", "yellow"))
-        confirm = input("Proceed? [y/N] ").strip().lower()
-        if confirm == "y":
-            _fix_logs(by_file)
-        else:
-            print("Aborted.")
+        _prompt_fix_logs(entries, by_file)
 
 
 def _fix_logs(by_file: dict[str, list]):

@@ -118,6 +118,39 @@ class RazorView:
         self.convention_types = convention_types
 
 
+def _razor_usings(body: str) -> set[str]:
+    usings: set[str] = set()
+    usings.update(_RAZOR_USING_RE.findall(body))
+    usings.update(_RAZOR_USING_ALIAS_RE.findall(body))
+    for qualified in _RAZOR_TYPE_DIRECTIVE_RE.findall(body):
+        namespace_part = qualified.rsplit(".", 1)[0]
+        if namespace_part:
+            usings.add(namespace_part)
+    return usings
+
+
+def _razor_view_refs(body: str) -> set[str]:
+    return {
+        name
+        for groups in _VIEW_BY_NAME_RE.findall(body)
+        for name in groups
+        if name
+    }
+
+
+def _razor_convention_types(body: str) -> set[str]:
+    convention_types: set[str] = set()
+    for generic_arg, quoted_name in _VIEW_COMPONENT_RE.findall(body):
+        if generic_arg:
+            convention_types.add(generic_arg)
+        if quoted_name:
+            convention_types.add(f"{quoted_name}ViewComponent")
+    for element in _CUSTOM_ELEMENT_RE.findall(body):
+        pascal = "".join(part.capitalize() for part in element.split("-"))
+        convention_types.add(f"{pascal}TagHelper")
+    return convention_types
+
+
 def parse_razor_metadata(filepath: str) -> RazorView:
     """Parse the directives and symbol references of one Razor view."""
     content = _read(filepath)
@@ -131,45 +164,20 @@ def parse_razor_metadata(filepath: str) -> RazorView:
     if ns_match:
         namespace = ns_match.group(1)
 
-    usings: set[str] = set()
-    usings.update(_RAZOR_USING_RE.findall(body))
-    usings.update(_RAZOR_USING_ALIAS_RE.findall(body))
-    for qualified in _RAZOR_TYPE_DIRECTIVE_RE.findall(body):
-        namespace_part = qualified.rsplit(".", 1)[0]
-        if namespace_part:
-            usings.add(namespace_part)
-
     is_routable = bool(_RAZOR_PAGE_RE.search(body))
     component_refs = set(_COMPONENT_TAG_RE.findall(body))
     identifiers = set(_IDENTIFIER_RE.findall(body)) | component_refs
     invoked_members = set(_INVOKED_MEMBER_RE.findall(body))
 
-    view_refs = {
-        name
-        for groups in _VIEW_BY_NAME_RE.findall(body)
-        for name in groups
-        if name
-    }
-
-    convention_types: set[str] = set()
-    for generic_arg, quoted_name in _VIEW_COMPONENT_RE.findall(body):
-        if generic_arg:
-            convention_types.add(generic_arg)
-        if quoted_name:
-            convention_types.add(f"{quoted_name}ViewComponent")
-    for element in _CUSTOM_ELEMENT_RE.findall(body):
-        pascal = "".join(part.capitalize() for part in element.split("-"))
-        convention_types.add(f"{pascal}TagHelper")
-
     return RazorView(
         namespace,
-        usings,
+        _razor_usings(body),
         is_routable,
         component_refs,
         identifiers,
         invoked_members,
-        view_refs,
-        convention_types,
+        _razor_view_refs(body),
+        _razor_convention_types(body),
     )
 
 

@@ -4,21 +4,13 @@ from __future__ import annotations
 
 import re
 
-from amussis.base.discovery.file_paths import rel_to_project
+from amussis.languages._framework.policy import (
+    HOLISTIC_REVIEW_DIMENSIONS as _BASE_HOLISTIC_REVIEW_DIMENSIONS,
+)
+from amussis.languages._framework.review_api import sync_async_mix
 
 HOLISTIC_REVIEW_DIMENSIONS: list[str] = [
-    "cross_module_architecture",
-    "convention_outlier",
-    "error_consistency",
-    "abstraction_fitness",
-    "api_surface_coherence",
-    "authorization_consistency",
-    "ai_generated_debt",
-    "incomplete_migration",
-    "package_organization",
-    "high_level_elegance",
-    "mid_level_elegance",
-    "low_level_elegance",
+    *_BASE_HOLISTIC_REVIEW_DIMENSIONS,
     "design_coherence",
 ]
 
@@ -73,6 +65,12 @@ def module_patterns(content: str) -> list[str]:
     return out
 
 
+_SYNC_API_RE = re.compile(r"\bpublic\s+(?:\w+\s+)+\w+\s*\(")
+_ASYNC_API_RE = re.compile(
+    r"\bpublic\s+async\s+Task(?:<[^>]+>)?\s+\w+\s*\("
+)
+
+
 def api_surface(file_contents: dict[str, str]) -> dict[str, list[str]]:
     """Compute C# API-surface consistency context.
 
@@ -81,17 +79,7 @@ def api_surface(file_contents: dict[str, str]) -> dict[str, list[str]]:
     never the CWD-anchored ``rel``: a prepare started from a project
     subdirectory must still emit the canonical project-relative spelling.
     """
-    sync_async_mix: list[str] = []
-    for filepath, content in file_contents.items():
-        has_sync = bool(re.search(r"\bpublic\s+(?:\w+\s+)+\w+\s*\(", content))
-        has_async = bool(
-            re.search(r"\bpublic\s+async\s+Task(?:<[^>]+>)?\s+\w+\s*\(", content)
-        )
-        if has_sync and has_async:
-            sync_async_mix.append(rel_to_project(filepath))
-    if not sync_async_mix:
-        return {}
-    return {"sync_async_mix": sync_async_mix[:20]}
+    return sync_async_mix(file_contents, _SYNC_API_RE, _ASYNC_API_RE)
 
 
 __all__ = [

@@ -5,26 +5,34 @@ from __future__ import annotations
 import os
 
 from .resolver_cache import discover_jvm_source_roots, read_go_module_path
+from .resolvers_candidates import first_existing_file
+
+
+def _go_local_import_path(import_text: str, scan_path: str) -> str | None:
+    if not import_text or "/" not in import_text:
+        return None
+    module_path = read_go_module_path(os.path.join(scan_path, "go.mod"))
+    if not module_path or not import_text.startswith(module_path):
+        return None
+    return import_text[len(module_path) :].lstrip("/")
+
+
+def _first_go_source(candidate_dir: str) -> str | None:
+    if not os.path.isdir(candidate_dir):
+        return None
+    for filename in sorted(os.listdir(candidate_dir)):
+        if filename.endswith(".go") and not filename.endswith("_test.go"):
+            return os.path.join(candidate_dir, filename)
+    return None
 
 
 def resolve_go_import(import_text: str, source_file: str, scan_path: str) -> str | None:
     """Resolve Go imports to local files."""
     del source_file
-    if not import_text or "/" not in import_text:
+    rel_path = _go_local_import_path(import_text, scan_path)
+    if rel_path is None:
         return None
-
-    go_mod = os.path.join(scan_path, "go.mod")
-    module_path = read_go_module_path(go_mod)
-    if not module_path or not import_text.startswith(module_path):
-        return None
-
-    rel_path = import_text[len(module_path) :].lstrip("/")
-    candidate_dir = os.path.join(scan_path, rel_path)
-    if os.path.isdir(candidate_dir):
-        for filename in sorted(os.listdir(candidate_dir)):
-            if filename.endswith(".go") and not filename.endswith("_test.go"):
-                return os.path.join(candidate_dir, filename)
-    return None
+    return _first_go_source(os.path.join(scan_path, rel_path))
 
 
 def resolve_rust_import(import_text: str, source_file: str, scan_path: str) -> str | None:
@@ -42,18 +50,13 @@ def resolve_rust_import(import_text: str, source_file: str, scan_path: str) -> s
         src_dir = scan_path
 
     path_parts = parts[:-1] if len(parts) > 1 else parts
-    candidate = os.path.join(src_dir, *path_parts) + ".rs"
-    if os.path.isfile(candidate):
-        return candidate
-
-    candidate = os.path.join(src_dir, *path_parts, "mod.rs")
-    if os.path.isfile(candidate):
-        return candidate
-
-    candidate = os.path.join(src_dir, *parts) + ".rs"
-    if os.path.isfile(candidate):
-        return candidate
-    return None
+    return first_existing_file(
+        (
+            os.path.join(src_dir, *path_parts) + ".rs",
+            os.path.join(src_dir, *path_parts, "mod.rs"),
+            os.path.join(src_dir, *parts) + ".rs",
+        )
+    )
 
 
 def _jvm_candidate_roots(scan_path: str) -> list[str]:
@@ -81,11 +84,10 @@ def resolve_java_import(import_text: str, source_file: str, scan_path: str) -> s
         return None
 
     rel_path = os.path.join(*parts[:-1], parts[-1] + ".java")
-    for src_root in _jvm_candidate_roots(scan_path):
-        candidate = os.path.join(src_root, rel_path)
-        if os.path.isfile(candidate):
-            return candidate
-    return None
+    return first_existing_file(
+        os.path.join(src_root, rel_path)
+        for src_root in _jvm_candidate_roots(scan_path)
+    )
 
 
 def resolve_kotlin_import(import_text: str, source_file: str, scan_path: str) -> str | None:
@@ -98,12 +100,12 @@ def resolve_kotlin_import(import_text: str, source_file: str, scan_path: str) ->
     if len(parts) < 2:
         return None
 
+    roots = _jvm_candidate_roots(scan_path)
     for ext in (".kt", ".kts"):
         rel_path = os.path.join(*parts[:-1], parts[-1] + ext)
-        for src_root in _jvm_candidate_roots(scan_path):
-            candidate = os.path.join(src_root, rel_path)
-            if os.path.isfile(candidate):
-                return candidate
+        found = first_existing_file(os.path.join(root, rel_path) for root in roots)
+        if found is not None:
+            return found
     return None
 
 
@@ -116,12 +118,10 @@ def resolve_cxx_include(import_text: str, source_file: str, scan_path: str) -> s
     candidate = os.path.normpath(os.path.join(base, import_text))
     if os.path.isfile(candidate):
         return candidate
-
-    for inc_dir in ["include", "src", "."]:
-        candidate = os.path.join(scan_path, inc_dir, import_text)
-        if os.path.isfile(candidate):
-            return candidate
-    return None
+    return first_existing_file(
+        os.path.join(scan_path, inc_dir, import_text)
+        for inc_dir in ("include", "src", ".")
+    )
 
 
 def resolve_csharp_import(import_text: str, source_file: str, scan_path: str) -> str | None:
@@ -132,15 +132,11 @@ def resolve_csharp_import(import_text: str, source_file: str, scan_path: str) ->
         return None
 
     filename = parts[-1] + ".cs"
-    for src_root in ["src", ".", "lib"]:
-        rel_path = os.path.join(*parts[:-1], filename)
-        candidate = os.path.join(scan_path, src_root, rel_path)
-        if os.path.isfile(candidate):
-            return candidate
-        candidate = os.path.join(scan_path, src_root, filename)
-        if os.path.isfile(candidate):
-            return candidate
-    return None
+    return first_existing_file(
+        os.path.join(scan_path, src_root, rel)
+        for src_root in ("src", ".", "lib")
+        for rel in (os.path.join(*parts[:-1], filename), filename)
+    )
 
 
 def resolve_dart_import(import_text: str, source_file: str, scan_path: str) -> str | None:
@@ -170,11 +166,10 @@ def resolve_scala_import(import_text: str, source_file: str, scan_path: str) -> 
         return None
 
     rel_path = os.path.join(*parts[:-1], parts[-1] + ".scala")
-    for src_root in ["src/main/scala", "src", "."]:
-        candidate = os.path.join(scan_path, src_root, rel_path)
-        if os.path.isfile(candidate):
-            return candidate
-    return None
+    return first_existing_file(
+        os.path.join(scan_path, src_root, rel_path)
+        for src_root in ("src/main/scala", "src", ".")
+    )
 
 
 def resolve_swift_import(import_text: str, source_file: str, scan_path: str) -> str | None:

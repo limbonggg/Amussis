@@ -121,6 +121,28 @@ def strip_test_markers(basename: str) -> str | None:
     return None
 
 
+def _skip_comment(content: str, i: int) -> int:
+    while i < len(content) and content[i] != "\n":
+        i += 1
+    return i
+
+
+def _advance_string(
+    content: str,
+    i: int,
+    quote: str,
+    out: list[str],
+) -> tuple[int, str | None]:
+    ch = content[i]
+    out.append(ch)
+    if ch == "\\" and i + 1 < len(content):
+        out.append(content[i + 1])
+        return i + 2, quote
+    if ch == quote:
+        return i + 1, None
+    return i + 1, quote
+
+
 def strip_comments(content: str) -> str:
     """Strip R comments (# to end of line) while preserving strings."""
     out: list[str] = []
@@ -129,14 +151,7 @@ def strip_comments(content: str) -> str:
     while i < len(content):
         ch = content[i]
         if in_string is not None:
-            out.append(ch)
-            if ch == "\\" and i + 1 < len(content):
-                out.append(content[i + 1])
-                i += 2
-                continue
-            if ch == in_string:
-                in_string = None
-            i += 1
+            i, in_string = _advance_string(content, i, in_string, out)
             continue
 
         if ch in ('"', "'"):
@@ -146,8 +161,7 @@ def strip_comments(content: str) -> str:
             continue
 
         if ch == "#":
-            while i < len(content) and content[i] != "\n":
-                i += 1
+            i = _skip_comment(content, i)
             continue
 
         out.append(ch)

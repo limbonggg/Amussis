@@ -53,6 +53,45 @@ def _is_versioned_migration_path(filepath: str) -> bool:
     )
 
 
+def _is_constant_name(name: str) -> bool:
+    return bool(re.match(r"^_?[A-Z][A-Z0-9_]+$", name))
+
+
+def _constant_value_repr(
+    node: ast.AST, filepath: str, lineno: int
+) -> str | None:
+    if not _is_literal_constant(node):
+        return None
+    try:
+        value_repr = ast.dump(node)
+    except (RecursionError, ValueError) as exc:
+        logger.debug(
+            "Skipping unserializable constant in %s:%s: %s",
+            filepath,
+            lineno,
+            exc,
+        )
+        return None
+    if len(value_repr) > 500:
+        return None
+    return value_repr
+
+
+def _collect_assignment_constants(
+    node: ast.Assign,
+    filepath: str,
+    constants_by_key: ConstantLocations,
+) -> None:
+    for target in node.targets:
+        if not isinstance(target, ast.Name) or not _is_constant_name(target.id):
+            continue
+        value_repr = _constant_value_repr(node.value, filepath, node.lineno)
+        if value_repr is None:
+            continue
+        key = (target.id, value_repr)
+        constants_by_key.setdefault(key, []).append((filepath, node.lineno))
+
+
 def collect_module_constants(
     filepath: str,
     content: str,
@@ -78,26 +117,7 @@ def collect_module_constants(
 
     for node in tree.body:
         if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and re.match(
-                    r"^_?[A-Z][A-Z0-9_]+$", target.id
-                ):
-                    if not _is_literal_constant(node.value):
-                        continue
-                    try:
-                        value_repr = ast.dump(node.value)
-                    except (RecursionError, ValueError) as exc:
-                        logger.debug(
-                            "Skipping unserializable constant in %s:%s: %s",
-                            filepath,
-                            node.lineno,
-                            exc,
-                        )
-                        continue
-                    if len(value_repr) > 500:
-                        continue
-                    key = (target.id, value_repr)
-                    constants_by_key.setdefault(key, []).append((filepath, node.lineno))
+            _collect_assignment_constants(node, filepath, constants_by_key)
 
 
 def detect_duplicate_constants(
@@ -122,6 +142,27 @@ def detect_duplicate_constants(
             )
 
 
+def _star_import_target(
+    node: ast.ImportFrom, file_dir: Path, scan_root: Path
+) -> Path | None:
+    if not any(alias.name == "*" for alias in node.names):
+        return None
+    module = node.module or ""
+    return _resolve_import_target(module, node.level, file_dir, scan_root)
+
+
+def _target_has_all(target: Path, filepath: str) -> bool | None:
+    target_content = read_python_source(str(target))
+    if target_content is None:
+        logger.debug(
+            "Skipping unreadable import target %s referenced by %s",
+            target,
+            filepath,
+        )
+        return None
+    return bool(re.search(r"^__all__\s*=", target_content, re.MULTILINE))
+
+
 def detect_star_import_no_all(
     filepath: str,
     content: str,
@@ -144,34 +185,19 @@ def detect_star_import_no_all(
         )
         return
 
-    file_path = Path(filepath)
-    file_dir = file_path.parent
+    file_dir = Path(filepath).parent
 
     for node in walk_nodes(tree):
         if not isinstance(node, ast.ImportFrom):
             continue
-        if not any(alias.name == "*" for alias in node.names):
-            continue
-
-        module = node.module or ""
-        level = node.level
-
-        target = _resolve_import_target(module, level, file_dir, scan_root)
+        target = _star_import_target(node, file_dir, scan_root)
         if target is None:
             continue
-
-        target_content = read_python_source(str(target))
-        if target_content is None:
-            logger.debug(
-                "Skipping unreadable import target %s referenced by %s",
-                target,
-                filepath,
-            )
+        has_all = _target_has_all(target, filepath)
+        if has_all is None or has_all:
             continue
-
-        if re.search(r"^__all__\s*=", target_content, re.MULTILINE):
-            continue
-
+        module = node.module or ""
+        level = node.level
         smell_counts["star_import_no_all"].append(
             {
                 "file": filepath,
@@ -179,6 +205,28 @@ def detect_star_import_no_all(
                 "content": f"from {('.' * level) + module} import * (target has no __all__)",
             }
         )
+
+
+def _relative_import_base(file_dir: Path, level: int, scan_root: Path) -> Path | None:
+    base = file_dir
+    for _ in range(level - 1):
+        base = base.parent
+    if not is_within(base.resolve(), scan_root):
+        return None
+    return base
+
+
+def _import_candidate(
+    base: Path, parts: list[str], scan_root: Path
+) -> Path | None:
+    target_dir = base / Path(*parts) if parts else base
+    init_path = target_dir / "__init__.py"
+    if init_path.is_file() and is_within(init_path.resolve(), scan_root):
+        return init_path
+    module_path = target_dir.with_suffix(".py")
+    if module_path.is_file() and is_within(module_path.resolve(), scan_root):
+        return module_path
+    return None
 
 
 def _resolve_import_target(
@@ -190,29 +238,17 @@ def _resolve_import_target(
     """
     scan_root = scan_root.resolve()
     if level > 0:
-        base = file_dir
-        for _ in range(level - 1):
-            base = base.parent
-
-        if not is_within(base.resolve(), scan_root):
+        base = _relative_import_base(file_dir, level, scan_root)
+        if base is None:
             return None
-        bases = (base,)
+        bases: tuple[Path, ...] = (base,)
     else:
         bases = tuple(dict.fromkeys((scan_root, scan_root.parent)))
-
     parts = module.split(".") if module else []
-
     for base in bases:
-        target_dir = base / Path(*parts) if parts else base
-
-        init_path = target_dir / "__init__.py"
-        if init_path.is_file() and is_within(init_path.resolve(), scan_root):
-            return init_path
-
-        module_path = target_dir.with_suffix(".py")
-        if module_path.is_file() and is_within(module_path.resolve(), scan_root):
-            return module_path
-
+        found = _import_candidate(base, parts, scan_root)
+        if found is not None:
+            return found
     return None
 
 

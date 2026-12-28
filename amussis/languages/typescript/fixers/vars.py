@@ -79,6 +79,34 @@ def _try_direct_var_removal(
     )
 
 
+def _destr_member_action(
+    lines: list[str], line_idx: int, name: str
+) -> _EntryAction:
+    destr_start = _find_destr_open_brace(lines, line_idx)
+    if destr_start is None:
+        return _EntryAction(frozenset(), {}, None, "no_destr_context")
+    destr_text = _get_destr_text(lines, destr_start, line_idx + 20)
+    if _REST_ELEMENT_RE.search(destr_text):
+        return _EntryAction(frozenset(), {}, None, "rest_element")
+    return _EntryAction(frozenset({line_idx}), {}, name, None)
+
+
+def _object_destr_action(
+    lines: list[str], line_idx: int, name: str
+) -> _EntryAction:
+    destr_text = _collect_full_statement(lines, line_idx)
+    if _REST_ELEMENT_RE.search(destr_text):
+        return _EntryAction(frozenset(), {}, None, "rest_element")
+    return _EntryAction(frozenset(), {line_idx: {name}}, name, None)
+
+
+def _is_function_param_line(stripped: str) -> bool:
+    return bool(
+        re.search(r"(?:function|=>)\s*\(", stripped)
+        or re.match(r"\s*\(", stripped)
+    )
+
+
 def _handle_unused_entry(
     entry: dict,
     *,
@@ -94,23 +122,14 @@ def _handle_unused_entry(
     stripped = lines[line_idx].strip()
 
     if _is_destr_member_line(stripped, name):
-        destr_start = _find_destr_open_brace(lines, line_idx)
-        if destr_start is not None:
-            destr_text = _get_destr_text(lines, destr_start, line_idx + 20)
-            if _REST_ELEMENT_RE.search(destr_text):
-                return _EntryAction(frozenset(), {}, None, "rest_element")
-            return _EntryAction(frozenset({line_idx}), {}, name, None)
-        return _EntryAction(frozenset(), {}, None, "no_destr_context")
+        return _destr_member_action(lines, line_idx, name)
 
     if re.match(r"\s*(?:const|let|var)\s*\{", stripped):
-        destr_text = _collect_full_statement(lines, line_idx)
-        if _REST_ELEMENT_RE.search(destr_text):
-            return _EntryAction(frozenset(), {}, None, "rest_element")
-        return _EntryAction(frozenset(), {line_idx: {name}}, name, None)
+        return _object_destr_action(lines, line_idx, name)
 
     if re.match(r"\s*(?:const|let|var)\s*\[", stripped):
         return _EntryAction(frozenset(), {}, None, "array_destructuring")
-    if re.search(r"(?:function|=>)\s*\(", stripped) or re.match(r"\s*\(", stripped):
+    if _is_function_param_line(stripped):
         return _EntryAction(frozenset(), {}, None, "function_param")
 
     direct = _try_direct_var_removal(
@@ -190,17 +209,29 @@ def _is_destr_member_line(stripped: str, name: str) -> bool:
     return any(re.match(p, clean) for p in patterns)
 
 
+def _should_break_destr_search(stripped: str) -> bool:
+    if not stripped or stripped.endswith(",") or "{" in stripped:
+        return False
+    return "=" not in stripped and "=>" not in stripped and "(" not in stripped
+
+
 def _find_destr_open_brace(lines: list[str], member_idx: int) -> int | None:
     """Walk backwards from a member line to find the opening { of a destructuring."""
     for idx in range(member_idx - 1, max(member_idx - 30, -1), -1):
         stripped = lines[idx].strip()
         if "{" in stripped:
             return idx
-        if stripped and not stripped.endswith(",") and "{" not in stripped:
-            if "=" in stripped or "=>" in stripped or "(" in stripped:
-                continue
+        if _should_break_destr_search(stripped):
             break
     return None
+
+
+def _brace_depth_step(ch: str, depth: int) -> int:
+    if ch == "{":
+        return depth + 1
+    if ch == "}":
+        return depth - 1
+    return depth
 
 
 def _get_destr_text(lines: list[str], start: int, max_end: int) -> str:
@@ -210,12 +241,9 @@ def _get_destr_text(lines: list[str], start: int, max_end: int) -> str:
     for idx in range(start, min(max_end, len(lines))):
         text += lines[idx]
         for ch in lines[idx]:
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth <= 0:
-                    return text
+            depth = _brace_depth_step(ch, depth)
+            if ch == "}" and depth <= 0:
+                return text
     return text
 
 
@@ -227,6 +255,35 @@ def _collect_full_statement(lines: list[str], start: int) -> str:
         if ";" in lines[idx] or (idx > start and "}" in lines[idx]):
             break
     return text
+
+
+def _has_unsafe_destr_inner(inner: str) -> bool:
+    # Guard: the member split below is comma-naive — nested calls and
+    # quoted strings inside a default value would shatter into members
+    # and corrupt the line (invalid syntax written back to the repo).
+    return "(" in inner or '"' in inner or "'" in inner
+
+
+def _destr_member_name(member: str) -> str:
+    member_name = member.split(":")[0].split("=")[0].strip()
+    if member_name.startswith("type "):
+        member_name = member_name[5:].strip()
+    return member_name
+
+
+def _remaining_destr_members(
+    members: list[str], names: set[str]
+) -> list[str]:
+    remaining = []
+    for member in members:
+        member_name = _destr_member_name(member)
+        if member_name.startswith("..."):
+            remaining.append(member)
+            continue
+        if member_name in names:
+            continue
+        remaining.append(member)
+    return remaining
 
 
 def _remove_names_from_destr(
@@ -242,24 +299,10 @@ def _remove_names_from_destr(
         return None
 
     inner = brace_match.group(1)
-    # Guard: the member split below is comma-naive — nested calls and
-    # quoted strings inside a default value would shatter into members
-    # and corrupt the line (invalid syntax written back to the repo).
-    if "(" in inner or '"' in inner or "'" in inner:
+    if _has_unsafe_destr_inner(inner):
         return None
     members = [m.strip() for m in inner.split(",") if m.strip()]
-
-    remaining = []
-    for m in members:
-        member_name = m.split(":")[0].split("=")[0].strip()
-        if member_name.startswith("type "):
-            member_name = member_name[5:].strip()
-        if member_name.startswith("..."):
-            remaining.append(m)
-            continue
-        if member_name in names:
-            continue
-        remaining.append(m)
+    remaining = _remaining_destr_members(members, names)
 
     if not remaining:
         return None

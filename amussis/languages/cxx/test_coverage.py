@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from functools import lru_cache
 from pathlib import Path
 
@@ -77,25 +77,31 @@ _NON_FUNCTION_PREFIXES = (
 )
 
 
+def _is_test_path(filepath: str, basename: str) -> bool:
+    if filepath.endswith(("_test.c", "_test.cc", "_test.cpp", "_test.cxx")):
+        return True
+    return basename.startswith("test_") and basename.endswith(_SOURCE_EXTENSIONS)
+
+
+def _line_declares_callable(raw_line: str) -> bool:
+    line = raw_line.strip()
+    if "(" not in line or line.startswith(_NON_FUNCTION_PREFIXES):
+        return False
+    prefix = line.partition("(")[0].rstrip()
+    return bool(
+        _FUNCTION_NAME_AT_END_RE.search(prefix)
+        and ("::" in prefix or any(character.isspace() for character in prefix))
+    )
+
+
 def has_testable_logic(filepath: str, content: str) -> bool:
     """Return True when a file looks like it contains runtime logic."""
     basename = os.path.basename(filepath)
-    if filepath.endswith(("_test.c", "_test.cc", "_test.cpp", "_test.cxx")):
-        return False
-    if basename.startswith("test_") and basename.endswith(_SOURCE_EXTENSIONS):
+    if _is_test_path(filepath, basename):
         return False
     if _TYPE_OR_NAMESPACE_RE.search(content):
         return True
-    for raw_line in content.splitlines():
-        line = raw_line.strip()
-        if "(" not in line or line.startswith(_NON_FUNCTION_PREFIXES):
-            continue
-        prefix = line.partition("(")[0].rstrip()
-        if _FUNCTION_NAME_AT_END_RE.search(prefix) and (
-            "::" in prefix or any(character.isspace() for character in prefix)
-        ):
-            return True
-    return False
+    return any(_line_declares_callable(line) for line in content.splitlines())
 
 
 class _ProductionIndex:
@@ -155,6 +161,22 @@ def _match_candidate(
 
 
 
+def _matches_suffix_spec(production: str, normalized_spec: str) -> bool:
+    normalized = production.replace("\\", "/")
+    return normalized == normalized_spec or normalized.endswith(f"/{normalized_spec}")
+
+
+def _single_suffix_match(
+    candidates: Iterable[str], normalized_spec: str
+) -> str | None:
+    matches = [
+        production
+        for production in candidates
+        if _matches_suffix_spec(production, normalized_spec)
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _unique_suffix_match(
     spec: str,
     production_files: set[str],
@@ -166,23 +188,14 @@ def _unique_suffix_match(
     if not basename:
         # Degenerate specs (empty or trailing slash) cannot narrow by basename;
         # fall back to the original full scan so exotic matches stay exact.
-        matches = [
-            production
-            for production in production_files
-            if production.replace("\\", "/") == normalized_spec
-            or production.replace("\\", "/").endswith(f"/{normalized_spec}")
-        ]
-        return matches[0] if len(matches) == 1 else None
+        return _single_suffix_match(production_files, normalized_spec)
 
     if production_index is None:
         production_index = _production_index_for(frozenset(production_files))
-    matches = [
-        production
-        for production in production_index.by_import_basename.get(basename, [])
-        if production.replace("\\", "/") == normalized_spec
-        or production.replace("\\", "/").endswith(f"/{normalized_spec}")
-    ]
-    return matches[0] if len(matches) == 1 else None
+    return _single_suffix_match(
+        production_index.by_import_basename.get(basename, []),
+        normalized_spec,
+    )
 
 
 
@@ -392,6 +405,15 @@ def _iter_test_tree_ancestors(test_file: Path) -> list[Path]:
     return ancestors[: stop_at + 1]
 
 
+def _discover_build_files_for_ancestor(ancestor: Path) -> set[str]:
+    found: set[str] = set()
+    for build_file in ("CMakeLists.txt", "Makefile"):
+        candidate = ancestor / build_file
+        if candidate.is_file():
+            found.add(str(candidate.resolve()))
+    return found
+
+
 def discover_test_mapping_files(
     test_files: set[str], production_files: set[str]
 ) -> set[str]:
@@ -401,10 +423,7 @@ def discover_test_mapping_files(
     for test_path in sorted(test_files):
         test_file = Path(test_path).resolve()
         for ancestor in _iter_test_tree_ancestors(test_file):
-            for build_file in ("CMakeLists.txt", "Makefile"):
-                candidate = ancestor / build_file
-                if candidate.is_file():
-                    discovered.add(str(candidate.resolve()))
+            discovered.update(_discover_build_files_for_ancestor(ancestor))
     return discovered
 
 

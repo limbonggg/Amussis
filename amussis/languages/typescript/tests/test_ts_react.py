@@ -1,9 +1,5 @@
 """Tests for amussis.languages.typescript.detectors.react — React anti-pattern detection."""
 
-from pathlib import Path
-
-import pytest
-
 from amussis.languages.typescript.detectors.react.context import (
     detect_context_nesting,
 )
@@ -14,18 +10,10 @@ from amussis.languages.typescript.detectors.react.hook_bloat import (
 from amussis.languages.typescript.detectors.react.state_sync import (
     detect_state_sync,
 )
-
-
-@pytest.fixture(autouse=True)
-def _root(tmp_path, set_project_root):
-    """Point PROJECT_ROOT at the tmp directory via RuntimeContext."""
-
-
-def _write(tmp_path: Path, name: str, content: str) -> Path:
-    p = tmp_path / name
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(content)
-    return p
+from amussis.languages.typescript.tests._ts_test_helpers import (
+    _root,
+    write_fixture as _write,
+)
 
 
 class TestDetectStateSync:

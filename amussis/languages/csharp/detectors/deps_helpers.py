@@ -20,6 +20,7 @@ from amussis.languages.csharp.detectors.deps_support_projects import (
     parse_project_assets_references,
 )
 from amussis.languages.csharp.detectors.deps_support_razor import (
+    RazorView,
     build_component_index,
     build_extension_method_index,
     build_type_index,
@@ -35,6 +36,107 @@ from amussis.languages.csharp.extractors import (
     CSHARP_FILE_EXCLUSIONS,
     find_csharp_files,
 )
+
+
+def _link_view_edge(graph: dict[str, dict], source: str, target_path: str) -> None:
+    target = resolve_path(target_path)
+    if target == source:
+        return
+    graph[source]["imports"].add(target)
+    graph[target]["importers"].add(source)
+
+
+def _view_target_in_scope(
+    target: str,
+    file_to_namespace: dict[str, str | None],
+    in_scope: set[str],
+) -> bool:
+    target_ns = file_to_namespace.get(target)
+    return not (target_ns and in_scope and target_ns not in in_scope)
+
+
+def _link_view_by_name(
+    graph: dict[str, dict],
+    source: str,
+    names: set[str],
+    index: dict[str, set[str]],
+    in_scope: set[str],
+    file_to_namespace: dict[str, str | None],
+) -> None:
+    for name in names:
+        for target in index.get(name, ()):
+            if _view_target_in_scope(target, file_to_namespace, in_scope):
+                _link_view_edge(graph, source, target)
+
+
+def _link_view_matches(
+    source: str,
+    view: RazorView,
+    graph: dict[str, dict],
+    view_index: dict[str, str],
+) -> None:
+    for view_ref in view.view_refs:
+        referenced = view_index.get(normalize_view_ref(view_ref))
+        if referenced:
+            _link_view_edge(graph, source, referenced)
+
+
+def _link_view_components(
+    source: str,
+    view: RazorView,
+    graph: dict[str, dict],
+    component_index: dict[str, str],
+) -> None:
+    for component_name in view.component_refs:
+        defining_view = component_index.get(component_name)
+        if defining_view:
+            _link_view_edge(graph, source, defining_view)
+
+
+def _link_view_file(
+    filepath: str,
+    *,
+    graph: dict[str, dict],
+    ambient: dict[str, set[str]],
+    component_index: dict[str, str],
+    view_index: dict[str, str],
+    type_index: dict[str, set[str]],
+    extension_index: dict[str, set[str]],
+    file_to_namespace: dict[str, str | None],
+    entrypoint_files: set[str],
+) -> None:
+    source = resolve_path(filepath)
+    graph[source]
+    view = parse_razor_metadata(filepath)
+    in_scope = view.usings | inherited_usings(filepath, ambient)
+    if view.namespace:
+        in_scope.add(view.namespace)
+
+    _link_view_by_name(
+        graph, source, view.identifiers, type_index, in_scope, file_to_namespace
+    )
+    _link_view_by_name(
+        graph,
+        source,
+        view.invoked_members,
+        extension_index,
+        in_scope,
+        file_to_namespace,
+    )
+    _link_view_by_name(
+        graph, source, view.convention_types, type_index, set(), file_to_namespace
+    )
+
+    _link_view_matches(source, view, graph, view_index)
+
+    code_behind = code_behind_for(filepath)
+    if code_behind:
+        _link_view_edge(graph, source, code_behind)
+
+    _link_view_components(source, view, graph, component_index)
+
+    if view.is_routable:
+        entrypoint_files.add(source)
 
 
 def link_razor_views(
@@ -69,53 +171,18 @@ def link_razor_views(
     type_index = build_type_index(cs_files)
     extension_index = build_extension_method_index(cs_files)
 
-    def _link(source: str, target_path: str) -> None:
-        """Record a view's dependency on one file."""
-        target = resolve_path(target_path)
-        if target == source:
-            return
-        graph[source]["imports"].add(target)
-        graph[target]["importers"].add(source)
-
-    def _link_by_name(
-        source: str, names: set[str], index: dict[str, set[str]], in_scope: set[str]
-    ) -> None:
-        """Link a view to files declaring the named symbols, within scope."""
-        for name in names:
-            for target in index.get(name, ()):
-                target_ns = file_to_namespace.get(target)
-                if target_ns and in_scope and target_ns not in in_scope:
-                    continue
-                _link(source, target)
-
     for filepath in razor_files:
-        source = resolve_path(filepath)
-        graph[source]
-        view = parse_razor_metadata(filepath)
-        in_scope = view.usings | inherited_usings(filepath, ambient)
-        if view.namespace:
-            in_scope.add(view.namespace)
-
-        _link_by_name(source, view.identifiers, type_index, in_scope)
-        _link_by_name(source, view.invoked_members, extension_index, in_scope)
-        _link_by_name(source, view.convention_types, type_index, set())
-
-        for view_ref in view.view_refs:
-            referenced = view_index.get(normalize_view_ref(view_ref))
-            if referenced:
-                _link(source, referenced)
-
-        code_behind = code_behind_for(filepath)
-        if code_behind:
-            _link(source, code_behind)
-
-        for component_name in view.component_refs:
-            defining_view = component_index.get(component_name)
-            if defining_view:
-                _link(source, defining_view)
-
-        if view.is_routable:
-            entrypoint_files.add(source)
+        _link_view_file(
+            filepath,
+            graph=graph,
+            ambient=ambient,
+            component_index=component_index,
+            view_index=view_index,
+            type_index=type_index,
+            extension_index=extension_index,
+            file_to_namespace=file_to_namespace,
+            entrypoint_files=entrypoint_files,
+        )
 
 
 @dataclass
@@ -279,6 +346,25 @@ def _link_identifier_symbols(
             graph[target]["importers"].add(source)
 
 
+def _using_target_allowed(
+    target: str,
+    *,
+    type_targets: set[str] | None,
+    source_identifiers: set[str],
+    index: _StaticGraphIndex,
+    allowed_projects: set[Path] | None,
+    allowed_namespaces: set[str] | None,
+    file_to_project: dict[str, Path],
+) -> bool:
+    if not _project_allows(target, file_to_project, allowed_projects):
+        return False
+    if not type_targets and not (
+        index.file_to_reference_symbols.get(target, set()) & source_identifiers
+    ):
+        return False
+    return _namespace_allows(target, index, allowed_namespaces)
+
+
 def _link_using_targets(
     source: str,
     using_ns: str,
@@ -298,13 +384,15 @@ def _link_using_targets(
     for target in targets:
         if target == source:
             continue
-        if not _project_allows(target, file_to_project, allowed_projects):
-            continue
-        if not type_targets and not (
-            index.file_to_reference_symbols.get(target, set()) & source_identifiers
+        if not _using_target_allowed(
+            target,
+            type_targets=type_targets,
+            source_identifiers=source_identifiers,
+            index=index,
+            allowed_projects=allowed_projects,
+            allowed_namespaces=allowed_namespaces,
+            file_to_project=file_to_project,
         ):
-            continue
-        if not _namespace_allows(target, index, allowed_namespaces):
             continue
         graph[source]["imports"].add(target)
         graph[target]["importers"].add(source)

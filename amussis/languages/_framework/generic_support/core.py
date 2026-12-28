@@ -48,6 +48,135 @@ from .registration import (
 )
 
 
+def _build_generic_phases_for_language(
+    tool_specs: list[Any],
+    opts: GenericLangOptions,
+    extract_fn: Any,
+    dep_graph_fn: Any,
+    has_treesitter: bool,
+    ts_spec: Any,
+) -> list[DetectorPhase]:
+    return _build_generic_phases(
+        tool_specs=tool_specs,
+        ts_spec=ts_spec,
+        has_treesitter=has_treesitter,
+        extract_fn=extract_fn,
+        dep_graph_fn=dep_graph_fn,
+        custom_phases=opts.custom_phases,
+    )
+
+
+def _default_external_test_dirs(opts: GenericLangOptions) -> list[str]:
+    if opts.external_test_dirs is not None:
+        return opts.external_test_dirs
+    return ["tests", "test"]
+
+
+def _default_test_file_extensions(
+    opts: GenericLangOptions, extensions: list[str]
+) -> list[str]:
+    if opts.test_file_extensions is not None:
+        return opts.test_file_extensions
+    return extensions
+
+
+def _default_zone_rules(
+    opts: GenericLangOptions, extensions: list[str]
+) -> list[ZoneRule]:
+    if opts.zone_rules is not None:
+        return opts.zone_rules
+    return generic_zone_rules(extensions)
+
+
+def _build_generic_config(
+    *,
+    name: str,
+    extensions: list[str],
+    tool_specs: list[Any],
+    opts: GenericLangOptions,
+    fixers: dict[str, Any],
+    file_finder: Any,
+    extract_fn: Any,
+    dep_graph_fn: Any,
+    phases: list[DetectorPhase],
+) -> LangConfig:
+    return LangConfig(
+        name=name,
+        extensions=extensions,
+        exclusions=opts.exclude or [],
+        default_src=opts.default_src,
+        build_dep_graph=dep_graph_fn,
+        entry_patterns=opts.entry_patterns or [],
+        barrel_names=set(),
+        phases=phases,
+        fixers=fixers,
+        get_area=None,
+        detect_commands={
+            tool["id"]: make_detect_fn(
+                tool["cmd"],
+                _PARSERS[tool["fmt"]],
+                capabilities=tool.get("capabilities"),
+            )
+            for tool in tool_specs
+        },
+        extract_functions=extract_fn,
+        boundaries=[],
+        typecheck_cmd="",
+        file_finder=file_finder,
+        large_threshold=500,
+        complexity_threshold=15,
+        default_scan_profile="objective",
+        detect_markers=opts.detect_markers or [],
+        external_test_dirs=_default_external_test_dirs(opts),
+        test_file_extensions=_default_test_file_extensions(opts, extensions),
+        zone_rules=_default_zone_rules(opts, extensions),
+    )
+
+
+def _apply_framework_phases(
+    cfg: LangConfig, name: str, *, frameworks: bool
+) -> None:
+    if not frameworks:
+        return
+    from amussis.languages._framework.frameworks.phases import framework_phases
+
+    phases = list(cfg.phases)
+    fw_phases = framework_phases(name)
+    insert_at = len(phases)
+    for idx, phase in enumerate(phases):
+        if getattr(phase, "label", "") == "Structural analysis":
+            insert_at = idx + 1
+            break
+    phases[insert_at:insert_at] = fw_phases
+    cfg.phases = phases
+
+
+def _collect_tool_labels(tool_specs: list[Any], *, frameworks: bool) -> list[str]:
+    tool_labels = [tool["label"] for tool in tool_specs]
+    if not frameworks:
+        return tool_labels
+    from amussis.languages._framework.frameworks.registry import (
+        ensure_builtin_specs_loaded,
+        list_framework_specs,
+    )
+
+    ensure_builtin_specs_loaded()
+    tool_labels.extend(
+        tool.label
+        for spec in list_framework_specs().values()
+        for tool in spec.tools
+    )
+    return tool_labels
+
+
+def _register_test_coverage_hooks(name: str, opts: GenericLangOptions) -> None:
+    if opts.test_coverage_module is None:
+        return
+    from amussis.languages._framework.registry.state import register_lang_hooks
+
+    register_lang_hooks(name, test_coverage=opts.test_coverage_module)
+
+
 def generic_lang(
     name: str,
     extensions: list[str],
@@ -108,89 +237,31 @@ def generic_lang(
 
     tool_specs = normalize_tool_specs(tools, supported_formats=set(_PARSERS))
     fixers = _register_generic_tool_specs(tool_specs)
-    file_finder, extract_fn, dep_graph_fn, has_treesitter, ts_spec = _resolve_generic_extractors(
+    extractors = _resolve_generic_extractors(
         path_extensions=extensions,
         opts=opts,
         frameworks=frameworks,
     )
-
+    file_finder, extract_fn, dep_graph_fn, has_treesitter, ts_spec = extractors
     record_spec_ownership(name, ts_spec)
-    phases = _build_generic_phases(
-        tool_specs=tool_specs,
-        ts_spec=ts_spec,
-        has_treesitter=has_treesitter,
-        extract_fn=extract_fn,
-        dep_graph_fn=dep_graph_fn,
-        custom_phases=opts.custom_phases,
+    phases = _build_generic_phases_for_language(
+        tool_specs, opts, extract_fn, dep_graph_fn, has_treesitter, ts_spec
     )
-
-    cfg = LangConfig(
+    cfg = _build_generic_config(
         name=name,
         extensions=extensions,
-        exclusions=opts.exclude or [],
-        default_src=opts.default_src,
-        build_dep_graph=dep_graph_fn,
-        entry_patterns=opts.entry_patterns or [],
-        barrel_names=set(),
-        phases=phases,
+        tool_specs=tool_specs,
+        opts=opts,
         fixers=fixers,
-        get_area=None,
-        detect_commands={
-            tool["id"]: make_detect_fn(
-                tool["cmd"], _PARSERS[tool["fmt"]],
-                capabilities=tool.get("capabilities"),
-            )
-            for tool in tool_specs
-        },
-        extract_functions=extract_fn,
-        boundaries=[],
-        typecheck_cmd="",
         file_finder=file_finder,
-        large_threshold=500,
-        complexity_threshold=15,
-        default_scan_profile="objective",
-        detect_markers=opts.detect_markers or [],
-        external_test_dirs=opts.external_test_dirs if opts.external_test_dirs is not None else ["tests", "test"],
-        test_file_extensions=opts.test_file_extensions if opts.test_file_extensions is not None else extensions,
-        zone_rules=opts.zone_rules if opts.zone_rules is not None else generic_zone_rules(extensions),
+        extract_fn=extract_fn,
+        dep_graph_fn=dep_graph_fn,
+        phases=phases,
     )
-
-    if frameworks:
-        from amussis.languages._framework.frameworks.phases import framework_phases
-
-        phases = list(cfg.phases)
-        fw_phases = framework_phases(name)
-
-        insert_at = len(phases)
-        for idx, phase in enumerate(phases):
-            if getattr(phase, "label", "") == "Structural analysis":
-                insert_at = idx + 1
-                break
-        phases[insert_at:insert_at] = fw_phases
-        cfg.phases = phases
-
-    tool_labels = [tool["label"] for tool in tool_specs]
-    if frameworks:
-        from amussis.languages._framework.frameworks.registry import (
-            ensure_builtin_specs_loaded,
-            list_framework_specs,
-        )
-
-        ensure_builtin_specs_loaded()
-        tool_labels.extend(
-            tool.label
-            for spec in list_framework_specs().values()
-            for tool in spec.tools
-        )
-    record_tool_labels(name, tool_labels)
-
+    _apply_framework_phases(cfg, name, frameworks=frameworks)
+    record_tool_labels(name, _collect_tool_labels(tool_specs, frameworks=frameworks))
     cfg.integration_depth = opts.depth
-
-    if opts.test_coverage_module is not None:
-        from amussis.languages._framework.registry.state import register_lang_hooks
-
-        register_lang_hooks(name, test_coverage=opts.test_coverage_module)
-
+    _register_test_coverage_hooks(name, opts)
     register_generic_lang(name, cfg)
     return cfg
 

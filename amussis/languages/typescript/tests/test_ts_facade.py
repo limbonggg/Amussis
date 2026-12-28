@@ -6,15 +6,7 @@ from amussis.languages.typescript.detectors.facade import (
     detect_reexport_facades,
     detect_ts_facade,
 )
-
-
-def _make_graph_entry(importer_count: int = 0) -> dict:
-    return {
-        "imports": set(),
-        "importers": set(),
-        "import_count": 0,
-        "importer_count": importer_count,
-    }
+from amussis.tests.detectors._graph_test_helpers import graph_entry as _make_graph_entry
 
 
 class TestIsTsFacade:
@@ -94,6 +86,4 @@ class TestDetectReexportFacades:
         assert total == 1
 
     def test_empty_graph(self):
-        entries, total = detect_reexport_facades({})
-        assert entries == []
-        assert total == 0
+        assert detect_reexport_facades({}) == ([], 0)

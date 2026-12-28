@@ -25,6 +25,10 @@ from amussis.languages.python.extractors_classes import extract_py_classes
 if TYPE_CHECKING:
     import argparse
 
+from amussis.languages._framework.commands._graph_report import (
+    emit_dependency_json,
+    render_cycle_report,
+)
 from amussis.languages._framework.commands.base import (
     make_cmd_complexity,
     make_cmd_facade,
@@ -139,17 +143,7 @@ def cmd_deps(args: argparse.Namespace) -> None:
         for filepath, entry in graph.items()
     ]
     by_importers = sorted(rows, key=lambda row: (-row["importer_count"], row["file"]))
-    if getattr(args, "json", False):
-        print(
-            json.dumps(
-                {
-                    "count": len(by_importers),
-                    "entries": by_importers,
-                    "files": len(by_importers),
-                },
-                indent=2,
-            )
-        )
+    if emit_dependency_json(args, by_importers):
         return
     print(colorize(f"\nPython dependency graph: {len(graph)} files\n", "bold"))
     print(colorize("Most imported:", "bold"))
@@ -171,28 +165,7 @@ def cmd_cycles(args: argparse.Namespace) -> None:
     """
     graph = deps_detector_mod.build_dep_graph(Path(args.path))
     cycles, _ = graph_detector_mod.detect_cycles(graph)
-    if getattr(args, "json", False):
-        print(
-            json.dumps(
-                {
-                    "count": len(cycles),
-                    "entries": cycles,
-                    "cycles": cycles,
-                },
-                indent=2,
-            )
-        )
-        return
-    if not cycles:
-        print(colorize("No import cycles found.", "green"))
-        return
-    print(colorize(f"\nImport cycles: {len(cycles)}\n", "bold"))
-    for cy in cycles[: getattr(args, "top", 20)]:
-        files = [rel(f) for f in cy["files"]]
-        print(
-            f"  [{cy['length']} files] {' -> '.join(files[:6])}"
-            + (f" -> +{len(files) - 6}" if len(files) > 6 else "")
-        )
+    render_cycle_report(args, cycles, rel_fn=rel)
 
 
 cmd_smells = make_cmd_smells(smells_detector_mod.detect_smells, module_name=__name__)

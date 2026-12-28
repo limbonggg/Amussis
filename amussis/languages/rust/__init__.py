@@ -11,6 +11,7 @@ from amussis.languages._framework.base.phase_builders import (
     detector_phase_test_coverage,
     shared_subjective_duplicates_tail,
 )
+from amussis.languages._framework.base.plugin_phases import standard_phase_prefix
 from amussis.languages._framework.base.shared_phases_review import (
     phase_signature as shared_phase_signature,
 )
@@ -99,16 +100,7 @@ class RustConfig(LangConfig):
             entry_patterns=RUST_ENTRY_PATTERNS,
             barrel_names={"lib.rs"},
             phases=[
-                DetectorPhase(
-                    "Structural analysis",
-                    phase_structural,
-                    detector_ids=("structural", "flat_dirs", "satd"),
-                ),
-                DetectorPhase(
-                    "Coupling + cycles + orphaned",
-                    phase_coupling,
-                    detector_ids=("single_use", "cycles", "orphaned"),
-                ),
+                *standard_phase_prefix(phase_structural, phase_coupling),
                 DetectorPhase(
                     RUST_POLICY_LABEL,
                     phase_custom_policy,

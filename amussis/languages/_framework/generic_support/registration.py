@@ -74,6 +74,33 @@ def _register_generic_tool_specs(tool_specs: list[ToolSpec]) -> dict[str, FixerC
     return fixers
 
 
+def _make_ts_dep_graph_fn(
+    ts_spec: Any,
+    file_finder,
+    opts: GenericLangOptions,
+    frameworks: bool,
+) -> Any:
+    from amussis.languages._framework.frameworks.registry import (
+        framework_source_extensions,
+    )
+    from amussis.languages._framework.treesitter.imports.graph import make_ts_dep_builder
+
+    framework_extensions = (
+        framework_source_extensions(ecosystem="node") if frameworks else None
+    )
+    framework_file_finder = (
+        make_file_finder(list(framework_extensions), opts.exclude)
+        if framework_extensions
+        else None
+    )
+    return make_ts_dep_builder(
+        ts_spec,
+        file_finder,
+        framework_extensions=framework_extensions,
+        framework_file_finder=framework_file_finder,
+    )
+
+
 def _resolve_generic_extractors(
     *,
     path_extensions: list[str],
@@ -95,29 +122,16 @@ def _resolve_generic_extractors(
     if not is_available():
         return file_finder, extract_fn, dep_graph_fn, has_treesitter, ts_spec
 
-    from amussis.languages._framework.frameworks.registry import (
-        framework_source_extensions,
-    )
     from amussis.languages._framework.treesitter.analysis.extractors import make_ts_extractor
-    from amussis.languages._framework.treesitter.imports.graph import make_ts_dep_builder
 
     has_treesitter = True
     extract_fn = make_ts_extractor(ts_spec, file_finder)
-    if dep_graph_fn is empty_dep_graph and ts_spec.import_query and ts_spec.resolve_import:
-        framework_extensions = (
-            framework_source_extensions(ecosystem="node") if frameworks else None
-        )
-        framework_file_finder = (
-            make_file_finder(list(framework_extensions), opts.exclude)
-            if framework_extensions
-            else None
-        )
-        dep_graph_fn = make_ts_dep_builder(
-            ts_spec,
-            file_finder,
-            framework_extensions=framework_extensions,
-            framework_file_finder=framework_file_finder,
-        )
+    if (
+        dep_graph_fn is empty_dep_graph
+        and ts_spec.import_query
+        and ts_spec.resolve_import
+    ):
+        dep_graph_fn = _make_ts_dep_graph_fn(ts_spec, file_finder, opts, frameworks)
     return file_finder, extract_fn, dep_graph_fn, has_treesitter, ts_spec
 
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from amussis.base.optional_deps import TREESITTER_EXTRAS_HINT
 from amussis.base.output.terminal import log
@@ -34,6 +34,18 @@ if TYPE_CHECKING:
 
 GRAMMAR_UNAVAILABLE_REASON = "grammar_unavailable"
 UNUSED_IMPORTS_UNSUPPORTED_REASON = "lang_not_supported"
+
+
+class _PhaseIdentity(NamedTuple):
+    """Registered detector id paired with the phase's human-facing label."""
+
+    detector: str
+    label: str
+
+
+_SMELLS_PHASE = _PhaseIdentity("smells", "AST smells")
+_COHESION_PHASE = _PhaseIdentity("responsibility_cohesion", "Responsibility cohesion")
+_UNUSED_PHASE = _PhaseIdentity("unused", "Unused imports")
 
 
 def _phase_file_list(path: Path, lang: LangRuntimeContract) -> list[str]:
@@ -208,16 +220,15 @@ def _record_grammar_skip(
 def _finish_treesitter_phase(
     lang: LangRuntimeContract,
     issues: list[Issue],
-    detector: str,
-    label: str,
+    phase: _PhaseIdentity,
     scanned: int,
 ) -> tuple[list[Issue], dict[str, int]]:
     """Apply the shared potential/read-failure tail every tree-sitter phase uses."""
     potentials: dict[str, int] = {}
     population = adjust_potential(lang.zone_map, scanned)
     if population > 0:
-        potentials[detector] = population
-    _record_parse_read_failures(lang, detector, label)
+        potentials[phase.detector] = population
+    _record_parse_read_failures(lang, phase.detector, phase.label)
     return issues, potentials
 
 
@@ -287,7 +298,7 @@ def make_ast_smells_phase(
         if unreachable:
             log(f"         unreachable code: {len(unreachable)}")
 
-        return _finish_treesitter_phase(lang, issues, "smells", "AST smells", scanned)
+        return _finish_treesitter_phase(lang, issues, _SMELLS_PHASE, scanned)
 
     return DetectorPhase("AST smells", run, detector_ids=("smells",))
 
@@ -342,9 +353,7 @@ def make_cohesion_phase(
         if entries:
             log(f"         low-cohesion files: {len(entries)}")
 
-        return _finish_treesitter_phase(
-            lang, issues, "responsibility_cohesion", "Responsibility cohesion", scanned
-        )
+        return _finish_treesitter_phase(lang, issues, _COHESION_PHASE, scanned)
 
     return DetectorPhase(
         "Responsibility cohesion", run, detector_ids=("responsibility_cohesion",)
@@ -390,7 +399,7 @@ def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
         if entries:
             log(f"         unused imports: {len(entries)}")
 
-        return _finish_treesitter_phase(lang, issues, "unused", "Unused imports", scanned)
+        return _finish_treesitter_phase(lang, issues, _UNUSED_PHASE, scanned)
 
     return DetectorPhase("Unused imports", run, detector_ids=("unused",))
 

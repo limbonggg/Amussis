@@ -53,30 +53,43 @@ def _scan_deadline_result(tool: str) -> CxxToolScanResult:
     )
 
 
-def _merge_tool_scan_results(tool: str, results: list[CxxToolScanResult]) -> CxxToolScanResult:
-    successful = [result for result in results if result.is_success()]
-    failed = [result for result in results if not result.is_success()]
+def _is_deadline_failure(result: CxxToolScanResult) -> bool:
+    return (
+        result.state == "timeout"
+        and result.detail.startswith("scan child-process deadline exhausted")
+    )
+
+
+def _deadline_failure(
+    failed: list[CxxToolScanResult],
+) -> CxxToolScanResult | None:
     # A deadline-stopped remainder is the failure that stopped the
     # scan: it takes precedence so reduced coverage reasons as
     # timeout (exactly once, from this one merged result).
-    deadline_failure = next(
-        (
-            result
-            for result in failed
-            if result.state == "timeout"
-            and result.detail.startswith("scan child-process deadline exhausted")
-        ),
-        None,
-    )
+    return next((result for result in failed if _is_deadline_failure(result)), None)
+
+
+def _first_failure(
+    failed: list[CxxToolScanResult],
+    deadline_failure: CxxToolScanResult | None,
+    fallback: CxxToolScanResult,
+) -> CxxToolScanResult:
+    if deadline_failure is not None:
+        return deadline_failure
+    return next((result for result in failed if result.detail), fallback)
+
+
+def _merge_tool_scan_results(tool: str, results: list[CxxToolScanResult]) -> CxxToolScanResult:
+    successful = [result for result in results if result.is_success()]
+    failed = [result for result in results if not result.is_success()]
+    deadline_failure = _deadline_failure(failed)
     if successful:
         entries = [entry for result in successful for entry in result.entries]
         covered_files = tuple(
             filepath for result in successful for filepath in result.covered_files
         )
         if failed:
-            first_failure = deadline_failure or next(
-                (result for result in failed if result.detail), failed[0]
-            )
+            first_failure = _first_failure(failed, deadline_failure, failed[0])
             return CxxToolScanResult(
                 tool=tool,
                 state=first_failure.state,
@@ -92,9 +105,7 @@ def _merge_tool_scan_results(tool: str, results: list[CxxToolScanResult]) -> Cxx
             covered_files=covered_files,
         )
 
-    first_failure = deadline_failure or next(
-        (result for result in failed if result.detail), results[0]
-    )
+    first_failure = _first_failure(failed, deadline_failure, results[0])
     return CxxToolScanResult(
         tool=tool,
         state=first_failure.state,

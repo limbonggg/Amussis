@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from amussis.languages._framework.base.types import FixResult
+from amussis.languages.typescript.fixers.fixer_entry_removal import remove_entry_ranges
 from amussis.languages.typescript.fixers.fixer_io import apply_fixer
-from amussis.languages.typescript.fixers.syntax_scan import (
-    collapse_blank_lines,
-    find_balanced_end,
-)
+from amussis.languages.typescript.fixers.syntax_scan import find_balanced_end
 
 
 def fix_dead_useeffect(
@@ -25,24 +24,12 @@ def fix_dead_useeffect(
         lines: list[str],
         file_entries: list[dict[str, Any]],
     ) -> tuple[list[str], list[str]]:
-        lines_to_remove: set[int] = set()
-
-        for e in file_entries:
-            line_idx = e["line"] - 1
-            if line_idx < 0 or line_idx >= len(lines):
-                continue
-
-            end = find_balanced_end(lines, line_idx, track="all")
-            if end is None:
-                continue
-
-            for idx in range(line_idx, end + 1):
-                lines_to_remove.add(idx)
-
-            if line_idx > 0 and lines[line_idx - 1].strip().startswith("//"):
-                lines_to_remove.add(line_idx - 1)
-
-        new_lines = collapse_blank_lines(lines, lines_to_remove)
+        new_lines = remove_entry_ranges(
+            lines,
+            file_entries,
+            partial(find_balanced_end, track="all"),
+            include_leading_comment=True,
+        )
         return new_lines, ["dead_useeffect"]
 
     return FixResult(entries=apply_fixer(entries, transform, dry_run=dry_run))

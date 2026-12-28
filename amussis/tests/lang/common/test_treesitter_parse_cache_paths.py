@@ -56,12 +56,11 @@ def _scan(root):
         finally:
             disable_parse_cache()
 
-def _split_tree(tmp_path, monkeypatch, filenames=("a.js",)):
+def _split_tree(tmp_path, monkeypatch):
     """Create a project root, chdir away from it, and return the root."""
     root = tmp_path / "root"
     root.mkdir()
-    for name in filenames:
-        (root / name).write_text(_JS_SOURCE, encoding="utf-8", newline="")
+    (root / "a.js").write_text(_JS_SOURCE, encoding="utf-8", newline="")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)

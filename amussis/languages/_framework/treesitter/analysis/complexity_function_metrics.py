@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from ..imports.cache import get_or_parse_tree
+from .complexity_compute import make_file_compute
 from .complexity_shared import ComputeFn, _ensure_parser
 
 if TYPE_CHECKING:
@@ -32,32 +34,48 @@ def _function_matches(
     return _run_query(query, tree.root_node)
 
 
-def make_long_functions_compute(spec: TreeSitterLangSpec) -> ComputeFn:
-    """Build a complexity compute callback for longest function LOC."""
+def _make_function_aggregate_compute(
+    spec: TreeSitterLangSpec,
+    metric: Callable[[Any], int],
+    *,
+    minimum: int,
+    label_template: str,
+) -> ComputeFn:
     from .extractors import _unwrap_node
-    _cached_parser: dict[str, Any] = {}
 
-    def compute(content: str, lines: list[str], *, _filepath: str = "") -> tuple[int, str] | None:
-        del content, lines
-        if not _filepath:
-            return None
-        matches = _function_matches(spec, _cached_parser, _filepath)
+    def measure(
+        filepath: str, cached_parser: dict[str, Any]
+    ) -> tuple[int, str] | None:
+        matches = _function_matches(spec, cached_parser, filepath)
         if matches is None:
             return None
-        max_loc = 0
+        best = 0
         for _pattern_idx, captures in matches:
             func_node = _unwrap_node(captures.get("func"))
             if not func_node:
                 continue
-            loc = func_node.end_point[0] - func_node.start_point[0] + 1
-            if loc > max_loc:
-                max_loc = loc
-
-        if max_loc <= 0:
+            value = metric(func_node)
+            if value > best:
+                best = value
+        if best <= minimum:
             return None
-        return max_loc, f"longest function {max_loc} LOC"
+        return best, label_template.format(best)
 
-    return compute
+    return make_file_compute(spec, measure)
+
+
+def _long_function_loc(func_node) -> int:
+    return func_node.end_point[0] - func_node.start_point[0] + 1
+
+
+def make_long_functions_compute(spec: TreeSitterLangSpec) -> ComputeFn:
+    """Build a complexity compute callback for longest function LOC."""
+    return _make_function_aggregate_compute(
+        spec,
+        _long_function_loc,
+        minimum=0,
+        label_template="longest function {} LOC",
+    )
 
 
 _BRANCHING_NODE_TYPES = frozenset(
@@ -89,87 +107,64 @@ _BRANCHING_NODE_TYPES = frozenset(
 _LOGICAL_OPS = frozenset({"&&", "||", "and", "or"})
 
 
+def _is_logical_operator_child(child) -> bool:
+    if child.type in _LOGICAL_OPS:
+        return True
+    if child.child_count != 0 or not child.text:
+        return False
+    child_text = (
+        child.text
+        if isinstance(child.text, str)
+        else child.text.decode("utf-8", "replace")
+    )
+    return child_text in _LOGICAL_OPS
+
+
+def _is_decision_node(current) -> bool:
+    if current.type not in _BRANCHING_NODE_TYPES:
+        return False
+    if current.type != "binary_expression":
+        return True
+    return any(_is_logical_operator_child(child) for child in current.children)
+
+
 def _count_decisions(node) -> int:
     """Count decision points in a function subtree."""
     count = 0
     stack = [node]
     while stack:
         current = stack.pop()
-        if current.type in _BRANCHING_NODE_TYPES:
-            if current.type == "binary_expression":
-                for child in current.children:
-                    child_text = child.text
-                    if child.type in _LOGICAL_OPS or (
-                        child.child_count == 0
-                        and child_text
-                        and (
-                            child_text
-                            if isinstance(child_text, str)
-                            else child_text.decode("utf-8", "replace")
-                        )
-                        in _LOGICAL_OPS
-                    ):
-                        count += 1
-                        break
-            else:
-                count += 1
-        for index in range(current.child_count - 1, -1, -1):
-            stack.append(current.children[index])
+        if _is_decision_node(current):
+            count += 1
+        stack.extend(reversed(current.children))
     return count
+
+
+def _cyclomatic_metric(func_node) -> int:
+    return 1 + _count_decisions(func_node)
 
 
 def make_cyclomatic_complexity_compute(spec: TreeSitterLangSpec) -> ComputeFn:
     """Build a complexity compute callback for max per-function cyclomatic score."""
-    from .extractors import _unwrap_node
-    _cached_parser: dict[str, Any] = {}
-
-    def compute(content: str, lines: list[str], *, _filepath: str = "") -> tuple[int, str] | None:
-        del content, lines
-        if not _filepath:
-            return None
-        matches = _function_matches(spec, _cached_parser, _filepath)
-        if matches is None:
-            return None
-        max_cc = 0
-        for _pattern_idx, captures in matches:
-            func_node = _unwrap_node(captures.get("func"))
-            if not func_node:
-                continue
-            cc = 1 + _count_decisions(func_node)
-            if cc > max_cc:
-                max_cc = cc
-
-        if max_cc <= 1:
-            return None
-        return max_cc, f"cyclomatic complexity {max_cc}"
-
-    return compute
+    return _make_function_aggregate_compute(
+        spec,
+        _cyclomatic_metric,
+        minimum=1,
+        label_template="cyclomatic complexity {}",
+    )
 
 
 def make_max_params_compute(spec: TreeSitterLangSpec) -> ComputeFn:
     """Build a complexity compute callback for max parameter count."""
-    from .extractors import _extract_param_names, _unwrap_node
-    _cached_parser: dict[str, Any] = {}
+    from .extractors import _extract_param_names
 
-    def compute(content: str, lines: list[str], *, _filepath: str = "") -> tuple[int, str] | None:
-        del content, lines
-        if not _filepath:
-            return None
-        matches = _function_matches(spec, _cached_parser, _filepath)
-        if matches is None:
-            return None
-        max_params = 0
-        for _pattern_idx, captures in matches:
-            func_node = _unwrap_node(captures.get("func"))
-            if not func_node:
-                continue
-            params = _extract_param_names(func_node)
-            params = [param for param in params if param not in ("self", "cls", "this")]
-            if len(params) > max_params:
-                max_params = len(params)
+    def _param_count(func_node) -> int:
+        params = _extract_param_names(func_node)
+        return sum(1 for param in params if param not in ("self", "cls", "this"))
 
-        if max_params <= 0:
-            return None
-        return max_params, f"{max_params} params"
-
-    return compute
+    return _make_function_aggregate_compute(
+        spec,
+        _param_count,
+        minimum=0,
+        label_template="{} params",
+    )

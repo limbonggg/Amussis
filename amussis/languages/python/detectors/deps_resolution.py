@@ -56,6 +56,50 @@ def _cached_project_root() -> Path:
     return _project_root_cache[0]
 
 
+def _source_path(source_file: str) -> Path:
+    path = Path(source_file)
+    if path.is_absolute():
+        return path
+    return _cached_project_root() / source_file
+
+
+def _scan_root_path(scan_root: Path) -> Path:
+    return scan_root if isinstance(scan_root, Path) else Path(scan_root)
+
+
+def _split_import_names(import_names: str) -> list[str]:
+    return [name.strip().split()[0] for name in import_names.split(",")]
+
+
+def _clean_dot_import_name(name: str) -> str:
+    if not name or name.startswith("(") or name.startswith("#"):
+        return ""
+    return name.strip("()")
+
+
+def _resolve_relative_base(source_dir: Path, module_path: str) -> Path:
+    base = source_dir
+    for _ in range(len(module_path) - 1):
+        base = base.parent
+    return base
+
+
+def _resolve_dot_imports(base: Path, import_names: str) -> list[str]:
+    results: list[str] = []
+    for name in _split_import_names(import_names):
+        cleaned = _clean_dot_import_name(name)
+        if not cleaned:
+            continue
+        target = try_resolve_path(base / cleaned)
+        if target:
+            results.append(target)
+    if not results:
+        target = try_resolve_path(base)
+        if target:
+            results.append(target)
+    return results
+
+
 def resolve_python_from_import(
     module_path: str,
     import_names: str,
@@ -63,44 +107,18 @@ def resolve_python_from_import(
     scan_root: Path,
 ) -> list[str]:
     """Resolve a ``from X import Y`` statement to one or more file paths."""
-    source = (
-        Path(source_file)
-        if Path(source_file).is_absolute()
-        else _cached_project_root() / source_file
-    )
+    source = _source_path(source_file)
     source_dir = source.parent
-    scan_root_path = Path(scan_root) if not isinstance(scan_root, Path) else scan_root
+    scan_root_path = _scan_root_path(scan_root)
 
-    dots_only = all(ch == "." for ch in module_path)
-    if dots_only:
-        dots = len(module_path)
-        base = source_dir
-        for _ in range(dots - 1):
-            base = base.parent
+    if all(ch == "." for ch in module_path):
+        base = _resolve_relative_base(source_dir, module_path)
+        return _resolve_dot_imports(base, import_names)
 
-        results: list[str] = []
-        names = [name.strip().split()[0] for name in import_names.split(",")]
-        for name in names:
-            if not name or name.startswith("(") or name.startswith("#"):
-                continue
-            cleaned = name.strip("()")
-            if not cleaned:
-                continue
-            target = try_resolve_path(base / cleaned)
-            if target:
-                results.append(target)
-
-        if not results:
-            target = try_resolve_path(base)
-            if target:
-                results.append(target)
-        return results
-
-    results = []
+    results: list[str] = []
     target = resolve_python_import(module_path, source_file, scan_root_path)
     if import_names:
-        names = [name.strip().split()[0] for name in import_names.split(",")]
-        for name in names:
+        for name in _split_import_names(import_names):
             cleaned = name.strip("()")
             if not cleaned:
                 continue
@@ -122,13 +140,9 @@ def resolve_python_import(
     scan_root: Path,
 ) -> str | None:
     """Resolve a Python import module path to a project file."""
-    source = (
-        Path(source_file)
-        if Path(source_file).is_absolute()
-        else _cached_project_root() / source_file
-    )
+    source = _source_path(source_file)
     source_dir = source.parent
-    scan_root_path = Path(scan_root) if not isinstance(scan_root, Path) else scan_root
+    scan_root_path = _scan_root_path(scan_root)
     if module_path.startswith("."):
         return resolve_relative_import(module_path, source_dir)
     resolved = resolve_absolute_import(module_path, scan_root_path)
@@ -139,6 +153,16 @@ def resolve_python_import(
         if sibling:
             return sibling
     return _resolve_package_qualified_import(module_path, source_dir, scan_root_path)
+
+
+def _collect_package_candidate(
+    package: Path, parts: list[str], candidates: set[str]
+) -> None:
+    if package.name != parts[0]:
+        return
+    resolved = try_resolve_path(package.parent.joinpath(*parts))
+    if resolved:
+        candidates.add(resolved)
 
 
 def _resolve_package_qualified_import(
@@ -162,10 +186,7 @@ def _resolve_package_qualified_import(
         return None
     boundary = min(roots, key=lambda root: len(root.parts))
     while True:
-        if package.name == parts[0]:
-            resolved = try_resolve_path(package.parent.joinpath(*parts))
-            if resolved:
-                candidates.add(resolved)
+        _collect_package_candidate(package, parts, candidates)
         if package == boundary:
             break
         package = package.parent
@@ -213,6 +234,34 @@ def candidate_source_roots(scan_root: Path) -> list[Path]:
     return roots
 
 
+def _append_source_ancestors(
+    candidates: list[Path], source_dir: Path, scan_base: Path
+) -> None:
+    anchor = _cached_resolve(source_dir)
+    while True:
+        if anchor not in candidates:
+            candidates.append(anchor)
+        if anchor == scan_base or anchor.parent == anchor:
+            break
+        anchor = anchor.parent
+
+
+def _append_declared_source_roots(
+    candidates: list[Path], project_root: Path
+) -> None:
+    for declared in declared_source_roots(str(project_root)):
+        root = project_root / declared
+        if root not in candidates:
+            candidates.append(root)
+
+
+def _try_resolve_parts(base: Path, parts: list[str]) -> str | None:
+    target_base = base
+    for part in parts:
+        target_base = target_base / part
+    return try_resolve_path(target_base)
+
+
 def resolve_absolute_import(
     module_path: str,
     scan_root: Path,
@@ -230,26 +279,14 @@ def resolve_absolute_import(
     scan_base = _cached_resolve(scan_root)
     candidates: list[Path] = [scan_base, scan_base / "src"]
     if source_dir is not None:
-        anchor = _cached_resolve(source_dir)
-        while True:
-            if anchor not in candidates:
-                candidates.append(anchor)
-            if anchor == scan_base or anchor.parent == anchor:
-                break
-            anchor = anchor.parent
+        _append_source_ancestors(candidates, source_dir, scan_base)
     project_root = _cached_project_root()
     if project_root not in candidates:
         candidates.append(project_root)
     candidates.append(project_root / "src")
-    for declared in declared_source_roots(str(project_root)):
-        root = project_root / declared
-        if root not in candidates:
-            candidates.append(root)
+    _append_declared_source_roots(candidates, project_root)
     for base in candidates:
-        target_base = base
-        for part in parts:
-            target_base = target_base / part
-        resolved = try_resolve_path(target_base)
+        resolved = _try_resolve_parts(base, parts)
         if resolved:
             return resolved
     return None

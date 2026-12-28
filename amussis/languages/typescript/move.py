@@ -6,9 +6,11 @@ import logging
 import os
 from pathlib import Path
 
-from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.discovery.paths import get_src_path
-from amussis.languages._framework.base.move_helpers import dedup_replacements
+from amussis.languages._framework.base.move_sources import (
+    compute_importer_changes,
+    move_self_replacements,
+)
 
 VERIFY_HINT = "npx --no-install tsc --noEmit"
 logger = logging.getLogger(__name__)
@@ -49,71 +51,55 @@ def _compute_ts_specifiers(from_file: str, to_file: str) -> tuple[str | None, st
     return alias, relative
 
 
+def _quoted_specifier_replacements(
+    content: str, old_spec: str | None, new_spec: str | None
+) -> list[tuple[str, str]]:
+    if old_spec is None or new_spec is None or old_spec == new_spec:
+        return []
+    replacements: list[tuple[str, str]] = []
+    for quote in ("'", '"'):
+        target = f"{quote}{old_spec}{quote}"
+        if target in content:
+            replacements.append((target, f"{quote}{new_spec}{quote}"))
+    return replacements
+
+
 def find_replacements(
     source_abs: str,
     dest_abs: str,
     graph: dict,
 ) -> dict[str, list[tuple[str, str]]]:
     """Compute all import string replacements needed for a TS file move."""
-    changes: dict[str, list[tuple[str, str]]] = {}
     entry = graph.get(source_abs)
     if not entry:
-        return changes
+        return {}
 
-    importers = entry.get("importers", set())
-
-    for importer in importers:
-        if importer == source_abs:
-            continue
-
+    def _replacements_for(importer: str, content: str) -> list[tuple[str, str]]:
         old_alias, old_relative = _compute_ts_specifiers(importer, source_abs)
         new_alias, new_relative = _compute_ts_specifiers(importer, dest_abs)
+        replacements = _quoted_specifier_replacements(
+            content, old_alias, new_alias
+        )
+        return replacements + _quoted_specifier_replacements(
+            content, old_relative, new_relative
+        )
 
-        replacements = []
-        try:
-            content = Path(importer).read_text()
-        except (OSError, UnicodeDecodeError) as exc:
-            log_best_effort_failure(
-                logger, f"read importer for TypeScript move {importer}", exc
-            )
-            continue
-
-        for old_spec, new_spec in [
-            (old_alias, new_alias),
-            (old_relative, new_relative),
-        ]:
-            if old_spec is None or new_spec is None or old_spec == new_spec:
-                continue
-            for quote in ("'", '"'):
-                target = f"{quote}{old_spec}{quote}"
-                if target in content:
-                    replacements.append((target, f"{quote}{new_spec}{quote}"))
-
-        if replacements:
-            changes[importer] = dedup_replacements(replacements)
-
-    return changes
+    return compute_importer_changes(
+        entry,
+        source_abs,
+        language="TypeScript",
+        logger=logger,
+        replacements_for=_replacements_for,
+    )
 
 
-def find_self_replacements(
+def _self_import_replacements(
+    content: str,
+    entry: dict,
     source_abs: str,
     dest_abs: str,
-    graph: dict,
 ) -> list[tuple[str, str]]:
-    """Compute replacements for the moved file's own relative imports."""
-    replacements = []
-    entry = graph.get(source_abs)
-    if not entry:
-        return replacements
-
-    try:
-        content = Path(source_abs).read_text()
-    except (OSError, UnicodeDecodeError) as exc:
-        log_best_effort_failure(
-            logger, f"read moved TypeScript source {source_abs}", exc
-        )
-        return replacements
-
+    replacements: list[tuple[str, str]] = []
     for imported_file in entry.get("imports", set()):
         _, old_relative = _compute_ts_specifiers(source_abs, imported_file)
         _, new_relative = _compute_ts_specifiers(dest_abs, imported_file)
@@ -122,9 +108,27 @@ def find_self_replacements(
         for quote in ("'", '"'):
             target = f"{quote}{old_relative}{quote}"
             if target in content:
-                replacements.append((target, f"{quote}{new_relative}{quote}"))
+                replacements.append(
+                    (target, f"{quote}{new_relative}{quote}")
+                )
+    return replacements
 
-    return dedup_replacements(replacements)
+
+def find_self_replacements(
+    source_abs: str,
+    dest_abs: str,
+    graph: dict,
+) -> list[tuple[str, str]]:
+    """Compute replacements for the moved file's own relative imports."""
+    return move_self_replacements(
+        source_abs,
+        graph,
+        language="TypeScript",
+        logger=logger,
+        build=lambda content, entry: _self_import_replacements(
+            content, entry, source_abs, dest_abs
+        ),
+    )
 
 
 def filter_intra_package_importer_changes(

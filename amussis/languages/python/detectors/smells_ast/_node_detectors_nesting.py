@@ -17,27 +17,42 @@ def _walk_inner_defs(
     max_depth = 0
     for child in body:
         if isinstance(child, _FUNC_TYPES):
-            inner_defs.append(child)
-            current_depth = depth + 1
-            max_depth = max(max_depth, current_depth)
-            child_body = getattr(child, "body", None)
-            if isinstance(child_body, list):
-                max_depth = max(
-                    max_depth,
-                    _walk_inner_defs(child_body, current_depth, inner_defs),
-                )
-            elif isinstance(child, ast.Lambda):
-                max_depth = max(
-                    max_depth,
-                    _collect_nested_lambdas(child, current_depth, inner_defs),
-                )
+            child_depth = _walk_function_child(child, depth, inner_defs)
         else:
-            for attr in _BLOCK_ATTRS:
-                sub_body = getattr(child, attr, None)
-                if isinstance(sub_body, list):
-                    max_depth = max(
-                        max_depth, _walk_inner_defs(sub_body, depth, inner_defs),
-                    )
+            child_depth = _walk_non_function_child(child, depth, inner_defs)
+        max_depth = max(max_depth, child_depth)
+    return max_depth
+
+
+def _walk_function_child(
+    child: ast.AST, depth: int, inner_defs: list[ast.AST],
+) -> int:
+    inner_defs.append(child)
+    current_depth = depth + 1
+    child_body = getattr(child, "body", None)
+    if isinstance(child_body, list):
+        return max(
+            current_depth,
+            _walk_inner_defs(child_body, current_depth, inner_defs),
+        )
+    if isinstance(child, ast.Lambda):
+        return max(
+            current_depth,
+            _collect_nested_lambdas(child, current_depth, inner_defs),
+        )
+    return current_depth
+
+
+def _walk_non_function_child(
+    child: ast.AST, depth: int, inner_defs: list[ast.AST],
+) -> int:
+    max_depth = 0
+    for attr in _BLOCK_ATTRS:
+        sub_body = getattr(child, attr, None)
+        if isinstance(sub_body, list):
+            max_depth = max(
+                max_depth, _walk_inner_defs(sub_body, depth, inner_defs),
+            )
     return max_depth
 
 

@@ -1161,3 +1161,88 @@ def test_bandit_cap_is_raised_and_truncation_is_incomplete(
     coverage = over.status.coverage()
     assert coverage is not None
     assert coverage.status == "reduced"
+
+
+def test_discovered_timeout_before_first_batch_never_creates_owned_ini(
+    monkeypatch, tmp_path
+):
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    ticks = iter([100.0, 500.0])
+    monkeypatch.setattr(adapter_mod.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(
+        adapter_mod,
+        "_owned_bandit_ini",
+        lambda: pytest.fail("expired deadline must not create an owned ini"),
+    )
+
+    with _under(tmp_path):
+        result = adapter_mod.detect_with_bandit_result(
+            tmp_path, None, timeout=120, files=[str(target)]
+        )
+
+    assert result.status.state == "timeout"
+    assert result.status.detail == "total timeout=120s before batch 1/1"
+
+
+def test_discovered_ini_failure_in_later_batch_keeps_completed_batches(
+    monkeypatch, tmp_path
+):
+    files = [tmp_path / "first.py", tmp_path / "second.py"]
+    for path in files:
+        path.write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr(
+        adapter_mod, "_TARGET_BYTES_PER_BATCH", _one_target_per_batch_limit(*files)
+    )
+    real_owned_ini = adapter_mod._owned_bandit_ini
+    ini_calls = 0
+
+    def _owned_ini_spy():
+        nonlocal ini_calls
+        ini_calls += 1
+        if ini_calls == 2:
+            raise PermissionError("no temp files left")
+        return real_owned_ini()
+
+    class _FakeCompleted:
+        def __init__(self, targets: list[Path]) -> None:
+            self.stdout = json.dumps(
+                {
+                    "results": [
+                        {
+                            "filename": str(target),
+                            "test_id": "B102",
+                            "issue_severity": "HIGH",
+                            "issue_confidence": "HIGH",
+                            "issue_text": "exec used",
+                            "line_number": 1,
+                            "test_name": "exec_used",
+                            "code": "exec(value)",
+                            "more_info": "https://example.test/B102",
+                        }
+                        for target in targets
+                    ],
+                    "metrics": {str(target): {} for target in targets},
+                }
+            )
+
+    def _fake_run(cmd, **_kwargs):
+        targets = [Path(value) for value in cmd if value.endswith(".py")]
+        return _FakeCompleted(targets)
+
+    monkeypatch.setattr(adapter_mod, "_owned_bandit_ini", _owned_ini_spy)
+    monkeypatch.setattr(adapter_mod, "run_bounded", _fake_run)
+
+    with _under(tmp_path):
+        result = adapter_mod.detect_with_bandit_result(
+            tmp_path, None, files=[str(path) for path in files]
+        )
+
+    assert ini_calls == 2
+    assert result.status.state == "error"
+    assert result.status.detail.startswith(
+        "batch 2/2: amussis could not create its bandit ini:"
+    )
+    assert result.files_scanned == 1
+    assert len(result.entries) == 1
+    assert result.status.partial is True
