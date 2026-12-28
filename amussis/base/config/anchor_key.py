@@ -104,51 +104,52 @@ def _is_in_project(cfg: Path, key_path: Path) -> bool:
     return operator_config_in_project(key_path) or operator_config_in_project(cfg)
 
 
-def init_review_anchor_key(
-    *,
-    force: bool = False,
-    config_path: Path | None = None,
-) -> AnchorKeyInitResult:
-    """Create ``<operator_config_dir>/review_anchor.key`` with ``0o600`` mode.
-
-    Refuses to write inside the scanned project tree. Does not overwrite an
-    existing key file unless *force* is True.
-    """
-    cfg = (config_path or operator_config_path()).expanduser().resolve()
-    raw_key_path = _raw_anchor_key_path(cfg)
+def _inspect_raw_key_path(raw_key_path: Path) -> os.stat_result | None:
     try:
         raw_st = os.lstat(raw_key_path)
     except FileNotFoundError:
-        raw_st = None
-    if raw_st is not None:
-        if stat.S_ISLNK(raw_st.st_mode):
-            raise PermissionError(
-                f"Refusing to write review anchor key to symlink: {raw_key_path}"
+        return None
+    if stat.S_ISLNK(raw_st.st_mode):
+        raise PermissionError(
+            f"Refusing to write review anchor key to symlink: {raw_key_path}"
+        )
+    if not stat.S_ISREG(raw_st.st_mode):
+        raise PermissionError(
+            "Refusing to write review anchor key to non-regular path: "
+            f"{raw_key_path}"
+        )
+    return raw_st
+
+
+def _existing_key_result(
+    raw_key_path: Path, raw_st: os.stat_result, key_path: Path
+) -> AnchorKeyInitResult:
+    if os.name != "nt":
+        mode = stat.S_IMODE(raw_st.st_mode)
+        if mode & 0o077:
+            os.chmod(raw_key_path, 0o600)
+            return AnchorKeyInitResult(
+                path=key_path,
+                created=False,
+                overwritten=False,
+                repaired=True,
             )
-        if not stat.S_ISREG(raw_st.st_mode):
-            raise PermissionError(
-                "Refusing to write review anchor key to non-regular path: "
-                f"{raw_key_path}"
-            )
+    return AnchorKeyInitResult(path=key_path, created=False, overwritten=False)
 
-    key_path = raw_key_path.resolve()
-    if _is_in_project(cfg, key_path):
-        raise _in_tree_key_refusal(key_path)
 
-    existed = raw_st is not None
-    if existed and not force:
-        if os.name != "nt" and raw_st is not None:
-            mode = stat.S_IMODE(raw_st.st_mode)
-            if mode & 0o077:
-                os.chmod(raw_key_path, 0o600)
-                return AnchorKeyInitResult(
-                    path=key_path,
-                    created=False,
-                    overwritten=False,
-                    repaired=True,
-                )
-        return AnchorKeyInitResult(path=key_path, created=False, overwritten=False)
+def _write_temp_key(
+    fd: int, tmp_path: Path, key_path: Path, token: str
+) -> None:
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(token + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp_path, key_path)
+    if os.name != "nt":
+        os.chmod(key_path, 0o600)
 
+
+def _write_new_key_file(key_path: Path) -> None:
     key_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     token = secrets.token_hex(32)
     fd, tmp_name = tempfile.mkstemp(
@@ -162,13 +163,7 @@ def init_review_anchor_key(
         if os.name != "nt":
             os.fchmod(fd, 0o600)
         fd_owned = False
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(token + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_path, key_path)
-        if os.name != "nt":
-            os.chmod(key_path, 0o600)
+        _write_temp_key(fd, tmp_path, key_path, token)
     except BaseException:
         if fd_owned:
             with contextlib.suppress(OSError):
@@ -177,18 +172,35 @@ def init_review_anchor_key(
             tmp_path.unlink()
         raise
 
-    return AnchorKeyInitResult(path=key_path, created=True, overwritten=existed)
 
+def init_review_anchor_key(
+    *,
+    force: bool = False,
+    config_path: Path | None = None,
+) -> AnchorKeyInitResult:
+    """Create ``<operator_config_dir>/review_anchor.key`` with ``0o600`` mode.
 
-def read_operator_anchor_key(config_path: Path | None = None) -> bytes | None:
-    """Read the operator review anchor key file, or ``None`` if absent/unusable.
-
-    Refuses symlinks, oversized files (> 4 KiB), and any key file resolving
-    inside the scanned project tree so a repository can never supply its own
-    HMAC anchor.
+    Refuses to write inside the scanned project tree. Does not overwrite an
+    existing key file unless *force* is True.
     """
     cfg = (config_path or operator_config_path()).expanduser().resolve()
     raw_key_path = _raw_anchor_key_path(cfg)
+    raw_st = _inspect_raw_key_path(raw_key_path)
+
+    key_path = raw_key_path.resolve()
+    if _is_in_project(cfg, key_path):
+        raise _in_tree_key_refusal(key_path)
+
+    if raw_st is not None and not force:
+        return _existing_key_result(raw_key_path, raw_st, key_path)
+
+    _write_new_key_file(key_path)
+    return AnchorKeyInitResult(
+        path=key_path, created=True, overwritten=raw_st is not None
+    )
+
+
+def _read_key_stat(raw_key_path: Path) -> os.stat_result | None:
     try:
         raw_st = os.lstat(raw_key_path)
     except FileNotFoundError:
@@ -202,31 +214,38 @@ def read_operator_anchor_key(config_path: Path | None = None) -> bytes | None:
             raw_key_path,
         )
         return None
+    return raw_st
 
-    if os.name != "nt":
-        mode = stat.S_IMODE(raw_st.st_mode)
-        if mode & 0o077:
-            logger.warning(
-                "Ignoring review anchor key at %s: permissions %04o are more "
-                "permissive than 0600.",
-                raw_key_path,
-                mode,
-            )
-            return None
 
-    key_path = raw_key_path.resolve()
-    if _is_in_project(cfg, key_path):
-        cache_key = str(key_path)
-        if cache_key not in _IN_TREE_READ_WARNED:
-            _IN_TREE_READ_WARNED.add(cache_key)
-            logger.warning(
-                "Ignoring review anchor key at %s: it resolves inside the "
-                "scanned project tree. Move %s outside the repository.",
-                key_path,
-                OPERATOR_CONFIG_ENV,
-            )
-        return None
+def _key_permissions_ok(raw_key_path: Path, raw_st: os.stat_result) -> bool:
+    if os.name == "nt":
+        return True
+    mode = stat.S_IMODE(raw_st.st_mode)
+    if mode & 0o077:
+        logger.warning(
+            "Ignoring review anchor key at %s: permissions %04o are more "
+            "permissive than 0600.",
+            raw_key_path,
+            mode,
+        )
+        return False
+    return True
 
+
+def _warn_in_tree_key_once(key_path: Path) -> None:
+    cache_key = str(key_path)
+    if cache_key in _IN_TREE_READ_WARNED:
+        return
+    _IN_TREE_READ_WARNED.add(cache_key)
+    logger.warning(
+        "Ignoring review anchor key at %s: it resolves inside the "
+        "scanned project tree. Move %s outside the repository.",
+        key_path,
+        OPERATOR_CONFIG_ENV,
+    )
+
+
+def _read_raw_key_bytes(raw_key_path: Path, key_path: Path) -> bytes | None:
     open_flags = (
         os.O_RDONLY
         | getattr(os, "O_NOFOLLOW", 0)
@@ -248,7 +267,10 @@ def read_operator_anchor_key(config_path: Path | None = None) -> bytes | None:
     except OSError as exc:
         logger.warning("Could not read review anchor key at %s (%s).", key_path, exc)
         return None
+    return raw_bytes
 
+
+def _decode_anchor_key(raw_bytes: bytes, key_path: Path) -> bytes | None:
     if len(raw_bytes) > MAX_REVIEW_ANCHOR_KEY_BYTES:
         logger.warning(
             "Ignoring review anchor key at %s: exceeds %d bytes.",
@@ -256,7 +278,6 @@ def read_operator_anchor_key(config_path: Path | None = None) -> bytes | None:
             MAX_REVIEW_ANCHOR_KEY_BYTES,
         )
         return None
-
     try:
         value = raw_bytes.decode("utf-8").strip()
     except UnicodeDecodeError as exc:
@@ -265,3 +286,29 @@ def read_operator_anchor_key(config_path: Path | None = None) -> bytes | None:
     if len(value) < MIN_REVIEW_ANCHOR_KEY_LENGTH:
         return None
     return value.encode()
+
+
+def read_operator_anchor_key(config_path: Path | None = None) -> bytes | None:
+    """Read the operator review anchor key file, or ``None`` if absent/unusable.
+
+    Refuses symlinks, oversized files (> 4 KiB), and any key file resolving
+    inside the scanned project tree so a repository can never supply its own
+    HMAC anchor.
+    """
+    cfg = (config_path or operator_config_path()).expanduser().resolve()
+    raw_key_path = _raw_anchor_key_path(cfg)
+    raw_st = _read_key_stat(raw_key_path)
+    if raw_st is None:
+        return None
+    if not _key_permissions_ok(raw_key_path, raw_st):
+        return None
+
+    key_path = raw_key_path.resolve()
+    if _is_in_project(cfg, key_path):
+        _warn_in_tree_key_once(key_path)
+        return None
+
+    raw_bytes = _read_raw_key_bytes(raw_key_path, key_path)
+    if raw_bytes is None:
+        return None
+    return _decode_anchor_key(raw_bytes, key_path)

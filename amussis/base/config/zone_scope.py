@@ -50,6 +50,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from amussis.base.config.zone_scope_helpers import (
+    _accumulate_project_buckets,
+    _envelope_version_error,
+    _read_global_map,
+    _read_project_buckets,
+    _unknown_envelope_keys,
+    _unknown_envelope_keys_error,
+)
+
 _VERSION = 2
 
 _ENVELOPE_KEYS = frozenset({"version", "projects", "global"})
@@ -215,60 +224,30 @@ def _read_envelope(
     Returns ``(global, None)`` for a version this build does not know: the
     envelope's meaning is unknown, so nothing in it applies.
     """
-    version = raw.get("version")
-    if isinstance(version, bool) or not isinstance(version, int) or version != _VERSION:
-        malformed["version"] = (
-            f"unsupported zone_overrides version {version!r}; "
-            f"expected {_VERSION}"
-        )
+    version_error = _envelope_version_error(raw.get("version"), _VERSION)
+    if version_error is not None:
+        malformed["version"] = version_error
         return {}, None
 
-    for key in raw:
-        if key not in _ENVELOPE_KEYS:
-            malformed[f"keys[{key!r}]"] = (
-                "unknown key in the version-2 zone_overrides envelope"
-            )
-
-    buckets: dict[str, dict[str, str]] = {}
-    projects = raw.get("projects", _MISSING)
-    if projects is not _MISSING:
-        if not isinstance(projects, dict):
-            malformed["projects"] = (
-                "expected an object of project root to path map, "
-                f"got {_kind(projects)}"
-            )
-        else:
-            for project_key, bucket in projects.items():
-                if not isinstance(project_key, str) or not project_key:
-                    malformed[f"projects[{project_key!r}]"] = (
-                        "project root must be a non-empty string"
-                    )
-                    continue
-                if not isinstance(bucket, dict):
-                    malformed[f"projects[{project_key!r}]"] = (
-                        "expected a path-to-zone object, "
-                        f"got {_kind(bucket)}"
-                    )
-                    continue
-                parsed = _read_zone_map(
-                    bucket,
-                    path=f"projects[{project_key!r}]",
-                    malformed=malformed,
-                )
-                if parsed:
-                    buckets[project_key] = parsed
-
-    explicit_global = raw.get("global", _MISSING)
-    if explicit_global is _MISSING:
-        global_map: dict[str, str] = {}
-    elif not isinstance(explicit_global, dict):
-        malformed["global"] = (
-            f"expected a path-to-zone object, got {_kind(explicit_global)}"
+    for key in _unknown_envelope_keys(raw, _ENVELOPE_KEYS):
+        malformed[f"keys[{key!r}]"] = (
+            "unknown key in the version-2 zone_overrides envelope"
         )
-        global_map = {}
-    else:
-        global_map = _read_zone_map(explicit_global, path="global", malformed=malformed)
 
+    buckets = _read_project_buckets(
+        raw.get("projects", _MISSING),
+        malformed,
+        missing=_MISSING,
+        kind=_kind,
+        parse_zone_map=_read_zone_map,
+    )
+    global_map = _read_global_map(
+        raw.get("global", _MISSING),
+        malformed,
+        missing=_MISSING,
+        kind=_kind,
+        parse_zone_map=_read_zone_map,
+    )
     return global_map, buckets
 
 
@@ -303,20 +282,11 @@ def read_zone_overrides(
     else:
         legacy = _read_zone_map(raw, path="legacy", malformed=malformed)
 
-    project: dict[str, str] = {}
-    other_projects: dict[str, dict[str, str]] = {}
-    exact_bucket: dict[str, str] | None = None
-
-    for bucket_key, bucket in (buckets or {}).items():
-        canonical = _canonical_stored_project_key(bucket_key)
-        if canonical == root_key:
-            project.update(bucket)
-            if bucket_key == root_key:
-                exact_bucket = bucket
-        else:
-            other_projects.setdefault(canonical, {}).update(bucket)
-    if exact_bucket is not None:
-        project.update(exact_bucket)
+    project, other_projects = _accumulate_project_buckets(
+        buckets or {},
+        root_key=root_key,
+        canonicalize=_canonical_stored_project_key,
+    )
 
     effective = {**legacy, **explicit_global, **project}
     return ZoneOverrideView(
@@ -396,30 +366,7 @@ def _normalized_envelope(raw: object) -> dict[str, Any]:
         )
 
     if _is_envelope_candidate(raw):
-        version = raw["version"]
-        if (
-            isinstance(version, bool)
-            or not isinstance(version, int)
-            or version != _VERSION
-        ):
-            raise ZoneOverrideFormatError(
-                f"unsupported zone_overrides version {version!r}; "
-                f"expected {_VERSION}"
-            )
-        unknown = sorted(str(key) for key in raw if key not in _ENVELOPE_KEYS)
-        if unknown:
-            raise ZoneOverrideFormatError(
-                "zone_overrides has unknown envelope key(s) "
-                f"{', '.join(unknown)}; refusing to drop data this build "
-                "does not understand"
-            )
-        return {
-            "version": _VERSION,
-            "projects": _strict_buckets(raw.get("projects", _MISSING)),
-            "global": _strict_zone_map(
-                raw.get("global", _MISSING), field="global"
-            ),
-        }
+        return _normalized_envelope_content(raw)
 
     if _looks_like_envelope(raw):
         raise ZoneOverrideFormatError(
@@ -431,6 +378,22 @@ def _normalized_envelope(raw: object) -> dict[str, Any]:
         "version": _VERSION,
         "projects": {},
         "global": _strict_zone_map(raw, field="legacy"),
+    }
+
+
+def _normalized_envelope_content(raw: dict[str, Any]) -> dict[str, Any]:
+    version_error = _envelope_version_error(raw["version"], _VERSION)
+    if version_error is not None:
+        raise ZoneOverrideFormatError(version_error)
+    unknown_error = _unknown_envelope_keys_error(raw, _ENVELOPE_KEYS)
+    if unknown_error is not None:
+        raise ZoneOverrideFormatError(unknown_error)
+    return {
+        "version": _VERSION,
+        "projects": _strict_buckets(raw.get("projects", _MISSING)),
+        "global": _strict_zone_map(
+            raw.get("global", _MISSING), field="global"
+        ),
     }
 
 

@@ -12,14 +12,18 @@ stays within its size ratchet.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import stat
 import tempfile
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import fsync_dir
+from amussis.base.log_fallbacks import log_best_effort_failure
 
 from .operator_paths import _default_operator_config_path
+
+logger = logging.getLogger(__name__)
 
 OPERATOR_LOCK_TIMEOUT: float = 30.0
 
@@ -134,8 +138,10 @@ def write_operator_config(p: Path, content: str) -> None:
         if p.read_text(encoding="utf-8") == content:
             _tighten_existing_mode(p)
             return
-    except (OSError, UnicodeDecodeError):
-        pass
+    except (OSError, UnicodeDecodeError) as exc:
+        log_best_effort_failure(
+            logger, "read the existing operator config before rewrite", exc
+        )
     fd, tmp = tempfile.mkstemp(dir=parent, prefix=p.name + ".", suffix=".tmp")
     fd_owned = True
     try:

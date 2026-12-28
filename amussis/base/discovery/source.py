@@ -37,7 +37,6 @@ import os
 import subprocess  # nosec B404
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 
 from amussis.base.exec_resolution import (
@@ -46,18 +45,28 @@ from amussis.base.exec_resolution import (
     prepare_spawn_command,
     resolve_tool_path,
 )
-from amussis.base.discovery.file_paths import matches_exclusion
 from amussis.base.git_context import read_only_git_argv
-from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, run_bounded
-from amussis.base.discovery.file_paths import _normalize_exclusion
-from amussis.base.discovery.file_paths import normalize_path_separators as _normalize_path_separators  # noqa: E501
-from amussis.base.discovery.file_paths import safe_relpath as _safe_relpath
+from amussis.base.process_runner import (
+    LARGE_MAX_OUTPUT_BYTES,
+    BoundedCompletedProcess,
+    run_bounded,
+)
 from amussis.base.discovery.git_ancestor import _has_git_ancestor
-from amussis.base.discovery.paths import get_project_root, is_within
+from amussis.base.discovery.paths import get_project_root
+from amussis.base.discovery.source_helpers import (
+    DEFAULT_EXCLUSIONS,
+    SourceDiscoveryOptions,
+    _is_excluded_dir as _is_excluded_dir_impl,
+    decode_git_entries,
+    git_failure_reason,
+    resolve_discovery_target,
+    resolve_exclude_dir_paths,
+    split_ignored_dirs,
+    walk_source_files,
+)
 from amussis.base.runtime_state import (
     FileTextReadResult,
     RuntimeContext,
-    SourceFileCache,
     gitignore_cache_key,
     resolve_runtime_context,
 )
@@ -66,49 +75,6 @@ from amussis.base.text_utils import clear_text_caches
 logger = logging.getLogger(__name__)
 
 _GITIGNORE_TIMEOUT_SECONDS = 15
-
-DEFAULT_EXCLUSIONS = frozenset(
-    {
-        "node_modules",
-        ".git",
-        "__pycache__",
-        ".venv",
-        ".venv*",
-        "venv",
-        ".env",
-        "dist",
-        "build",
-        ".next",
-        ".nuxt",
-        ".output",
-        ".tox",
-        ".mypy_cache",
-        ".pytest_cache",
-        ".ruff_cache",
-        ".eggs",
-        "*.egg-info",
-        ".svn", ".hg",
-        ".hermes",
-        ".omh",
-    }
-)
-
-
-@dataclass(frozen=True)
-class SourceDiscoveryOptions:
-    """Options bundle for source-file discovery and cache lookups.
-
-    ``respect_gitignore=None`` inherits the runtime flag (default True,
-    wired from the ``respect_gitignore`` project config key at CLI
-    startup); an explicit False disables gitignore filtering for this
-    call so ignored files are discovered again.
-    """
-
-    exclusions: tuple[str, ...] | None = None
-    extra_exclusions: tuple[str, ...] = ()
-    project_root: Path | None = None
-    source_file_cache: SourceFileCache | None = None
-    respect_gitignore: bool | None = None
 
 
 def set_exclusions(
@@ -253,48 +219,17 @@ def collect_exclude_dirs(
         if extra_exclusions is not None
         else get_exclusions(runtime=runtime)
     )
-    project_root = get_project_root(runtime=runtime)
-    root = scan_root if scan_root.is_absolute() else project_root / scan_root
-    patterns = set()
-    for pat in DEFAULT_EXCLUSIONS:
-        if "*" not in pat:
-            patterns.add(pat)
+    patterns = {pat for pat in DEFAULT_EXCLUSIONS if "*" not in pat}
     patterns.update(p for p in resolved_exclusions if p and "*" not in p)
-    external: set[str] = set()
-    for raw in patterns:
-        pattern = _normalize_exclusion(raw)
-        if not pattern or "*" in pattern:
-            continue
-        if Path(raw).is_absolute():
-            try:
-                resolved = Path(raw).resolve()
-                resolved.relative_to(project_root.resolve())
-            except (OSError, ValueError):
-                resolved = None
-            if resolved is not None:
-                external.add(str(resolved))
-                continue
-        if "/" in pattern:
-            external.add(str(project_root / pattern))
-        else:
-            external.add(str(root / pattern))
-    return sorted(external)
+    return resolve_exclude_dir_paths(
+        patterns,
+        project_root=get_project_root(runtime=runtime),
+        scan_root=scan_root,
+    )
 
 
 def _is_excluded_dir(name: str, rel_path: str, extra: tuple[str, ...]) -> bool:
-    in_default_exclusions = name in DEFAULT_EXCLUSIONS or name.endswith(".egg-info")
-    is_virtualenv_dir = name.startswith(".venv") or name.startswith("venv")
-    matches_extra_exclusion = bool(
-        extra
-        and any(
-            matches_exclusion(rel_path, exclusion)
-            or exclusion == name
-            or exclusion == name + "/**"
-            or exclusion == name + "/*"
-            for exclusion in extra
-        )
-    )
-    return in_default_exclusions or is_virtualenv_dir or matches_extra_exclusion
+    return _is_excluded_dir_impl(name, rel_path, extra)
 
 
 def _warn_gitignore_unavailable(root: Path, reason: str) -> None:
@@ -373,8 +308,26 @@ def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
     if not git_path:
         _warn_gitignore_unavailable(root, "git executable not found")
         return None
+    result = _run_git_ignored_listing(root, git_path)
+    if result is None:
+        return None
+    if getattr(result, "truncated", False):
+        _warn_gitignore_unavailable(
+            root, "git ls-files output exceeded the size cap"
+        )
+        return None
+    if result.returncode != 0:
+        _warn_gitignore_unavailable(root, git_failure_reason(result))
+        return None
+    return decode_git_entries(result.stdout)
+
+
+def _run_git_ignored_listing(
+    root: Path, git_path: str
+) -> BoundedCompletedProcess[bytes] | None:
+    """Run the bounded ``git ls-files`` listing, warning on spawn failures."""
     try:
-        result = run_bounded(
+        return run_bounded(
             prepare_spawn_command(
                 read_only_git_argv(
                     git_path,
@@ -402,26 +355,6 @@ def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
     except (OSError, UnsafeToolInvocationError) as exc:
         _warn_gitignore_unavailable(root, str(exc))
         return None
-    if getattr(result, "truncated", False):
-        _warn_gitignore_unavailable(
-            root, "git ls-files output exceeded the size cap"
-        )
-        return None
-    if result.returncode != 0:
-        detail = result.stderr.decode("utf-8", errors="surrogateescape").strip()
-        first_line = detail.splitlines()[0].strip() if detail else ""
-        reason = f"git ls-files exited {result.returncode}"
-        if first_line:
-            reason += f": {first_line[:200]}"
-        _warn_gitignore_unavailable(root, reason)
-        return None
-    entries = result.stdout.decode("utf-8", errors="surrogateescape").split("\0")
-    return frozenset(
-        normalized
-        for entry in entries
-        if entry
-        and (normalized := _normalize_path_separators(entry).removeprefix("./"))
-    )
 
 
 def _ignored_relpaths_for_root(
@@ -524,102 +457,33 @@ def _find_source_files_cached(
     its own ``source_file_cache`` owns invalidating it.
     """
     resolved_runtime = resolve_runtime_context(runtime)
-    resolved_options = options or SourceDiscoveryOptions()
-    resolved_project_root = (
-        resolved_options.project_root.resolve()
-        if resolved_options.project_root is not None
-        else get_project_root(runtime=resolved_runtime)
+    target = resolve_discovery_target(
+        path, extensions, options or SourceDiscoveryOptions(), resolved_runtime
     )
-    root = Path(path)
-    if not root.is_absolute():
-        root = resolved_project_root / root
-    effective_respect_gitignore = (
-        resolved_options.respect_gitignore
-        if resolved_options.respect_gitignore is not None
-        else resolved_runtime.respect_gitignore
-    )
-    cache = resolved_options.source_file_cache
-    if cache is None and resolved_runtime.cache_enabled:
-        cache = resolved_runtime.source_file_cache
-    scoped_files = resolved_runtime.scoped_files
-    cache_key = (
-        str(root), extensions, resolved_options.exclusions,
-        resolved_options.extra_exclusions, str(resolved_project_root),
-        effective_respect_gitignore, scoped_files,
-    )
-    if cache is not None:
-        cached = cache.get(cache_key)
+    if target.cache is not None:
+        cached = target.cache.get(target.cache_key)
         if cached is not None:
             return cached
-
-    all_exclusions = (
-        (resolved_options.exclusions or ()) + resolved_options.extra_exclusions
-    )
     ignored_relpaths = _ignored_relpaths_for_root(
-        root, runtime=resolved_runtime, respect_gitignore=effective_respect_gitignore
+        target.root,
+        runtime=resolved_runtime,
+        respect_gitignore=target.respect_gitignore,
     )
-    ignored_dir_prefixes = (
-        tuple(p for p in ignored_relpaths if p.endswith("/"))
-        if ignored_relpaths else ()
+    # Collapsed ``dir/`` entries for O(1) pruning; only prefixes git itself
+    # emitted belong here (see ``_git_ignored_relpaths``).
+    ignored_dir_prefixes, ignored_dirs = split_ignored_dirs(ignored_relpaths)
+    files = walk_source_files(
+        target,
+        ignored_relpaths,
+        ignored_dir_prefixes,
+        ignored_dirs,
+        is_excluded_dir=_is_excluded_dir,
     )
-    # Collapsed ``dir/`` entries for O(1) pruning below; only prefixes git
-    # itself emitted belong here (see ``_git_ignored_relpaths``).
-    ignored_dirs = frozenset(
-        prefix.removesuffix("/") for prefix in ignored_dir_prefixes
-    )
-    resolved_scan_root = Path(os.path.realpath(str(root)))
-    files: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel_dir = _normalize_path_separators(
-            _safe_relpath(dirpath, resolved_project_root)
-        )
-        rel_scan_dir = (
-            _normalize_path_separators(os.path.relpath(dirpath, str(root)))
-            if ignored_dirs else ""
-        )
-        kept_dirs: list[str] = []
-        for dirname in dirnames:
-            if _is_excluded_dir(dirname, rel_dir + "/" + dirname, all_exclusions):
-                continue
-            if ignored_dirs:
-                rel_child = (
-                    dirname if rel_scan_dir == "." else f"{rel_scan_dir}/{dirname}"
-                )
-                if rel_child in ignored_dirs:
-                    continue
-            if os.path.exists(os.path.join(dirpath, dirname, ".git")):
-                continue
-            kept_dirs.append(dirname)
-        dirnames[:] = sorted(kept_dirs)
-        for fname in filenames:
-            if fname.endswith(extensions):
-                full = os.path.join(dirpath, fname)
-                rel_file = _normalize_path_separators(
-                    _safe_relpath(full, resolved_project_root)
-                )
-                if ignored_relpaths is not None:
-                    rel_scan = _normalize_path_separators(
-                        os.path.relpath(full, str(root))
-                    )
-                    if rel_scan in ignored_relpaths or any(
-                        rel_scan.startswith(prefix)
-                        for prefix in ignored_dir_prefixes
-                    ):
-                        continue
-                if all_exclusions and any(
-                    matches_exclusion(rel_file, ex) for ex in all_exclusions
-                ):
-                    continue
-                if os.path.islink(full) and not is_within(
-                    Path(os.path.realpath(full)), resolved_scan_root
-                ):
-                    continue
-                files.append(rel_file)
-    if scoped_files is not None:
-        files = [f for f in files if f in scoped_files]
+    if target.scoped_files is not None:
+        files = [f for f in files if f in target.scoped_files]
     result = tuple(sorted(files))
-    if cache is not None:
-        cache.put(cache_key, result)
+    if target.cache is not None:
+        target.cache.put(target.cache_key, result)
     return result
 
 

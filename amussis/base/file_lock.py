@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import logging
 import os
 import stat
 import sys
@@ -22,6 +23,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError, LockTimeoutError
+from amussis.base.log_fallbacks import log_best_effort_failure
+
+logger = logging.getLogger(__name__)
 
 LOCK_RETRY_ERRNOS = frozenset(
     {
@@ -201,8 +205,8 @@ def exclusive_file_lock(
     finally:
         try:
             release(lock_fd)
-        except OSError:
-            pass
+        except OSError as exc:
+            log_best_effort_failure(logger, f"release the {label} lock", exc)
         with contextlib.suppress(OSError):
             os.close(lock_fd)
 

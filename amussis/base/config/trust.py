@@ -120,6 +120,24 @@ def plugin_digest(path: str | Path) -> str:
         return ""
 
 
+def _clean_pin_entry(path: object, digest: object) -> tuple[str, str] | None:
+    if not isinstance(path, str) or not isinstance(digest, str):
+        return None
+    cleaned = digest.strip()
+    if not path.strip() or not cleaned:
+        return None
+    return path, cleaned.lower()
+
+
+def _coerce_trusted_pins(raw: dict) -> dict[str, str]:
+    pins: dict[str, str] = {}
+    for path, digest in raw.items():
+        entry = _clean_pin_entry(path, digest)
+        if entry is not None:
+            pins[entry[0]] = entry[1]
+    return pins
+
+
 def trusted_plugin_pins() -> dict[str, str]:
     """Return the operator's pinned plugins as ``{resolved path: sha256}``.
 
@@ -145,14 +163,7 @@ def trusted_plugin_pins() -> dict[str, str]:
                 TRUSTED_PLUGINS_KEY,
             )
         return {}
-    pins: dict[str, str] = {}
-    for path, digest in raw.items():
-        if not isinstance(path, str) or not isinstance(digest, str):
-            continue
-        if not path.strip() or not digest.strip():
-            continue
-        pins[path] = digest.strip().lower()
-    return pins
+    return _coerce_trusted_pins(raw)
 
 
 def _plugin_files_for(path: Path) -> tuple[Path, ...]:
@@ -221,29 +232,39 @@ def untrust_plugin_path(path: str | Path) -> int:
     return mutate_operator_config(_drop_pins)
 
 
-def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
-    """Decide whether *plugin_file* may be executed.
+def _unresolvable_plugin_decision(plugin_file: str | Path) -> TrustDecision:
+    return TrustDecision(
+        allowed=False,
+        reason="unresolvable",
+        message=f"Skipping {plugin_file} — its path cannot be resolved.",
+        resolved=None,
+    )
 
-    Cheap refusals come before any read: a missing or non-regular candidate
-    (a directory, a FIFO a checkout drops in ``.amussis/plugins/``) is refused
-    from ``stat`` alone -- reading a FIFO would block discovery forever -- and
-    the operator-config containment refusal needs no bytes at all. Only the
-    process opt-in and the operator-config / pinned-digest approvals read the
-    file, exactly once, and carry those bytes in the decision so the loader
-    executes the approved buffer instead of reopening the path. A pin whose
-    digest no longer matches is a refusal, not a miss -- a changed file is
-    exactly the case the pin exists to catch.
-    """
-    try:
-        resolved = Path(plugin_file).expanduser().resolve()
-    except OSError:
-        return TrustDecision(
-            allowed=False,
-            reason="unresolvable",
-            message=f"Skipping {plugin_file} — its path cannot be resolved.",
-            resolved=None,
-        )
 
+def _unreadable_plugin_decision(resolved: Path) -> TrustDecision:
+    return TrustDecision(
+        allowed=False,
+        reason="unreadable",
+        message=f"Skipping {resolved} — its bytes could not be read.",
+        resolved=str(resolved),
+    )
+
+
+def _regular_file_refusal(resolved: Path) -> TrustDecision:
+    return TrustDecision(
+        allowed=False,
+        reason="not_regular_file",
+        message=(
+            f"Skipping {resolved} — it is not a regular file, "
+            f"so it is refused without being read. A non-regular plugin "
+            f"file (a directory, FIFO, device, or socket) can never be "
+            f"an approved plugin: replace it with a regular .py file."
+        ),
+        resolved=str(resolved),
+    )
+
+
+def _stat_refusal(resolved: Path) -> TrustDecision | None:
     try:
         candidate_stat = resolved.stat()
     except OSError:
@@ -251,92 +272,76 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
         # that keeps stat itself from answering. Classify as unreadable
         # rather than letting PermissionError escape into discovery, where
         # one inaccessible candidate used to abort the whole sweep.
-        return TrustDecision(
-            allowed=False,
-            reason="unreadable",
-            message=f"Skipping {resolved} — its bytes could not be read.",
-            resolved=str(resolved),
-        )
+        return _unreadable_plugin_decision(resolved)
     if not stat.S_ISREG(candidate_stat.st_mode):
-        return TrustDecision(
-            allowed=False,
-            reason="not_regular_file",
-            message=(
-                f"Skipping {resolved} — it is not a regular file, "
-                f"so it is refused without being read. A non-regular plugin "
-                f"file (a directory, FIFO, device, or socket) can never be "
-                f"an approved plugin: replace it with a regular .py file."
-            ),
-            resolved=str(resolved),
-        )
+        return _regular_file_refusal(resolved)
+    return None
 
-    def _read_source() -> bytes | TrustDecision:
-        try:
-            return resolved.read_bytes()
-        except OSError:
-            return TrustDecision(
-                allowed=False,
-                reason="unreadable",
-                message=f"Skipping {resolved} — its bytes could not be read.",
-                resolved=str(resolved),
-            )
 
-    if trust_all_enabled():
-        source = _read_source()
-        if isinstance(source, TrustDecision):
-            return source
-        return TrustDecision(
-            allowed=True,
-            reason="operator_opt_in",
-            message=f"Loading plugin {resolved} ({TRUST_ALL_ENV}=1 or --trust-plugins).",
-            resolved=str(resolved),
-            source=source,
-        )
+def _read_plugin_source(resolved: Path) -> bytes | TrustDecision:
+    try:
+        return resolved.read_bytes()
+    except OSError:
+        return _unreadable_plugin_decision(resolved)
 
-    if operator_config_in_project():
-        return TrustDecision(
-            allowed=False,
-            reason="operator_config_in_project",
-            resolved=str(resolved),
-            message=(
-                f"Skipping plugin {resolved} — the operator config "
-                f"({operator_config_path()}) is inside the scanned tree, so the "
-                f"repository can edit it. A trust decision has to come from a "
-                f"file the repository cannot write: point AMUSSIS_OPERATOR_CONFIG "
-                f"at a path outside the project, or approve this plugin for one "
-                f"run with {TRUST_ALL_ENV}=1."
-            ),
-        )
 
-    trust_all_config = load_operator_config().get("trust_plugins") is True
-    pinned = trusted_plugin_pins().get(str(resolved))
-    if not trust_all_config and pinned is None:
-        return TrustDecision(
-            allowed=False,
-            reason="not_allowlisted",
-            resolved=str(resolved),
-            message=(
-                f"Skipping plugin {resolved} — it is not approved. Plugins execute "
-                f"arbitrary code from the scanned repository, so approval has to come "
-                f"from you, not from the repo's config file. To approve: "
-                f"`amussis plugins trust {resolved}` "
-                f"(or set {TRUST_ALL_ENV}=1 for this run only)."
-            ),
-        )
-
-    source = _read_source()
+def _opt_in_decision(resolved: Path) -> TrustDecision:
+    source = _read_plugin_source(resolved)
     if isinstance(source, TrustDecision):
         return source
+    return TrustDecision(
+        allowed=True,
+        reason="operator_opt_in",
+        message=f"Loading plugin {resolved} ({TRUST_ALL_ENV}=1 or --trust-plugins).",
+        resolved=str(resolved),
+        source=source,
+    )
 
-    if trust_all_config:
-        return TrustDecision(
-            allowed=True,
-            reason="operator_config",
-            message=f"Loading plugin {resolved} (operator config trust_plugins).",
-            resolved=str(resolved),
-            source=source,
-        )
 
+def _operator_config_in_project_refusal(resolved: Path) -> TrustDecision:
+    return TrustDecision(
+        allowed=False,
+        reason="operator_config_in_project",
+        resolved=str(resolved),
+        message=(
+            f"Skipping plugin {resolved} — the operator config "
+            f"({operator_config_path()}) is inside the scanned tree, so the "
+            f"repository can edit it. A trust decision has to come from a "
+            f"file the repository cannot write: point AMUSSIS_OPERATOR_CONFIG "
+            f"at a path outside the project, or approve this plugin for one "
+            f"run with {TRUST_ALL_ENV}=1."
+        ),
+    )
+
+
+def _not_allowlisted_refusal(resolved: Path) -> TrustDecision:
+    return TrustDecision(
+        allowed=False,
+        reason="not_allowlisted",
+        resolved=str(resolved),
+        message=(
+            f"Skipping plugin {resolved} — it is not approved. Plugins execute "
+            f"arbitrary code from the scanned repository, so approval has to come "
+            f"from you, not from the repo's config file. To approve: "
+            f"`amussis plugins trust {resolved}` "
+            f"(or set {TRUST_ALL_ENV}=1 for this run only)."
+        ),
+    )
+
+
+def _operator_config_approval(resolved: Path, source: bytes) -> TrustDecision:
+    return TrustDecision(
+        allowed=True,
+        reason="operator_config",
+        message=f"Loading plugin {resolved} (operator config trust_plugins).",
+        resolved=str(resolved),
+        source=source,
+    )
+
+
+def _pinned_approval(
+    resolved: Path, source: bytes, pinned: str | None
+) -> TrustDecision:
     # ``pinned`` is present here: the early refusal above covered the
     # no-pin, no-operator-approval case.
     actual = hashlib.sha256(source).hexdigest()
@@ -359,6 +364,46 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
             f"re-approve with `amussis plugins trust {resolved}`."
         ),
     )
+
+
+def _approval_decision(resolved: Path) -> TrustDecision:
+    trust_all_config = load_operator_config().get("trust_plugins") is True
+    pinned = trusted_plugin_pins().get(str(resolved))
+    if not trust_all_config and pinned is None:
+        return _not_allowlisted_refusal(resolved)
+    source = _read_plugin_source(resolved)
+    if isinstance(source, TrustDecision):
+        return source
+    if trust_all_config:
+        return _operator_config_approval(resolved, source)
+    return _pinned_approval(resolved, source, pinned)
+
+
+def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
+    """Decide whether *plugin_file* may be executed.
+
+    Cheap refusals come before any read: a missing or non-regular candidate
+    (a directory, a FIFO a checkout drops in ``.amussis/plugins/``) is refused
+    from ``stat`` alone -- reading a FIFO would block discovery forever -- and
+    the operator-config containment refusal needs no bytes at all. Only the
+    process opt-in and the operator-config / pinned-digest approvals read the
+    file, exactly once, and carry those bytes in the decision so the loader
+    executes the approved buffer instead of reopening the path. A pin whose
+    digest no longer matches is a refusal, not a miss -- a changed file is
+    exactly the case the pin exists to catch.
+    """
+    try:
+        resolved = Path(plugin_file).expanduser().resolve()
+    except OSError:
+        return _unresolvable_plugin_decision(plugin_file)
+    refusal = _stat_refusal(resolved)
+    if refusal is not None:
+        return refusal
+    if trust_all_enabled():
+        return _opt_in_decision(resolved)
+    if operator_config_in_project():
+        return _operator_config_in_project_refusal(resolved)
+    return _approval_decision(resolved)
 
 
 def describe_trusted_plugins() -> list[dict[str, str]]:

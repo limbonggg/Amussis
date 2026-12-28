@@ -110,20 +110,22 @@ def dimension_overlay_digest(path: str | Path) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def trusted_dimension_overlay_pins(project_root: Path | None = None) -> dict[str, str]:
-    """Return pinned dimension overlays as ``{resolved_path: sha256}``, or ``{}`` if in-tree."""
-    in_tree = (
-        _operator_config_inside_root(Path(project_root).expanduser().resolve())
-        if project_root is not None
-        else operator_config_in_project()
+def _overlay_config_in_tree(project_root: Path | None) -> bool:
+    if project_root is not None:
+        return _operator_config_inside_root(Path(project_root).expanduser().resolve())
+    return operator_config_in_project()
+
+
+def _is_overlay_pin(path: object, digest: object) -> bool:
+    return (
+        isinstance(path, str)
+        and isinstance(digest, str)
+        and bool(path.strip())
+        and bool(digest.strip())
     )
-    if in_tree:
-        logger.warning(
-            "Ignoring pinned dimension overlays: operator config (%s) is inside the scanned tree.",
-            operator_config_path(),
-        )
-        return {}
-    raw = load_operator_config().get(TRUSTED_DIMENSION_OVERLAYS_KEY)
+
+
+def _pinned_overlay_entries(raw: object) -> dict[str, str]:
     if not isinstance(raw, dict):
         if raw is not None:
             logger.warning(
@@ -133,8 +135,20 @@ def trusted_dimension_overlay_pins(project_root: Path | None = None) -> dict[str
     return {
         path: digest.strip().lower()
         for path, digest in raw.items()
-        if isinstance(path, str) and isinstance(digest, str) and path.strip() and digest.strip()
+        if _is_overlay_pin(path, digest)
     }
+
+
+def trusted_dimension_overlay_pins(project_root: Path | None = None) -> dict[str, str]:
+    """Return pinned dimension overlays as ``{resolved_path: sha256}``, or ``{}`` if in-tree."""
+    if _overlay_config_in_tree(project_root):
+        logger.warning(
+            "Ignoring pinned dimension overlays: operator config (%s) is inside the scanned tree.",
+            operator_config_path(),
+        )
+        return {}
+    raw = load_operator_config().get(TRUSTED_DIMENSION_OVERLAYS_KEY)
+    return _pinned_overlay_entries(raw)
 
 
 def pin_dimension_overlay(overlay_path: Path, project_root: Path) -> str:
