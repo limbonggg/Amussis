@@ -49,27 +49,35 @@ def summary_lines(stats: dict) -> list[str]:
     ]
 
 
+def _status_count_lines(addressed: list[dict]) -> list[str]:
+    by_status: dict[str, int] = defaultdict(int)
+    for issue in addressed:
+        by_status[issue["status"]] += 1
+    return [f"- **{status}**: {count}" for status, count in sorted(by_status.items())]
+
+
+def _is_explained_wontfix(issue: dict) -> bool:
+    return issue["status"] == Status.WONTFIX and bool(issue.get("note"))
+
+
+def _wontfix_lines(addressed: list[dict]) -> list[str]:
+    wontfix = [issue for issue in addressed if _is_explained_wontfix(issue)]
+    if not wontfix:
+        return []
+    lines: list[str] = ["", "### Wontfix (with explanations)", ""]
+    for issue in wontfix[:30]:
+        lines.append(f"- `{issue['id']}` — {issue['note']}")
+    return lines
+
+
 def addressed_section(issues: dict) -> list[str]:
     addressed = [issue for issue in issues.values() if issue["status"] != Status.OPEN]
     if not addressed:
         return []
 
     lines: list[str] = ["---", "## Addressed", ""]
-    by_status: dict[str, int] = defaultdict(int)
-    for issue in addressed:
-        by_status[issue["status"]] += 1
-    for status, count in sorted(by_status.items()):
-        lines.append(f"- **{status}**: {count}")
-
-    wontfix = [
-        issue
-        for issue in addressed
-        if issue["status"] == Status.WONTFIX and issue.get("note")
-    ]
-    if wontfix:
-        lines.extend(["", "### Wontfix (with explanations)", ""])
-        for issue in wontfix[:30]:
-            lines.append(f"- `{issue['id']}` — {issue['note']}")
+    lines.extend(_status_count_lines(addressed))
+    lines.extend(_wontfix_lines(addressed))
     lines.append("")
     return lines
 
@@ -97,15 +105,7 @@ def format_plan_item(item: dict, plan: dict) -> list[str]:
     return lines
 
 
-def plan_user_ordered_section(
-    items: list[dict],
-    plan: dict,
-) -> list[str]:
-    """Render the user-ordered queue section, grouped by cluster."""
-    queue_order: list[str] = coerce_sequence(plan.get("queue_order"))
-    skipped = coerce_mapping(plan.get("skipped"))
-    clusters: dict = coerce_mapping(plan.get("clusters"))
-
+def _split_skipped_ids(skipped: dict) -> tuple[set[str], set[str]]:
     user_skipped_ids: set[str] = set()
     system_skipped_ids: set[str] = set()
     for issue_id, entry in skipped.items():
@@ -114,39 +114,52 @@ def plan_user_ordered_section(
             user_skipped_ids.add(issue_id)
         else:
             system_skipped_ids.add(issue_id)
+    return user_skipped_ids, system_skipped_ids
 
-    ordered_ids = set(queue_order) - user_skipped_ids
-    if not ordered_ids:
-        return []
 
-    visible_ids = ordered_ids - system_skipped_ids
-
-    by_id = {item.get("id"): item for item in items}
-    rendered_ids = [qid for qid in queue_order if qid in by_id and qid in visible_ids]
-    ghost_ids = [
-        qid
-        for qid in queue_order
-        if qid in ordered_ids
-        and (qid not in by_id or qid in system_skipped_ids)
-        and not _id_covered_elsewhere(qid, plan)
-    ]
-    lines: list[str] = [
-        "---",
-        f"## User-Ordered Queue ({len(rendered_ids)} items)",
-        "",
-    ]
-
+def _effective_clusters(plan: dict, clusters: dict) -> dict[str, str]:
     overrides: dict = coerce_mapping(plan.get("overrides"))
     effective_cluster: dict[str, str] = {}
     for issue_id, ov in overrides.items():
         ov_cluster = ov.get("cluster")
         if ov_cluster and ov_cluster in clusters:
             effective_cluster[issue_id] = ov_cluster
+    return effective_cluster
 
-    queue_pos = {qid: i for i, qid in enumerate(queue_order)}
 
+def _rendered_queue_ids(
+    queue_order: list[str], by_id: dict, visible_ids: set[str]
+) -> list[str]:
+    return [qid for qid in queue_order if qid in by_id and qid in visible_ids]
+
+
+def _ghost_ids(
+    queue_order: list[str],
+    ordered_ids: set[str],
+    by_id: dict,
+    system_skipped_ids: set[str],
+    plan: dict,
+) -> list[str]:
+    ghost_ids: list[str] = []
+    for qid in queue_order:
+        if qid not in ordered_ids:
+            continue
+        if qid in by_id and qid not in system_skipped_ids:
+            continue
+        if _id_covered_elsewhere(qid, plan):
+            continue
+        ghost_ids.append(qid)
+    return ghost_ids
+
+
+def _cluster_members(
+    clusters: dict,
+    visible_ids: set[str],
+    by_id: dict,
+    effective_cluster: dict[str, str],
+    queue_pos: dict[str, int],
+) -> dict[str, list[str]]:
     cluster_members: dict[str, list[str]] = {}
-    cluster_member_sets: dict[str, set[str]] = {}
     for cluster_name, cluster in clusters.items():
         members = [
             issue_id
@@ -158,8 +171,111 @@ def plan_user_ordered_section(
         members.sort(key=lambda x: queue_pos.get(x, float("inf")))
         if members:
             cluster_members[cluster_name] = members
-            cluster_member_sets[cluster_name] = set(members)
+    return cluster_members
 
+
+def _append_cluster_section(
+    lines: list[str],
+    cluster_name: str,
+    cluster: dict,
+    member_ids: list[str],
+    by_id: dict,
+    plan: dict,
+    emitted: set[str],
+) -> None:
+    desc = cluster.get("description") or ""
+    lines.append(f"### Cluster: {cluster_name}")
+    if desc:
+        lines.append(f"> {desc}")
+    lines.append("")
+    for issue_id in member_ids:
+        item = by_id.get(issue_id)
+        if item:
+            lines.extend(format_plan_item(item, plan))
+            emitted.add(issue_id)
+    lines.append("")
+
+
+def _unclustered_ids(
+    queue_order: list[str],
+    visible_ids: set[str],
+    emitted: set[str],
+    by_id: dict,
+) -> list[str]:
+    return [
+        issue_id
+        for issue_id in queue_order
+        if issue_id in visible_ids and issue_id not in emitted and issue_id in by_id
+    ]
+
+
+def _has_cluster_issue_ids(clusters: dict) -> bool:
+    return any(cluster.get("issue_ids") for cluster in clusters.values())
+
+
+def _append_unclustered_section(
+    lines: list[str],
+    queue_order: list[str],
+    visible_ids: set[str],
+    emitted: set[str],
+    by_id: dict,
+    clusters: dict,
+    plan: dict,
+) -> None:
+    unclustered = _unclustered_ids(queue_order, visible_ids, emitted, by_id)
+    if not unclustered:
+        return
+    if _has_cluster_issue_ids(clusters):
+        lines.append("### (unclustered ordered items)")
+        lines.append("")
+    for issue_id in unclustered:
+        item = by_id.get(issue_id)
+        if item:
+            lines.extend(format_plan_item(item, plan))
+    lines.append("")
+
+
+def _append_ghost_disclosure(lines: list[str], ghost_ids: list[str]) -> None:
+    if not ghost_ids:
+        return
+    lines.append(
+        f"*{len(ghost_ids)} queued ID(s) not shown (no other plan surface "
+        "renders them):* " + ", ".join(f"`{gid}`" for gid in ghost_ids)
+    )
+    lines.append("")
+
+
+def plan_user_ordered_section(
+    items: list[dict],
+    plan: dict,
+) -> list[str]:
+    """Render the user-ordered queue section, grouped by cluster."""
+    queue_order: list[str] = coerce_sequence(plan.get("queue_order"))
+    skipped = coerce_mapping(plan.get("skipped"))
+    clusters: dict = coerce_mapping(plan.get("clusters"))
+
+    user_skipped_ids, system_skipped_ids = _split_skipped_ids(skipped)
+    ordered_ids = set(queue_order) - user_skipped_ids
+    if not ordered_ids:
+        return []
+
+    visible_ids = ordered_ids - system_skipped_ids
+    by_id = {item.get("id"): item for item in items}
+    rendered_ids = _rendered_queue_ids(queue_order, by_id, visible_ids)
+    ghost_ids = _ghost_ids(
+        queue_order, ordered_ids, by_id, system_skipped_ids, plan
+    )
+    lines: list[str] = [
+        "---",
+        f"## User-Ordered Queue ({len(rendered_ids)} items)",
+        "",
+    ]
+
+    effective_cluster = _effective_clusters(plan, clusters)
+    queue_pos = {qid: i for i, qid in enumerate(queue_order)}
+    cluster_members = _cluster_members(
+        clusters, visible_ids, by_id, effective_cluster, queue_pos
+    )
     sorted_cluster_names = sorted(
         cluster_members,
         key=lambda cn: queue_pos.get(cluster_members[cn][0], float("inf")),
@@ -170,39 +286,20 @@ def plan_user_ordered_section(
         member_ids = [mid for mid in cluster_members[cluster_name] if mid not in emitted]
         if not member_ids:
             continue
-        desc = clusters[cluster_name].get("description") or ""
-        lines.append(f"### Cluster: {cluster_name}")
-        if desc:
-            lines.append(f"> {desc}")
-        lines.append("")
-        for issue_id in member_ids:
-            item = by_id.get(issue_id)
-            if item:
-                lines.extend(format_plan_item(item, plan))
-                emitted.add(issue_id)
-        lines.append("")
-
-    unclustered = [
-        issue_id
-        for issue_id in queue_order
-        if issue_id in visible_ids and issue_id not in emitted and issue_id in by_id
-    ]
-    if unclustered:
-        if any(cluster.get("issue_ids") for cluster in clusters.values()):
-            lines.append("### (unclustered ordered items)")
-            lines.append("")
-        for issue_id in unclustered:
-            item = by_id.get(issue_id)
-            if item:
-                lines.extend(format_plan_item(item, plan))
-        lines.append("")
-
-    if ghost_ids:
-        lines.append(
-            f"*{len(ghost_ids)} queued ID(s) not shown (no other plan surface "
-            "renders them):* " + ", ".join(f"`{gid}`" for gid in ghost_ids)
+        _append_cluster_section(
+            lines,
+            cluster_name,
+            clusters[cluster_name],
+            member_ids,
+            by_id,
+            plan,
+            emitted,
         )
-        lines.append("")
+
+    _append_unclustered_section(
+        lines, queue_order, visible_ids, emitted, by_id, clusters, plan
+    )
+    _append_ghost_disclosure(lines, ghost_ids)
     return lines
 
 
@@ -222,6 +319,41 @@ def _id_covered_elsewhere(issue_id: str, plan: dict) -> bool:
     return issue_id in coerce_mapping(plan.get("superseded"))
 
 
+def _group_skipped_by_kind(skipped: dict) -> dict[str, list[str]]:
+    by_kind: dict[str, list[str]] = {kind: [] for kind in USER_SKIP_KINDS}
+    for issue_id, entry in skipped.items():
+        kind = coerce_text(coerce_mapping(entry).get("kind")) or "temporary"
+        if kind not in by_kind:
+            by_kind[kind] = []
+        by_kind[kind].append(issue_id)
+    return by_kind
+
+
+def _append_skipped_item(
+    lines: list[str],
+    issue_id: str,
+    skipped: dict,
+    by_id: dict,
+    plan: dict,
+) -> None:
+    entry = coerce_mapping(skipped.get(issue_id))
+    item = by_id.get(issue_id)
+    if item:
+        lines.extend(format_plan_item(item, plan))
+    else:
+        lines.append(f"- ~~{issue_id}~~ (not in current queue)")
+    reason = coerce_text(entry.get("reason"))
+    if reason:
+        lines.append(f"      Reason: {reason}")
+    note = coerce_text(entry.get("note"))
+    if note and not get_issue_note(plan, issue_id):
+        lines.append(f"      Note: {note}")
+    review_after = coerce_number(entry.get("review_after"))
+    if review_after:
+        skipped_at = coerce_number(entry.get("skipped_at_scan"), default=0.0)
+        lines.append(f"      Review after: scan {skipped_at + review_after:g}")
+
+
 def plan_skipped_section(items: list[dict], plan: dict) -> list[str]:
     """Render the skipped items section, grouped by kind."""
     skipped = coerce_mapping(plan.get("skipped"))
@@ -229,17 +361,8 @@ def plan_skipped_section(items: list[dict], plan: dict) -> list[str]:
         return []
 
     by_id = {item.get("id"): item for item in items}
-
-    rendered_count = 0
-    by_kind: dict[str, list[str]] = {kind: [] for kind in USER_SKIP_KINDS}
-    for issue_id, entry in skipped.items():
-        kind = coerce_text(coerce_mapping(entry).get("kind")) or "temporary"
-        if kind not in by_kind:
-            by_kind[kind] = []
-        by_kind[kind].append(issue_id)
-
+    by_kind = _group_skipped_by_kind(skipped)
     rendered_count = sum(len(by_kind.get(kind, [])) for kind in USER_SKIP_KINDS)
-
     lines: list[str] = [
         "---",
         f"## Skipped ({rendered_count} items)",
@@ -253,22 +376,7 @@ def plan_skipped_section(items: list[dict], plan: dict) -> list[str]:
         lines.append(f"### {SKIP_KIND_SECTION_LABELS[kind]} ({len(ids)})")
         lines.append("")
         for issue_id in ids:
-            entry = coerce_mapping(skipped.get(issue_id))
-            item = by_id.get(issue_id)
-            if item:
-                lines.extend(format_plan_item(item, plan))
-            else:
-                lines.append(f"- ~~{issue_id}~~ (not in current queue)")
-            reason = coerce_text(entry.get("reason"))
-            if reason:
-                lines.append(f"      Reason: {reason}")
-            note = coerce_text(entry.get("note"))
-            if note and not get_issue_note(plan, issue_id):
-                lines.append(f"      Note: {note}")
-            review_after = coerce_number(entry.get("review_after"))
-            if review_after:
-                skipped_at = coerce_number(entry.get("skipped_at_scan"), default=0.0)
-                lines.append(f"      Review after: scan {skipped_at + review_after:g}")
+            _append_skipped_item(lines, issue_id, skipped, by_id, plan)
         lines.append("")
     return lines
 

@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
+from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_scan_file
 from amussis.base.output.fallbacks import log_best_effort_failure, warn_best_effort
@@ -130,6 +131,55 @@ class _StoredReadFailure(Exception):
     the original traceback in memory for the whole pass.
     """
 
+def _load_coverage_result(path: Path) -> CoverageFileReadResult:
+    try:
+        return CoverageFileReadResult(
+            ok=True, content=path.read_text(encoding="utf-8")
+        )
+    except (OSError, UnicodeDecodeError) as exc:
+        return CoverageFileReadResult(
+            ok=False,
+            content="",
+            error_kind=exc.__class__.__name__,
+            error_message=str(exc),
+        )
+
+
+def _cached_or_read_coverage(
+    path: Path,
+    key: str,
+    store: dict[str, CoverageFileReadResult] | None,
+) -> CoverageFileReadResult:
+    cached = store.get(key) if store is not None else None
+    if cached is not None:
+        return cached
+    result = _load_coverage_result(path)
+    if store is not None:
+        store[key] = result
+    return result
+
+
+def _record_coverage_read_result(
+    loss: CoverageReadLoss | None,
+    key: str,
+    result: CoverageFileReadResult,
+    *,
+    filepath: str,
+    context: str,
+) -> None:
+    if loss is not None and not result.ok:
+        loss.failures[key] = result.error_kind or "unreadable"
+    if not result.ok:
+        log_best_effort_failure(
+            logger,
+            f"{context} read {filepath}",
+            _StoredReadFailure(
+                result.error_message or result.error_kind or "unreadable"
+            ),
+        )
+        _warn_read_failure_once(context, filepath, result.error_kind)
+
+
 def read_coverage_file(
     filepath: str,
     *,
@@ -156,34 +206,14 @@ def read_coverage_file(
     if loss is not None:
         loss.attempted.add(key)
     store = _ACTIVE_READ_STORE.get()
-
-    cached = store.get(key) if store is not None else None
-    if cached is not None:
-        result = cached
-    else:
-        try:
-            result = CoverageFileReadResult(
-                ok=True, content=path.read_text(encoding="utf-8")
-            )
-        except (OSError, UnicodeDecodeError) as exc:
-            result = CoverageFileReadResult(
-                ok=False,
-                content="",
-                error_kind=exc.__class__.__name__,
-                error_message=str(exc),
-            )
-        if store is not None:
-            store[key] = result
-
-    if loss is not None and not result.ok:
-        loss.failures[key] = result.error_kind or "unreadable"
-    if not result.ok:
-        log_best_effort_failure(
-            logger,
-            f"{context} read {filepath}",
-            _StoredReadFailure(result.error_message or result.error_kind or "unreadable"),
-        )
-        _warn_read_failure_once(context, filepath, result.error_kind)
+    result = _cached_or_read_coverage(path, key, store)
+    _record_coverage_read_result(
+        loss,
+        key,
+        result,
+        filepath=filepath,
+        context=context,
+    )
     return result
 
 

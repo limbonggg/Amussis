@@ -8,8 +8,7 @@ through ``engine.plan_triage``.
 
 from __future__ import annotations
 
-from amussis.base.coercions import coerce_mapping
-
+from amussis.engine._plan.triage._recurrence import issues_by_dimension
 from amussis.engine._plan.triage.parsing import (
     ISSUE_ID_RE,
     extract_issue_citations,
@@ -30,22 +29,8 @@ def detect_recurring_patterns(
     A dimension with both resolved and open issues signals a potential
     loop — similar issues recur after previous fixes.
     """
-
-    def _dimension(finding: dict) -> str:
-        detail = coerce_mapping(finding.get("detail"))
-        return detail.get("dimension", "")
-
-    open_by_dim: dict[str, list[str]] = {}
-    for fid, finding in open_issues.items():
-        dim = _dimension(finding)
-        if dim:
-            open_by_dim.setdefault(dim, []).append(fid)
-
-    resolved_by_dim: dict[str, list[str]] = {}
-    for fid, finding in resolved_issues.items():
-        dim = _dimension(finding)
-        if dim:
-            resolved_by_dim.setdefault(dim, []).append(fid)
+    open_by_dim = issues_by_dimension(open_issues)
+    resolved_by_dim = issues_by_dimension(resolved_issues)
 
     recurring: dict[str, dict] = {}
     for dim in set(open_by_dim) & set(resolved_by_dim):

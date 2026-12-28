@@ -1,15 +1,18 @@
 """Repair-disclosure primitives shared by the persisted-state and plan layers.
 
 Both ``engine/_state`` and ``engine/_plan`` repair documents on load. These
-two pieces — the report and the shape descriptor — are the generic contract
-between "a repair happened" and "the load path tells the user about it". They
-live in ``base`` so either engine layer can import them without creating a
-``_plan`` ↔ ``_state`` import cycle.
+pieces — the report, the shape descriptor, and the shared operator
+disclosure — are the generic contract between "a repair happened" and "the
+load path tells the user about it". They live in ``base`` so either engine
+layer can import them without creating a ``_plan`` ↔ ``_state`` import cycle.
 """
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 def discarded_shape(value: object) -> str:
@@ -63,4 +66,28 @@ class RepairReport:
         )
 
 
-__all__ = ["RepairReport", "discarded_shape"]
+def report_repair(
+    report: RepairReport,
+    path: Path,
+    quarantine: Path | None,
+    *,
+    label: str,
+    noun: str,
+    stderr: Callable[[str], None],
+    log: Callable[[int, str], None],
+) -> None:
+    """Tell the operator that a load-path repair happened.
+
+    Both persistence layers emit the same disclosure: a stderr line for the
+    person at the terminal and a WARNING log record, carrying counts only
+    (see :meth:`RepairReport.summary`). *label* names the document in the
+    stderr line ("Plan"/"State"); *noun* names it in the log line
+    ("plan"/"state").
+    """
+    preserved = f"; original preserved at {quarantine}" if quarantine else ""
+    summary = report.summary()
+    stderr(f"  ⚠ {label} file repaired ({summary}){preserved}.")
+    log(logging.WARNING, f"Repaired {noun} {path} ({summary}){preserved}")
+
+
+__all__ = ["RepairReport", "discarded_shape", "report_repair"]

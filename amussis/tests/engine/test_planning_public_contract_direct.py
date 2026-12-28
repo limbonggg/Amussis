@@ -63,6 +63,20 @@ def test_runtime_modules_use_canonical_state_and_plan_surfaces() -> None:
             assert token not in source, f"legacy import {token!r} still present in {rel}"
 
 
+def _is_private_plan_module(name: str) -> bool:
+    return name.startswith("amussis.engine._plan")
+
+
+def _uses_private_plan_import(node: ast.AST) -> bool:
+    if isinstance(node, ast.ImportFrom):
+        return _is_private_plan_module(node.module or "")
+    if isinstance(node, ast.Import):
+        return any(
+            _is_private_plan_module(alias.name) for alias in node.names
+        )
+    return False
+
+
 def _private_plan_import_offenders(package_rel: str) -> list[str]:
     package_root = Path(__file__).resolve().parents[2]
     search_root = package_root / package_rel
@@ -71,21 +85,7 @@ def _private_plan_import_offenders(package_rel: str) -> list[str]:
     offenders: list[str] = []
     for module_path in search_root.rglob("*.py"):
         tree = ast.parse(module_path.read_text(encoding="utf-8"))
-        has_private_import = False
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                mod = node.module or ""
-                if mod.startswith("amussis.engine._plan"):
-                    has_private_import = True
-                    break
-            elif isinstance(node, ast.Import):
-                if any(
-                    alias.name.startswith("amussis.engine._plan")
-                    for alias in node.names
-                ):
-                    has_private_import = True
-                    break
-        if has_private_import:
+        if any(_uses_private_plan_import(node) for node in ast.walk(tree)):
             offenders.append(str(module_path.relative_to(package_root)))
     return offenders
 
@@ -120,6 +120,25 @@ def test_plan_state_cluster_membership_public_import() -> None:
     assert completed.returncode == 0
     assert completed.stdout == ""
 
+def _uses_legacy_state_from(node: ast.ImportFrom) -> bool:
+    mod = node.module or ""
+    if mod == "amussis.state":
+        return True
+    return mod == "amussis" and any(
+        alias.name == "state" for alias in node.names
+    )
+
+
+def _uses_legacy_state_import(node: ast.AST) -> bool:
+    if isinstance(node, ast.ImportFrom):
+        return _uses_legacy_state_from(node)
+    if isinstance(node, ast.Import):
+        return any(
+            alias.name == "amussis.state" for alias in node.names
+        )
+    return False
+
+
 def _legacy_state_importers(root: Path) -> list[str]:
     """Runtime modules importing ``amussis.state``, by either import form."""
     offenders: list[str] = []
@@ -127,24 +146,7 @@ def _legacy_state_importers(root: Path) -> list[str]:
         if "tests" in module_path.parts:
             continue
         tree = ast.parse(module_path.read_text(encoding="utf-8"))
-        uses_legacy = False
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                mod = node.module or ""
-                if mod == "amussis.state":
-                    uses_legacy = True
-                    break
-                if mod == "amussis" and any(
-                    alias.name == "state" for alias in node.names
-                ):
-                    uses_legacy = True
-                    break
-            elif isinstance(node, ast.Import) and any(
-                alias.name == "amussis.state" for alias in node.names
-            ):
-                uses_legacy = True
-                break
-        if uses_legacy:
+        if any(_uses_legacy_state_import(node) for node in ast.walk(tree)):
             offenders.append(str(module_path.relative_to(root)))
     return offenders
 

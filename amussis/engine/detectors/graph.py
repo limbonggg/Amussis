@@ -10,6 +10,7 @@ Language-specific modules build the graph; this module provides shared algorithm
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,32 @@ from amussis.base.discovery.source import get_exclusions
 from amussis.base.discovery.paths import get_project_root
 
 
+def _excluded_keys(
+    graph: dict[str, dict[str, Any]], exclusions: Sequence[str]
+) -> set[str]:
+    excluded_keys: set[str] = set()
+    for k in graph:
+        try:
+            rel_k = str(Path(k).relative_to(get_project_root()))
+        except ValueError:
+            rel_k = k
+        if any(matches_exclusion(rel_k, ex) for ex in exclusions):
+            excluded_keys.add(k)
+    return excluded_keys
+
+
+def _prune_excluded(
+    graph: dict[str, dict[str, Any]], excluded_keys: set[str]
+) -> None:
+    for k in excluded_keys:
+        del graph[k]
+    for v in graph.values():
+        v["imports"] = v["imports"] - excluded_keys
+        v["importers"] = v["importers"] - excluded_keys
+        if "deferred_imports" in v:
+            v["deferred_imports"] = v["deferred_imports"] - excluded_keys
+
+
 def finalize_graph(graph: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Add ``import_count`` and ``importer_count`` to each graph node.
 
@@ -35,28 +62,94 @@ def finalize_graph(graph: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]
     ``deferred_imports`` when present.
     """
     exclusions = get_exclusions()
-
     if exclusions:
-        excluded_keys = set()
-        for k in graph:
-            try:
-                rel_k = str(Path(k).relative_to(get_project_root()))
-            except ValueError:
-                rel_k = k
-            if any(matches_exclusion(rel_k, ex) for ex in exclusions):
-                excluded_keys.add(k)
-        for k in excluded_keys:
-            del graph[k]
-        for v in graph.values():
-            v["imports"] = v["imports"] - excluded_keys
-            v["importers"] = v["importers"] - excluded_keys
-            if "deferred_imports" in v:
-                v["deferred_imports"] = v["deferred_imports"] - excluded_keys
-
+        _prune_excluded(graph, _excluded_keys(graph, exclusions))
     for v in graph.values():
         v["import_count"] = len(v["imports"])
         v["importer_count"] = len(v["importers"])
     return graph
+
+
+def _strong_component(
+    start: str,
+    scc_stack: list[str],
+    on_stack: dict[str, bool],
+) -> list[str]:
+    component: list[str] = []
+    while True:
+        w = scc_stack.pop()
+        on_stack[w] = False
+        component.append(w)
+        if w == start:
+            break
+    return component
+
+
+class _TarjanWalk:
+    """Iterative Tarjan SCC walk over an import graph."""
+
+    def __init__(
+        self, graph: dict[str, dict[str, Any]], skip_deferred: bool
+    ) -> None:
+        self.graph = graph
+        self.skip_deferred = skip_deferred
+        self.index_counter = 0
+        self.scc_stack: list[str] = []
+        self.lowlinks: dict[str, int] = {}
+        self.index: dict[str, int] = {}
+        self.on_stack: dict[str, bool] = {}
+        self.sccs: list[list[str]] = []
+
+    def _get_edges(self, v: str) -> list[str]:
+        node = self.graph.get(v, {})
+        imports = node.get("imports", set())
+        if self.skip_deferred:
+            imports = imports - node.get("deferred_imports", set())
+        return sorted(w for w in imports if w in self.graph)
+
+    def _enter(
+        self, v: str, call_stack: list[tuple[str, list[str], int]]
+    ) -> None:
+        self.index[v] = self.lowlinks[v] = self.index_counter
+        self.index_counter += 1
+        self.scc_stack.append(v)
+        self.on_stack[v] = True
+        call_stack.append((v, self._get_edges(v), 0))
+
+    def _finish(
+        self, v: str, call_stack: list[tuple[str, list[str], int]]
+    ) -> None:
+        if self.lowlinks[v] == self.index[v]:
+            component = _strong_component(v, self.scc_stack, self.on_stack)
+            if len(component) > 1:
+                component.sort()
+                self.sccs.append(component)
+        call_stack.pop()
+        if call_stack:
+            parent = call_stack[-1][0]
+            self.lowlinks[parent] = min(self.lowlinks[parent], self.lowlinks[v])
+
+    def _step(self, call_stack: list[tuple[str, list[str], int]]) -> None:
+        v, edges, ei = call_stack[-1]
+        if ei < len(edges):
+            w = edges[ei]
+            call_stack[-1] = (v, edges, ei + 1)
+            if w not in self.index:
+                self._enter(w, call_stack)
+            elif self.on_stack.get(w, False):
+                self.lowlinks[v] = min(self.lowlinks[v], self.index[w])
+        else:
+            self._finish(v, call_stack)
+
+    def run(self) -> list[list[str]]:
+        for root in self.graph:
+            if root in self.index:
+                continue
+            call_stack: list[tuple[str, list[str], int]] = []
+            self._enter(root, call_stack)
+            while call_stack:
+                self._step(call_stack)
+        return self.sccs
 
 
 def detect_cycles(
@@ -77,66 +170,7 @@ def detect_cycles(
       contents only, so the order never depends on hash-seed-dependent set
       iteration or on graph insertion order.
     """
-    index_counter = 0
-    scc_stack: list[str] = []
-    lowlinks: dict[str, int] = {}
-    index: dict[str, int] = {}
-    on_stack: dict[str, bool] = {}
-    sccs: list[list[str]] = []
-
-    def _get_edges(v: str) -> list[str]:
-        node = graph.get(v, {})
-        imports = node.get("imports", set())
-        if skip_deferred:
-            imports = imports - node.get("deferred_imports", set())
-        return sorted(w for w in imports if w in graph)
-
-    for root in graph:
-        if root in index:
-            continue
-
-        call_stack: list[tuple[str, list[str], int]] = []
-        index[root] = lowlinks[root] = index_counter
-        index_counter += 1
-        scc_stack.append(root)
-        on_stack[root] = True
-        edges = _get_edges(root)
-        call_stack.append((root, edges, 0))
-
-        while call_stack:
-            v, edges, ei = call_stack[-1]
-
-            if ei < len(edges):
-                w = edges[ei]
-                call_stack[-1] = (v, edges, ei + 1)
-
-                if w not in index:
-                    index[w] = lowlinks[w] = index_counter
-                    index_counter += 1
-                    scc_stack.append(w)
-                    on_stack[w] = True
-                    w_edges = _get_edges(w)
-                    call_stack.append((w, w_edges, 0))
-                elif on_stack.get(w, False):
-                    lowlinks[v] = min(lowlinks[v], index[w])
-            else:
-                if lowlinks[v] == index[v]:
-                    component: list[str] = []
-                    while True:
-                        w = scc_stack.pop()
-                        on_stack[w] = False
-                        component.append(w)
-                        if w == v:
-                            break
-                    if len(component) > 1:
-                        component.sort()
-                        sccs.append(component)
-
-                call_stack.pop()
-                if call_stack:
-                    parent = call_stack[-1][0]
-                    lowlinks[parent] = min(lowlinks[parent], lowlinks[v])
-
+    sccs = _TarjanWalk(graph, skip_deferred).run()
     return [
         {"files": scc, "length": len(scc)}
         for scc in sorted(sccs, key=lambda scc: (-len(scc), scc))

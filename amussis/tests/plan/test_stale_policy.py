@@ -13,6 +13,12 @@ from amussis.engine._plan.policy.stale import (
     current_unscored_ids,
     review_issue_snapshot_hash,
 )
+from amussis.tests.plan._subjective_state_helpers import (
+    scored_dimension_state,
+    stale_dimension_state,
+    unscored_assessment_state,
+    unscored_dim_score_only_state,
+)
 
 
 def _state_empty() -> dict:
@@ -45,113 +51,24 @@ def _state_with_concerns_issues(*ids: str) -> dict:
 
 def _state_with_stale_dimensions(*dim_keys: str, score: float = 50.0) -> dict:
     """Build a minimal state where subjective dimensions are stale."""
-    dim_scores: dict = {}
-    assessments: dict = {}
-    for dim_key in dim_keys:
-        dim_scores[dim_key] = {
-            "score": score,
-            "strict": score,
-            "checks": 1,
-            "failing": 0,
-            "detectors": {
-                "subjective_assessment": {
-                    "dimension_key": dim_key,
-                    "placeholder": False,
-                },
-            },
-        }
-        assessments[dim_key] = {
-            "score": score,
-            "needs_review_refresh": True,
-            "stale_since": "2025-01-01T00:00:00+00:00",
-        }
-    return {
-        "issues": {},
-        "scan_count": 5,
-        "dimension_scores": dim_scores,
-        "subjective_assessments": assessments,
-    }
+    return stale_dimension_state(*dim_keys, score=score)
 
 
 def _state_with_unscored_dimensions_via_assessments(*dim_keys: str) -> dict:
     """State where subjective_assessments has placeholder entries."""
-    dim_scores: dict = {}
-    assessments: dict = {}
-    for dim_key in dim_keys:
-        dim_scores[dim_key] = {
-            "score": 0,
-            "strict": 0,
-            "checks": 1,
-            "failing": 0,
-            "detectors": {
-                "subjective_assessment": {
-                    "dimension_key": dim_key,
-                    "placeholder": True,
-                },
-            },
-        }
-        assessments[dim_key] = {
-            "score": 0.0,
-            "source": "scan_reset_subjective",
-            "placeholder": True,
-        }
-    return {
-        "issues": {},
-        "scan_count": 1,
-        "dimension_scores": dim_scores,
-        "subjective_assessments": assessments,
-    }
+    return unscored_assessment_state(
+        *dim_keys, source="scan_reset_subjective"
+    )
 
 
 def _state_with_unscored_dimensions_via_dim_scores(*dim_keys: str) -> dict:
     """State where subjective_assessments is absent; placeholders live in dim_scores."""
-    dim_scores: dict = {}
-    for dim_key in dim_keys:
-        dim_scores[dim_key] = {
-            "score": 0,
-            "strict": 0,
-            "checks": 1,
-            "failing": 0,
-            "detectors": {
-                "subjective_assessment": {
-                    "dimension_key": dim_key,
-                    "placeholder": True,
-                },
-            },
-        }
-    return {
-        "issues": {},
-        "scan_count": 1,
-        "dimension_scores": dim_scores,
-    }
+    return unscored_dim_score_only_state(*dim_keys)
 
 
 def _scored_state(*dim_keys: str, score: float = 80.0) -> dict:
     """State with scored (non-stale, non-placeholder) dimensions."""
-    dim_scores: dict = {}
-    assessments: dict = {}
-    for dim_key in dim_keys:
-        dim_scores[dim_key] = {
-            "score": score,
-            "strict": score,
-            "checks": 1,
-            "failing": 0,
-            "detectors": {
-                "subjective_assessment": {
-                    "dimension_key": dim_key,
-                    "placeholder": False,
-                },
-            },
-        }
-        assessments[dim_key] = {
-            "score": score,
-        }
-    return {
-        "issues": {},
-        "scan_count": 5,
-        "dimension_scores": dim_scores,
-        "subjective_assessments": assessments,
-    }
+    return scored_dimension_state(*dim_keys, score=score)
 
 
 def _state_with_scored_and_placeholder_only_dim(

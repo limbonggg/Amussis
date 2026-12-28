@@ -9,22 +9,31 @@ from .constants import ELEVATED_MAX_NESTING, ELEVATED_MAX_PARAMS, MIN_DETECTORS_
 from .types import ConcernSignals
 
 
+_CLASSIFY_RULES: tuple[tuple[Callable[[set[str], ConcernSignals], bool], str], ...] = (
+    (lambda dets, _sig: len(dets) >= MIN_DETECTORS_FOR_MIXED, "mixed_responsibilities"),
+    (
+        lambda dets, _sig: "dupes" in dets or "boilerplate_duplication" in dets,
+        "duplication_design",
+    ),
+    (lambda _dets, sig: sig.get("monster_loc", 0) > 0, "structural_complexity"),
+    (lambda dets, _sig: "coupling" in dets, "coupling_design"),
+    (
+        lambda _dets, sig: sig.get("max_params", 0) >= ELEVATED_MAX_PARAMS,
+        "interface_design",
+    ),
+    (
+        lambda _dets, sig: sig.get("max_nesting", 0) >= ELEVATED_MAX_NESTING,
+        "structural_complexity",
+    ),
+    (lambda dets, _sig: "responsibility_cohesion" in dets, "mixed_responsibilities"),
+)
+
+
 def _classify(detectors: set[str], signals: ConcernSignals) -> str:
     """Pick the most specific concern type from what's present."""
-    if len(detectors) >= MIN_DETECTORS_FOR_MIXED:
-        return "mixed_responsibilities"
-    if "dupes" in detectors or "boilerplate_duplication" in detectors:
-        return "duplication_design"
-    if signals.get("monster_loc", 0) > 0:
-        return "structural_complexity"
-    if "coupling" in detectors:
-        return "coupling_design"
-    if signals.get("max_params", 0) >= ELEVATED_MAX_PARAMS:
-        return "interface_design"
-    if signals.get("max_nesting", 0) >= ELEVATED_MAX_NESTING:
-        return "structural_complexity"
-    if "responsibility_cohesion" in detectors:
-        return "mixed_responsibilities"
+    for predicate, concern_type in _CLASSIFY_RULES:
+        if predicate(detectors, signals):
+            return concern_type
     return "design_concern"
 
 
@@ -75,30 +84,50 @@ def _build_summary(
     return template.format(**_summary_context(detectors, signals))
 
 
+def _loc_evidence_line(signals: ConcernSignals) -> str | None:
+    loc = signals.get("loc")
+    if loc:
+        return f"File size: {int(loc)} lines"
+    return None
+
+
+def _param_evidence_line(signals: ConcernSignals) -> str | None:
+    params = signals.get("max_params")
+    if params and params >= ELEVATED_MAX_PARAMS:
+        return f"Max parameters: {int(params)}"
+    return None
+
+
+def _nesting_evidence_line(signals: ConcernSignals) -> str | None:
+    nesting = signals.get("max_nesting")
+    if nesting and nesting >= ELEVATED_MAX_NESTING:
+        return f"Max nesting depth: {int(nesting)}"
+    return None
+
+
+def _monster_evidence_line(signals: ConcernSignals) -> str | None:
+    monster_loc = signals.get("monster_loc")
+    if not monster_loc:
+        return None
+    funcs = signals.get("monster_funcs", [])
+    label = f" ({', '.join(funcs[:3])})" if funcs else ""
+    return f"Monster function{label}: {int(monster_loc)} lines"
+
+
 def _build_evidence(
     issues: list[dict[str, Any]],
     signals: ConcernSignals,
 ) -> tuple[str, ...]:
     """Build evidence tuple from all issues and extracted signals."""
-    evidence: list[str] = []
-
     detectors = sorted({finding.get("detector", "") for finding in issues})
-    evidence.append(f"Flagged by: {', '.join(detectors)}")
-
-    loc = signals.get("loc")
-    if loc:
-        evidence.append(f"File size: {int(loc)} lines")
-    params = signals.get("max_params")
-    if params and params >= ELEVATED_MAX_PARAMS:
-        evidence.append(f"Max parameters: {int(params)}")
-    nesting = signals.get("max_nesting")
-    if nesting and nesting >= ELEVATED_MAX_NESTING:
-        evidence.append(f"Max nesting depth: {int(nesting)}")
-    monster_loc = signals.get("monster_loc")
-    if monster_loc:
-        funcs = signals.get("monster_funcs", [])
-        label = f" ({', '.join(funcs[:3])})" if funcs else ""
-        evidence.append(f"Monster function{label}: {int(monster_loc)} lines")
+    evidence: list[str] = [f"Flagged by: {', '.join(detectors)}"]
+    signal_lines = (
+        _loc_evidence_line(signals),
+        _param_evidence_line(signals),
+        _nesting_evidence_line(signals),
+        _monster_evidence_line(signals),
+    )
+    evidence.extend(line for line in signal_lines if line is not None)
 
     for finding in issues[:10]:
         summary = finding.get("summary", "")
@@ -106,6 +135,72 @@ def _build_evidence(
             evidence.append(f"[{finding.get('detector', '')}] {summary}")
 
     return tuple(evidence)
+
+
+_QUESTION_RULES: tuple[
+    tuple[Callable[[set[str], ConcernSignals], bool], str],
+    ...,
+] = (
+    (
+        lambda dets, _signals: len(dets) >= MIN_DETECTORS_FOR_MIXED,
+        (
+            "This file has issues across {detector_count} dimensions "
+            "({detector_list}). Is it trying to do too many things, "
+            "or is this complexity inherent to its domain?"
+        ),
+    ),
+    (
+        lambda _dets, sig: bool(sig.get("monster_funcs")),
+        (
+            "What are the distinct responsibilities in {first_monster_func}()? "
+            "Should it be decomposed into focused functions?"
+        ),
+    ),
+    (
+        lambda _dets, sig: sig.get("max_params", 0) >= ELEVATED_MAX_PARAMS,
+        (
+            "Should the parameters be grouped into a config/context object? "
+            "Which ones belong together?"
+        ),
+    ),
+    (
+        lambda _dets, sig: sig.get("max_nesting", 0) >= ELEVATED_MAX_NESTING,
+        (
+            "Can the nesting be reduced with early returns, guard clauses, "
+            "or extraction into helper functions?"
+        ),
+    ),
+    (
+        lambda dets, _signals: "dupes" in dets or "boilerplate_duplication" in dets,
+        (
+            "Is the duplication worth extracting into a shared utility, "
+            "or is it intentional variation?"
+        ),
+    ),
+    (
+        lambda dets, _signals: "coupling" in dets,
+        (
+            "Is the coupling intentional or does it indicate a missing "
+            "abstraction boundary?"
+        ),
+    ),
+    (
+        lambda dets, _signals: "orphaned" in dets,
+        (
+            "Is this file truly dead, or is it used via a non-import mechanism "
+            "(dynamic import, CLI entry point, plugin)?"
+        ),
+    ),
+    (
+        lambda dets, _signals: "responsibility_cohesion" in dets,
+        (
+            "What are the distinct responsibilities? Would splitting "
+            "produce modules with multiple independent consumers, or "
+            "would extracted files only be imported by the parent? "
+            "Only split if the extracted code would be reused."
+        ),
+    ),
+)
 
 
 def _build_question(detectors: set[str], signals: ConcernSignals) -> str:
@@ -117,73 +212,9 @@ def _build_question(detectors: set[str], signals: ConcernSignals) -> str:
         "first_monster_func": funcs[0] if funcs else "",
     }
 
-    question_rules: tuple[
-        tuple[Callable[[set[str], ConcernSignals], bool], str],
-        ...,
-    ] = (
-        (
-            lambda dets, _signals: len(dets) >= MIN_DETECTORS_FOR_MIXED,
-            (
-                "This file has issues across {detector_count} dimensions "
-                "({detector_list}). Is it trying to do too many things, "
-                "or is this complexity inherent to its domain?"
-            ),
-        ),
-        (
-            lambda _dets, sig: bool(sig.get("monster_funcs")),
-            (
-                "What are the distinct responsibilities in {first_monster_func}()? "
-                "Should it be decomposed into focused functions?"
-            ),
-        ),
-        (
-            lambda _dets, sig: sig.get("max_params", 0) >= ELEVATED_MAX_PARAMS,
-            (
-                "Should the parameters be grouped into a config/context object? "
-                "Which ones belong together?"
-            ),
-        ),
-        (
-            lambda _dets, sig: sig.get("max_nesting", 0) >= ELEVATED_MAX_NESTING,
-            (
-                "Can the nesting be reduced with early returns, guard clauses, "
-                "or extraction into helper functions?"
-            ),
-        ),
-        (
-            lambda dets, _signals: "dupes" in dets or "boilerplate_duplication" in dets,
-            (
-                "Is the duplication worth extracting into a shared utility, "
-                "or is it intentional variation?"
-            ),
-        ),
-        (
-            lambda dets, _signals: "coupling" in dets,
-            (
-                "Is the coupling intentional or does it indicate a missing "
-                "abstraction boundary?"
-            ),
-        ),
-        (
-            lambda dets, _signals: "orphaned" in dets,
-            (
-                "Is this file truly dead, or is it used via a non-import mechanism "
-                "(dynamic import, CLI entry point, plugin)?"
-            ),
-        ),
-        (
-            lambda dets, _signals: "responsibility_cohesion" in dets,
-            (
-                "What are the distinct responsibilities? Would splitting "
-                "produce modules with multiple independent consumers, or "
-                "would extracted files only be imported by the parent? "
-                "Only split if the extracted code would be reused."
-            ),
-        ),
-    )
     parts = [
         template.format(**context)
-        for predicate, template in question_rules
+        for predicate, template in _QUESTION_RULES
         if predicate(detectors, signals)
     ]
     if parts:

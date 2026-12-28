@@ -73,6 +73,25 @@ def _cluster_has_open_unskipped_member(
     return False
 
 
+def _active_scope_cluster_names(
+    names: list[str],
+    clusters: dict,
+    raw_scope: object,
+    scope: set[str],
+) -> list[str]:
+    if not scope and isinstance(raw_scope, list) and not raw_scope:
+        return [
+            name
+            for name in names
+            if coerce_mapping(clusters.get(name)).get("execution_status") == "active"
+        ]
+    return [
+        name
+        for name in names
+        if set(cluster_issue_ids(coerce_mapping(clusters.get(name)))) & scope
+    ]
+
+
 def scoped_manual_clusters_with_issues(
     plan: PlanModel,
     state: dict | None = None,
@@ -96,15 +115,7 @@ def scoped_manual_clusters_with_issues(
     if scope is None:
         return names
     raw_scope = (coerce_mapping(plan.get("epic_triage_meta")) or {}).get("active_triage_issue_ids")
-    if not scope and isinstance(raw_scope, list) and not raw_scope:
-        return [
-            name
-            for name in names
-            if coerce_mapping(clusters.get(name)).get("execution_status") == "active"
-        ]
-    return [
-        name for name in names if set(cluster_issue_ids(coerce_mapping(clusters.get(name)))) & scope
-    ]
+    return _active_scope_cluster_names(names, clusters, raw_scope, scope)
 
 
 def triage_scoped_plan(
@@ -126,6 +137,37 @@ def triage_scoped_plan(
     }
 
 
+def _step_planned_ids(steps: list) -> set[str]:
+    return {
+        ref
+        for step in steps
+        if isinstance(step, dict)
+        for ref in coerce_sequence(step.get("issue_refs"))
+        if isinstance(ref, str)
+    }
+
+
+def _cluster_enrichment_missing(
+    cluster: dict,
+    issue_ids: list[str],
+    steps: list,
+) -> list[str]:
+    missing: list[str] = []
+    if not cluster.get("description"):
+        missing.append("description")
+    issue_count = len(issue_ids)
+    if not steps:
+        missing.append("action_steps")
+    elif issue_count < 5 and len(steps) < issue_count:
+        planned_ids = _step_planned_ids(steps)
+        if not set(issue_ids).issubset(planned_ids):
+            missing.append(
+                f"action_steps (have {len(steps)}, need >= {issue_count} "
+                f"or issue_refs covering all {issue_count} issues)"
+            )
+    return missing
+
+
 def unenriched_clusters(
     plan: PlanModel,
     state: dict | None = None,
@@ -144,29 +186,66 @@ def unenriched_clusters(
     for name in scoped_manual_clusters_with_issues(plan, state):
         cluster = coerce_mapping(clusters.get(name))
         issue_ids = cluster_issue_ids(cluster)
-        missing: list[str] = []
-        if not cluster.get("description"):
-            missing.append("description")
         steps = coerce_sequence(cluster.get("action_steps"))
-        issue_count = len(issue_ids)
-        if not steps:
-            missing.append("action_steps")
-        elif issue_count < 5 and len(steps) < issue_count:
-            planned_ids = {
-                ref
-                for step in steps
-                if isinstance(step, dict)
-                for ref in (coerce_sequence(step.get("issue_refs")))
-                if isinstance(ref, str)
-            }
-            if not set(issue_ids).issubset(planned_ids):
-                missing.append(
-                    f"action_steps (have {len(steps)}, need >= {issue_count} "
-                    f"or issue_refs covering all {issue_count} issues)"
-                )
+        missing = _cluster_enrichment_missing(cluster, issue_ids, steps)
         if missing:
             gaps.append((name, missing))
     return gaps
+
+
+def _clustered_manual_ids(clusters: dict) -> set[str]:
+    clustered_ids: set[str] = set()
+    for cluster in clusters.values():
+        if not cluster.get("auto"):
+            clustered_ids.update(cluster_issue_ids(cluster))
+    return clustered_ids
+
+
+def _unclustered_skipped_ids(plan: PlanModel) -> set[str]:
+    # A triage_observe_auto entry is pending, not a disposition: the
+    # issue stays unclustered (and blocks completion) until an explicit
+    # operator skip or clustering re-verifies it.
+    return {
+        fid
+        for fid, entry in (coerce_mapping(plan.get("skipped")) or {}).items()
+        if isinstance(fid, str)
+        and not (isinstance(entry, dict) and entry.get("kind") == "triage_observe_auto")
+    }
+
+
+def _state_review_issue_ids(
+    plan: PlanModel, state: dict, protected_ids: set[str]
+) -> list[str]:
+    review_ids = [
+        fid
+        for fid, finding in (
+            work_items_of(state) or coerce_mapping(state.get("issues"))
+        ).items()
+        if finding.get("status") == Status.OPEN
+        and is_review_work_item(finding)
+        and fid not in protected_ids
+    ]
+    triage_scope = active_triage_issue_scope(plan, state)
+    if triage_scope is None:
+        return review_ids
+    return [fid for fid in review_ids if fid in triage_scope]
+
+
+def _is_queued_review_id(fid: str, protected_ids: set[str]) -> bool:
+    """Whether *fid* is an unprotected review/concerns queue entry."""
+    if is_synthetic_id(fid):
+        return False
+    if not fid.startswith(("review::", "concerns::")):
+        return False
+    return fid not in protected_ids
+
+
+def _queue_review_issue_ids(plan: PlanModel, protected_ids: set[str]) -> list[str]:
+    return [
+        fid
+        for fid in coerce_sequence(plan.get("queue_order"))
+        if _is_queued_review_id(fid, protected_ids)
+    ]
 
 
 def unclustered_review_issues(plan: PlanModel, state: dict | None = None) -> list[str]:
@@ -177,40 +256,13 @@ def unclustered_review_issues(plan: PlanModel, state: dict | None = None) -> lis
     compatibility.
     """
     clusters = coerce_mapping(plan.get("clusters"))
-    clustered_ids: set[str] = set()
-    for cluster in clusters.values():
-        if not cluster.get("auto"):
-            clustered_ids.update(cluster_issue_ids(cluster))
-    # A triage_observe_auto entry is pending, not a disposition: the
-    # issue stays unclustered (and blocks completion) until an explicit
-    # operator skip or clustering re-verifies it.
-    skipped_ids = {
-        fid
-        for fid, entry in (coerce_mapping(plan.get("skipped")) or {}).items()
-        if isinstance(fid, str)
-        and not (isinstance(entry, dict) and entry.get("kind") == "triage_observe_auto")
-    }
+    clustered_ids = _clustered_manual_ids(clusters)
+    skipped_ids = _unclustered_skipped_ids(plan)
     protected_ids = protected_review_issue_ids(plan)
-
     if state is not None:
-        review_ids = [
-            fid for fid, finding in (work_items_of(state) or coerce_mapping(state.get("issues"))).items()
-            if finding.get("status") == Status.OPEN
-            and is_review_work_item(finding)
-            and fid not in protected_ids
-        ]
-        triage_scope = active_triage_issue_scope(plan, state)
-        if triage_scope is not None:
-            review_ids = [fid for fid in review_ids if fid in triage_scope]
+        review_ids = _state_review_issue_ids(plan, state, protected_ids)
     else:
-        review_ids = [
-            fid
-            for fid in coerce_sequence(plan.get("queue_order"))
-            if not is_synthetic_id(fid)
-            and (fid.startswith("review::") or fid.startswith("concerns::"))
-            and fid not in protected_ids
-        ]
-
+        review_ids = _queue_review_issue_ids(plan, protected_ids)
     return [
         fid for fid in review_ids if fid not in clustered_ids and fid not in skipped_ids
     ]

@@ -35,6 +35,7 @@ from amussis.engine.state_api import whole_document_scope_qualification
 
 from amussis.engine._plan.operations.workflow_resolution import lifecycle_scan_count
 from .context import has_objective_backlog
+from . import workflow_helpers
 
 if TYPE_CHECKING:
     from amussis.state_score_snapshot import ScoreSnapshot
@@ -105,23 +106,17 @@ def _build_pending_import_scores_meta(
     import_payload: dict[str, Any] | None,
     issues_only_audit: dict[str, Any] | None,
 ) -> PendingImportScoresMeta:
-    packet_sha256 = ""
-    if isinstance(import_payload, dict):
-        raw_provenance = import_payload.get("provenance")
-        if isinstance(raw_provenance, dict):
-            packet_sha256 = str(raw_provenance.get("packet_sha256", "")).strip()
-    recorded_file = (
-        str(import_file).strip()
-        if isinstance(import_file, str) and import_file.strip()
-        else str(issues_only_audit.get("import_file", "")).strip()
-        if isinstance(issues_only_audit, dict)
-        else ""
+    packet_sha256 = workflow_helpers.payload_packet_sha256(import_payload)
+    recorded_file = workflow_helpers.recorded_import_file(
+        import_file, issues_only_audit
     )
-    timestamp = ""
-    if isinstance(issues_only_audit, dict):
-        timestamp = str(issues_only_audit.get("timestamp", "")).strip()
-    if not packet_sha256 and isinstance(issues_only_audit, dict):
-        packet_sha256 = str(issues_only_audit.get("packet_sha256", "")).strip()
+    timestamp = workflow_helpers.audit_string_field(
+        issues_only_audit, "timestamp"
+    )
+    if not packet_sha256:
+        packet_sha256 = workflow_helpers.audit_string_field(
+            issues_only_audit, "packet_sha256"
+        )
     return PendingImportScoresMeta(
         timestamp=timestamp,
         import_file=recorded_file,
@@ -171,15 +166,12 @@ def import_scores_meta_matches(
     if normalized_meta is None:
         return True, ""
 
-    provenance = import_payload.get("provenance")
-    provenance_dict = provenance if isinstance(provenance, dict) else {}
-
-    expected_hash = normalized_meta.packet_sha256
-    current_hash = str(provenance_dict.get("packet_sha256", "")).strip()
-    if expected_hash and current_hash:
-        if current_hash == expected_hash:
-            return True, ""
-        return False, f"expected packet_sha256 {expected_hash}, got {current_hash}"
+    current_hash = workflow_helpers.provenance_packet_sha256(import_payload)
+    hash_result = workflow_helpers.hash_mismatch_reason(
+        normalized_meta.packet_sha256, current_hash
+    )
+    if hash_result is not None:
+        return hash_result
 
     expected_file = normalized_meta.normalized_import_file
     current_file = _normalize_match_path(import_file) or ""
@@ -457,8 +449,8 @@ def sync_communicate_score_needed(
 
     if WORKFLOW_COMMUNICATE_SCORE_ID in order:
         return _EMPTY()
-    if defer_if_subjective_queued and policy is not None and (
-        policy.unscored_ids or policy.stale_ids
+    if workflow_helpers.subjective_queued_blocks_communicate(
+        policy, defer=defer_if_subjective_queued
     ):
         return _EMPTY()
     if "previous_plan_start_scores" in plan:

@@ -340,50 +340,73 @@ def _recover_plan_load_status(
     )
 
 
+def _origin_state_path(plan_path: Path, state_path: Path | None) -> Path | None:
+    if state_path is not None:
+        return state_path
+    return plan_path if plan_path.name != "plan.json" else None
+
+
+def _resolved_origin_state_path(
+    plan_path: Path, payload: dict[str, Any], state_path: Path | None
+) -> Path | None:
+    return state_path or _state_path_for_payload(plan_path, payload)
+
+
+def _present_plan_status(
+    plan_path: Path,
+    payload: dict[str, Any],
+    *,
+    origin_state_path: Path | None,
+    read_only: bool,
+) -> PlanLoadStatus:
+    plan_payload = _extract_plan_payload(payload)
+    if plan_payload is None or not _plan_payload_has_content(plan_payload):
+        redirect_status = _legacy_plan_redirect_status(
+            plan_path,
+            payload,
+            origin_state_path=origin_state_path,
+            read_only=read_only,
+        )
+        if redirect_status is not None:
+            return redirect_status
+        if plan_payload is None:
+            return PlanLoadStatus(
+                plan=empty_plan(),
+                degraded=False,
+                error_kind=None,
+                recovery=None,
+            )
+    raw_members = _raw_cluster_memberships_from_payload(plan_payload)
+    plan = _load_validated_plan(
+        plan_path,
+        plan_payload,
+        state_path=origin_state_path,
+        read_only=read_only,
+    )
+    return PlanLoadStatus(
+        plan=plan,
+        degraded=False,
+        error_kind=None,
+        recovery=None,
+        raw_members=_rewrite_raw_members(raw_members, plan_path, origin_state_path),
+    )
+
+
 def _load_present_plan_status(
     plan_path: Path, *, state_path: Path | None, read_only: bool
 ) -> PlanLoadStatus:
     """Read and validate a present plan document, recovering on failure."""
     payload: dict[str, Any] | None = None
-    origin_state_path = state_path or (
-        plan_path if plan_path.name != "plan.json" else None
-    )
+    origin_state_path = _origin_state_path(plan_path, state_path)
     try:
         payload = _read_unified_payload(plan_path)
         _reconcile_unified_security_ids(payload)
-        origin_state_path = state_path or _state_path_for_payload(plan_path, payload)
-        plan_payload = _extract_plan_payload(payload)
-        if plan_payload is None or not _plan_payload_has_content(plan_payload):
-            redirect_status = _legacy_plan_redirect_status(
-                plan_path,
-                payload,
-                origin_state_path=origin_state_path,
-                read_only=read_only,
-            )
-            if redirect_status is not None:
-                return redirect_status
-            if plan_payload is None:
-                return PlanLoadStatus(
-                    plan=empty_plan(),
-                    degraded=False,
-                    error_kind=None,
-                    recovery=None,
-                )
-        raw_members = _raw_cluster_memberships_from_payload(plan_payload)
-        plan = _load_validated_plan(
+        origin_state_path = _resolved_origin_state_path(plan_path, payload, state_path)
+        return _present_plan_status(
             plan_path,
-            plan_payload,
-            state_path=origin_state_path,
+            payload,
+            origin_state_path=origin_state_path,
             read_only=read_only,
-        )
-        return PlanLoadStatus(
-            plan=plan,
-            degraded=False,
-            error_kind=None,
-            recovery=None,
-            raw_members=_rewrite_raw_members(
-                raw_members, plan_path, origin_state_path
-            ),
         )
     except PLAN_LOAD_EXCEPTIONS as exc:
         return _recover_plan_load_status(

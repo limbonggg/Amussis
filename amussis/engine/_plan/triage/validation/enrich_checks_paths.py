@@ -1,6 +1,7 @@
 """Path tokenization helpers for triage enrich checks."""
 
 import re
+from dataclasses import dataclass
 
 # Path extraction is one left-to-right scan, not a backtracking pattern:
 # maximal path-character runs in a single pass, each token validated
@@ -53,6 +54,26 @@ def _extension_char_end(text: str, dot: int, seg_end: int) -> int:
     return end
 
 
+def _is_extension_dot(text: str, dot: int, seg_start: int, seg_end: int) -> bool:
+    return (
+        dot > seg_start
+        and dot + 1 < seg_end
+        and _is_ascii_letter(text[dot + 1])
+    )
+
+
+def _extension_split_result(
+    text: str, end: int, seg_end: int
+) -> tuple[int, bool] | None:
+    if end == seg_end:
+        return end, False
+    if text[end] == "+":
+        if _plus_run_end(text, end, seg_end) == seg_end:
+            return seg_end, False
+        return end, True
+    return None
+
+
 def _segment_extension_end(
     text: str, seg_start: int, seg_end: int
 ) -> tuple[int, bool] | None:
@@ -68,52 +89,60 @@ def _segment_extension_end(
         dot = text.find(".", pos, seg_end)
         if dot < 0:
             break
-        if dot <= seg_start or dot + 1 >= seg_end or not _is_ascii_letter(text[dot + 1]):
+        if not _is_extension_dot(text, dot, seg_start, seg_end):
             pos = dot + 1
             continue
         end = _extension_char_end(text, dot, seg_end)
-        if end == seg_end:
-            return end, False
-        if text[end] == "+":
-            if _plus_run_end(text, end, seg_end) == seg_end:
-                return seg_end, False
-            return end, True
+        result = _extension_split_result(text, end, seg_end)
+        if result is not None:
+            return result
         fallback = end
         pos = end
     return (fallback, False) if fallback is not None else None
 
 
+@dataclass
+class _SegmentScanState:
+    """Mutable scan state carried across one path token's pieces."""
+
+    cand_start: int
+    resumed: bool
+    match_end: int | None
+    matches: list[tuple[int, int]]
+
+
 def _scan_segment_piece(
     text: str,
-    piece_start: int,
-    seg_end: int,
-    cand_start: int,
-    resumed: bool,
+    piece_span: tuple[int, int],
     glued_bare: bool,
-    match_end: int | None,
-    matches: list[tuple[int, int]],
-) -> tuple[int, bool, int | None]:
+    state: _SegmentScanState,
+) -> None:
     """Scan one segment piece, recording plus-split matches and candidate state."""
+    piece_start, seg_end = piece_span
     while piece_start < seg_end:
         found = _segment_extension_end(text, piece_start, seg_end)
         if found is None:
             break
         ext_end, plus_split = found
         if plus_split:
-            matches.append((cand_start, ext_end))
+            state.matches.append((state.cand_start, ext_end))
             piece_start = _plus_run_end(text, ext_end, seg_end)
-            cand_start = piece_start
-            resumed = True
-            match_end = None
+            state.cand_start = piece_start
+            state.resumed = True
+            state.match_end = None
             continue
-        if (
-            piece_start - cand_start >= 2
-            or resumed
-            or (glued_bare and ext_end == seg_end)
-        ):
-            match_end = ext_end
+        if state.resumed or piece_start - state.cand_start >= 2:
+            state.match_end = ext_end
+        elif glued_bare and ext_end == seg_end:
+            state.match_end = ext_end
         break
-    return cand_start, resumed, match_end
+
+
+def _is_glued_bare_token(text: str, end: int) -> bool:
+    after_suffix = _line_suffix_end(text, end)
+    return (
+        after_suffix > end and after_suffix < len(text) and text[after_suffix] == "+"
+    )
 
 
 def _token_match_ends(
@@ -126,35 +155,28 @@ def _token_match_ends(
     ending at a non-trailing plus run, which terminates it wherever
     valid; scanning resumes after the run, bare filename allowed.
     """
-    matches: list[tuple[int, int]] = []
-    after_suffix = _line_suffix_end(text, end)
-    glued_bare = (
-        after_suffix > end and after_suffix < len(text) and text[after_suffix] == "+"
+    state = _SegmentScanState(
+        cand_start=start, resumed=resumed, match_end=None, matches=[]
     )
-    cand_start = start
-    match_end: int | None = None
+    glued_bare = _is_glued_bare_token(text, end)
     seg_start = start
     pos = start
     while pos <= end:
         if pos == end or text[pos] in "/\\":
             seg_end = pos
-            cand_start, resumed, match_end = _scan_segment_piece(
+            _scan_segment_piece(
                 text,
-                seg_start,
-                seg_end,
-                cand_start,
-                resumed,
+                (seg_start, seg_end),
                 glued_bare and seg_end == end,
-                match_end,
-                matches,
+                state,
             )
             if pos == end:
                 break
             seg_start = pos + 1
         pos += 1
-    if match_end is not None:
-        matches.append((cand_start, match_end))
-    return matches
+    if state.match_end is not None:
+        state.matches.append((state.cand_start, state.match_end))
+    return state.matches
 
 
 def _is_ipv4_host(labels: list[str]) -> bool:
@@ -282,12 +304,12 @@ def _resume_after_claimed(text: str, claimed_until: int, match_end: int) -> int 
 
 def _emit_token_paths(
     cleaned: str,
-    token_start: int,
-    token_end: int,
+    token_span: tuple[int, int],
     claimed_until: int,
     paths: list[str],
 ) -> int:
     """Append one token's matched paths and return the updated claimed boundary."""
+    token_start, token_end = token_span
     for cand_start, match_end in _token_match_ends(
         cleaned, token_start, token_end, resumed=token_start < claimed_until
     ):
@@ -324,8 +346,9 @@ def _detail_paths(detail: str) -> list[str]:
     paths: list[str] = []
     claimed_until = 0
     for token_match in _TOKEN_RE.finditer(cleaned):
-        start, end = token_match.span()
         if _is_schemeless_url(token_match.group()):
             continue
-        claimed_until = _emit_token_paths(cleaned, start, end, claimed_until, paths)
+        claimed_until = _emit_token_paths(
+            cleaned, token_match.span(), claimed_until, paths
+        )
     return paths

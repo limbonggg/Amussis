@@ -80,6 +80,17 @@ class ZoneRule:
     patterns: list[str]
 
 
+def _is_directory_pattern(pattern: str) -> bool:
+    return pattern.startswith("/") and pattern.endswith("/")
+
+
+def _is_extension_pattern(pattern: str) -> bool:
+    if "/" in pattern or "." not in pattern:
+        return False
+    ext = pattern.rsplit(".", 1)[-1]
+    return bool(ext) and len(ext) <= 5 and ext.isalnum()
+
+
 def _match_pattern(rel_path: str, pattern: str) -> bool:
     """Match a zone pattern against a relative file path.
 
@@ -90,7 +101,7 @@ def _match_pattern(rel_path: str, pattern: str) -> bool:
     if "*" in pattern:
         return fnmatch(rel_path, pattern)
 
-    if pattern.startswith("/") and pattern.endswith("/"):
+    if _is_directory_pattern(pattern):
         return pattern in ("/" + rel_path + "/")
 
     if pattern.startswith("."):
@@ -102,10 +113,8 @@ def _match_pattern(rel_path: str, pattern: str) -> bool:
     if pattern.startswith("_"):
         return basename.endswith(pattern)
 
-    if "/" not in pattern and "." in pattern:
-        ext = pattern.rsplit(".", 1)[-1]
-        if ext and len(ext) <= 5 and ext.isalnum():
-            return basename == pattern
+    if _is_extension_pattern(pattern):
+        return basename == pattern
 
     return pattern in rel_path
 

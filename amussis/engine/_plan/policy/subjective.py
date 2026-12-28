@@ -87,6 +87,28 @@ def _is_evidence_only(issue: Mapping[str, Any]) -> bool:
     return False
 
 
+def _counts_as_backlog_issue(
+    issue_id: str,
+    issue: Mapping[str, Any],
+    *,
+    forced_ids: set[str],
+    resolved_scan_path: str | None,
+    skipped_ids: set[str],
+) -> bool:
+    """Whether one inventory row belongs to the executable objective backlog."""
+    if issue.get("status") != Status.OPEN:
+        return False
+    if not counts_toward_objective_backlog(issue):
+        return False
+    if issue.get("suppressed"):
+        return False
+    if issue_id not in forced_ids and _is_evidence_only(issue):
+        return False
+    if not issue_in_scan_scope(str(issue.get("file", "")), resolved_scan_path):
+        return False
+    return issue_id not in skipped_ids
+
+
 def _objective_backlog_count(
     issues: Mapping[str, Any],
     plan: PlanModel | None,
@@ -98,12 +120,13 @@ def _objective_backlog_count(
     objective_issue_ids = [
         issue_id
         for issue_id, issue in issues.items()
-        if issue.get("status") == Status.OPEN
-        and counts_toward_objective_backlog(issue)
-        and not issue.get("suppressed")
-        and (issue_id in forced_ids or not _is_evidence_only(issue))
-        and issue_in_scan_scope(str(issue.get("file", "")), resolved_scan_path)
-        and issue_id not in skipped_ids
+        if _counts_as_backlog_issue(
+            issue_id,
+            issue,
+            forced_ids=forced_ids,
+            resolved_scan_path=resolved_scan_path,
+            skipped_ids=skipped_ids,
+        )
     ]
 
     suppressed_ids = suppressed_issue_ids(issues)

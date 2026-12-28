@@ -16,26 +16,16 @@ unmarked open findings whenever their detector did not run.
 from __future__ import annotations
 
 from amussis.state import MergeScanOptions, empty_state, merge_scan
-from amussis.tests.state.test_state import _make_raw_issue
+from amussis.tests.state._merge_helpers import (
+    add_issue,
+    config_zone_map,
+    live_config_zone_map,
+    merge_python,
+)
 
-def _add(
-    state,
-    issue_id: str,
-    detector: str,
-    *,
-    file: str = "gone.py",
-    lang: str = "python",
-    status: str = "open",
-):
-    issue = _make_raw_issue(
-        issue_id,
-        detector=detector,
-        file=file,
-        lang=lang,
-        status=status,
-    )
-    state["work_items"][issue["id"]] = issue
-    return issue
+
+def _add(state, issue_id: str, detector: str, *, file: str = "gone.py", lang: str = "python", status: str = "open"):
+    return add_issue(state, issue_id, detector, file=file, lang=lang, status=status)
 
 def _suspect_merge_options(tmp_path, *, import_merge: bool = False) -> MergeScanOptions:
     """``dupes`` ran neither (absent from potentials) nor reported -> suspect."""
@@ -250,21 +240,15 @@ def test_deleted_file_outranks_narrowed_scope(tmp_path):
 
 def test_deleted_file_outranks_zone_policy(tmp_path):
     """A zone policy about where live code belongs is moot once the file is gone."""
-    from amussis.engine.contracts.zones import FileZoneMap
-
-    zone_map = FileZoneMap(["gone.py"], [], overrides={"gone.py": "config"})
+    zone_map = config_zone_map("gone.py")
     state = empty_state()
     _add(state, "smells::gone.py::dead", "smells", file="gone.py")
 
-    diff = merge_scan(
+    diff = merge_python(
         state,
-        [],
-        MergeScanOptions(
-            lang="python",
-            potentials={"smells": 3},
-            project_root=str(tmp_path),
-            zone_map=zone_map,
-        ),
+        potentials={"smells": 3},
+        project_root=tmp_path,
+        zone_map=zone_map,
     )
 
     record = state["work_items"]["smells::gone.py::dead"]
@@ -273,22 +257,15 @@ def test_deleted_file_outranks_zone_policy(tmp_path):
 
 def test_zone_policy_still_applies_to_a_live_file(tmp_path):
     """The reorder must not disable zone-policy resolution for existing files."""
-    from amussis.engine.contracts.zones import FileZoneMap
-
-    (tmp_path / "live.py").write_text("x = 1\n", encoding="utf-8")
-    zone_map = FileZoneMap(["live.py"], [], overrides={"live.py": "config"})
+    zone_map = live_config_zone_map(tmp_path)
     state = empty_state()
     _add(state, "smells::live.py::debt", "smells", file="live.py")
 
-    diff = merge_scan(
+    diff = merge_python(
         state,
-        [],
-        MergeScanOptions(
-            lang="python",
-            potentials={"smells": 3},
-            project_root=str(tmp_path),
-            zone_map=zone_map,
-        ),
+        potentials={"smells": 3},
+        project_root=tmp_path,
+        zone_map=zone_map,
     )
 
     record = state["work_items"]["smells::live.py::debt"]

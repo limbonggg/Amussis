@@ -7,6 +7,7 @@ import os
 import re
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 OVER_MOCKED_SURPLUS_PER_TEST = 10
@@ -48,6 +49,146 @@ def transitive_coverage(
     return visited - directly_tested
 
 
+def _pattern_list(mod: object, attr: str) -> list:
+    return list(getattr(mod, attr, None) or [])
+
+
+def _quality_lang_hooks(
+    load_lang_module: Callable[[str], object], lang_name: str
+) -> tuple[list, list, list, Any, Callable[..., str], Callable[..., bool]]:
+    mod = load_lang_module(lang_name)
+    assert_pats = _pattern_list(mod, "ASSERT_PATTERNS")
+    mock_pats = _pattern_list(mod, "MOCK_PATTERNS")
+    snapshot_pats = _pattern_list(mod, "SNAPSHOT_PATTERNS")
+    test_func_re = getattr(mod, "TEST_FUNCTION_RE", None)
+    if test_func_re is None or not hasattr(test_func_re, "findall"):
+        test_func_re = _NEVER_MATCHING_RE
+    strip_comments = getattr(mod, "strip_comments", None)
+    if not callable(strip_comments):
+        strip_comments = _identity_strip_comments
+    placeholder_classifier = getattr(mod, "is_placeholder_test", None)
+    if not callable(placeholder_classifier):
+        placeholder_classifier = _never_placeholder
+    return (
+        assert_pats,
+        mock_pats,
+        snapshot_pats,
+        test_func_re,
+        strip_comments,
+        placeholder_classifier,
+    )
+
+
+@dataclass(frozen=True)
+class _TestFileStats:
+    stripped: str
+    assertions: int
+    mocks: int
+    snapshots: int
+    test_functions: int
+
+
+def _count_pattern_lines(lines: list[str], patterns: list) -> int:
+    return sum(
+        1 for line in lines if any(pat.search(line) for pat in patterns)
+    )
+
+
+def _classify_placeholder(
+    placeholder_classifier: Callable[..., bool],
+    stats: _TestFileStats,
+    test_path: str,
+    logger: logging.Logger,
+) -> bool:
+    try:
+        return bool(
+            placeholder_classifier(
+                stats.stripped,
+                assertions=stats.assertions,
+                test_functions=stats.test_functions,
+            )
+        )
+    except TypeError as exc:
+        logger.debug(
+            "Best-effort fallback failed while trying to classify placeholder "
+            "test quality for %s: %s",
+            test_path,
+            exc,
+        )
+        return False
+
+
+def _is_over_mocked(mocks: int, assertions: int, test_functions: int) -> bool:
+    return (
+        mocks > assertions * 2 and assertions < test_functions * 3
+    ) or mocks > OVER_MOCKED_SURPLUS_PER_TEST * test_functions
+
+
+def _classify_test_quality(stats: _TestFileStats, is_placeholder: bool) -> str:
+    if stats.test_functions == 0:
+        return "no_tests"
+    if stats.assertions == 0:
+        return "assertion_free"
+    if is_placeholder:
+        return "placeholder_smoke"
+    if _is_over_mocked(stats.mocks, stats.assertions, stats.test_functions):
+        return "over_mocked"
+    if stats.snapshots > 0 and stats.snapshots > stats.assertions * 0.5:
+        return "snapshot_heavy"
+    assertions_per_test = stats.assertions / stats.test_functions
+    if assertions_per_test < 1:
+        return "smoke"
+    if assertions_per_test >= 3:
+        return "thorough"
+    return "adequate"
+
+
+def _analyze_test_file(
+    test_path: str,
+    hooks: tuple[list, list, list, Any, Callable[..., str], Callable[..., bool]],
+    read_coverage_file_fn: Callable[..., Any],
+    logger: logging.Logger,
+) -> dict | None:
+    (
+        assert_pats,
+        mock_pats,
+        snapshot_pats,
+        test_func_re,
+        strip_comments,
+        placeholder_classifier,
+    ) = hooks
+    read_result = read_coverage_file_fn(
+        test_path,
+        context="coverage_quality_analysis",
+    )
+    if not read_result.ok:
+        return None
+    stripped = strip_comments(read_result.content)
+    lines = stripped.splitlines()
+    stats = _TestFileStats(
+        stripped=stripped,
+        assertions=_count_pattern_lines(lines, assert_pats),
+        mocks=_count_pattern_lines(lines, mock_pats),
+        snapshots=_count_pattern_lines(lines, snapshot_pats),
+        test_functions=len(test_func_re.findall(stripped)),
+    )
+    is_placeholder = _classify_placeholder(
+        placeholder_classifier,
+        stats,
+        test_path,
+        logger,
+    )
+    quality = _classify_test_quality(stats, is_placeholder)
+    return {
+        "assertions": stats.assertions,
+        "mocks": stats.mocks,
+        "test_functions": stats.test_functions,
+        "snapshots": stats.snapshots,
+        "placeholder": is_placeholder,
+        "quality": quality,
+    }
+
+
 def analyze_test_quality(
     test_files: set[str],
     lang_name: str,
@@ -57,89 +198,14 @@ def analyze_test_quality(
     logger: logging.Logger,
 ) -> dict[str, dict]:
     """Analyze test quality per file using language-specific heuristics."""
-    mod = load_lang_module(lang_name)
-    assert_pats = list(getattr(mod, "ASSERT_PATTERNS", []) or [])
-    mock_pats = list(getattr(mod, "MOCK_PATTERNS", []) or [])
-    snapshot_pats = list(getattr(mod, "SNAPSHOT_PATTERNS", []) or [])
-    test_func_re = getattr(mod, "TEST_FUNCTION_RE", None)
-    strip_comments = getattr(mod, "strip_comments", None)
-    placeholder_classifier = getattr(mod, "is_placeholder_test", None)
-
-    if test_func_re is None or not hasattr(test_func_re, "findall"):
-        test_func_re = _NEVER_MATCHING_RE
-    if not callable(strip_comments):
-        strip_comments = _identity_strip_comments
-    if not callable(placeholder_classifier):
-        placeholder_classifier = _never_placeholder
-
+    hooks = _quality_lang_hooks(load_lang_module, lang_name)
     quality_map: dict[str, dict] = {}
-
     for test_path in test_files:
-        read_result = read_coverage_file_fn(
-            test_path,
-            context="coverage_quality_analysis",
+        entry = _analyze_test_file(
+            test_path, hooks, read_coverage_file_fn, logger
         )
-        if not read_result.ok:
-            continue
-        content = read_result.content
-
-        stripped = strip_comments(content)
-        lines = stripped.splitlines()
-
-        assertions = sum(
-            1 for line in lines if any(pat.search(line) for pat in assert_pats)
-        )
-        mocks = sum(1 for line in lines if any(pat.search(line) for pat in mock_pats))
-        snapshots = sum(
-            1 for line in lines if any(pat.search(line) for pat in snapshot_pats)
-        )
-        test_functions = len(test_func_re.findall(stripped))
-        try:
-            is_placeholder = bool(
-                placeholder_classifier(
-                    stripped,
-                    assertions=assertions,
-                    test_functions=test_functions,
-                )
-            )
-        except TypeError as exc:
-            logger.debug(
-                "Best-effort fallback failed while trying to classify placeholder "
-                "test quality for %s: %s",
-                test_path,
-                exc,
-            )
-            is_placeholder = False
-
-        if test_functions == 0:
-            quality = "no_tests"
-        elif assertions == 0:
-            quality = "assertion_free"
-        elif is_placeholder:
-            quality = "placeholder_smoke"
-        elif (
-            (mocks > assertions * 2 and assertions < test_functions * 3)
-            or mocks > OVER_MOCKED_SURPLUS_PER_TEST * test_functions
-        ):
-            quality = "over_mocked"
-        elif snapshots > 0 and snapshots > assertions * 0.5:
-            quality = "snapshot_heavy"
-        elif test_functions > 0 and assertions / test_functions < 1:
-            quality = "smoke"
-        elif assertions / test_functions >= 3:
-            quality = "thorough"
-        else:
-            quality = "adequate"
-
-        quality_map[test_path] = {
-            "assertions": assertions,
-            "mocks": mocks,
-            "test_functions": test_functions,
-            "snapshots": snapshots,
-            "placeholder": is_placeholder,
-            "quality": quality,
-        }
-
+        if entry is not None:
+            quality_map[test_path] = entry
     return quality_map
 
 
@@ -183,6 +249,57 @@ def _build_prod_by_module(
     return prod_by_module
 
 
+def _prod_module_name(prod_file: str, project_root: str) -> str:
+    root_str = project_root + os.sep
+    rel_prod = prod_file[len(root_str):] if prod_file.startswith(root_str) else prod_file
+    module_name = rel_prod.replace("/", ".").replace("\\", ".")
+    if "." in module_name:
+        module_name = module_name.rsplit(".", 1)[0]
+    return module_name
+
+
+def _prod_module_map(prod_file: str, project_root: str) -> dict[str, str]:
+    module_name = _prod_module_name(prod_file, project_root)
+    prod_by_module: dict[str, str] = {module_name: prod_file}
+    parts = module_name.split(".")
+    if parts:
+        prod_by_module[parts[-1]] = prod_file
+    return prod_by_module
+
+
+def _test_covers_prod(
+    test_path: str,
+    prod_file: str,
+    graph: dict,
+    parsed_imports_by_test: dict[str, set[str]],
+    prod_by_module: dict[str, str],
+    lang_name: str,
+    parse_test_imports_fn: Callable[[str, set[str], dict[str, str], str], set[str]],
+    map_test_to_source_fn: Callable[[str, set[str], str], str | None],
+    map_test_to_sources_fn: Callable[[str, set[str], str], set[str]] | None,
+) -> bool:
+    entry = graph.get(test_path)
+    if entry and prod_file in entry.get("imports", set()):
+        return True
+    parsed = parsed_imports_by_test.get(test_path)
+    if parsed is None:
+        parsed = parse_test_imports_fn(
+            test_path,
+            {prod_file},
+            prod_by_module,
+            lang_name,
+        )
+    if prod_file in parsed:
+        return True
+    if map_test_to_source_fn(test_path, {prod_file}, lang_name) == prod_file:
+        return True
+    if map_test_to_sources_fn is None:
+        return False
+    return prod_file in map_test_to_sources_fn(
+        test_path, {prod_file}, lang_name
+    )
+
+
 def get_test_files_for_prod(
     prod_file: str,
     test_files: set[str],
@@ -197,38 +314,19 @@ def get_test_files_for_prod(
 ) -> list[str]:
     """Find which test files exercise a given production file."""
     parsed_imports_by_test = parsed_imports_by_test or {}
-    root_str = project_root + os.sep
-    rel_prod = prod_file[len(root_str) :] if prod_file.startswith(root_str) else prod_file
-    module_name = rel_prod.replace("/", ".").replace("\\", ".")
-    if "." in module_name:
-        module_name = module_name.rsplit(".", 1)[0]
-    prod_by_module: dict[str, str] = {module_name: prod_file}
-    parts = module_name.split(".")
-    if parts:
-        prod_by_module[parts[-1]] = prod_file
-
+    prod_by_module = _prod_module_map(prod_file, project_root)
     result: list[str] = []
     for test_path in test_files:
-        entry = graph.get(test_path)
-        if entry and prod_file in entry.get("imports", set()):
-            result.append(test_path)
-            continue
-        parsed = parsed_imports_by_test.get(test_path)
-        if parsed is None:
-            parsed = parse_test_imports_fn(
-                test_path,
-                {prod_file},
-                prod_by_module,
-                lang_name,
-            )
-        if prod_file in parsed:
-            result.append(test_path)
-            continue
-        if map_test_to_source_fn(test_path, {prod_file}, lang_name) == prod_file:
-            result.append(test_path)
-            continue
-        if map_test_to_sources_fn is not None and prod_file in map_test_to_sources_fn(
-            test_path, {prod_file}, lang_name
+        if _test_covers_prod(
+            test_path,
+            prod_file,
+            graph,
+            parsed_imports_by_test,
+            prod_by_module,
+            lang_name,
+            parse_test_imports_fn,
+            map_test_to_source_fn,
+            map_test_to_sources_fn,
         ):
             result.append(test_path)
     return result

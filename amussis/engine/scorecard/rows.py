@@ -16,31 +16,24 @@ from .dimensions import (
 )
 
 
-def scorecard_dimension_rows(
-    state: Mapping[str, Any],
-    *,
-    dim_scores: dict | None = None,
-) -> list[tuple[str, dict]]:
-    """Return scorecard rows using canonical dimension ordering.
-
-    Uses shared engine-level scorecard projection, then falls back to a simple
-    mechanical-dimension listing when no rows are projected.
-    """
+def _projected_scorecard_state(
+    state: Mapping[str, Any], dim_scores: dict | None
+) -> tuple[dict, dict]:
     if dim_scores is None:
-        dim_scores = (
-            coerce_mapping(state.get("dimension_scores")) if isinstance(state, dict) else {}
+        resolved = (
+            coerce_mapping(state.get("dimension_scores"))
+            if isinstance(state, dict)
+            else {}
         )
-        projected_state = dict(state)
+        projected = dict(state)
     else:
-        projected_state = dict(state)
-        projected_state["dimension_scores"] = dim_scores
+        resolved = dim_scores
+        projected = dict(state)
+        projected["dimension_scores"] = dim_scores
+    return resolved, projected
 
-    rows = prepare_scorecard_dimensions(projected_state)
-    if rows:
-        return rows
 
-    fallback_dim_scores = dim_scores or {}
-
+def _fallback_dimension_rows(fallback_dim_scores: dict) -> list[tuple[str, dict]]:
     mechanical_names = [dimension.name for dimension in DIMENSIONS]
     fallback_rows: list[tuple[str, dict]] = []
     for name in mechanical_names:
@@ -58,3 +51,20 @@ def scorecard_dimension_rows(
         )
     )
     return fallback_rows
+
+
+def scorecard_dimension_rows(
+    state: Mapping[str, Any],
+    *,
+    dim_scores: dict | None = None,
+) -> list[tuple[str, dict]]:
+    """Return scorecard rows using canonical dimension ordering.
+
+    Uses shared engine-level scorecard projection, then falls back to a simple
+    mechanical-dimension listing when no rows are projected.
+    """
+    resolved_scores, projected_state = _projected_scorecard_state(state, dim_scores)
+    rows = prepare_scorecard_dimensions(projected_state)
+    if rows:
+        return rows
+    return _fallback_dimension_rows(resolved_scores or {})

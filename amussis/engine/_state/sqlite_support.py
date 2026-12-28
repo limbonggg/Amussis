@@ -12,6 +12,7 @@ import contextlib
 import dataclasses
 import hashlib
 import json
+import logging
 import math
 import os
 import sqlite3
@@ -31,6 +32,7 @@ from amussis.base.exception_sets import (
     StateStorageReadOnlyError,
     UntrustedStateDirectoryError,
 )
+from amussis.base.log_fallbacks import log_best_effort_failure
 from amussis.engine._state.persistence_paths import is_in_state_dir
 from amussis.engine._state.sqlite_connection import (
     SIDECAR_SUFFIXES,
@@ -42,6 +44,8 @@ from amussis.engine._state.sqlite_index import (
     encode_index_text,
     prefix_upper_bound,
 )
+
+logger = logging.getLogger(__name__)
 
 SQLITE_APPLICATION_ID = 0x414D5553
 SCHEMA_VERSION = 1
@@ -112,17 +116,15 @@ def is_sqlite_eligible(state_path: Path) -> bool:
     return path.suffix == ".json" and bool(path.stem)
 
 
-def assert_safe_sqlite_target(db_path: Path, *, state_path: Path | None = None) -> None:
-    path = Path(db_path)
-    if state_path is not None:
-        try:
-            expected = state_db_path(state_path)
-        except StateStoragePathError:
-            raise
-        if path.name != expected.name or path.parent.resolve() != expected.parent.resolve():
-            raise UntrustedStateDirectoryError(
-                f"SQLite state path {path} escapes the sibling slot for {state_path}"
-            )
+def _assert_sibling_sqlite_slot(path: Path, state_path: Path) -> None:
+    expected = state_db_path(state_path)
+    if path.name != expected.name or path.parent.resolve() != expected.parent.resolve():
+        raise UntrustedStateDirectoryError(
+            f"SQLite state path {path} escapes the sibling slot for {state_path}"
+        )
+
+
+def _assert_regular_sqlite_target(path: Path) -> None:
     if path.is_symlink():
         raise UntrustedStateDirectoryError(
             f"Refusing symlinked SQLite state database: {path}"
@@ -137,6 +139,13 @@ def assert_safe_sqlite_target(db_path: Path, *, state_path: Path | None = None) 
         raise UntrustedStateDirectoryError(
             f"SQLite state target is a directory: {path}"
         )
+
+
+def assert_safe_sqlite_target(db_path: Path, *, state_path: Path | None = None) -> None:
+    path = Path(db_path)
+    if state_path is not None:
+        _assert_sibling_sqlite_slot(path, state_path)
+    _assert_regular_sqlite_target(path)
 
 
 def read_sqlite_header(db_path: Path) -> SqliteHeader | None:
@@ -249,6 +258,22 @@ def probe_sqlite_header(db_path: Path) -> SqliteHeader:
     return SqliteHeader(int(app_id), int(version))
 
 
+def _required_table_columns(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    """Read every required table's column names in one catalog query."""
+    tables = tuple(_REQUIRED_SCHEMA)
+    placeholders = ", ".join("?" for _ in tables)
+    rows = conn.execute(
+        "SELECT m.name, p.name FROM sqlite_master AS m "
+        "JOIN pragma_table_info(m.name) AS p "
+        f"WHERE m.type = 'table' AND m.name IN ({placeholders})",
+        tables,
+    ).fetchall()
+    present: dict[str, set[str]] = {}
+    for table, column in rows:
+        present.setdefault(str(table), set()).add(str(column))
+    return present
+
+
 def validate_schema(conn: sqlite3.Connection, db_path: Path) -> None:
     tables = {
         str(row[0])
@@ -256,16 +281,13 @@ def validate_schema(conn: sqlite3.Connection, db_path: Path) -> None:
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         ).fetchall()
     }
+    present_columns = _required_table_columns(conn)
     for table, columns in _REQUIRED_SCHEMA.items():
         if table not in tables:
             raise StateStorageCorruptError(
                 f"SQLite state at {db_path} is missing table {table!r}"
             )
-        present = {
-            str(row[1])
-            for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
-        }
-        missing = columns - present
+        missing = columns - present_columns.get(table, set())
         if missing:
             raise StateStorageCorruptError(
                 f"SQLite state at {db_path} table {table!r} is missing columns: "
@@ -373,12 +395,13 @@ def fsync_directory(path: Path) -> None:
         return
     try:
         fd = os.open(str(path), os.O_RDONLY)
-    except OSError:
+    except OSError as exc:
+        log_best_effort_failure(logger, "open a directory for fsync", exc)
         return
     try:
         os.fsync(fd)
-    except OSError:
-        pass
+    except OSError as exc:
+        log_best_effort_failure(logger, "fsync a directory after rename", exc)
     finally:
         os.close(fd)
 

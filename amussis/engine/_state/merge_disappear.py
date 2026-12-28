@@ -42,27 +42,36 @@ class _ExclusionSet:
         if not patterns:
             return False
         parts = Path(rel_path).parts
-        normalized_path: str | None = None
+        normalized_path = rel_path.removeprefix("./")
         for pattern, has_star, has_slash in patterns:
-            if pattern in parts:
+            if _matches_pattern_components(pattern, has_star, parts):
                 return True
-            if has_star:
-                if any(fnmatch.fnmatch(part, pattern) for part in parts):
-                    return True
-                if has_slash:
-                    if normalized_path is None:
-                        normalized_path = rel_path.removeprefix("./")
-                    if fnmatch.fnmatch(normalized_path, pattern):
-                        return True
-            if has_slash:
-                if normalized_path is None:
-                    normalized_path = rel_path.removeprefix("./")
-                if (
-                    normalized_path == pattern
-                    or normalized_path.startswith(pattern + "/")
-                ):
-                    return True
+            if _matches_pattern_path(pattern, has_star, has_slash, normalized_path):
+                return True
         return False
+
+
+def _matches_pattern_components(
+    pattern: str,
+    has_star: bool,
+    parts: tuple[str, ...],
+) -> bool:
+    if pattern in parts:
+        return True
+    return has_star and any(fnmatch.fnmatch(part, pattern) for part in parts)
+
+
+def _matches_pattern_path(
+    pattern: str,
+    has_star: bool,
+    has_slash: bool,
+    normalized_path: str,
+) -> bool:
+    if has_star and has_slash and fnmatch.fnmatch(normalized_path, pattern):
+        return True
+    if not has_slash:
+        return False
+    return normalized_path == pattern or normalized_path.startswith(pattern + "/")
 
 
 def _mark_scan_verified(
@@ -162,6 +171,25 @@ def _backfill_resolution_kinds(existing: dict) -> None:
         _repair_legacy_out_of_scope_stamp(previous)
 
 
+def _has_scan_verification_evidence(previous: dict) -> bool:
+    attestation = previous.get("resolution_attestation")
+    if not isinstance(attestation, dict):
+        return False
+    if attestation.get("scan_verified") is not True:
+        return False
+    return bool(attestation.get("scan_verified_at")) and bool(
+        attestation.get("scan_verification_text")
+    )
+
+
+def _resolution_kind_for_note(note: str, has_evidence: bool) -> str | None:
+    for fragment, kind in _RESOLUTION_KIND_BY_NOTE:
+        boilerplate = note.startswith(_NOTE_PREFIX_BY_KIND[kind])
+        if fragment in note and (has_evidence or boilerplate):
+            return kind
+    return None
+
+
 def _backfill_auto_resolution_kind(previous: dict) -> None:
     """Recover a legacy kind only with corroborating evidence.
 
@@ -173,19 +201,11 @@ def _backfill_auto_resolution_kind(previous: dict) -> None:
     """
     if previous.get("resolution_kind") is not None:
         return
-    attestation = previous.get("resolution_attestation")
-    has_evidence = (
-        isinstance(attestation, dict)
-        and attestation.get("scan_verified") is True
-        and bool(attestation.get("scan_verified_at"))
-        and bool(attestation.get("scan_verification_text"))
-    )
+    has_evidence = _has_scan_verification_evidence(previous)
     note = coerce_text(previous.get("note"))
-    for fragment, kind in _RESOLUTION_KIND_BY_NOTE:
-        boilerplate = note.startswith(_NOTE_PREFIX_BY_KIND[kind])
-        if fragment in note and (has_evidence or boilerplate):
-            previous["resolution_kind"] = kind
-            break
+    kind = _resolution_kind_for_note(note, has_evidence)
+    if kind is not None:
+        previous["resolution_kind"] = kind
 
 
 def _repair_legacy_out_of_scope_stamp(previous: dict) -> None:

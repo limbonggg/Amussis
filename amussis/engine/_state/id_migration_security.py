@@ -186,30 +186,104 @@ def reconcile_security_id(issue_id: str, item: dict[str, Any]) -> str:
     return pair[1]
 
 
-def _security_id_alias_map(items: Mapping[object, Any]) -> dict[str, str]:
-    """Alias map for stale refs before dosing live keys against collisions."""
+def _record_stable_security_transition(
+    current_id: str,
+    old_id: str,
+    record: dict[str, Any],
+    items: Mapping[object, Any],
+    *,
+    index: int,
+    stable_aliases: list[tuple[tuple[int, int], int, str, str]],
+    phantoms: list[tuple[str, str]],
+) -> None:
+    stable_aliases.append((_occurrence_sort_key(record), index, old_id, current_id))
+    undosed = _undosed_legacy_spelling(current_id, old_id, items)
+    if undosed is not None:
+        phantoms.append((undosed, current_id))
+
+
+def _record_security_transition(
+    current_id: str,
+    item: Any,
+    items: Mapping[object, Any],
+    *,
+    index: int,
+    stable: set[str],
+    stable_aliases: list[tuple[tuple[int, int], int, str, str]],
+    phantoms: list[tuple[str, str]],
+    pending: list[tuple[tuple[int, int], int, str, str]],
+) -> None:
+    record = item if isinstance(item, dict) else {}
+    pair = _security_id_pair(current_id, record)
+    if pair is None:
+        stable.add(current_id)
+    elif pair[1] == current_id:
+        stable.add(current_id)
+        _record_stable_security_transition(
+            current_id,
+            pair[0],
+            record,
+            items,
+            index=index,
+            stable_aliases=stable_aliases,
+            phantoms=phantoms,
+        )
+    else:
+        pending.append((_occurrence_sort_key(record), index, *pair))
+
+
+def _collect_security_transitions(
+    items: Mapping[object, Any],
+) -> tuple[
+    set[str],
+    list[tuple[tuple[int, int], int, str, str]],
+    list[tuple[str, str]],
+    list[tuple[tuple[int, int], int, str, str]],
+]:
     stable: set[str] = set()
-    rename: dict[str, str] = {}
     stable_aliases: list[tuple[tuple[int, int], int, str, str]] = []
     phantoms: list[tuple[str, str]] = []
     pending: list[tuple[tuple[int, int], int, str, str]] = []
     for index, (current_id, item) in enumerate(items.items()):
         if not isinstance(current_id, str):
             continue
-        record = item if isinstance(item, dict) else {}
-        pair = _security_id_pair(current_id, record)
-        if pair is None:
-            stable.add(current_id)
-        elif pair[1] == current_id:
-            stable.add(current_id)
-            stable_aliases.append(
-                (_occurrence_sort_key(record), index, pair[0], current_id)
-            )
-            undosed = _undosed_legacy_spelling(current_id, pair[0], items)
-            if undosed is not None:
-                phantoms.append((undosed, current_id))
-        else:
-            pending.append((_occurrence_sort_key(record), index, *pair))
+        _record_security_transition(
+            current_id,
+            item,
+            items,
+            index=index,
+            stable=stable,
+            stable_aliases=stable_aliases,
+            phantoms=phantoms,
+            pending=pending,
+        )
+    return stable, stable_aliases, phantoms, pending
+
+
+def _unique_security_candidate(new_id: str, taken: set[str]) -> str:
+    candidate = new_id
+    suffix = 2
+    while candidate in taken:
+        candidate = f"{new_id}#{suffix}"
+        suffix += 1
+    return candidate
+
+
+def _dose_pending_security_aliases(
+    pending: list[tuple[tuple[int, int], int, str, str]],
+    taken: set[str],
+    rename: dict[str, str],
+) -> None:
+    for _position, _index, old_id, new_id in sorted(pending):
+        candidate = _unique_security_candidate(new_id, taken)
+        taken.add(candidate)
+        rename[old_id] = candidate
+
+
+def _security_id_alias_map(items: Mapping[object, Any]) -> dict[str, str]:
+    """Alias map for stale refs before dosing live keys against collisions."""
+    stable, stable_aliases, phantoms, pending = _collect_security_transitions(items)
+    rename: dict[str, str] = {}
     # Two stable records can share one legacy block digest when they point at
     # different source lines. Pick the earliest occurrence deterministically,
     # independent of persisted map order; its undosed spelling remains only a
@@ -222,50 +296,54 @@ def _security_id_alias_map(items: Mapping[object, Any]) -> dict[str, str]:
     # The fresh mint suffixes occurrences in (line, col) order; dose in the
     # same order so migrated ids match the next scan even when the persisted
     # map was written in a different order.
-    for _position, _index, old_id, new_id in sorted(pending):
-        candidate = new_id
-        index = 2
-        while candidate in taken:
-            candidate = f"{new_id}#{index}"
-            index += 1
-        taken.add(candidate)
-        rename[old_id] = candidate
+    _dose_pending_security_aliases(pending, taken, rename)
     return rename
+
+
+def _collect_pending_final_ids(
+    items: Mapping[object, Any], rename: Mapping[str, str]
+) -> list[tuple[tuple[int, int], int, str]]:
+    pending: list[tuple[tuple[int, int], int, str]] = []
+    for index, old_id in enumerate(items):
+        if not isinstance(old_id, str) or old_id not in rename:
+            continue
+        item = items[old_id]
+        record = item if isinstance(item, dict) else {}
+        pending.append((_occurrence_sort_key(record), index, old_id))
+    return pending
+
+
+def _seed_final_ids(
+    items: Mapping[object, Any], rename: Mapping[str, str]
+) -> tuple[dict[str, str], set[str]]:
+    final: dict[str, str] = {}
+    taken: set[str] = set()
+    for old_id in items:
+        if isinstance(old_id, str) and old_id not in rename:
+            final[old_id] = old_id
+            taken.add(old_id)
+    return final, taken
+
+
+def _dose_pending_final_ids(
+    pending: list[tuple[tuple[int, int], int, str]],
+    rename: Mapping[str, str],
+    final: dict[str, str],
+    taken: set[str],
+) -> None:
+    for _position, _index, old_id in sorted(pending):
+        candidate = _unique_security_candidate(rename[old_id], taken)
+        taken.add(candidate)
+        final[old_id] = candidate
 
 
 def _security_id_final_ids(
     items: Mapping[object, Any], rename: Mapping[str, str]
 ) -> dict[str, str]:
     """Resolve every live string key through *rename*, dosing collisions."""
-    final: dict[str, str] = {}
-    taken: set[str] = set()
-    for old_id in items:
-        if not isinstance(old_id, str):
-            continue
-        if old_id not in rename:
-            final[old_id] = old_id
-            taken.add(old_id)
-    pending_old: list[tuple[tuple[int, int], int, str]] = [
-        (
-            _occurrence_sort_key(
-                items[old_id] if isinstance(items[old_id], dict) else {}
-            ),
-            index,
-            old_id,
-        )
-        for index, old_id in enumerate(items)
-        if isinstance(old_id, str)
-        and old_id in rename
-        and old_id not in final
-    ]
-    for _position, _index, old_id in sorted(pending_old):
-        candidate = rename[old_id]
-        index = 2
-        while candidate in taken:
-            candidate = f"{rename[old_id]}#{index}"
-            index += 1
-        taken.add(candidate)
-        final[old_id] = candidate
+    final, taken = _seed_final_ids(items, rename)
+    pending = _collect_pending_final_ids(items, rename)
+    _dose_pending_final_ids(pending, rename, final, taken)
     return final
 
 

@@ -37,16 +37,18 @@ def _plan(queue: list[str]) -> dict[str, Any]:
     return plan
 
 
+_ITEM_DEFAULTS = {
+    "detector": "unused_import",
+    "tier": 2,
+    "status": "open",
+    "file": "a.py",
+    "confidence": "high",
+    "summary": "s",
+}
+
+
 def _item(item_id: str) -> dict[str, Any]:
-    return {
-        "id": item_id,
-        "detector": "unused_import",
-        "tier": 2,
-        "status": "open",
-        "file": "a.py",
-        "confidence": "high",
-        "summary": "s",
-    }
+    return {"id": item_id, **_ITEM_DEFAULTS}
 
 
 def _state(scan_count: int = 0) -> dict[str, Any]:

@@ -8,27 +8,7 @@ from amussis.engine._plan.schema import (
     empty_plan,
     ensure_plan_defaults,
 )
-
-
-def _plan_with_queue(*ids: str) -> dict:
-    plan = empty_plan()
-    plan["queue_order"] = list(ids)
-    return plan
-
-
-def _state_with_issues(*ids: str, status: str = "open") -> dict:
-    issues = {}
-    for fid in ids:
-        issues[fid] = {
-            "id": fid,
-            "status": status,
-            "detector": "test",
-            "file": "test.py",
-            "tier": 1,
-            "confidence": "high",
-            "summary": f"Issue {fid}",
-        }
-    return {"issues": issues, "scan_count": 5}
+from amussis.tests._plan_fixtures import _plan_with_queue, _state_with_issues
 
 
 def test_supersede_clears_override_cluster_ref():

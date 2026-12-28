@@ -13,6 +13,8 @@ of our lines).
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -37,6 +39,24 @@ from amussis.engine.contracts.plan_types import (
 from amussis.engine._plan.schema import (
     ensure_plan_defaults,
     triage_clusters,
+)
+from amussis.engine._plan.triage._recurrence import (
+    issue_dimension,
+    issues_by_dimension,
+)
+from amussis.engine._plan.triage.prompt_helpers import (
+    append_auto_cluster_heading,
+    append_backlog_guidance,
+    append_backlog_header,
+    append_more_clusters_note,
+    append_unclustered_backlog,
+    auto_cluster_count,
+    cluster_stats_counts,
+    cluster_stats_samples,
+    clustered_backlog_ids,
+    confidence_sort_key,
+    rendered_auto_clusters,
+    unclustered_backlog,
 )
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._plan.triage.snapshot import build_triage_snapshot
@@ -91,27 +111,12 @@ class TriageInput:
         self.value_check_targets = value_check_targets
 
 
-def _issue_dimension(issue: dict) -> str:
-    detail = coerce_mapping(issue.get("detail"))
-    dimension = detail.get("dimension", "")
-    return dimension if isinstance(dimension, str) else ""
-
-
 def _recurring_dimensions(
     review_issues: dict[str, dict],
     resolved_issues: dict[str, dict],
 ) -> dict[str, dict[str, list[str]]]:
-    open_by_dim: dict[str, list[str]] = {}
-    for issue_id, issue in review_issues.items():
-        dimension = _issue_dimension(issue)
-        if dimension:
-            open_by_dim.setdefault(dimension, []).append(issue_id)
-
-    resolved_by_dim: dict[str, list[str]] = {}
-    for issue_id, issue in resolved_issues.items():
-        dimension = _issue_dimension(issue)
-        if dimension:
-            resolved_by_dim.setdefault(dimension, []).append(issue_id)
+    open_by_dim = issues_by_dimension(review_issues)
+    resolved_by_dim = issues_by_dimension(resolved_issues)
 
     recurring: dict[str, dict[str, list[str]]] = {}
     for dimension in sorted(set(open_by_dim) & set(resolved_by_dim)):
@@ -150,6 +155,59 @@ def _split_open_issue_buckets(
     return open_review, open_mechanical
 
 
+def _cluster_issue_ids(
+    cluster: Mapping[str, Any], protected_ids: set[str]
+) -> list[str]:
+    return [
+        issue_id
+        for issue_id in coerce_sequence(cluster.get("issue_ids"))
+        if isinstance(issue_id, str) and issue_id not in protected_ids
+    ]
+
+
+def _protected_clusters(
+    clusters: Mapping[str, Any], protected_ids: set[str]
+) -> dict[str, Any]:
+    return {
+        name: {
+            **cluster,
+            "issue_ids": _cluster_issue_ids(cluster, protected_ids),
+        }
+        for name, cluster in clusters.items()
+    }
+
+
+def _auto_cluster_map(
+    plan: PlanModel, protected_ids: set[str]
+) -> dict[str, Any]:
+    auto_clusters: dict[str, Any] = {}
+    raw_clusters = coerce_mapping(plan["clusters"])
+    for name, value in raw_clusters.items():
+        if not isinstance(value, dict):
+            continue
+        if not value.get("auto") or name.startswith(EPIC_PREFIX):
+            continue
+        auto_clusters[name] = {
+            **value,
+            "issue_ids": _cluster_issue_ids(value, protected_ids),
+        }
+    return auto_clusters
+
+
+def _freeze_review_scope(
+    open_review: dict[str, dict], meta: Mapping[str, Any]
+) -> dict[str, dict]:
+    frozen_ids = meta.get("active_triage_issue_ids")
+    if not isinstance(frozen_ids, list) or not frozen_ids:
+        return open_review
+    scope = {issue_id for issue_id in frozen_ids if isinstance(issue_id, str)}
+    return {
+        issue_id: issue
+        for issue_id, issue in open_review.items()
+        if issue_id in scope
+    }
+
+
 def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
     """Gather all data needed for the triage LLM prompt."""
     ensure_plan_defaults(plan)
@@ -159,33 +217,8 @@ def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
     )
     meta = coerce_mapping(plan["epic_triage_meta"])
     protected_ids = protected_review_issue_ids(plan)
-    epics = {
-        name: {
-            **cluster,
-            "issue_ids": [
-                issue_id
-                for issue_id in coerce_sequence(cluster.get("issue_ids"))
-                if isinstance(issue_id, str) and issue_id not in protected_ids
-            ],
-        }
-        for name, cluster in triage_clusters(plan).items()
-    }
-    auto_clusters = {
-        name: {
-            **cluster,
-            "issue_ids": [
-                issue_id
-                for issue_id in coerce_sequence(cluster.get("issue_ids"))
-                if isinstance(issue_id, str) and issue_id not in protected_ids
-            ],
-        }
-        for name, cluster in (
-            (name, value)
-            for name, value in coerce_mapping(plan["clusters"]).items()
-            if isinstance(value, dict)
-        )
-        if cluster.get("auto") and not name.startswith(EPIC_PREFIX)
-    }
+    epics = _protected_clusters(triage_clusters(plan), protected_ids)
+    auto_clusters = _auto_cluster_map(plan, protected_ids)
     open_review, open_mechanical = _split_open_issue_buckets(issues)
     open_review = {
         issue_id: issue
@@ -193,31 +226,19 @@ def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
         if issue_id not in protected_ids
     }
     snapshot = build_triage_snapshot(plan, state)
-
     triaged_ids = set(meta.get("triaged_ids", [])) - protected_ids
     live_open_review_ids = set(open_review.keys())
-    frozen_ids = meta.get("active_triage_issue_ids")
-    if isinstance(frozen_ids, list) and frozen_ids:
-        scope = {issue_id for issue_id in frozen_ids if isinstance(issue_id, str)}
-        open_review = {
-            issue_id: issue
-            for issue_id, issue in open_review.items()
-            if issue_id in scope
-        }
-    current_review_ids = live_open_review_ids
+    open_review = _freeze_review_scope(open_review, meta)
     new_since = set(snapshot.new_since_triage_ids)
-    resolved_since = triaged_ids - current_review_ids
+    resolved_since = triaged_ids - live_open_review_ids
     previously_dismissed = [
         issue_id
         for issue_id in meta.get("dismissed_ids", [])
         if issue_id not in protected_ids
     ]
-    version = int(meta.get("version", 0)) + 1
-
     resolved_issue_objs = {
         fid: issues[fid] for fid in resolved_since if fid in issues
     }
-
     return TriageInput(
         review_issues=open_review,
         objective_backlog_issues=open_mechanical,
@@ -227,7 +248,7 @@ def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
         new_since_last=new_since,
         resolved_since_last=resolved_since,
         previously_dismissed=previously_dismissed,
-        triage_version=version,
+        triage_version=int(meta.get("version", 0)) + 1,
         resolved_issues=resolved_issue_objs,
     )
 
@@ -283,7 +304,7 @@ def _append_resolved_issue_context(parts: list[str], resolved_issues: dict[str, 
     for issue_id in resolved_ids[:30]:
         issue = resolved_issues.get(issue_id, {})
         summary = str(issue.get("summary", "(no summary)"))
-        dimension = _issue_dimension(issue)
+        dimension = issue_dimension(issue)
         dim_suffix = f" [{dimension}]" if dimension else ""
         entries.append(f"- {issue_id}{dim_suffix}: {summary}")
     if len(resolved_ids) > 30:
@@ -358,6 +379,23 @@ def _score_cell(value: object) -> str:
     return "n/a" if number is None else f"{number:.1f}%"
 
 
+def _render_auto_cluster_entries(
+    clusters: list[tuple[str, dict, int]],
+    objective_backlog_issues: dict[str, dict],
+) -> list[str]:
+    cluster_entries: list[str] = []
+    for name, cluster, member_count in clusters:
+        autofix_hint = _cluster_autofix_hint(cluster)
+        hint_suffix = f" [autofix: {autofix_hint}]" if autofix_hint else ""
+        summary = _cluster_backlog_summary(name, cluster, member_count)
+        cluster_entries.append(f"- {name} ({member_count} items){hint_suffix}")
+        cluster_entries.append(f"  {summary}")
+        stats = _cluster_stats(cluster, objective_backlog_issues)
+        if stats:
+            cluster_entries.append(f"  {stats}")
+    return cluster_entries
+
+
 def _append_mechanical_backlog_section(
     parts: list[str],
     objective_backlog_issues: dict[str, dict],
@@ -367,127 +405,45 @@ def _append_mechanical_backlog_section(
 ) -> None:
     if not objective_backlog_issues:
         return
-
-    clustered_ids: set[str] = set()
-    for cluster in auto_clusters.values():
-        issue_ids = coerce_sequence(cluster.get("issue_ids"))
-        clustered_ids.update(
-            issue_id
-            for issue_id in issue_ids
-            if isinstance(issue_id, str) and issue_id in objective_backlog_issues
-        )
-
-    unclustered = {
-        issue_id: issue
-        for issue_id, issue in objective_backlog_issues.items()
-        if issue_id not in clustered_ids
-    }
-    clustered_issue_count = len(clustered_ids)
-    auto_cluster_count = sum(
-        1 for cluster in auto_clusters.values()
-        if any(
-            isinstance(issue_id, str) and issue_id in objective_backlog_issues
-            for issue_id in coerce_sequence(cluster.get("issue_ids"))
-        )
+    clustered_ids = clustered_backlog_ids(objective_backlog_issues, auto_clusters)
+    unclustered = unclustered_backlog(objective_backlog_issues, clustered_ids)
+    append_backlog_header(
+        parts,
+        total=len(objective_backlog_issues),
+        clustered_count=len(clustered_ids),
+        auto_cluster_count=auto_cluster_count(
+            auto_clusters, objective_backlog_issues
+        ),
+        unclustered_count=len(unclustered),
     )
-
-    parts.append(
-        "## Auto-cluster candidates "
-        f"({len(objective_backlog_issues)} items: {clustered_issue_count} in "
-        f"{auto_cluster_count} auto-clusters, {len(unclustered)} unclustered)"
+    append_backlog_guidance(parts, include_auto_cluster_decision_guidance)
+    rendered_clusters = rendered_auto_clusters(
+        auto_clusters, objective_backlog_issues
     )
-    parts.append(
-        "These are detector-created findings grouped by rule type. Each auto-cluster "
-        "is a first-class triage candidate — decide its fate just like review issues."
-    )
-    if include_auto_cluster_decision_guidance:
-        parts.append(
-            "You MUST make an explicit decision for each auto-cluster listed below. "
-            "Include every auto-cluster in your `auto_cluster_decisions` output with one of: "
-            "promote (add to active queue with a priority position), "
-            "skip (with a specific reason — e.g. 'mostly false positives per sampling'), "
-            "defer (keep in backlog — revisit after higher-impact work is done), or "
-            "break_up (split into smaller sub-clusters with a reason).\n\n"
-            "IMPORTANT: Prioritize code quality fixes (dead code, naming, smells, duplication, "
-            "structural issues) BEFORE test coverage. Writing tests for sloppy code locks in the "
-            "slop. Clean up the code first, then add tests to protect the clean version. "
-            "Defer test_coverage clusters unless code quality dimensions are already above 80%."
-        )
-
-    rendered_clusters: list[tuple[str, dict, int]] = []
-    for name, cluster in auto_clusters.items():
-        raw_issue_ids = coerce_sequence(cluster.get("issue_ids"))
-        member_count = sum(
-            1 for issue_id in raw_issue_ids
-            if isinstance(issue_id, str) and issue_id in objective_backlog_issues
-        )
-        if member_count <= 0:
-            continue
-        rendered_clusters.append((name, cluster, member_count))
-
     if rendered_clusters:
-        if include_auto_cluster_decision_guidance:
-            parts.append("### Auto-clusters (decision required for each)")
-            parts.append(
-                "Each cluster below includes a statistical summary with severity breakdown "
-                "and sample issues. Decide for each: promote, skip (with reason), or break_up."
-            )
-        else:
-            parts.append("### Auto-clusters")
-            parts.append(
-                "Each cluster below includes a statistical summary with severity breakdown "
-                "and sample issues."
-            )
+        append_auto_cluster_heading(parts, include_auto_cluster_decision_guidance)
         rendered_clusters.sort(key=lambda item: (-item[2], item[0]))
         visible_clusters = rendered_clusters[:15]
-        cluster_entries: list[str] = []
-        for name, cluster, member_count in visible_clusters:
-            autofix_hint = _cluster_autofix_hint(cluster)
-            hint_suffix = f" [autofix: {autofix_hint}]" if autofix_hint else ""
-            summary = _cluster_backlog_summary(name, cluster, member_count)
-            cluster_entries.append(f"- {name} ({member_count} items){hint_suffix}")
-            cluster_entries.append(f"  {summary}")
-            stats = _cluster_stats(cluster, objective_backlog_issues)
-            if stats:
-                cluster_entries.append(f"  {stats}")
+        cluster_entries = _render_auto_cluster_entries(
+            visible_clusters, objective_backlog_issues
+        )
         parts.append(fence_lines(cluster_entries, origin="auto_clusters"))
-        if len(rendered_clusters) > len(visible_clusters):
-            remaining = rendered_clusters[len(visible_clusters):]
-            remaining_issues = sum(item[2] for item in remaining)
-            parts.append(
-                f"- ... and {len(remaining)} more clusters ({remaining_issues} issues)"
-            )
-
-    if unclustered:
-        parts.append(
-            f"### Unclustered items ({len(unclustered)} items — needs human judgment or isolated findings)"
-        )
-        parts.append(
-            "Promote individually with `amussis plan promote <issue-id>`, or group related items into a manual cluster."
-        )
-        sample_ids = sorted(
-            unclustered,
-            key=lambda issue_id: (
-                _confidence_sort_key(unclustered[issue_id]),
-                issue_id,
-            ),
-        )[:10]
-        unclustered_entries: list[str] = []
-        for issue_id in sample_ids:
-            issue = unclustered[issue_id]
-            confidence = str(issue.get("confidence", "medium"))
-            summary = str(issue.get("summary", "(no summary)"))
-            unclustered_entries.append(f"- [{confidence}] {issue_id} — {summary}")
-        parts.append(fence_lines(unclustered_entries, origin="unclustered_issues"))
-        if len(unclustered) > len(sample_ids):
-            parts.append(
-                f"- ... and {len(unclustered) - len(sample_ids)} more unclustered items"
-            )
-
+        append_more_clusters_note(parts, rendered_clusters, visible_clusters)
+    append_unclustered_backlog(parts, unclustered)
     parts.append("Browse full backlog: `amussis backlog`")
     parts.append("Inspect a cluster: `amussis plan cluster show auto/<name>`")
     parts.append("Inspect an issue: `amussis show <issue-id>`")
     parts.append("")
+
+
+def _append_cluster_rules(parts: list[str], rules: Counter[str]) -> None:
+    if not rules:
+        return
+    top_rules = rules.most_common(5)
+    rule_str = ", ".join(f"{k}({v})" for k, v in top_rules)
+    if len(rules) > 5:
+        rule_str += f", +{len(rules) - 5} more"
+    parts.append(f"top_rules=[{rule_str}]")
 
 
 def _cluster_stats(cluster: dict[str, Any], all_issues: dict[str, dict]) -> str:
@@ -500,39 +456,17 @@ def _cluster_stats(cluster: dict[str, Any], all_issues: dict[str, dict]) -> str:
     if not members:
         return ""
 
-    from collections import Counter
-    severities: Counter[str] = Counter()
-    confidences: Counter[str] = Counter()
-    rules: Counter[str] = Counter()
-    for m in members:
-        detail = coerce_mapping(m.get("detail"))
-        severities[detail.get("severity", "unknown")] += 1
-        rules[detail.get("kind", detail.get("test_name", "unknown"))] += 1
-        confidences[str(m.get("confidence", "medium"))] += 1
-
+    severities, confidences, rules = cluster_stats_counts(members)
     parts: list[str] = []
-    if severities:
-        sev_str = ", ".join(f"{k}: {v}" for k, v in severities.most_common(3))
-        parts.append(f"severity=[{sev_str}]")
-    if confidences:
-        conf_str = ", ".join(f"{k}: {v}" for k, v in confidences.most_common(3))
-        parts.append(f"confidence=[{conf_str}]")
-    if rules:
-        top_rules = rules.most_common(5)
-        rule_str = ", ".join(f"{k}({v})" for k, v in top_rules)
-        if len(rules) > 5:
-            rule_str += f", +{len(rules) - 5} more"
-        parts.append(f"top_rules=[{rule_str}]")
-
-    samples = members[:5]
-    sample_strs = []
-    for s in samples:
-        f = s.get("file", "")
-        summary = str(s.get("summary", ""))[:80]
-        sample_strs.append(f"{f}: {summary}")
+    for label, counter in (("severity", severities), ("confidence", confidences)):
+        if not counter:
+            continue
+        rendered = ", ".join(f"{k}: {v}" for k, v in counter.most_common(3))
+        parts.append(f"{label}=[{rendered}]")
+    _append_cluster_rules(parts, rules)
+    sample_strs = cluster_stats_samples(members[:5])
     if sample_strs:
         parts.append("samples: " + " | ".join(sample_strs))
-
     return " ".join(parts)
 
 
@@ -551,9 +485,7 @@ def _cluster_backlog_summary(name: str, cluster: dict[str, Any], member_count: i
 
 
 def _confidence_sort_key(issue: dict[str, Any]) -> int:
-    confidence = str(issue.get("confidence", "medium")).lower()
-    order = {"high": 0, "medium": 1, "low": 2}
-    return order.get(confidence, 1)
+    return confidence_sort_key(issue)
 
 
 def _append_previously_dismissed_section(parts: list[str], dismissed_ids: list[str]) -> None:

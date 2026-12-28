@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
 from pathlib import Path
 
 from amussis.engine._work_queue.behavioral import behavioral_multiplier
 from amussis.engine._work_queue.ranking import enrich_with_impact, item_sort_key
+from amussis.tests._git_test_support import (
+    commit_file,
+    commit_staged,
+    run_git as _run_git,
+    write_repo_file,
+)
 
 CHURN = {"src/hot.py": 10, "src/mid.py": 5, "src/cold.py": 1}
 DIMENSION_SCORES = {
@@ -37,47 +41,16 @@ def _issue_item(item_id: str, file: str, *, detail_file: str | None = None):
     return item
 
 
-def _run_git(repo: Path, *args: str) -> None:
-    env = {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "Amussis Test",
-        "GIT_AUTHOR_EMAIL": "test@example.invalid",
-        "GIT_COMMITTER_NAME": "Amussis Test",
-        "GIT_COMMITTER_EMAIL": "test@example.invalid",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_SYSTEM": os.devnull,
-    }
-    subprocess.run(
-        ["git", "-C", str(repo), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=30,
-    )
-
-
-def _commit(repo: Path, files: dict[str, str], message: str) -> None:
-    for relpath, content in files.items():
-        target = repo / relpath
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
-    _run_git(repo, "add", "-A")
-    _run_git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
-
-
 def _make_hot_repo(root: Path) -> Path:
     """Repo where src/hot.py churns most, src/cold.py least."""
     repo = root / "repo"
     repo.mkdir(parents=True)
     _run_git(repo, "init", "-q")
-    _commit(
-        repo,
-        {"src/hot.py": "h1\n", "src/cold.py": "c1\n"},
-        "commit 1",
-    )
-    _commit(repo, {"src/hot.py": "h2\n"}, "commit 2")
-    _commit(repo, {"src/hot.py": "h3\n"}, "commit 3")
+    write_repo_file(repo, "src/hot.py", "h1\n")
+    write_repo_file(repo, "src/cold.py", "c1\n")
+    commit_staged(repo, "commit 1")
+    commit_file(repo, "src/hot.py", "h2\n", "commit 2")
+    commit_file(repo, "src/hot.py", "h3\n", "commit 3")
     return repo
 
 

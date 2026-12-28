@@ -14,43 +14,16 @@ from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.schema.normalize import ensure_container_types
 from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions
 from amussis.engine._work_queue.core import QueueBuildOptions, build_work_queue
+from amussis.tests._state_fixtures import stale_subjective_state
 
-
-def _stale_state(*dim_keys: str, score: float = 50.0) -> dict:
-    dim_scores: dict = {}
-    assessments: dict = {}
-    for dim_key in dim_keys:
-        dim_scores[dim_key] = {
-            "score": score,
-            "strict": score,
-            "checks": 1,
-            "failing": 0,
-            "detectors": {
-                "subjective_assessment": {
-                    "dimension_key": dim_key,
-                    "placeholder": False,
-                }
-            },
-        }
-        assessments[dim_key] = {
-            "score": score,
-            "needs_review_refresh": True,
-            "refresh_reason": "mechanical_issues_changed",
-            "stale_since": "2025-01-01T00:00:00+00:00",
-        }
-    return {
-        "work_items": {},
-        "issues": {},
-        "scan_count": 5,
-        "dimension_scores": dim_scores,
-        "subjective_assessments": assessments,
-        "scan_history": [{"timestamp": "2025-01-01T00:00:00+00:00"}],
-    }
+_SCAN_HISTORY = [{"timestamp": "2025-01-01T00:00:00+00:00"}]
 
 
 def test_sync_never_injects_subjective_dimension_rows() -> None:
     plan = empty_plan()
-    state = _stale_state("naming_quality", "error_consistency")
+    state = stale_subjective_state(
+        "naming_quality", "error_consistency", scan_history=_SCAN_HISTORY
+    )
 
     result = sync_subjective_dimensions(plan, state)  # type: ignore[arg-type]
 
@@ -72,7 +45,9 @@ def test_sync_prunes_retired_rows_and_skip_residue() -> None:
     }
     plan["promoted_ids"] = ["subjective::error_consistency"]
 
-    sync_subjective_dimensions(plan, _stale_state())  # type: ignore[arg-type]
+    sync_subjective_dimensions(
+        plan, stale_subjective_state(scan_history=_SCAN_HISTORY)
+    )  # type: ignore[arg-type]
 
     assert plan["queue_order"] == ["unused::src/a.py::x"]
     assert "subjective::naming_quality" not in plan["skipped"]
@@ -99,7 +74,7 @@ def test_load_drops_retired_subjective_rows_everywhere() -> None:
 def test_no_subjective_auto_clusters_are_created() -> None:
     plan = empty_plan()
     plan["queue_order"] = ["subjective::naming_quality"]
-    state = _stale_state("naming_quality")
+    state = stale_subjective_state("naming_quality", scan_history=_SCAN_HISTORY)
 
     changes = sync_subjective_clusters(
         plan,
@@ -119,7 +94,7 @@ def test_no_subjective_auto_clusters_are_created() -> None:
 def test_queue_serves_canonical_requests_not_retired_rows() -> None:
     plan = empty_plan()
     plan["queue_order"] = ["subjective::naming_quality"]
-    state = _stale_state("naming_quality")
+    state = stale_subjective_state("naming_quality", scan_history=_SCAN_HISTORY)
 
     result = build_work_queue(
         state,  # type: ignore[arg-type]

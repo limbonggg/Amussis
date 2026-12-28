@@ -246,6 +246,19 @@ def _complete_emptied_cluster(
         plan["active_cluster"] = None
 
 
+def _partition_cluster_ids(
+    issue_ids: list[str], pruned_ids: set[str]
+) -> tuple[list[str], list[str]]:
+    kept: list[str] = []
+    removed: list[str] = []
+    for issue_id in issue_ids:
+        if issue_id in pruned_ids:
+            removed.append(issue_id)
+        else:
+            kept.append(issue_id)
+    return kept, removed
+
+
 def _prune_cluster_review_ids(
     plan: PlanModel,
     name: str,
@@ -256,10 +269,8 @@ def _prune_cluster_review_ids(
     issue_ids = cluster.get("issue_ids")
     if not isinstance(issue_ids, list):
         return
-    removed = [fid for fid in issue_ids if fid in pruned_ids]
-    cluster["issue_ids"] = [
-        issue_id for issue_id in issue_ids if issue_id not in pruned_ids
-    ]
+    kept_ids, removed = _partition_cluster_ids(issue_ids, pruned_ids)
+    cluster["issue_ids"] = kept_ids
     for fid in removed:
         append_log_entry(
             plan,

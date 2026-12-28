@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import pytest
+
 from amussis.engine._plan.policy.subjective import (
     SubjectiveVisibility,
     compute_subjective_visibility,
+)
+from amussis.tests.plan._subjective_state_helpers import (
+    scored_dimension_state,
+    stale_dimension_state,
+    unscored_assessment_state,
 )
 
 
@@ -24,64 +31,15 @@ def _state_with_issues(*issues: dict) -> dict:
 
 
 def _unscored_state(*dim_keys: str) -> dict:
-    dim_scores: dict = {}
-    assessments: dict = {}
-    for dk in dim_keys:
-        dim_scores[dk] = {
-            "score": 0, "strict": 0, "checks": 1, "failing": 0,
-            "detectors": {
-                "subjective_assessment": {"dimension_key": dk, "placeholder": True},
-            },
-        }
-        assessments[dk] = {"score": 0.0, "placeholder": True}
-    return {
-        "issues": {},
-        "scan_count": 1,
-        "dimension_scores": dim_scores,
-        "subjective_assessments": assessments,
-    }
+    return unscored_assessment_state(*dim_keys)
 
 
 def _stale_state(*dim_keys: str, score: float = 50.0) -> dict:
-    dim_scores: dict = {}
-    assessments: dict = {}
-    for dk in dim_keys:
-        dim_scores[dk] = {
-            "score": score, "strict": score, "checks": 1, "failing": 0,
-            "detectors": {
-                "subjective_assessment": {"dimension_key": dk, "placeholder": False},
-            },
-        }
-        assessments[dk] = {
-            "score": score,
-            "needs_review_refresh": True,
-            "stale_since": "2025-01-01T00:00:00+00:00",
-        }
-    return {
-        "issues": {},
-        "scan_count": 5,
-        "dimension_scores": dim_scores,
-        "subjective_assessments": assessments,
-    }
+    return stale_dimension_state(*dim_keys, score=score)
 
 
 def _under_target_state(*dim_keys: str, score: float = 70.0) -> dict:
-    dim_scores: dict = {}
-    assessments: dict = {}
-    for dk in dim_keys:
-        dim_scores[dk] = {
-            "score": score, "strict": score, "checks": 1, "failing": 0,
-            "detectors": {
-                "subjective_assessment": {"dimension_key": dk, "placeholder": False},
-            },
-        }
-        assessments[dk] = {"score": score}
-    return {
-        "issues": {},
-        "scan_count": 5,
-        "dimension_scores": dim_scores,
-        "subjective_assessments": assessments,
-    }
+    return scored_dimension_state(*dim_keys, score=score)
 
 
 def test_empty_state_has_no_backlog():
@@ -271,8 +229,5 @@ def test_policy_is_frozen():
         under_target_ids=frozenset(),
     )
     assert dataclasses.is_dataclass(policy)
-    try:
+    with pytest.raises((AttributeError, dataclasses.FrozenInstanceError)):
         policy.objective_count = 99  # type: ignore[misc]
-        raise AssertionError("Should be frozen")
-    except (AttributeError, dataclasses.FrozenInstanceError):
-        pass

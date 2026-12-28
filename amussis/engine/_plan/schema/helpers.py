@@ -15,6 +15,20 @@ _LEGACY_META_RENAMES: tuple[tuple[str, str], ...] = (
     ("finding_snapshot_hash", "issue_snapshot_hash"),
 )
 
+def _is_synthesis_id(item: object) -> bool:
+    return isinstance(item, str) and item.startswith("synthesis::")
+
+
+def _has_cluster_synthesis_version(cluster: object) -> bool:
+    return isinstance(cluster, dict) and "synthesis_version" in cluster
+
+
+def _has_meta_synthesis_keys(meta: object) -> bool:
+    return isinstance(meta, dict) and (
+        "synthesized_ids" in meta or "synthesis_stages" in meta
+    )
+
+
 def _has_synthesis_artifacts(
     *,
     queue_order: list[str],
@@ -22,26 +36,11 @@ def _has_synthesis_artifacts(
     clusters: dict[str, Any],
     meta: object,
 ) -> bool:
-    has_synthesis_ids = any(
-        isinstance(item, str) and item.startswith("synthesis::")
-        for item in queue_order
-    )
-    has_synthesis_skips = any(
-        isinstance(item, str) and item.startswith("synthesis::")
-        for item in skipped.keys()
-    )
-    has_cluster_synthesis_versions = any(
-        isinstance(cluster, dict) and "synthesis_version" in cluster
-        for cluster in clusters.values()
-    )
-    has_meta_synthesis_keys = isinstance(meta, dict) and (
-        "synthesized_ids" in meta or "synthesis_stages" in meta
-    )
     return (
-        has_synthesis_ids
-        or has_synthesis_skips
-        or has_cluster_synthesis_versions
-        or has_meta_synthesis_keys
+        any(_is_synthesis_id(item) for item in queue_order)
+        or any(_is_synthesis_id(item) for item in skipped.keys())
+        or any(_has_cluster_synthesis_version(cluster) for cluster in clusters.values())
+        or _has_meta_synthesis_keys(meta)
     )
 
 def _drop_legacy_plan_keys(plan: dict[str, Any], keys: tuple[str, ...]) -> bool:
@@ -123,6 +122,104 @@ _META_UNION_KEYS: dict[str, Callable[[object, object], object | None]] = {
     "triage_stages": _merge_stage_maps,
 }
 
+def _record_non_dict_legacy_meta(
+    legacy_meta: object,
+    legacy: dict[str, Any] | None,
+    report: RepairReport | None,
+) -> None:
+    if legacy_meta is not None and legacy is None and report is not None:
+        report.replaced["epic_synthesis_meta"] = discarded_shape(legacy_meta)
+
+
+def _adopt_legacy_triage_meta(
+    plan: dict[str, Any], legacy: dict[str, Any] | None
+) -> bool:
+    if legacy is None:
+        return False
+    _rename_legacy_meta_keys(legacy)
+    plan["epic_triage_meta"] = legacy
+    return True
+
+
+def _record_legacy_meta_shape(
+    legacy: dict[str, Any],
+    key: str,
+    shape: type,
+    report: RepairReport | None,
+) -> None:
+    legacy_value = legacy.get(key)
+    if key in legacy and not isinstance(legacy_value, shape) and report is not None:
+        report.replaced[f"epic_synthesis_meta[{key}]"] = discarded_shape(legacy_value)
+
+
+def _merge_meta_union_key(
+    canonical: dict[str, Any],
+    legacy: dict[str, Any],
+    key: str,
+    merge: Callable[[object, object], object | None],
+    report: RepairReport | None,
+) -> bool:
+    shape = _META_CONTAINER_SHAPES[key]
+    canonical_value = canonical.get(key)
+    corrupt = key in canonical and not isinstance(canonical_value, shape)
+    _record_legacy_meta_shape(legacy, key, shape, report)
+    merged = merge(canonical_value, legacy.get(key))
+    if merged is None:
+        if not corrupt:
+            return False
+        merged = shape()
+    if corrupt and report is not None:
+        report.replaced[f"epic_triage_meta[{key}]"] = discarded_shape(canonical_value)
+    canonical[key] = merged
+    return True
+
+
+def _merge_meta_union_keys(
+    canonical: dict[str, Any],
+    legacy: dict[str, Any],
+    report: RepairReport | None,
+) -> bool:
+    changed = False
+    for key, merge in _META_UNION_KEYS.items():
+        if _merge_meta_union_key(canonical, legacy, key, merge, report):
+            changed = True
+    return changed
+
+
+def _promote_legacy_meta_key(
+    canonical: dict[str, Any],
+    key: str,
+    legacy_value: object,
+    report: RepairReport | None,
+) -> bool:
+    if canonical.get(key) is not None:
+        return False
+    container_shape = _META_CONTAINER_SHAPES.get(key)
+    if container_shape is not None and not isinstance(legacy_value, container_shape):
+        canonical[key] = container_shape()
+        if report is not None:
+            report.replaced[f"epic_synthesis_meta[{key}]"] = discarded_shape(
+                legacy_value
+            )
+        return True
+    canonical[key] = legacy_value
+    return True
+
+
+def _promote_legacy_meta_keys(
+    canonical: dict[str, Any],
+    legacy: dict[str, Any],
+    report: RepairReport | None,
+) -> bool:
+    changed = False
+    for key, legacy_value in legacy.items():
+        if key in _META_UNION_KEYS:
+            continue
+        if _promote_legacy_meta_key(canonical, key, legacy_value, report):
+            changed = True
+    return changed
+
+
 def _merge_epic_triage_meta(
     plan: dict[str, Any], legacy_meta: object, *, report: RepairReport | None = None
 ) -> bool:
@@ -162,58 +259,38 @@ def _merge_epic_triage_meta(
     Returns True when ``epic_triage_meta`` changed.
     """
     legacy = legacy_meta if isinstance(legacy_meta, dict) else None
-    if legacy_meta is not None and legacy is None and report is not None:
-        report.replaced["epic_synthesis_meta"] = discarded_shape(legacy_meta)
+    _record_non_dict_legacy_meta(legacy_meta, legacy, report)
     canonical = plan.get("epic_triage_meta")
     if not isinstance(canonical, dict):
-        if legacy is None:
-            return False
-        _rename_legacy_meta_keys(legacy)
-        plan["epic_triage_meta"] = legacy
-        return True
+        return _adopt_legacy_triage_meta(plan, legacy)
 
     changed = _rename_legacy_meta_keys(canonical)
     if legacy is None:
         return changed
     changed = _rename_legacy_meta_keys(legacy) or changed
-
-    for key, merge in _META_UNION_KEYS.items():
-        shape = _META_CONTAINER_SHAPES[key]
-        canonical_value = canonical.get(key)
-        corrupt = key in canonical and not isinstance(canonical_value, shape)
-        legacy_value = legacy.get(key)
-        if key in legacy and not isinstance(legacy_value, shape) and report is not None:
-            report.replaced[f"epic_synthesis_meta[{key}]"] = discarded_shape(
-                legacy_value
-            )
-        merged = merge(canonical_value, legacy_value)
-        if merged is None:
-            if not corrupt:
-                continue
-            merged = shape()
-        if corrupt and report is not None:
-            report.replaced[f"epic_triage_meta[{key}]"] = discarded_shape(
-                canonical_value
-            )
-        canonical[key] = merged
-        changed = True
-    for key, legacy_value in legacy.items():
-        if key in _META_UNION_KEYS:
-            continue
-        if canonical.get(key) is not None:
-            continue
-        container_shape = _META_CONTAINER_SHAPES.get(key)
-        if container_shape is not None and not isinstance(legacy_value, container_shape):
-            canonical[key] = container_shape()
-            if report is not None:
-                report.replaced[f"epic_synthesis_meta[{key}]"] = discarded_shape(
-                    legacy_value
-                )
-            changed = True
-            continue
-        canonical[key] = legacy_value
-        changed = True
+    changed = _merge_meta_union_keys(canonical, legacy, report) or changed
+    changed = _promote_legacy_meta_keys(canonical, legacy, report) or changed
     return changed
+
+
+_STEP_TITLE_LIMIT = 120
+_STEP_DETAIL_SEPARATORS = (". ", ".\n", ".\t")
+
+
+def _action_step_from_string(step: str) -> dict[str, Any]:
+    if len(step) <= _STEP_TITLE_LIMIT:
+        return {"title": step}
+    for sep in _STEP_DETAIL_SEPARATORS:
+        pos = step.find(sep)
+        if pos == -1:
+            continue
+        title = step[: pos + 1].strip()
+        detail = step[pos + len(sep) :].strip()
+        if detail:
+            return {"title": title, "detail": detail}
+        return {"title": title}
+    return {"title": step}
+
 
 def _migrate_action_steps_to_v8(cluster: dict[str, Any]) -> bool:
     """Convert flat string action_steps to ActionStep dicts."""
@@ -223,20 +300,10 @@ def _migrate_action_steps_to_v8(cluster: dict[str, Any]) -> bool:
     changed = False
     for i, step in enumerate(steps):
         if isinstance(step, str):
-            if len(step) <= 120:
-                steps[i] = {"title": step}
-            else:
-                for sep in (". ", ".\n", ".\t"):
-                    pos = step.find(sep)
-                    if pos != -1:
-                        title = step[: pos + 1].strip()
-                        detail = step[pos + len(sep) :].strip()
-                        steps[i] = {"title": title, "detail": detail} if detail else {"title": title}
-                        break
-                else:
-                    steps[i] = {"title": step}
+            steps[i] = _action_step_from_string(step)
             changed = True
     return changed
+
 
 __all__ = [
     "_cleanup_synthesis_meta",

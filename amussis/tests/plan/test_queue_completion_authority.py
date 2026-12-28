@@ -68,6 +68,24 @@ def _plan_with_cluster(members: list[str], name: str = "c") -> dict:
     return plan
 
 
+def _system_cluster_remove(entry: dict, cluster_name: str, issue_id: str) -> bool:
+    if entry.get("action") != "cluster_remove":
+        return False
+    if entry.get("cluster_name") != cluster_name:
+        return False
+    if entry.get("actor") != "system":
+        return False
+    return issue_id in (entry.get("issue_ids") or [])
+
+
+def _autofix_resolve_references(entry: dict, issue_id: str) -> bool:
+    if entry.get("action") != "resolve":
+        return False
+    if entry.get("actor") != "autofix":
+        return False
+    return issue_id in (entry.get("issue_ids") or [])
+
+
 # --- Backlog respawn loop -------------------------------------
 
 
@@ -140,76 +158,42 @@ def test_large_new_batch_after_completed_triage_still_injects() -> None:
     assert result.injected
 
 
-def test_backlog_never_reopens_already_resolved_ids(monkeypatch) -> None:
+def test_backlog_never_reopens_already_resolved_ids(tmp_path) -> None:
     import argparse
-    from types import SimpleNamespace
 
-    import amussis.app.commands.plan.override.skip as override_skip_mod
+    from amussis.app.commands.helpers.command_runtime import CommandRuntime
+    from amussis.app.commands.plan.override import skip as override_skip_mod
+    from amussis.engine.plan_state import load_plan, save_plan
 
-    runtime_state = {
-        "work_items": {
-            "i1": {"status": "deferred"},
-            "i2": {"status": "fixed"},
-        }
+    state = _state_with({"i1": "deferred", "i2": "fixed"})
+    state["last_scan"] = "2024-01-01"
+    plan = empty_plan()
+    ensure_plan_defaults(plan)
+    plan["skipped"] = {
+        "i1": {"issue_id": "i1", "kind": "temporary"},
+        "i2": {"issue_id": "i2", "kind": "temporary"},
     }
-    runtime = SimpleNamespace(state=runtime_state, state_path=None)
-    state_data = {
-        "work_items": {
-            "i1": {"status": "deferred"},
-            "i2": {"status": "fixed"},
-        },
-        "subjective_integrity": {"target_score": 93.0},
-    }
-    plan = {
-        "queue_order": ["i1", "i2"],
-        "skipped": {"i1": {"kind": "temporary"}, "i2": {"kind": "temporary"}},
-    }
-    captured: dict[str, object] = {}
+    state_file = tmp_path / "state.json"
+    state_mod.save_state(state, state_file)
+    save_plan(plan, state_file)
 
-    monkeypatch.setattr(override_skip_mod, "command_runtime", lambda _args: runtime)
-    monkeypatch.setattr(
-        override_skip_mod, "require_issue_inventory", lambda _state: True
-    )
-    monkeypatch.setattr(
-        override_skip_mod, "load_plan", lambda _plan_file=None: plan
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "resolve_ids_from_patterns",
-        lambda *_a, **_k: ["i1", "i2"],
+    runtime_state = state_mod.load_state(state_file)
+    override_skip_mod.cmd_plan_backlog(
+        argparse.Namespace(
+            runtime=CommandRuntime(
+                config={}, state=runtime_state, state_path=state_file,
+            ),
+            patterns=["*"],
+        )
     )
 
-    def _fake_backlog(plan_arg, ids):
-        captured["ids"] = list(ids)
-        return ["i1"]
-
-    monkeypatch.setattr(override_skip_mod, "backlog_items", _fake_backlog)
-    monkeypatch.setattr(
-        override_skip_mod.state_mod,
-        "resolve_issue_ids",
-        lambda _state, issue_ids, _status: issue_ids,
-    )
-    monkeypatch.setattr(
-        override_skip_mod, "append_log_entry", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(
-        override_skip_mod, "invalidate_postflight_scan", lambda *_a, **_k: False
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "plan_state_transaction",
-        lambda fn, **_kwargs: fn(state_data, plan),
-    )
-    monkeypatch.setattr(
-        override_skip_mod, "sync_manual_cluster_statuses", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(
-        override_skip_mod, "clusters_holding", lambda *_a, **_k: set()
-    )
-
-    override_skip_mod.cmd_plan_backlog(argparse.Namespace(patterns=["*"]))
-
-    assert captured["ids"] == ["i1"]
+    loaded_plan = load_plan(state_file)
+    assert set(loaded_plan["skipped"]) == {"i2"}
+    assert loaded_plan["execution_log"][-1]["action"] == "backlog"
+    assert loaded_plan["execution_log"][-1]["issue_ids"] == ["i1"]
+    loaded_state = state_mod.load_state(state_file)
+    assert loaded_state["work_items"]["i1"]["status"] == "open"
+    assert loaded_state["work_items"]["i2"]["status"] == "fixed"
 
 
 # --- Log-replay resurrection -------------------------------------------
@@ -246,10 +230,7 @@ def test_scan_supersede_writes_cluster_remove_and_reconcile_idempotent() -> None
     # Log gained a system cluster_remove so replay cannot resurrect it.
     removes = [
         e for e in plan["execution_log"]
-        if e.get("action") == "cluster_remove"
-        and e.get("cluster_name") == "c"
-        and e.get("actor") == "system"
-        and "x" in (e.get("issue_ids") or [])
+        if _system_cluster_remove(e, "c", "x")
     ]
     assert removes, "scan supersede must append a system cluster_remove entry"
     snapshot = copy.deepcopy(plan)
@@ -297,8 +278,7 @@ def test_autofix_resolution_purges_plan_and_completes_steps(tmp_path) -> None:
     assert plan["clusters"]["c"]["issue_ids"] == ["unused::src/a.py::foo"]
     resolve_entries = [
         e for e in plan["execution_log"]
-        if e.get("action") == "resolve" and e.get("actor") == "autofix"
-        and "unused::src/a.py::foo" in (e.get("issue_ids") or [])
+        if _autofix_resolve_references(e, "unused::src/a.py::foo")
     ]
     assert resolve_entries
 
@@ -668,6 +648,16 @@ def test_reconcile_seeds_origin_cluster_from_tombstone_without_raw(tmp_path) -> 
     assert result.clusters_completed == []
 
 
+def _is_sibling_kept_cluster_add(entry: object, sibling: str) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    return (
+        entry.get("action") == "cluster_add"
+        and sibling in (entry.get("issue_ids") or [])
+        and (entry.get("detail") or {}).get("reason") == "sibling-owned member kept"
+    )
+
+
 def test_auto_cluster_protected_sibling_member_stays_stripped(tmp_path) -> None:
     """Restore must not fight protection sanitation in auto clusters.
 
@@ -712,10 +702,7 @@ def test_auto_cluster_protected_sibling_member_stays_stripped(tmp_path) -> None:
     kept_logs = [
         entry
         for entry in plan.get("execution_log", [])
-        if isinstance(entry, dict)
-        and entry.get("action") == "cluster_add"
-        and sibling in (entry.get("issue_ids") or [])
-        and (entry.get("detail") or {}).get("reason") == "sibling-owned member kept"
+        if _is_sibling_kept_cluster_add(entry, sibling)
     ]
     assert kept_logs == []
 
@@ -1161,11 +1148,8 @@ def test_corrupt_freeze_survives_load_and_snapshot_degrades() -> None:
     plan["epic_triage_meta"]["active_triage_issue_ids"] = "oops"  # type: ignore[assignment]
 
     # Validated reader refuses fail-closed.
-    try:
+    with pytest.raises(TriageScopeCorrupt):
         coverage_open_ids(plan, state)  # type: ignore[arg-type]
-        raise AssertionError("expected TriageScopeCorrupt")
-    except TriageScopeCorrupt:
-        pass
 
     # Snapshot degrades (stale, not raising) for queue serving/display.
     snap = build_triage_snapshot(plan, state)  # type: ignore[arg-type]

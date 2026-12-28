@@ -197,14 +197,37 @@ def _validate_lang_scan_key(key: object) -> None:
         raise ValueError(f"state.scan_metadata language key {key!r} is not normalized")
 
 
+def _validate_non_negative_int_field(
+    key: str,
+    entry: dict[str, Any],
+    field_name: str,
+) -> None:
+    if field_name not in entry:
+        return
+    value = entry[field_name]
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(
+            f"state.scan_metadata[{key}].{field_name} must be a non-negative int"
+        )
+
+
+def _validate_optional_str_field(
+    key: str,
+    entry: dict[str, Any],
+    field_name: str,
+) -> None:
+    if field_name not in entry:
+        return
+    value = entry[field_name]
+    if value is not None and not isinstance(value, str):
+        raise ValueError(
+            f"state.scan_metadata[{key}].{field_name} must be a string or null"
+        )
+
+
 def _validate_lang_scan_entry_fields(key: str, entry: dict[str, Any]) -> None:
     for field_name in ("scan_count", "deferred_scans_since_boundary"):
-        if field_name in entry:
-            value = entry[field_name]
-            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-                raise ValueError(
-                    f"state.scan_metadata[{key}].{field_name} must be a non-negative int"
-                )
+        _validate_non_negative_int_field(key, entry, field_name)
     for field_name in (
         "scan_path",
         "last_scan",
@@ -212,14 +235,7 @@ def _validate_lang_scan_entry_fields(key: str, entry: dict[str, Any]) -> None:
         "scan_profile",
         "profile",
     ):
-        if (
-            field_name in entry
-            and entry[field_name] is not None
-            and not isinstance(entry[field_name], str)
-        ):
-            raise ValueError(
-                f"state.scan_metadata[{key}].{field_name} must be a string or null"
-            )
+        _validate_optional_str_field(key, entry, field_name)
 
 
 def _validate_declared_detectors(key: str, entry: dict[str, Any]) -> None:

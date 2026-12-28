@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -136,32 +136,35 @@ def recorded_unconfirmed_triage_stage_names(meta_or_stages: Mapping[str, Any] | 
     }
 
 
-def normalize_queue_workflow_and_triage_prefix(queue_order: list[str]) -> None:
-    """Keep workflow items ahead of triage, then preserve the rest as-is."""
-    seen: set[str] = set()
-    normalized: list[str] = []
-
-    for issue_id in WORKFLOW_PRIORITY_ORDER:
-        if issue_id in queue_order and issue_id not in seen:
-            normalized.append(issue_id)
-            seen.add(issue_id)
-
-    for issue_id in queue_order:
-        if issue_id.startswith(WORKFLOW_PREFIX) and issue_id not in seen:
-            normalized.append(issue_id)
-            seen.add(issue_id)
-
-    for issue_id in TRIAGE_STAGE_IDS:
-        if issue_id in queue_order and issue_id not in seen:
-            normalized.append(issue_id)
-            seen.add(issue_id)
-
-    for issue_id in queue_order:
+def _append_unique(
+    normalized: list[str], seen: set[str], candidates: Iterable[str]
+) -> None:
+    for issue_id in candidates:
         if issue_id in seen:
             continue
         normalized.append(issue_id)
         seen.add(issue_id)
 
+
+def _present_ids(ordered: list[str], candidates: Iterable[str]) -> list[str]:
+    return [candidate for candidate in candidates if candidate in ordered]
+
+
+def normalize_queue_workflow_and_triage_prefix(queue_order: list[str]) -> None:
+    """Keep workflow items ahead of triage, then preserve the rest as-is."""
+    seen: set[str] = set()
+    normalized: list[str] = []
+    _append_unique(
+        normalized, seen, _present_ids(queue_order, WORKFLOW_PRIORITY_ORDER)
+    )
+    workflow_extras = [
+        issue_id
+        for issue_id in queue_order
+        if issue_id.startswith(WORKFLOW_PREFIX)
+    ]
+    _append_unique(normalized, seen, workflow_extras)
+    _append_unique(normalized, seen, _present_ids(queue_order, TRIAGE_STAGE_IDS))
+    _append_unique(normalized, seen, queue_order)
     queue_order[:] = normalized
 
 

@@ -220,6 +220,7 @@ class EpicTriageMeta(TypedDict, total=False):
     last_run: str
     last_completed_at: str
     triage_stages: dict[str, TriageStagePayload]
+    triage_start_blocked: str
     stage_snapshot_hash: str
     stage_refresh_required: bool
     last_triage: LastTriageSnapshot

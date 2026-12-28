@@ -87,6 +87,19 @@ def _subjective_row(name: str, score: float, configured: float) -> _DimensionRow
         "effective_weight": configured,
     }
 
+def _sum_detector_potentials(detectors: dict) -> float | None:
+    total = 0.0
+    found = False
+    for detector_meta in detectors.values():
+        if not isinstance(detector_meta, dict):
+            continue
+        potential = coerce_number(detector_meta.get("potential"))
+        if potential is not None and potential >= 0:
+            found = True
+            total += potential
+    return total if found else None
+
+
 def _dimension_checks(data: dict) -> float | None:
     """Return a dimension's check count, recovering it from detector potentials.
 
@@ -101,16 +114,7 @@ def _dimension_checks(data: dict) -> float | None:
     detectors = data.get("detectors")
     if not isinstance(detectors, dict):
         return None
-    total = 0.0
-    found = False
-    for detector_meta in detectors.values():
-        if not isinstance(detector_meta, dict):
-            continue
-        potential = coerce_number(detector_meta.get("potential"))
-        if potential is not None and potential >= 0:
-            found = True
-            total += potential
-    return total if found else None
+    return _sum_detector_potentials(detectors)
 
 def _mechanical_row(name: str, score: float, data: dict) -> _DimensionRow:
     checks = _dimension_checks(data)
@@ -201,6 +205,37 @@ def _resolve_channel_score(data: dict, score_key: str) -> float:
     return 0.0 if resolved is None else resolved
 
 
+def _clamp_channel_score(data: dict, score_key: str, score: float) -> float:
+    # Clamp down the ladder so the row itself never inverts — a corrupt
+    # strict beside a readable verified (or corrupt lenient beside a
+    # readable strict) resolves the lower channel to 0.0 and higher
+    # rows follow it down, transitively (verified follows strict follows
+    # lenient). Clamping the row (not just the aggregate) keeps
+    # breakdown entries summing to the headline.
+    if score_key == "verified_strict_score":
+        strict_resolved = min(
+            _resolve_channel_score(data, "strict"),
+            _resolve_channel_score(data, "score"),
+        )
+        return min(score, strict_resolved)
+    if score_key == "strict":
+        return min(score, _resolve_channel_score(data, "score"))
+    return score
+
+
+def _apply_dimension_status(row: _DimensionRow, data: dict) -> None:
+    row["carried_forward"] = _dimension_carried_forward(data)
+    row["partial_scope"] = _dimension_partial_scope(data)
+    # ``evidence_missing`` outranks both labels (booleans still disclose);
+    # a carried row keeps its carried label over the partial one it copied.
+    if row.get("status") == "evidence_missing":
+        return
+    if row["carried_forward"]:
+        row["status"] = "carried_forward"
+    elif row["partial_scope"]:
+        row["status"] = "partial_scope"
+
+
 def _categorize_dimension_row(
     name: str,
     data: dict,
@@ -210,32 +245,12 @@ def _categorize_dimension_row(
 ) -> tuple[str, _DimensionRow]:
     score = _resolve_channel_score(data, score_key)
     if enforce_channel_ordering:
-        # Clamp down the ladder so the row itself never inverts — a corrupt
-        # strict beside a readable verified (or corrupt lenient beside a
-        # readable strict) resolves the lower channel to 0.0 and higher
-        # rows follow it down, transitively (verified follows strict follows
-        # lenient). Clamping the row (not just the aggregate) keeps
-        # breakdown entries summing to the headline.
-        if score_key == "verified_strict_score":
-            strict_resolved = min(
-                _resolve_channel_score(data, "strict"),
-                _resolve_channel_score(data, "score"),
-            )
-            score = min(score, strict_resolved)
-        elif score_key == "strict":
-            score = min(score, _resolve_channel_score(data, "score"))
+        score = _clamp_channel_score(data, score_key, score)
     if "subjective_assessment" in coerce_mapping(data.get("detectors")):
         configured = max(0.0, _subjective_dimension_weight(name, data))
         pool, row = "subjective", _subjective_row(name, score, configured)
     else:
         pool, row = "mechanical", _mechanical_row(name, score, data)
-    row["carried_forward"] = _dimension_carried_forward(data)
-    row["partial_scope"] = _dimension_partial_scope(data)
-    # ``evidence_missing`` outranks both labels (booleans still disclose);
-    # a carried row keeps its carried label over the partial one it copied.
-    if row["carried_forward"] and row.get("status") != "evidence_missing":
-        row["status"] = "carried_forward"
-    elif row["partial_scope"] and row.get("status") != "evidence_missing":
-        row["status"] = "partial_scope"
+    _apply_dimension_status(row, data)
     return pool, row
 

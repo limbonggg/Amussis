@@ -489,33 +489,54 @@ def test_force_rescan_without_prior_review_does_not_create_marker() -> None:
     assert "subjective_review_completed_at_scan_count" not in plan["refresh_state"]
 
 
-def test_lifecycle_phase_writes_stay_owned_by_refresh_lifecycle_module() -> None:
+def _subscript_key(target: ast.AST) -> str | None:
+    if not isinstance(target, ast.Subscript):
+        return None
+    slice_node = target.slice
+    if isinstance(slice_node, ast.Constant) and isinstance(slice_node.value, str):
+        return slice_node.value
+    if isinstance(slice_node, ast.Name):
+        return slice_node.id
+    return None
+
+
+def _lifecycle_write_keys(node: ast.AST) -> list[str]:
+    if not isinstance(node, ast.Assign):
+        return []
+    keys = []
+    for target in node.targets:
+        key = _subscript_key(target)
+        if key in {"lifecycle_phase", "_LIFECYCLE_PHASE_KEY"}:
+            keys.append(key)
+    return keys
+
+
+def _is_private_setter_call(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_set_lifecycle_phase"
+    )
+
+
+def _scan_lifecycle_writers(package_root: Path) -> tuple[list[str], list[str]]:
     direct_writers: list[str] = []
     private_setter_callers: list[str] = []
-
-    for path in _PACKAGE_ROOT.rglob("*.py"):
+    for path in package_root.rglob("*.py"):
         if "tests" in path.parts:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        rel = str(path.relative_to(package_root))
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                if node.func.id == "_set_lifecycle_phase":
-                    private_setter_callers.append(str(path.relative_to(_PACKAGE_ROOT)))
-            if not isinstance(node, ast.Assign):
-                continue
-            for target in node.targets:
-                if not isinstance(target, ast.Subscript):
-                    continue
-                slice_node = target.slice
-                key: str | None = None
-                if isinstance(slice_node, ast.Constant) and isinstance(
-                    slice_node.value, str
-                ):
-                    key = slice_node.value
-                elif isinstance(slice_node, ast.Name):
-                    key = slice_node.id
-                if key in {"lifecycle_phase", "_LIFECYCLE_PHASE_KEY"}:
-                    direct_writers.append(str(path.relative_to(_PACKAGE_ROOT)))
+            if _is_private_setter_call(node):
+                private_setter_callers.append(rel)
+            if _lifecycle_write_keys(node):
+                direct_writers.append(rel)
+    return direct_writers, private_setter_callers
+
+
+def test_lifecycle_phase_writes_stay_owned_by_refresh_lifecycle_module() -> None:
+    direct_writers, private_setter_callers = _scan_lifecycle_writers(_PACKAGE_ROOT)
 
     assert private_setter_callers == [str(_PIPELINE.relative_to(_PACKAGE_ROOT))]
     assert sorted(set(direct_writers)) == [

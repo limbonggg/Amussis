@@ -9,12 +9,11 @@ output whether consumers share the snapshot or rebuild it.
 
 from __future__ import annotations
 
-import argparse
-
 import pytest
 
 from amussis.app.commands.helpers.queue_progress import plan_aware_queue_breakdown
 from amussis.app.commands.next.queue_flow import QueueRenderDeps, build_and_render_queue
+from amussis.tests._next_args_support import next_command_args as _next_args
 from amussis.base.config import ConfigView
 from amussis.engine._work_queue import context as context_mod
 from amussis.engine._work_queue import selection as selection_mod
@@ -130,22 +129,6 @@ def selection_rebuild_count(monkeypatch):
         return count
 
     return read
-
-
-def _next_args(**overrides) -> argparse.Namespace:
-    base = {
-        "count": 1,
-        "scope": None,
-        "status": "open",
-        "group": "item",
-        "explain": False,
-        "cluster": None,
-        "include_skipped": False,
-        "output": None,
-        "format": "terminal",
-    }
-    base.update(overrides)
-    return argparse.Namespace(**base)
 
 
 class TestSingleSnapshotPerInvocation:

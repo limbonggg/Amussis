@@ -65,46 +65,59 @@ def _partial_scope_note(state: PlanState) -> str | None:
     return partial_scope_qualification(state)
 
 
-def _plan_header(state: PlanState, stats: dict) -> list[str]:
-    """Build the plan header: title, score line, and codebase metrics."""
+def _header_score_line(state: PlanState) -> str:
     scores = measured_score_snapshot(state)
     overall_score = scores.overall
     objective_score = scores.objective
     strict_score = scores.strict
-
     if (
         overall_score is not None
         and objective_score is not None
         and strict_score is not None
     ):
-        header_score = (
+        return (
             f"**Health:** overall {display_score(overall_score):.1f}/100 | "
             f"objective {display_score(objective_score):.1f}/100 | "
             f"strict {display_score(strict_score):.1f}/100"
         )
-    elif overall_score is not None:
-        header_score = f"**Score: {display_score(overall_score):.1f}/100**"
-    else:
-        header_score = "**Scores unavailable**"
+    if overall_score is not None:
+        return f"**Score: {display_score(overall_score):.1f}/100**"
+    return "**Scores unavailable**"
 
-    metrics = coerce_mapping(state.get("codebase_metrics"))
-    total_files = sum(
-        int(coerce_number(coerce_mapping(metric).get("total_files"), default=0.0))
-        for metric in metrics.values()
-    )
-    total_loc = sum(
-        int(coerce_number(coerce_mapping(metric).get("total_loc"), default=0.0))
-        for metric in metrics.values()
-    )
-    total_dirs = sum(
-        int(coerce_number(coerce_mapping(metric).get("total_directories"), default=0.0))
+
+def _metric_total(metrics: dict, key: str) -> int:
+    return sum(
+        int(coerce_number(coerce_mapping(metric).get(key), default=0.0))
         for metric in metrics.values()
     )
 
-    counts = {
+
+def _header_counts(stats: dict) -> dict[str, int]:
+    return {
         key: int(coerce_number(stats.get(key), default=0.0))
         for key in ("open", "fixed", "wontfix", "auto_resolved", "deferred", "triaged_out")
     }
+
+
+def _codebase_metrics_line(state: PlanState) -> str | None:
+    metrics = coerce_mapping(state.get("codebase_metrics"))
+    total_files = _metric_total(metrics, "total_files")
+    total_loc = _metric_total(metrics, "total_loc")
+    total_dirs = _metric_total(metrics, "total_directories")
+    if not total_files:
+        return None
+    loc_str = (
+        f"{total_loc:,}"
+        if total_loc < LOC_COMPACT_THRESHOLD
+        else f"{total_loc // 1000}K"
+    )
+    return f"\n{total_files} files · {loc_str} LOC · {total_dirs} directories\n"
+
+
+def _plan_header(state: PlanState, stats: dict) -> list[str]:
+    """Build the plan header: title, score line, and codebase metrics."""
+    header_score = _header_score_line(state)
+    counts = _header_counts(stats)
     deferred_total = counts["deferred"] + counts["triaged_out"]
     deferred_segment = f" | {deferred_total} deferred" if deferred_total else ""
     partial_note = _partial_scope_note(state)
@@ -120,17 +133,9 @@ def _plan_header(state: PlanState, stats: dict) -> list[str]:
         f"{deferred_segment}",
         "",
     ]
-
-    if total_files:
-        loc_str = (
-            f"{total_loc:,}"
-            if total_loc < LOC_COMPACT_THRESHOLD
-            else f"{total_loc // 1000}K"
-        )
-        lines.append(
-            f"\n{total_files} files · {loc_str} LOC · {total_dirs} directories\n"
-        )
-
+    metrics_line = _codebase_metrics_line(state)
+    if metrics_line is not None:
+        lines.append(metrics_line)
     return lines
 
 
@@ -163,6 +168,124 @@ def _plan_dimension_row(
     )
 
 
+def _looks_subjective(
+    name: str, data: dict, subjective_display_names: set[str]
+) -> bool:
+    detectors = coerce_mapping(data.get("detectors"))
+    if "subjective_assessment" in detectors:
+        return True
+    lowered = name.strip().lower()
+    return lowered in subjective_display_names or lowered.startswith("elegance")
+
+
+def _static_dimension_section(
+    state: PlanState, dim_scores: dict
+) -> tuple[list[str], set[str]]:
+    lines: list[str] = []
+    names: set[str] = set()
+    for dim in DIMENSIONS:
+        ds = dim_scores.get(dim.name)
+        if not ds:
+            continue
+        names.add(dim.name)
+        lines.append(
+            _plan_dimension_row(
+                dim.name,
+                ds,
+                tier=dim.tier,
+                action=dimension_action_type(dim.name, state=state),
+            )
+        )
+    return lines, names
+
+
+def _scorecard_subjective_rows(
+    state: PlanState, subjective_display_names: set[str]
+) -> list[tuple[str, dict]]:
+    from amussis.engine.scorecard.rows import scorecard_dimension_rows
+
+    rows = scorecard_dimension_rows(state)
+    return [
+        (name, ds)
+        for name, ds in rows
+        if _looks_subjective(name, ds, subjective_display_names)
+    ]
+
+
+def _custom_non_subjective_rows(
+    dim_scores: dict,
+    rendered_names: set[str],
+    subjective_display_names: set[str],
+) -> list[tuple[str, dict]]:
+    rows: list[tuple[str, dict]] = []
+    for name, ds in sorted(dim_scores.items(), key=lambda item: str(item[0]).lower()):
+        if name in rendered_names or not isinstance(ds, dict):
+            continue
+        if _looks_subjective(name, ds, subjective_display_names):
+            continue
+        rows.append((name, ds))
+        rendered_names.add(name)
+    return rows
+
+
+def _is_extra_subjective_candidate(
+    name: str,
+    ds: object,
+    scorecard_subjective_names: set[str],
+    subjective_display_names: set[str],
+) -> bool:
+    if not isinstance(ds, dict):
+        return False
+    if name in scorecard_subjective_names:
+        return False
+    lowered = name.strip().lower()
+    if lowered in subjective_display_names or lowered in {
+        "elegance",
+        "elegance (combined)",
+    }:
+        return False
+    return _looks_subjective(name, ds, subjective_display_names)
+
+
+def _extra_subjective_rows(
+    dim_scores: dict,
+    scorecard_subjective_names: set[str],
+    subjective_display_names: set[str],
+) -> list[tuple[str, dict]]:
+    rows: list[tuple[str, dict]] = []
+    for name, ds in sorted(dim_scores.items(), key=lambda item: str(item[0]).lower()):
+        if _is_extra_subjective_candidate(
+            name, ds, scorecard_subjective_names, subjective_display_names
+        ):
+            rows.append((name, ds))
+    return rows
+
+
+def _append_custom_dimension_rows(
+    lines: list[str], rows: list[tuple[str, dict]], state: PlanState
+) -> None:
+    for name, ds in rows:
+        tier = int(coerce_number(ds.get("tier"), default=3.0)) or 3
+        lines.append(
+            _plan_dimension_row(
+                name, ds, tier=tier, action=dimension_action_type(name, state=state)
+            )
+        )
+
+
+def _append_subjective_dimension_rows(
+    lines: list[str], rows: list[tuple[str, dict]]
+) -> None:
+    if not rows:
+        return
+    lines.append("| **Subjective Measures (matches scorecard.png)** | | | | | | |")
+    for name, ds in rows:
+        tier = int(coerce_number(ds.get("tier"), default=4.0)) or 4
+        lines.append(
+            _plan_dimension_row(name, ds, tier=tier, action="review", show_checks=False)
+        )
+
+
 def _plan_dimension_table(state: PlanState) -> list[str]:
     """Build the dimension health table rows (empty list when no data)."""
     dim_scores = coerce_mapping(state.get("dimension_scores"))
@@ -175,73 +298,25 @@ def _plan_dimension_table(state: PlanState) -> list[str]:
         "| Dimension | Tier | Checks | Issues | Health | Strict | Action |",
         "|-----------|------|--------|--------|--------|--------|--------|",
     ]
-    static_names: set[str] = set()
-    rendered_names: set[str] = set()
     subjective_display_names = {
         display.lower() for display in DISPLAY_NAMES.values()
     }
-
-    def _looks_subjective(name: str, data: dict) -> bool:
-        detectors = coerce_mapping(data.get("detectors"))
-        if "subjective_assessment" in detectors:
-            return True
-        lowered = name.strip().lower()
-        return lowered in subjective_display_names or lowered.startswith("elegance")
-
-    for dim in DIMENSIONS:
-        ds = dim_scores.get(dim.name)
-        if not ds:
-            continue
-        static_names.add(dim.name)
-        rendered_names.add(dim.name)
-        lines.append(_plan_dimension_row(dim.name, ds, tier=dim.tier, action=dimension_action_type(dim.name, state=state)))
-
-    from amussis.engine.scorecard.rows import scorecard_dimension_rows
-
-    scorecard_rows = scorecard_dimension_rows(state)
-    scorecard_subjective_rows = [
-        (name, ds) for name, ds in scorecard_rows if _looks_subjective(name, ds)
-    ]
+    static_lines, rendered_names = _static_dimension_section(state, dim_scores)
+    lines.extend(static_lines)
+    scorecard_subjective_rows = _scorecard_subjective_rows(
+        state, subjective_display_names
+    )
     scorecard_subjective_names = {name for name, _ in scorecard_subjective_rows}
-
-    custom_non_subjective_rows: list[tuple[str, dict]] = []
-    for name, ds in sorted(dim_scores.items(), key=lambda item: str(item[0]).lower()):
-        if name in rendered_names or not isinstance(ds, dict):
-            continue
-        if _looks_subjective(name, ds):
-            continue
-        custom_non_subjective_rows.append((name, ds))
-        rendered_names.add(name)
-
-    for name, ds in custom_non_subjective_rows:
-        tier = int(coerce_number(ds.get("tier"), default=3.0)) or 3
-        lines.append(
-            _plan_dimension_row(name, ds, tier=tier, action=dimension_action_type(name, state=state))
-        )
-
-    extra_subjective_rows = [
-        (name, ds)
-        for name, ds in sorted(
-            dim_scores.items(), key=lambda item: str(item[0]).lower()
-        )
-        if (
-            isinstance(ds, dict)
-            and name not in scorecard_subjective_names
-            and name.strip().lower() not in subjective_display_names
-            and name.strip().lower() not in {"elegance", "elegance (combined)"}
-            and _looks_subjective(name, ds)
-        )
-    ]
-    subjective_rows = [*scorecard_subjective_rows, *extra_subjective_rows]
-
-    if subjective_rows:
-        lines.append("| **Subjective Measures (matches scorecard.png)** | | | | | | |")
-        for name, ds in subjective_rows:
-            tier = int(coerce_number(ds.get("tier"), default=4.0)) or 4
-            lines.append(
-                _plan_dimension_row(name, ds, tier=tier, action="review", show_checks=False)
-            )
-
+    custom_rows = _custom_non_subjective_rows(
+        dim_scores, rendered_names, subjective_display_names
+    )
+    _append_custom_dimension_rows(lines, custom_rows, state)
+    extra_subjective_rows = _extra_subjective_rows(
+        dim_scores, scorecard_subjective_names, subjective_display_names
+    )
+    _append_subjective_dimension_rows(
+        lines, [*scorecard_subjective_rows, *extra_subjective_rows]
+    )
     lines.append("")
     return lines
 
@@ -286,16 +361,7 @@ def _untracked_backlog_items(
     return [item for item in backlog_items if item.get("id") not in rendered_ids]
 
 
-def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
-    """Generate a prioritized markdown plan from state.
-
-    When *plan* is provided (or auto-loaded from disk), user-ordered
-    items, clusters, skipped, and superseded sections are rendered.
-    When no plan exists, output is identical to the previous behavior.
-    """
-    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
-    stats = coerce_mapping(state.get("stats"))
-
+def _resolve_plan(plan: dict | None) -> dict:
     if plan is None:
         try:
             from amussis.engine.plan_state import load_plan
@@ -307,15 +373,89 @@ def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
     plan.setdefault("queue_order", [])
     plan.setdefault("skipped", {})
     plan.setdefault("clusters", {})
+    return plan
 
-    has_plan = bool(
-        plan
-        and (
-            plan.get("queue_order")
-            or plan.get("skipped")
-            or plan.get("clusters")
-        )
+
+def _plan_has_content(plan: dict) -> bool:
+    return bool(
+        plan.get("queue_order")
+        or plan.get("skipped")
+        or plan.get("clusters")
     )
+
+
+def _queue_options(
+    plan: dict | None, context: QueueContext
+) -> QueueBuildOptions:
+    return QueueBuildOptions(
+        count=None,
+        status="open",
+        include_subjective=True,
+        plan=plan,
+        context=context,
+    )
+
+
+def _execution_items(
+    state: PlanState, plan: dict | None, context: QueueContext
+) -> list[dict]:
+    queue = build_execution_queue(state, options=_queue_options(plan, context))
+    return queue.get("items", [])
+
+
+def _backlog_items(
+    state: PlanState, plan: dict | None, context: QueueContext
+) -> list[dict]:
+    queue = build_backlog_queue(state, options=_queue_options(plan, context))
+    return queue.get("items", [])
+
+
+def _generate_with_plan(
+    state: PlanState,
+    issues: dict,
+    plan: dict,
+    queue_ctx: QueueContext,
+) -> list[str]:
+    execution_items = _execution_items(state, plan, queue_ctx)
+    lines: list[str] = []
+    lines.extend(_plan_user_ordered_section(execution_items, plan))
+    lines.extend(
+        _plan_item_sections(issues, state=state, plan=plan, context=queue_ctx)
+    )
+    backlog_items = _untracked_backlog_items(
+        _backlog_items(state, plan, queue_ctx), execution_items
+    )
+    lines.extend(_backlog_item_section(backlog_items))
+    all_items = [*execution_items, *backlog_items]
+    lines.extend(_plan_skipped_section(all_items, plan))
+    lines.extend(_plan_superseded_section(plan))
+    return lines
+
+
+def _generate_without_plan(
+    state: PlanState, issues: dict, queue_ctx: QueueContext
+) -> list[str]:
+    execution_items = _execution_items(state, None, queue_ctx)
+    lines: list[str] = []
+    lines.extend(_plan_item_sections(issues, state=state, context=queue_ctx))
+    backlog_items = _untracked_backlog_items(
+        _backlog_items(state, None, queue_ctx), execution_items
+    )
+    lines.extend(_backlog_item_section(backlog_items))
+    return lines
+
+
+def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
+    """Generate a prioritized markdown plan from state.
+
+    When *plan* is provided (or auto-loaded from disk), user-ordered
+    items, clusters, skipped, and superseded sections are rendered.
+    When no plan exists, output is identical to the previous behavior.
+    """
+    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+    stats = coerce_mapping(state.get("stats"))
+    plan = _resolve_plan(plan)
+    has_plan = _plan_has_content(plan)
 
     lines = _plan_header(state, stats)
     lines.extend(_plan_dimension_table(state))
@@ -324,72 +464,9 @@ def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
     # One canonical snapshot for the whole render: every queue build below
     # shares it through the context instead of re-deriving partitions.
     queue_ctx = queue_context(state, plan=plan if has_plan else None)
-
     if has_plan:
-        execution_queue = build_execution_queue(
-            state,
-            options=QueueBuildOptions(
-                count=None,
-                status="open",
-                include_subjective=True,
-                plan=plan,
-                context=queue_ctx,
-            ),
-        )
-        execution_items = execution_queue.get("items", [])
-        lines.extend(_plan_user_ordered_section(execution_items, plan))
-        lines.extend(
-            _plan_item_sections(issues, state=state, plan=plan, context=queue_ctx)
-        )
-
-        backlog_queue = build_backlog_queue(
-            state,
-            options=QueueBuildOptions(
-                count=None,
-                status="open",
-                include_subjective=True,
-                plan=plan,
-                context=queue_ctx,
-            ),
-        )
-
-        backlog_items = _untracked_backlog_items(
-            backlog_queue.get("items", []), execution_items
-        )
-        lines.extend(_backlog_item_section(backlog_items))
-
-        all_items = [*execution_items, *backlog_items]
-        lines.extend(_plan_skipped_section(all_items, plan))
-        lines.extend(_plan_superseded_section(plan))
+        lines.extend(_generate_with_plan(state, issues, plan, queue_ctx))
     else:
-        execution_queue = build_execution_queue(
-            state,
-            options=QueueBuildOptions(
-                count=None,
-                status="open",
-                include_subjective=True,
-                plan=None,
-                context=queue_ctx,
-            ),
-        )
-        execution_items = execution_queue.get("items", [])
-        lines.extend(_plan_item_sections(issues, state=state, context=queue_ctx))
-
-        backlog_queue = build_backlog_queue(
-            state,
-            options=QueueBuildOptions(
-                count=None,
-                status="open",
-                include_subjective=True,
-                plan=None,
-                context=queue_ctx,
-            ),
-        )
-        backlog_items = _untracked_backlog_items(
-            backlog_queue.get("items", []), execution_items
-        )
-        lines.extend(_backlog_item_section(backlog_items))
-
+        lines.extend(_generate_without_plan(state, issues, queue_ctx))
     lines.extend(_addressed_section(issues))
-
     return "\n".join(lines)

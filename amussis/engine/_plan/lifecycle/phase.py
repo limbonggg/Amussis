@@ -25,6 +25,28 @@ from amussis.engine._plan.lifecycle.constants import (
 from amussis.engine._plan.lifecycle.signals import LifecycleSignals
 
 
+def _triage_block_phase(signals: LifecycleSignals) -> str:
+    if signals.has_workflow:
+        return LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT
+    if signals.has_triage:
+        return LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT
+    return LIFECYCLE_PHASE_REVIEW_POSTFLIGHT
+
+
+def _postflight_phase(signals: LifecycleSignals) -> str:
+    if signals.has_postflight_assessment:
+        return LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
+    if signals.has_workflow:
+        return LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT
+    if signals.has_triage:
+        return LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT
+    if signals.has_review_postflight:
+        return LIFECYCLE_PHASE_REVIEW_POSTFLIGHT
+    if signals.has_execution:
+        return LIFECYCLE_PHASE_EXECUTE
+    return LIFECYCLE_PHASE_SCAN
+
+
 def derive_display_phase(signals: LifecycleSignals) -> str:
     """Return the canonical display phase for *signals*.
 
@@ -39,22 +61,8 @@ def derive_display_phase(signals: LifecycleSignals) -> str:
     if signals.prefer_scan:
         return LIFECYCLE_PHASE_SCAN
     if signals.has_reassessment_blockers:
-        if signals.has_workflow:
-            return LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT
-        if signals.has_triage:
-            return LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT
-        return LIFECYCLE_PHASE_REVIEW_POSTFLIGHT
-    if signals.has_postflight_assessment:
-        return LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
-    if signals.has_workflow:
-        return LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT
-    if signals.has_triage:
-        return LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT
-    if signals.has_review_postflight:
-        return LIFECYCLE_PHASE_REVIEW_POSTFLIGHT
-    if signals.has_execution:
-        return LIFECYCLE_PHASE_EXECUTE
-    return LIFECYCLE_PHASE_SCAN
+        return _triage_block_phase(signals)
+    return _postflight_phase(signals)
 
 
 def user_facing_mode(display_phase: str) -> str:

@@ -21,7 +21,7 @@ from amussis.engine._scoring.subjective.core import (
     DISPLAY_NAMES,
     placeholder_assessment,
 )
-from amussis.engine.contracts.state_types import StateModel
+from amussis.engine.contracts.state_types import DimensionScore, StateModel
 
 def _aggregate_scores(dim_scores: dict) -> dict[str, float]:
     """Derive the four aggregate scores from dimension-level data.
@@ -163,21 +163,11 @@ def _carried_score(value: object) -> float:
     score = coerce_percent(value)
     return 0.0 if score is None else display_score(score)
 
-def _carried_forward_dimension(prev_data: dict) -> dict:
-    """Return the per-dimension payload for a dimension this scan did not measure.
+def _normalized_count(value: float) -> int | float:
+    return int(value) if value.is_integer() else value
 
-    The value still contributes to the aggregate (see ``_aggregate_scores``),
-    so the entry must state that it is a prior-scan value: ``carried_forward``
-    is the boolean existing renderers branch on, and ``status`` is the stable
-    token that keeps a carried dimension distinguishable from a fresh
-    measurement without a renderer having to know the boolean exists.
-    """
-    carried = {
-        **prev_data,
-        "carried_forward": True,
-        "status": _CARRIED_FORWARD_STATUS,
-    }
-    score = _carried_score(carried.get("score"))
+
+def _normalize_carried_scores(carried: dict, score: float) -> None:
     carried["score"] = score
     for score_key in ("strict", "verified_strict_score"):
         if score_key in carried:
@@ -194,18 +184,22 @@ def _carried_forward_dimension(prev_data: dict) -> dict:
         carried["strict"] = score
     if "verified_strict_score" not in carried:
         carried["verified_strict_score"] = carried["strict"]
+
+
+def _normalize_carried_checks(carried: dict) -> None:
     checks = coerce_number(carried.get("checks"))
     if checks is not None and checks >= 0:
-        carried["checks"] = int(checks) if checks.is_integer() else checks
-    else:
-        recovered = _carried_forward_checks(carried)
-        if recovered > 0:
-            carried["checks"] = (
-                int(recovered) if recovered.is_integer() else recovered
-            )
-        elif not (checks is None and "checks" in carried):
-            carried["checks"] = None
-    carried["detectors"] = _detector_payload(carried.get("detectors"))
+        carried["checks"] = _normalized_count(checks)
+        return
+    recovered = _carried_forward_checks(carried)
+    if recovered > 0:
+        carried["checks"] = _normalized_count(recovered)
+        return
+    if not (checks is None and "checks" in carried):
+        carried["checks"] = None
+
+
+def _normalize_carried_counts(carried: dict) -> None:
     for count_key in ("failing", "strict_failing"):
         if count_key not in carried:
             continue
@@ -214,12 +208,38 @@ def _carried_forward_dimension(prev_data: dict) -> dict:
             del carried[count_key]
         else:
             carried[count_key] = int(count)
-    if "strict_detectors" in carried:
-        strict_detectors = _strict_detector_payload(carried["strict_detectors"])
-        if strict_detectors is None:
-            del carried["strict_detectors"]
-        else:
-            carried["strict_detectors"] = strict_detectors
+
+
+def _normalize_carried_strict_detectors(carried: dict) -> None:
+    if "strict_detectors" not in carried:
+        return
+    strict_detectors = _strict_detector_payload(carried["strict_detectors"])
+    if strict_detectors is None:
+        del carried["strict_detectors"]
+        return
+    carried["strict_detectors"] = strict_detectors
+
+
+def _carried_forward_dimension(prev_data: dict) -> dict:
+    """Return the per-dimension payload for a dimension this scan did not measure.
+
+    The value still contributes to the aggregate (see ``_aggregate_scores``),
+    so the entry must state that it is a prior-scan value: ``carried_forward``
+    is the boolean existing renderers branch on, and ``status`` is the stable
+    token that keeps a carried dimension distinguishable from a fresh
+    measurement without a renderer having to know the boolean exists.
+    """
+    carried = {
+        **prev_data,
+        "carried_forward": True,
+        "status": _CARRIED_FORWARD_STATUS,
+    }
+    score = _carried_score(carried.get("score"))
+    _normalize_carried_scores(carried, score)
+    _normalize_carried_checks(carried)
+    carried["detectors"] = _detector_payload(carried.get("detectors"))
+    _normalize_carried_counts(carried)
+    _normalize_carried_strict_detectors(carried)
     # Coverage metadata describes the scan that produced a measurement, and a
     for coverage_key in (
         "coverage_status",
@@ -228,6 +248,85 @@ def _carried_forward_dimension(prev_data: dict) -> dict:
     ):
         carried.pop(coverage_key, None)
     return carried
+
+def _copy_detector_meta(value: object) -> dict:
+    return {
+        det: dict(meta)
+        for det, meta in coerce_mapping(value).items()
+        if isinstance(meta, dict)
+    }
+
+
+def _fresh_dimension_entry(
+    name: str,
+    lenient_scores: Mapping[str, dict],
+    strict_scores: Mapping[str, dict],
+    verified_strict_scores: Mapping[str, dict],
+) -> DimensionScore:
+    lenient = lenient_scores[name]
+    strict = strict_scores[name]
+    return DimensionScore(
+        score=lenient["score"],
+        strict=strict["score"],
+        verified_strict_score=verified_strict_scores[name]["score"],
+        checks=lenient["checks"],
+        failing=lenient["failing"],
+        strict_failing=strict["failing"],
+        tier=lenient["tier"],
+        detectors=_copy_detector_meta(lenient.get("detectors")),
+        strict_detectors=_copy_detector_meta(strict.get("detectors")),
+    )
+
+
+def _zero_subjective_detector_weight(
+    data: Mapping[str, object], detectors_key: str
+) -> None:
+    detectors = data.get(detectors_key)
+    if not isinstance(detectors, dict):
+        return
+    meta = detectors.get("subjective_assessment")
+    if isinstance(meta, dict):
+        meta["configured_weight"] = 0.0
+
+
+def _zero_unscored_subjective_weights(
+    dimension_scores: Mapping[str, Mapping[str, object]],
+) -> None:
+    for data in dimension_scores.values():
+        if not _unscored_subjective_dimension(data):
+            continue
+        _zero_subjective_detector_weight(data, "detectors")
+        _zero_subjective_detector_weight(data, "strict_detectors")
+
+
+def _carry_missing_dimensions(
+    state: StateModel,
+    prev_dim_scores: dict,
+) -> set[str]:
+    dimension_scores = cast(dict[str, Any], state["dimension_scores"])
+    carried_forward_names: set[str] = set()
+    for dim_name, prev_data in prev_dim_scores.items():
+        if dim_name in dimension_scores:
+            continue
+        if not isinstance(prev_data, dict):
+            continue
+        if "subjective_assessment" in _detector_payload(prev_data.get("detectors")):
+            continue
+        dimension_scores[dim_name] = _carried_forward_dimension(prev_data)
+        carried_forward_names.add(dim_name)
+    return carried_forward_names
+
+
+def _measured_dimension_scores(
+    dimension_scores: Mapping[str, Mapping[str, object]],
+    carried_forward_names: set[str],
+) -> dict[str, Mapping[str, object]]:
+    return {
+        name: data
+        for name, data in dimension_scores.items()
+        if name not in carried_forward_names
+    }
+
 
 def _materialize_dimension_scores(
     state: StateModel,
@@ -247,64 +346,65 @@ def _materialize_dimension_scores(
     # a defensive restatement for rows that arrive weighted anyway, applied
     # to the copies so the bundle is never touched.
     state["dimension_scores"] = {
-        name: dict(
-            score=lenient_scores[name]["score"],
-            strict=strict_scores[name]["score"],
-            verified_strict_score=verified_strict_scores[name]["score"],
-            checks=lenient_scores[name]["checks"],
-            failing=lenient_scores[name]["failing"],
-            strict_failing=strict_scores[name]["failing"],
-            tier=lenient_scores[name]["tier"],
-            detectors={
-                det: dict(meta)
-                for det, meta in coerce_mapping(
-                    lenient_scores[name].get("detectors")
-                ).items()
-                if isinstance(meta, dict)
-            },
-            strict_detectors={
-                det: dict(meta)
-                for det, meta in coerce_mapping(
-                    strict_scores[name].get("detectors")
-                ).items()
-                if isinstance(meta, dict)
-            },
+        name: _fresh_dimension_entry(
+            name, lenient_scores, strict_scores, verified_strict_scores
         )
         for name in lenient_scores
     }
 
-    for data in state["dimension_scores"].values():
-        if not _unscored_subjective_dimension(data):
-            continue
-        for detectors_key in ("detectors", "strict_detectors"):
-            detectors = data.get(detectors_key)
-            if not isinstance(detectors, dict):
-                continue
-            meta = detectors.get("subjective_assessment")
-            if isinstance(meta, dict):
-                meta["configured_weight"] = 0.0
-
-    carried_forward_names: set[str] = set()
-    for dim_name, prev_data in prev_dim_scores.items():
-        if dim_name in state["dimension_scores"]:
-            continue
-        if not isinstance(prev_data, dict):
-            continue
-        if "subjective_assessment" in _detector_payload(prev_data.get("detectors")):
-            continue
-        cast(dict[str, Any], state["dimension_scores"])[dim_name] = _carried_forward_dimension(prev_data)
-        carried_forward_names.add(dim_name)
+    _zero_unscored_subjective_weights(state["dimension_scores"])
+    carried_forward_names = _carry_missing_dimensions(state, prev_dim_scores)
 
     # coverage metadata must not be projected onto it: it was listed among the
     _apply_scan_coverage_to_dimension_scores(
         state,
-        dimension_scores={
-            name: data
-            for name, data in state["dimension_scores"].items()
-            if name not in carried_forward_names
-        },
+        dimension_scores=_measured_dimension_scores(
+            state["dimension_scores"], carried_forward_names
+        ),
     )
     _publish_aggregate_scores(state, state["dimension_scores"])
+
+def _partial_scope_hits(
+    wanted: set[str],
+    payload_detectors: dict,
+    dim_name: str,
+) -> list[str]:
+    return sorted(
+        name
+        for name in wanted
+        if name in payload_detectors
+        or detector_policy(name).dimension == dim_name
+    )
+
+
+def _partial_scope_scopes(
+    hits: list[str],
+    scopes_by_detector: Mapping[str, object],
+) -> list[str]:
+    return sorted(
+        {
+            str(scope)
+            for detector in hits
+            for scope in coerce_mapping(scopes_by_detector).get(detector, ())
+            if isinstance(scope, str) and scope
+        }
+    )
+
+
+def _mark_dimension_partial_scope(
+    dim_name: str,
+    data: dict,
+    wanted: set[str],
+    scopes_by_detector: Mapping[str, object],
+) -> None:
+    payload_detectors = _detector_payload(data.get("detectors"))
+    hits = _partial_scope_hits(wanted, payload_detectors, dim_name)
+    if not hits:
+        return
+    data["partial_scope"] = True
+    data["partial_detectors"] = hits
+    data["partial_scopes"] = _partial_scope_scopes(hits, scopes_by_detector)
+
 
 def _mark_partial_scope_dimensions(
     state: StateModel,
@@ -331,26 +431,7 @@ def _mark_partial_scope_dimensions(
     for dim_name, data in coerce_mapping(state.get("dimension_scores")).items():
         if not isinstance(data, dict) or data.get("carried_forward"):
             continue
-        payload_detectors = _detector_payload(data.get("detectors"))
-        hits = sorted(
-            name
-            for name in wanted
-            if name in payload_detectors
-            or detector_policy(name).dimension == dim_name
-        )
-        if not hits:
-            continue
-        scopes = sorted(
-            {
-                str(scope)
-                for detector in hits
-                for scope in coerce_mapping(scopes_by_detector).get(detector, ())
-                if isinstance(scope, str) and scope
-            }
-        )
-        data["partial_scope"] = True
-        data["partial_detectors"] = hits
-        data["partial_scopes"] = scopes
+        _mark_dimension_partial_scope(dim_name, data, wanted, scopes_by_detector)
 
 
 def _carry_prior_mechanical_dimensions(state: StateModel) -> bool:

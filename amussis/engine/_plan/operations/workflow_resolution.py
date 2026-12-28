@@ -220,6 +220,39 @@ def ensure_triage_queue(plan: PlanModel) -> bool:
     return True
 
 
+def _counter_value(value: object) -> int:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return 0
+
+
+def _per_language_scan_totals(
+    state: Mapping[str, object],
+    entries: Mapping[str, Mapping[str, object]],
+) -> int:
+    raw = 0
+    deferred = 0
+    for entry in entries.values():
+        raw += max(0, _counter_value(entry.get("scan_count")))
+        deferred += max(
+            0, _counter_value(entry.get("deferred_scans_since_boundary"))
+        )
+    legacy_measurement = coerce_mapping(state.get("scan_metadata")).get(
+        "measure_only_scans_since_baseline"
+    )
+    deferred += max(0, _counter_value(legacy_measurement))
+    return max(0, raw - deferred)
+
+
+def _legacy_scan_totals(state: Mapping[str, object]) -> int:
+    raw = _counter_value(state.get("scan_count", 0))
+    metadata = coerce_mapping(state.get("scan_metadata"))
+    folded = _counter_value(metadata.get("deferred_scans_since_boundary")) + (
+        _counter_value(metadata.get("measure_only_scans_since_baseline"))
+    )
+    return max(0, raw - max(0, folded))
+
+
 def lifecycle_scan_count(state: Mapping[str, object]) -> int:
     """Raw scan count with non-boundary scans folded back out.
 
@@ -237,37 +270,8 @@ def lifecycle_scan_count(state: Mapping[str, object]) -> int:
     """
     entries = scan_metadata_by_lang(state)
     if entries:
-        raw = 0
-        deferred = 0
-        for entry in entries.values():
-            value = entry.get("scan_count")
-            if isinstance(value, int) and not isinstance(value, bool):
-                raw += max(0, value)
-            deferred_value = entry.get("deferred_scans_since_boundary")
-            if isinstance(deferred_value, int) and not isinstance(
-                deferred_value, bool
-            ):
-                deferred += max(0, deferred_value)
-        legacy_measurement = coerce_mapping(state.get("scan_metadata")).get(
-            "measure_only_scans_since_baseline"
-        )
-        if isinstance(legacy_measurement, int) and not isinstance(
-            legacy_measurement, bool
-        ):
-            deferred += max(0, legacy_measurement)
-        return max(0, raw - deferred)
-    raw_value = state.get("scan_count", 0)
-    raw = raw_value if isinstance(raw_value, int) and not isinstance(raw_value, bool) else 0
-    metadata = coerce_mapping(state.get("scan_metadata"))
-
-    def _counter(key: str) -> int:
-        value = metadata.get(key)
-        return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0
-
-    folded = _counter("deferred_scans_since_boundary") + _counter(
-        "measure_only_scans_since_baseline"
-    )
-    return max(0, raw - max(0, folded))
+        return _per_language_scan_totals(state, entries)
+    return _legacy_scan_totals(state)
 
 
 def scan_gate_status(
@@ -294,8 +298,7 @@ def scan_gate_status(
     return lifecycle_current > lifecycle_start, lifecycle_start, lifecycle_current
 
 
-def blocked_triage_stages(plan: PlanModel) -> dict[str, list[str]]:
-    """Return triage stages that are blocked by unmet dependencies."""
+def _present_triage_stage_names(plan: PlanModel) -> set[str]:
     order_set = set(coerce_sequence(plan.get("queue_order")))
     present_names = {
         name
@@ -307,24 +310,66 @@ def blocked_triage_stages(plan: PlanModel) -> dict[str, list[str]]:
             coerce_mapping(plan.get("epic_triage_meta"))
         )
     )
+    return present_names
+
+
+def _unmet_triage_prerequisites(
+    name: str, present_names: set[str], confirmed: set[str]
+) -> list[str]:
+    return [
+        prerequisite.stage_name
+        for prerequisite in TRIAGE_STAGE_PREREQUISITES.get(name, ())
+        if prerequisite.stage_name in present_names
+        and prerequisite.stage_name not in confirmed
+    ]
+
+
+def blocked_triage_stages(plan: PlanModel) -> dict[str, list[str]]:
+    """Return triage stages that are blocked by unmet dependencies."""
+    present_names = _present_triage_stage_names(plan)
     if not present_names:
         return {}
 
-    confirmed = confirmed_triage_stage_names(coerce_mapping(plan.get("epic_triage_meta")))
+    confirmed = confirmed_triage_stage_names(
+        coerce_mapping(plan.get("epic_triage_meta"))
+    )
 
     blocked: dict[str, list[str]] = {}
     for stage_id, name in zip(TRIAGE_STAGE_IDS, TRIAGE_STAGE_NAMES, strict=True):
         if name not in present_names or name in confirmed:
             continue
-        unmet = [
-            prerequisite.stage_name
-            for prerequisite in TRIAGE_STAGE_PREREQUISITES.get(name, ())
-            if prerequisite.stage_name in present_names
-            and prerequisite.stage_name not in confirmed
-        ]
+        unmet = _unmet_triage_prerequisites(name, present_names, confirmed)
         if unmet:
             blocked[stage_id] = [f"triage::{unmet[-1]}"]
     return blocked
+
+
+def _pattern_work_items(state: dict | None) -> Mapping[str, object]:
+    if not state:
+        return {}
+    return work_items_of(state) or coerce_mapping(state.get("issues"))
+
+
+def _matches_strategy_issue(pattern: str, issue_id: str) -> bool:
+    return issue_id.startswith(pattern) or fnmatch.fnmatch(issue_id, pattern)
+
+
+def _is_persisted_strategy_pattern(
+    pattern: str, work_items: Mapping[str, object]
+) -> bool:
+    if not pattern.startswith(STRATEGY_PREFIX):
+        return False
+    return any(_matches_strategy_issue(pattern, issue_id) for issue_id in work_items)
+
+
+def _is_synthetic_pattern(
+    pattern: str, persisted_strategy: set[str]
+) -> bool:
+    return (
+        is_synthetic_id(pattern)
+        and pattern not in persisted_strategy
+        and not _is_retired_subjective_id(pattern)
+    )
 
 
 def split_synthetic_patterns(
@@ -337,25 +382,17 @@ def split_synthetic_patterns(
     refuses them with the re-review teaching error instead of purging a
     queue row and printing a success line.
     """
-    work_items = (
-        (work_items_of(state) or coerce_mapping(state.get("issues"))) if state else {}
-    )
+    work_items = _pattern_work_items(state)
     persisted_strategy = {
         pattern
         for pattern in patterns
         if state is not None
-        and pattern.startswith(STRATEGY_PREFIX)
-        and any(
-            issue_id.startswith(pattern) or fnmatch.fnmatch(issue_id, pattern)
-            for issue_id in work_items
-        )
+        and _is_persisted_strategy_pattern(pattern, work_items)
     }
     synthetic = [
         pattern
         for pattern in patterns
-        if is_synthetic_id(pattern)
-        and pattern not in persisted_strategy
-        and not _is_retired_subjective_id(pattern)
+        if _is_synthetic_pattern(pattern, persisted_strategy)
     ]
     remaining = [pattern for pattern in patterns if pattern not in synthetic]
     return synthetic, remaining

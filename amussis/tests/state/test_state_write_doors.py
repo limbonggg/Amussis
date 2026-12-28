@@ -253,39 +253,19 @@ def test_a_command_reports_an_unusable_state_lock_as_exit_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """End to end: the CLI exits 1 naming the lock path, with no traceback."""
-    import amussis.cli as cli_mod
-
-    project = tmp_path / "project"
-    state_dir = project / ".amussis"
-    state_dir.mkdir(parents=True)
-    (project / "app.py").write_text("def f():\n    return 1\n", encoding="utf-8")
-    state_path = state_dir / "state.json"
-    _seed_state(state_path)
-    lock_path = _lock_path(state_path)
-    lock_path.mkdir()
-
-    monkeypatch.chdir(project)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "amussis",
-            "scan",
-            "--path",
-            ".",
-            "--state",
-            str(state_path),
-            "--no-badge",
-        ],
+    from amussis.tests._state_lock_helpers import (
+        prepare_unusable_lock_project,
+        run_scan_with_unusable_lock,
     )
 
-    with pytest.raises(SystemExit) as excinfo:
-        cli_mod.main()
-
-    assert excinfo.value.code == EXIT_FAILURE
-    captured = capsys.readouterr()
-    transcript = captured.out + captured.err
-    assert "Could not open the state lock" in transcript, transcript
-    assert str(lock_path) in transcript, transcript
-    assert "Traceback" not in transcript, transcript
-    assert "IsADirectoryError" not in transcript, transcript
+    project, state_path, _lock_path = prepare_unusable_lock_project(
+        tmp_path, _seed_state
+    )
+    transcript, lock_path = run_scan_with_unusable_lock(
+        monkeypatch,
+        capsys,
+        project=project,
+        state_path=state_path,
+    )
+    assert str(lock_path) in transcript
+    assert "Traceback" not in transcript

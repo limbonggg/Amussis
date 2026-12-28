@@ -50,6 +50,49 @@ def _record_line(detail: dict[str, Any]) -> int | None:
     return raw if isinstance(raw, int) and not isinstance(raw, bool) else None
 
 
+def _scan_numbered_lines(
+    lines: list[str], capped: bool
+) -> tuple[list[tuple[int, int]], bool, bool]:
+    numbered: list[tuple[int, int]] = []
+    tolerated_tail = False
+    unnumbered = False
+    for index, raw in enumerate(lines):
+        if not raw:
+            continue
+        parsed = split_line_number(raw)
+        if parsed is not None:
+            numbered.append((parsed[0], index))
+            continue
+        # A capped block can end mid-prefix; tolerate only that last line.
+        if capped and index == len(lines) - 1:
+            tolerated_tail = True
+        else:
+            unnumbered = True
+    return numbered, unnumbered, tolerated_tail
+
+
+def _single_numbered_line_ambiguous(
+    numbered: list[tuple[int, int]], line: int, tolerated_tail: bool
+) -> bool:
+    return len(numbered) == 1 and numbered[0][0] == line and not tolerated_tail
+
+
+def _numbered_line_complete(
+    numbered: list[tuple[int, int]],
+    *,
+    line: int,
+    line_count: int,
+    capped: bool,
+    complete_tail: bool,
+) -> bool:
+    if not any(number != line for number, _index in numbered):
+        return False
+    for number, index in numbered:
+        if number == line:
+            return not capped or index < line_count - 1 or complete_tail
+    return False
+
+
 def _line_fully_stored(content: str, line: int) -> bool:
     """Whether *line*'s source text is complete and recognisable in *content*.
 
@@ -66,41 +109,20 @@ def _line_fully_stored(content: str, line: int) -> bool:
     lines = content.splitlines()
     capped = len(content) >= 200
     complete_tail = content.endswith(("\n", "\r"))
-    numbered: list[tuple[int, int]] = []
-    tolerated_tail = False
-    unnumbered = False
-    for index, raw in enumerate(lines):
-        if not raw:
-            continue
-        parsed = split_line_number(raw)
-        if parsed is None:
-            # A capped block can end mid-prefix; tolerate only that last line.
-            if capped and index == len(lines) - 1:
-                tolerated_tail = True
-                continue
-            unnumbered = True
-            continue
-        numbered.append((parsed[0], index))
+    numbered, unnumbered, tolerated_tail = _scan_numbered_lines(lines, capped)
     if unnumbered and numbered:
         return False
     if not numbered and not capped:
         return True
-    if (
-        len(numbered) == 1
-        and numbered[0][0] == line
-        and not tolerated_tail
-    ):
+    if _single_numbered_line_ambiguous(numbered, line, tolerated_tail):
         return complete_tail
-    if not any(number != line for number, _index in numbered):
-        return False
-    for number, index in numbered:
-        if number == line:
-            return (
-                len(content) < 200
-                or index < len(lines) - 1
-                or complete_tail
-            )
-    return False
+    return _numbered_line_complete(
+        numbered,
+        line=line,
+        line_count=len(lines),
+        capped=capped,
+        complete_tail=complete_tail,
+    )
 
 
 def _security_digests(content: object, line: int | None) -> tuple[str, str] | None:
@@ -124,6 +146,35 @@ def _security_digests(content: object, line: int | None) -> tuple[str, str] | No
     return old_digest, new_digest
 
 
+def _parse_security_id(
+    issue_id: str,
+) -> tuple[list[str], re.Match[str]] | None:
+    parts = issue_id.split("::")
+    if len(parts) < 5 or parts[0] != "security" or parts[2] != "security":
+        return None
+    match = _DIGEST_RE.match(parts[4])
+    if match is None:
+        return None
+    return parts, match
+
+
+def _repairable_record_detail(item: object) -> dict[str, Any] | None:
+    detail = item.get("detail") if isinstance(item, dict) else None
+    if not isinstance(detail, dict):
+        return None
+    if "check_id" in detail:
+        # C++ security-tools ids keep their dedupe token and are never
+        # re-keyed from stored content.
+        return None
+    if not _bandit_provenance(detail):
+        return None
+    return detail
+
+
+def _rekeyed_id(parts: list[str], digest: str, occurrence: str) -> str:
+    return "::".join(parts[:4] + [digest + occurrence] + parts[5:])
+
+
 def _security_id_pair(
     issue_id: str, item: dict[str, Any]
 ) -> tuple[str, str] | None:
@@ -132,19 +183,12 @@ def _security_id_pair(
     Derived from the stored content whichever scheme the current id uses, so
     stale plan refs can be repaired even after the records were re-keyed.
     """
-    parts = issue_id.split("::")
-    if len(parts) < 5 or parts[0] != "security" or parts[2] != "security":
+    parsed = _parse_security_id(issue_id)
+    if parsed is None:
         return None
-    match = _DIGEST_RE.match(parts[4])
-    if match is None:
-        return None
-    detail = item.get("detail") if isinstance(item, dict) else None
-    record_detail = detail if isinstance(detail, dict) else {}
-    if "check_id" in record_detail:
-        # C++ security-tools ids keep their dedupe token and are never
-        # re-keyed from stored content.
-        return None
-    if not _bandit_provenance(record_detail):
+    parts, match = parsed
+    record_detail = _repairable_record_detail(item)
+    if record_detail is None:
         return None
     digests = _security_digests(
         record_detail.get("content"), _record_line(record_detail)
@@ -154,14 +198,31 @@ def _security_id_pair(
     old_digest, new_digest = digests
     occurrence = match.group(2) or ""
     if match.group(1) == old_digest:
-        return issue_id, "::".join(
-            parts[:4] + [new_digest + occurrence] + parts[5:]
-        )
+        return issue_id, _rekeyed_id(parts, new_digest, occurrence)
     if match.group(1) == new_digest:
-        return "::".join(
-            parts[:4] + [old_digest + occurrence] + parts[5:]
-        ), issue_id
+        return _rekeyed_id(parts, old_digest, occurrence), issue_id
     return None
+
+
+def _occurrence_id_parts(
+    issue_id: str, old_id: str
+) -> tuple[list[str], list[str], re.Match[str], re.Match[str]] | None:
+    parts = issue_id.split("::")
+    old_parts = old_id.split("::")
+    if len(parts) < 5 or len(old_parts) < 5:
+        return None
+    current = _DIGEST_RE.match(parts[4])
+    old = _DIGEST_RE.match(old_parts[4])
+    if current is None or old is None:
+        return None
+    occurrence = current.group(2)
+    if not occurrence or old.group(2) != occurrence:
+        return None
+    return parts, old_parts, current, old
+
+
+def _id_with_digest(parts: list[str], digest: str) -> str:
+    return "::".join(parts[:4] + [digest] + parts[5:])
 
 
 def _undosed_legacy_spelling(
@@ -178,21 +239,14 @@ def _undosed_legacy_spelling(
     record (the collision that caused the dosing) and the undosed legacy id
     is not itself live (then that record owns the spelling).
     """
-    parts = issue_id.split("::")
-    old_parts = old_id.split("::")
-    if len(parts) < 5 or len(old_parts) < 5:
+    parsed = _occurrence_id_parts(issue_id, old_id)
+    if parsed is None:
         return None
-    current = _DIGEST_RE.match(parts[4])
-    old = _DIGEST_RE.match(old_parts[4])
-    if current is None or old is None:
-        return None
-    occurrence = current.group(2)
-    if not occurrence or old.group(2) != occurrence:
-        return None
-    base_id = "::".join(parts[:4] + [current.group(1)] + parts[5:])
+    parts, old_parts, current, old = parsed
+    base_id = _id_with_digest(parts, current.group(1))
     if base_id == issue_id or base_id not in live_ids:
         return None
-    undosed = "::".join(old_parts[:4] + [old.group(1)] + old_parts[5:])
+    undosed = _id_with_digest(old_parts, old.group(1))
     if undosed == old_id or undosed in live_ids:
         return None
     return undosed

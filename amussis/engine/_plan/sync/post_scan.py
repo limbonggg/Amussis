@@ -125,6 +125,49 @@ def plan_path_for_state_path(state_path: Path | None) -> Path | None:
     return state_path
 
 
+def _valid_issue_ids(items: dict[str, Any]) -> set[str]:
+    return {fid for fid in items if isinstance(fid, str) and fid}
+
+
+def _sibling_issue_ids(sibling: Path, payload: dict[str, Any]) -> set[str] | None:
+    if not isinstance(payload.get("work_items"), dict) and not isinstance(
+        payload.get("issues"), dict
+    ):
+        # A parsed doc with no issue mapping is not a readable
+        # state: ids it may own stay possibly alive (fail closed),
+        # mirroring the absent-language sweep's document check.
+        # An empty mapping still counts as readable-but-empty.
+        logger.warning(
+            "Sibling state %s has no issue mapping; treating its ids "
+            "as possibly alive",
+            sibling,
+        )
+        return None
+    return _valid_issue_ids(
+        work_items_of(payload) or coerce_mapping(payload.get("issues"))
+    )
+
+
+def _update_known_ids_from_siblings(
+    state_path: Path,
+    known_ids: set[str],
+) -> bool:
+    has_unreadable = False
+    for sibling in sorted(state_path.parent.glob("state-*.json")):
+        if sibling.name == state_path.name:
+            continue
+        payload = _read_sibling_state(sibling)
+        if payload is None:
+            has_unreadable = True
+            continue
+        sibling_ids = _sibling_issue_ids(sibling, payload)
+        if sibling_ids is None:
+            has_unreadable = True
+            continue
+        known_ids.update(sibling_ids)
+    return has_unreadable
+
+
 def collect_known_issue_ids(
     state_path: Path | None,
     state: StateModel,
@@ -148,35 +191,8 @@ def collect_known_issue_ids(
     if state_path is None:
         return None, False
     items = work_items_of(state) or coerce_mapping(state.get("issues"))
-    known_ids = {fid for fid in items if isinstance(fid, str) and fid}
-    has_unreadable = False
-    for sibling in sorted(state_path.parent.glob("state-*.json")):
-        if sibling.name == state_path.name:
-            continue
-        payload = _read_sibling_state(sibling)
-        if payload is None:
-            has_unreadable = True
-            continue
-        if not isinstance(payload.get("work_items"), dict) and not isinstance(
-            payload.get("issues"), dict
-        ):
-            # A parsed doc with no issue mapping is not a readable
-            # state: ids it may own stay possibly alive (fail closed),
-            # mirroring the absent-language sweep's document check.
-            # An empty mapping still counts as readable-but-empty.
-            logger.warning(
-                "Sibling state %s has no issue mapping; treating its ids "
-                "as possibly alive",
-                sibling,
-            )
-            has_unreadable = True
-            continue
-        sibling_items = (
-            work_items_of(payload) or coerce_mapping(payload.get("issues"))
-        )
-        known_ids.update(
-            fid for fid in sibling_items if isinstance(fid, str) and fid
-        )
+    known_ids = _valid_issue_ids(items)
+    has_unreadable = _update_known_ids_from_siblings(state_path, known_ids)
     return known_ids, has_unreadable
 
 
@@ -287,37 +303,25 @@ def reconcile_plan_post_scan(
         )
 
 
-def _reconcile_plan_post_scan_locked(
-    *,
-    plan_path: Path | None,
-    state: StateModel,
-    state_path: Path | None,
-    config: Any,
-    force_rescan: bool,
+@dataclass(frozen=True)
+class _PostScanProgress:
+    known_ids: set[str] | None
+    has_unreadable_sibling: bool
+    boundary_crossed: bool
+    rescan_reset_count: int
+    resurfaced_count: int
+    dirty: bool
+    statuses_after: dict[str, Any]
+
+
+def _reconcile_post_scan_progress(
+    plan: PlanModel, state: StateModel, *, state_path: Path | None,
+    raw_members: dict[str, list[str]] | None, phase_before: str | None,
+    force_rescan: bool, config: Any,
     persist_state: Callable[[], None] | None,
-    sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
     on_boundary_verdict: Callable[[bool], None],
-) -> PostScanOutcome | None:
-    """Body of :func:`reconcile_plan_post_scan`; the state lock is held."""
-    loaded = load_reconciliation_plan(
-        state,
-        plan_path=plan_path,
-        state_path=state_path,
-        resolve_status=resolve_plan_load_status,
-        logger=logger,
-    )
-    if loaded is None:
-        return None
-    plan, raw_members = loaded
-
-    phase_before = current_lifecycle_phase(plan)
-
-    # ``--force-rescan`` is the attested cycle reset: it always crosses
-    # the boundary, fires the disruptive cycle reset, and refreshes the
-    # preserved baseline (see the ``sync_cycle_meta`` callback). The
-    # verdict is known upfront here, so announce it before the
-    # carry-forward below reads the folded lifecycle count; the
-    # post-structural announcement further down is skipped on this path.
+) -> _PostScanProgress:
+    """Run the prelude, structural reconciliation, verdict and stats sync."""
     boundary_announced, rescan_reset_count, dirty = apply_force_rescan_prelude(
         plan,
         state,
@@ -336,12 +340,6 @@ def _reconcile_plan_post_scan_locked(
         raw_members=raw_members,
     )
     dirty = post_scan_changed or dirty
-    # Post-structural verdict is truth: a scan whose supersession drains
-    # the queue IS the boundary scan (the pre-gate contract). The
-    # pre-merge peek only predicted merge-time options; when this verdict
-    # flips that prediction, ``on_boundary_verdict`` corrects the stamps
-    # the merge wrote here, before the boundary pipeline or any tick
-    # reads the folded lifecycle count.
     boundary_crossed = compute_boundary_crossed(
         state,
         plan,
@@ -360,42 +358,31 @@ def _reconcile_plan_post_scan_locked(
         persist_state=persist_state,
         recompute=recompute_stats,
     )
-
-    # ``reconcile_plan`` is the boundary pipeline: it injects synthetic
-    # workflow items and rewrites the persisted lifecycle phase. A plain
-    # mid-queue scan must not run it — structural reconciliation above
-    # keeps mechanical ids honest; subjective pruning waits for the
-    # boundary scan. ``sync_cycle_meta`` receives the same verdict so
-    # every lifecycle tick keys on the boundary, not the scan.
-    boundary = run_boundary_pipeline(
-        plan,
-        state,
-        boundary_crossed=boundary_crossed,
-        force_rescan=force_rescan,
-        config=config,
+    return _PostScanProgress(
         known_ids=known_ids,
         has_unreadable_sibling=has_unreadable_sibling,
-        reconcile=reconcile_plan,
-        sync_cycle_meta=sync_cycle_meta,
+        boundary_crossed=boundary_crossed,
+        rescan_reset_count=rescan_reset_count,
+        resurfaced_count=resurfaced_count,
+        dirty=dirty,
+        statuses_after=statuses_after,
     )
-    result = boundary.result
-    postflight_changed = boundary.postflight_changed
-    dirty = boundary.dirty or dirty
 
-    statuses_final = snapshot_issue_statuses(state)
-    if refresh_statistics_on_status_change(
-        state,
-        statuses_before=statuses_after,
-        statuses_after=statuses_final,
-        config=config,
-        persist_state=None,
-        recompute=recompute_stats,
-    ):
-        # The boundary pipeline can reopen protected triage artifacts after
-        # the status sync above; saving with stats_fresh would then persist
-        # scores that still describe the closed state.
-        dirty = True
 
+def _persist_post_scan_outcome(
+    *,
+    plan: PlanModel,
+    state: StateModel,
+    plan_path: Path | None,
+    state_path: Path | None,
+    persist_state: Callable[[], None] | None,
+    phase_before: str | None,
+    result: ReconcileResult | None,
+    resurfaced_count: int,
+    rescan_reset_count: int,
+    postflight_changed: bool,
+    dirty: bool,
+) -> PostScanOutcome:
     persisted = persist_reconciled_plan(
         state=state,
         plan=plan,
@@ -423,6 +410,79 @@ def _reconcile_plan_post_scan_locked(
         dirty=persisted.dirty,
         save_succeeded=persisted.save_succeeded,
         rolled_back=persisted.rolled_back,
+    )
+
+
+def _reconcile_plan_post_scan_locked(
+    *,
+    plan_path: Path | None,
+    state: StateModel,
+    state_path: Path | None,
+    config: Any,
+    force_rescan: bool,
+    persist_state: Callable[[], None] | None,
+    sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
+    on_boundary_verdict: Callable[[bool], None],
+) -> PostScanOutcome | None:
+    """Body of :func:`reconcile_plan_post_scan`; the state lock is held."""
+    loaded = load_reconciliation_plan(
+        state,
+        plan_path=plan_path,
+        state_path=state_path,
+        resolve_status=resolve_plan_load_status,
+        logger=logger,
+    )
+    if loaded is None:
+        return None
+    plan, raw_members = loaded
+
+    phase_before = current_lifecycle_phase(plan)
+    progress = _reconcile_post_scan_progress(
+        plan, state, state_path=state_path, raw_members=raw_members,
+        phase_before=phase_before, force_rescan=force_rescan, config=config,
+        persist_state=persist_state, on_boundary_verdict=on_boundary_verdict,
+    )
+    boundary = run_boundary_pipeline(
+        plan,
+        state,
+        boundary_crossed=progress.boundary_crossed,
+        force_rescan=force_rescan,
+        config=config,
+        known_ids=progress.known_ids,
+        has_unreadable_sibling=progress.has_unreadable_sibling,
+        reconcile=reconcile_plan,
+        sync_cycle_meta=sync_cycle_meta,
+    )
+    result = boundary.result
+    postflight_changed = boundary.postflight_changed
+    dirty = boundary.dirty or progress.dirty
+
+    statuses_final = snapshot_issue_statuses(state)
+    if refresh_statistics_on_status_change(
+        state,
+        statuses_before=progress.statuses_after,
+        statuses_after=statuses_final,
+        config=config,
+        persist_state=None,
+        recompute=recompute_stats,
+    ):
+        # The boundary pipeline can reopen protected triage artifacts after
+        # the status sync above; saving with stats_fresh would then persist
+        # scores that still describe the closed state.
+        dirty = True
+
+    return _persist_post_scan_outcome(
+        state=state,
+        plan=plan,
+        plan_path=plan_path,
+        state_path=state_path,
+        persist_state=persist_state,
+        phase_before=phase_before,
+        result=result,
+        resurfaced_count=progress.resurfaced_count,
+        rescan_reset_count=progress.rescan_reset_count,
+        postflight_changed=postflight_changed,
+        dirty=dirty,
     )
 
 

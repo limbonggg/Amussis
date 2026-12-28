@@ -25,6 +25,9 @@ from amussis.engine._state.merge_issues import (
 )
 from amussis.engine._state.merge_options import MergeScanOptions
 from amussis.engine._state.merge_scan_flow import (
+    DetectorCoverage,
+    DispositionOutcome,
+    UpsertedScan,
     apply_scan_dispositions,
     derive_detector_coverage,
     finalize_merge_scan,
@@ -60,6 +63,42 @@ def _latest_trusted_assessment_import_timestamp(state: StateModel) -> str:
     return ""
 
 
+def _find_assessment_import_entry(
+    state_map: Mapping[str, Any], import_id: object
+) -> dict | None:
+    for entry in reversed(
+        cast(Sequence[object], state_map.get("assessment_import_audit", []) or [])
+    ):
+        if isinstance(entry, dict) and entry.get("assessment_import_id") == import_id:
+            return entry
+    return None
+
+
+def _import_entry_is_fresh(state_map: Mapping[str, Any], entry: dict) -> bool:
+    scan_count = entry.get("reconciled_scan_count")
+    return (
+        entry.get("mode") in TRUSTED_ASSESSMENT_MODES
+        and isinstance(scan_count, int)
+        and not isinstance(scan_count, bool)
+        and scan_count_for_lang(state_map) == scan_count + 1
+    )
+
+
+def _assessment_after_latest_import(
+    payload: dict[str, Any],
+    previous_last_scan: str,
+    latest_trusted_import_ts: str,
+) -> bool:
+    if previous_last_scan == "" or latest_trusted_import_ts == "":
+        return False
+    if latest_trusted_import_ts <= previous_last_scan:
+        return False
+    assessed_at = str(payload.get("assessed_at", "")).strip()
+    if assessed_at == "":
+        return False
+    return assessed_at >= latest_trusted_import_ts
+
+
 def _preserve_fresh_assessment_on_reconcile(
     payload: dict[str, Any],
     *,
@@ -77,25 +116,62 @@ def _preserve_fresh_assessment_on_reconcile(
     state_map: Mapping[str, Any] = state if state is not None else {}
     import_id = payload.get("assessment_import_id")
     if import_id:
-        for entry in reversed(cast(Sequence[object], state_map.get("assessment_import_audit", []) or [])):
-            if not isinstance(entry, dict) or entry.get("assessment_import_id") != import_id:
-                continue
-            scan_count = entry.get("reconciled_scan_count")
-            return (
-                entry.get("mode") in TRUSTED_ASSESSMENT_MODES
-                and isinstance(scan_count, int)
-                and not isinstance(scan_count, bool)
-                and scan_count_for_lang(state_map) == scan_count + 1
-            )
-        return False
-    if previous_last_scan == "" or latest_trusted_import_ts == "":
-        return False
-    if latest_trusted_import_ts <= previous_last_scan:
-        return False
-    assessed_at = str(payload.get("assessed_at", "")).strip()
-    if assessed_at == "":
-        return False
-    return assessed_at >= latest_trusted_import_ts
+        entry = _find_assessment_import_entry(state_map, import_id)
+        if entry is None:
+            return False
+        return _import_entry_is_fresh(state_map, entry)
+    return _assessment_after_latest_import(
+        payload, previous_last_scan, latest_trusted_import_ts
+    )
+
+
+def _detector_subjective_dims(detector: str) -> tuple[str, ...]:
+    det_meta = get_detector_meta(detector)
+    return det_meta.subjective_dimensions if det_meta else ()
+
+
+def _affected_dimensions_for_detector(
+    detector: str, assessments: Mapping[str, object]
+) -> set[str]:
+    meta = DETECTORS.get(detector)
+    if meta is None or not meta.marks_dims_stale:
+        return set()
+    dims = _detector_subjective_dims(detector)
+    if dims:
+        return set(dims)
+    return {
+        dim
+        for dim in assessments
+        if isinstance(dim, str) and dim.strip()
+    }
+
+
+def _maybe_mark_dimension_stale(
+    dimension: str,
+    assessments: Mapping[str, object],
+    *,
+    now: str,
+    previous_last_scan: str,
+    latest_trusted_import_ts: str,
+    state: StateModel,
+) -> None:
+    if dimension not in assessments:
+        return
+    payload = assessments[dimension]
+    if not isinstance(payload, dict):
+        return
+    if payload.get("needs_review_refresh"):
+        return
+    if _preserve_fresh_assessment_on_reconcile(
+        payload,
+        previous_last_scan=previous_last_scan,
+        latest_trusted_import_ts=latest_trusted_import_ts,
+        state=state,
+    ):
+        return
+    payload["needs_review_refresh"] = True
+    payload["refresh_reason"] = "mechanical_issues_changed"
+    payload["stale_since"] = now
 
 
 def _mark_stale_on_mechanical_change(
@@ -116,18 +192,8 @@ def _mark_stale_on_mechanical_change(
 
     affected_dims: set[str] = set()
     for detector in changed_detectors:
-        meta = DETECTORS.get(detector)
-        if meta is None or not meta.marks_dims_stale:
-            continue
-        det_meta = get_detector_meta(detector)
-        dims = det_meta.subjective_dimensions if det_meta else ()
-        if dims:
-            affected_dims.update(dims)
-            continue
         affected_dims.update(
-            dim
-            for dim in assessments
-            if isinstance(dim, str) and dim.strip()
+            _affected_dimensions_for_detector(detector, assessments)
         )
 
     if not affected_dims:
@@ -135,23 +201,14 @@ def _mark_stale_on_mechanical_change(
 
     latest_trusted_import_ts = _latest_trusted_assessment_import_timestamp(state)
     for dimension in sorted(affected_dims):
-        if dimension not in assessments:
-            continue
-        payload = assessments[dimension]
-        if not isinstance(payload, dict):
-            continue
-        if payload.get("needs_review_refresh"):
-            continue
-        if _preserve_fresh_assessment_on_reconcile(
-            payload,
+        _maybe_mark_dimension_stale(
+            dimension,
+            assessments,
+            now=now,
             previous_last_scan=previous_last_scan,
             latest_trusted_import_ts=latest_trusted_import_ts,
             state=state,
-        ):
-            continue
-        payload["needs_review_refresh"] = True
-        payload["refresh_reason"] = "mechanical_issues_changed"
-        payload["stale_since"] = now
+        )
 
 
 def _snapshot_potentials(state: StateModel) -> dict[str, Any]:
@@ -173,56 +230,154 @@ def _snapshot_potentials(state: StateModel) -> dict[str, Any]:
     }
 
 
+def _normalize_current_issues(state: StateModel, current_issues: list[dict]) -> None:
+    ensure_state_defaults(state)
+    for issue in current_issues:
+        if isinstance(issue, dict):
+            ensure_work_item_semantics(issue)
+
+
+def _scan_snapshots(
+    state: StateModel, options: MergeScanOptions
+) -> tuple[dict[str, Any], dict[str, Any], Any, Any]:
+    # Attribution explains the headline delta, and the headline scores the
+    # full known-open inventory -- so both snapshots read the full inventory,
+    # not each scan's scope. Scoped snapshots would attribute a narrowed
+    # re-scan's scope change as if carried debt had been fixed.
+    previous_items = (
+        scoring_item_snapshot(state["work_items"]) if options.record_scan else {}
+    )
+    # Snapshot unconditionally: the suspect guard also needs the previous
+    # scan's detector inventory (see the ran-detector derivation below).
+    previous_potentials = _snapshot_potentials(state)
+    previous_dimension_scores = (
+        copy.deepcopy(state.get("dimension_scores")) if options.record_scan else None
+    )
+    previous_score = (
+        state.get("objective_score") if options.record_scan else None
+    )
+    return (
+        previous_items,
+        previous_potentials,
+        previous_dimension_scores,
+        previous_score,
+    )
+
+
+def _merge_scan_inputs(
+    state: StateModel,
+    current_issues: list[dict],
+    options: MergeScanOptions,
+    *,
+    now: str,
+    previous_potentials: dict[str, Any],
+) -> tuple[UpsertedScan, DetectorCoverage, DispositionOutcome]:
+    prepare_merge_inputs(state, options, now=now)
+    upserted = upsert_scan_issues(state, current_issues, options, now=now)
+    coverage = derive_detector_coverage(
+        state,
+        options,
+        existing=upserted.existing,
+        current_by_detector=upserted.current_by_detector,
+        previous_potentials=previous_potentials,
+    )
+    dispositions = apply_scan_dispositions(
+        options,
+        coverage,
+        existing=upserted.existing,
+        current_ids=upserted.current_ids,
+        now=now,
+    )
+    return upserted, coverage, dispositions
+
+
+def _scan_score_attribution(
+    state: StateModel,
+    *,
+    previous_last_scan: str,
+    previous_items: dict[str, Any],
+    previous_potentials: dict[str, Any],
+    previous_dimension_scores: Any,
+    previous_score: Any,
+    current_dimension_scores: Any,
+    current_score: Any,
+) -> Any:
+    if not previous_last_scan:
+        return None
+    return compute_score_attribution(
+        previous_items,
+        scoring_item_snapshot(state["work_items"]),
+        previous_potentials,
+        _snapshot_potentials(state),
+        mode="lenient",
+        previous_score=previous_score,
+        current_score=current_score,
+        previous_dimension_scores=previous_dimension_scores,
+        current_dimension_scores=current_dimension_scores,
+    ).to_payload()
+
+
+def _record_scan_history(
+    state: StateModel,
+    options: MergeScanOptions,
+    *,
+    now: str,
+    previous_last_scan: str,
+    previous_snapshots: tuple[dict[str, Any], dict[str, Any], Any, Any],
+    upserted: UpsertedScan,
+    dispositions: DispositionOutcome,
+) -> None:
+    if not options.record_scan:
+        return
+    previous_items, previous_potentials, previous_dimension_scores, previous_score = (
+        previous_snapshots
+    )
+    current_dimension_scores = copy.deepcopy(state.get("dimension_scores"))
+    current_score = state.get("objective_score")
+    score_attribution = _scan_score_attribution(
+        state,
+        previous_last_scan=previous_last_scan,
+        previous_items=previous_items,
+        previous_potentials=previous_potentials,
+        previous_dimension_scores=previous_dimension_scores,
+        previous_score=previous_score,
+        current_dimension_scores=current_dimension_scores,
+        current_score=current_score,
+    )
+    _append_scan_history(
+        state,
+        now=now,
+        lang=options.lang,
+        new_count=upserted.new_count,
+        auto_resolved=dispositions.auto_resolved,
+        ignored_count=upserted.ignored_count,
+        raw_issues=upserted.raw_issues,
+        suppressed_pct=upserted.suppressed_pct,
+        ignore_pattern_count=len(upserted.ignore_patterns),
+        score_attribution=score_attribution,
+    )
+
+
 def merge_scan(
     state: StateModel,
     current_issues: list[dict],
     options: MergeScanOptions | None = None,
 ) -> ScanDiff:
     """Merge a fresh scan into existing state and return a diff summary."""
-    ensure_state_defaults(state)
-    for issue in current_issues:
-        if isinstance(issue, dict):
-            ensure_work_item_semantics(issue)
+    _normalize_current_issues(state, current_issues)
     resolved_options = options or MergeScanOptions()
 
     previous_last_scan = last_scan_for_lang(state, resolved_options.lang)
-    # Attribution explains the headline delta, and the headline scores the
-    # full known-open inventory -- so both snapshots read the full inventory,
-    # not each scan's scope. Scoped snapshots would attribute a narrowed
-    # re-scan's scope change as if carried debt had been fixed.
-    previous_items = (
-        scoring_item_snapshot(state["work_items"])
-        if resolved_options.record_scan
-        else {}
-    )
-    # Snapshot unconditionally: the suspect guard also needs the previous
-    # scan's detector inventory (see the ran-detector derivation below).
-    previous_potentials = _snapshot_potentials(state)
-    previous_dimension_scores = (
-        copy.deepcopy(state.get("dimension_scores"))
-        if resolved_options.record_scan
-        else None
-    )
-    previous_score = (
-        state.get("objective_score") if resolved_options.record_scan else None
-    )
+    previous_snapshots = _scan_snapshots(state, resolved_options)
+    previous_potentials = previous_snapshots[1]
     now = utc_now()
 
-    prepare_merge_inputs(state, resolved_options, now=now)
-    upserted = upsert_scan_issues(state, current_issues, resolved_options, now=now)
-    coverage = derive_detector_coverage(
+    upserted, coverage, dispositions = _merge_scan_inputs(
         state,
+        current_issues,
         resolved_options,
-        existing=upserted.existing,
-        current_by_detector=upserted.current_by_detector,
-        previous_potentials=previous_potentials,
-    )
-    dispositions = apply_scan_dispositions(
-        resolved_options,
-        coverage,
-        existing=upserted.existing,
-        current_ids=upserted.current_ids,
         now=now,
+        previous_potentials=previous_potentials,
     )
 
     changed_detectors = upserted.upsert_changed | dispositions.resolve_changed
@@ -239,36 +394,15 @@ def merge_scan(
         scan_path=resolved_options.scan_path,
         subjective_integrity_target=resolved_options.subjective_integrity_target,
     )
-    if resolved_options.record_scan:
-        current_dimension_scores = copy.deepcopy(state.get("dimension_scores"))
-        current_score = state.get("objective_score")
-        score_attribution = (
-            compute_score_attribution(
-                previous_items,
-                scoring_item_snapshot(state["work_items"]),
-                previous_potentials,
-                _snapshot_potentials(state),
-                mode="lenient",
-                previous_score=previous_score,
-                current_score=current_score,
-                previous_dimension_scores=previous_dimension_scores,
-                current_dimension_scores=current_dimension_scores,
-            ).to_payload()
-            if previous_last_scan
-            else None
-        )
-        _append_scan_history(
-            state,
-            now=now,
-            lang=resolved_options.lang,
-            new_count=upserted.new_count,
-            auto_resolved=dispositions.auto_resolved,
-            ignored_count=upserted.ignored_count,
-            raw_issues=upserted.raw_issues,
-            suppressed_pct=upserted.suppressed_pct,
-            ignore_pattern_count=len(upserted.ignore_patterns),
-            score_attribution=score_attribution,
-        )
+    _record_scan_history(
+        state,
+        resolved_options,
+        now=now,
+        previous_last_scan=previous_last_scan,
+        previous_snapshots=previous_snapshots,
+        upserted=upserted,
+        dispositions=dispositions,
+    )
 
     return finalize_merge_scan(
         state,

@@ -14,7 +14,7 @@ from amussis.engine._plan.operations.cluster.sync import (
     sync_subjective_clusters as _sync_subjective_clusters,
 )
 from amussis.engine._plan.operations.cluster.semantics import cluster_is_active
-from amussis.engine._plan.schema.constants import AUTO_PREFIX
+from amussis.engine._plan.schema.constants import AUTO_PREFIX, is_synthetic_id
 from amussis.engine._plan.policy.subjective import SubjectiveVisibility
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.schema import ensure_plan_defaults
@@ -177,6 +177,98 @@ def _sync_auto_clusters(
     return changes
 
 
+def _cluster_dicts(plan: PlanModel) -> list[dict]:
+    return [
+        cluster
+        for cluster in coerce_mapping(plan["clusters"]).values()
+        if isinstance(cluster, dict)
+    ]
+
+
+def _nonempty_issue_ids(cluster: dict) -> set[str]:
+    return {
+        issue_id
+        for issue_id in coerce_sequence(cluster.get("issue_ids"))
+        if isinstance(issue_id, str) and issue_id
+    }
+
+
+def _cluster_candidate_ids(clusters: list[dict]) -> set[str]:
+    candidate_ids: set[str] = set()
+    for cluster in clusters:
+        candidate_ids |= _nonempty_issue_ids(cluster)
+    return candidate_ids
+
+
+def _evictable_cluster_ids(cluster: dict, protected_ids: set[str]) -> set[str]:
+    return {
+        issue_id
+        for issue_id in _nonempty_issue_ids(cluster)
+        if issue_id not in protected_ids and not is_synthetic_id(issue_id)
+    }
+
+
+def _cluster_stays_active(cluster: dict) -> bool:
+    return bool(
+        not cluster.get("auto")
+        or cluster.get("user_modified")
+        or cluster_is_active(cluster)
+    )
+
+
+def _active_auto_clusters(plan: PlanModel) -> list[dict]:
+    return [
+        cluster
+        for cluster in _cluster_dicts(plan)
+        if cluster.get("auto") and cluster_is_active(cluster)
+    ]
+
+
+def _evict_queue_ids(
+    plan: PlanModel,
+    order: list[str],
+    evict_ids: set[str],
+) -> tuple[list[str], int]:
+    if not evict_ids:
+        return order, 0
+    before = len(order)
+    plan["queue_order"] = [oid for oid in order if oid not in evict_ids]
+    filtered = plan["queue_order"]
+    return filtered, before - len(filtered)
+
+
+def _should_enqueue_issue_id(
+    issue_id: object,
+    existing: set[str],
+    skipped: set[str],
+    protected_ids: set[str],
+) -> bool:
+    if not isinstance(issue_id, str) or not issue_id:
+        return False
+    return (
+        issue_id not in skipped
+        and issue_id not in existing
+        and issue_id not in protected_ids
+    )
+
+
+def _append_cluster_queue_ids(
+    cluster: dict,
+    order: list[str],
+    existing: set[str],
+    skipped: set[str],
+    protected_ids: set[str],
+) -> int:
+    added = 0
+    for issue_id in coerce_sequence(cluster.get("issue_ids")):
+        if not _should_enqueue_issue_id(issue_id, existing, skipped, protected_ids):
+            continue
+        order.append(issue_id)
+        existing.add(issue_id)
+        added += 1
+    return added
+
+
 def _evictable_auto_cluster_issue_ids(plan: PlanModel) -> set[str]:
     """Return queue_order IDs that belong to non-active auto-clusters.
 
@@ -189,44 +281,18 @@ def _evictable_auto_cluster_issue_ids(plan: PlanModel) -> set[str]:
     Synthetic IDs (subjective::*, triage::*, workflow::*) are never evicted
     here — their lifecycle is managed by sync_subjective_dimensions.
     """
-    from amussis.engine._plan.schema.constants import is_synthetic_id
-
-    clusters = [
-        cluster
-        for cluster in coerce_mapping(plan["clusters"]).values()
-        if isinstance(cluster, dict)
-    ]
-    candidate_ids = {
-        issue_id
-        for cluster in clusters
-        for issue_id in coerce_sequence(cluster.get("issue_ids"))
-        if isinstance(issue_id, str) and issue_id
-    }
+    clusters = _cluster_dicts(plan)
+    candidate_ids = _cluster_candidate_ids(clusters)
     protected_ids = guarded_protected_ids(plan, candidates=candidate_ids)
 
     active_ids: set[str] = set()
     inactive_ids: set[str] = set()
     for cluster in clusters:
-        ids = {
-            issue_id
-            for issue_id in coerce_sequence(cluster.get("issue_ids"))
-            if (
-                isinstance(issue_id, str)
-                and issue_id
-                and issue_id not in protected_ids
-                and not is_synthetic_id(issue_id)
-            )
-        }
-        if not cluster.get("auto"):
-            active_ids |= ids
-            continue
-        # A user-modified auto cluster keeps its members queued
-        # even when detector policy would demote it to review — the
-        # user promoted this work, eviction must not strand it.
-        if cluster.get("user_modified"):
-            active_ids |= ids
-            continue
-        if cluster_is_active(cluster):
+        ids = _evictable_cluster_ids(cluster, protected_ids)
+        # A user-modified auto cluster keeps its members queued even when
+        # detector policy would demote it to review — the user promoted this
+        # work, eviction must not strand it.
+        if _cluster_stays_active(cluster):
             active_ids |= ids
         else:
             inactive_ids |= ids
@@ -236,46 +302,17 @@ def _evictable_auto_cluster_issue_ids(plan: PlanModel) -> set[str]:
 def _sync_active_auto_cluster_queue_membership(plan: PlanModel) -> int:
     order: list[str] = coerce_sequence(plan["queue_order"])
     skipped = set(coerce_mapping(plan["skipped"]).keys())
-    existing = set(order)
-    active_clusters = [
-        cluster
-        for cluster in coerce_mapping(plan["clusters"]).values()
-        if isinstance(cluster, dict)
-        and cluster.get("auto")
-        and cluster_is_active(cluster)
-    ]
+    active_clusters = _active_auto_clusters(plan)
     protected_ids = guarded_protected_ids(
-        plan,
-        candidates={
-            issue_id
-            for cluster in active_clusters
-            for issue_id in coerce_sequence(cluster.get("issue_ids"))
-            if isinstance(issue_id, str) and issue_id
-        },
+        plan, candidates=_cluster_candidate_ids(active_clusters)
     )
-    changes = 0
-
     evict_ids = _evictable_auto_cluster_issue_ids(plan)
-    if evict_ids:
-        before = len(order)
-        plan["queue_order"] = [oid for oid in order if oid not in evict_ids]
-        order = plan["queue_order"]
-        existing = set(order)
-        changes += before - len(order)
-
+    order, changes = _evict_queue_ids(plan, order, evict_ids)
+    existing = set(order)
     for cluster in active_clusters:
-        for issue_id in coerce_sequence(cluster.get("issue_ids")):
-            if (
-                not isinstance(issue_id, str)
-                or not issue_id
-                or issue_id in skipped
-                or issue_id in existing
-                or issue_id in protected_ids
-            ):
-                continue
-            order.append(issue_id)
-            existing.add(issue_id)
-            changes += 1
+        changes += _append_cluster_queue_ids(
+            cluster, order, existing, skipped, protected_ids
+        )
     return changes
 
 

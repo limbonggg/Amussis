@@ -84,44 +84,87 @@ def migrate_epics_to_clusters(plan: dict[str, Any]) -> None:
         }
 
 
-def migrate_v5_to_v6(plan: dict[str, Any]) -> None:
-    """Migrate v5 -> v6 unified queue IDs and plan gate."""
+def _confirmed_triage_stage_names(plan: dict[str, Any]) -> set[str]:
+    meta = coerce_mapping(plan.get("epic_triage_meta")) or coerce_mapping(
+        plan.get("epic_synthesis_meta")
+    )
+    stages = coerce_mapping(meta.get("triage_stages")) or coerce_mapping(
+        meta.get("synthesis_stages")
+    )
+    return set(stages.keys())
+
+
+def _replace_pending_with_stages(
+    order: list[str], plan: dict[str, Any], legacy_pending: str
+) -> bool:
     from amussis.engine._plan.schema.constants import (
         TRIAGE_STAGE_IDS,
         TRIAGE_STAGE_NAMES,
-        WORKFLOW_CREATE_PLAN_ID,
     )
 
+    if legacy_pending not in order:
+        return False
+    idx = order.index(legacy_pending)
+    order.remove(legacy_pending)
+    confirmed = _confirmed_triage_stage_names(plan)
+    to_inject = [
+        stage_id
+        for stage_id, name in zip(TRIAGE_STAGE_IDS, TRIAGE_STAGE_NAMES, strict=True)
+        if name not in confirmed and stage_id not in order
+    ]
+    for offset, stage_id in enumerate(to_inject):
+        order.insert(idx + offset, stage_id)
+    return True
+
+
+def _insert_create_plan_step(order: list[str]) -> None:
+    from amussis.engine._plan.schema.constants import WORKFLOW_CREATE_PLAN_ID
+
+    if WORKFLOW_CREATE_PLAN_ID in order:
+        return
+    insert_at = 0
+    for idx, issue_id in enumerate(order):
+        if issue_id.startswith(("triage::", "synthesis::")):
+            insert_at = idx + 1
+    order.insert(insert_at, WORKFLOW_CREATE_PLAN_ID)
+
+
+def migrate_v5_to_v6(plan: dict[str, Any]) -> None:
+    """Migrate v5 -> v6 unified queue IDs and plan gate."""
     order: list[str] = coerce_sequence(plan.get("queue_order"))
-
     for legacy_pending in ("synthesis::pending", "triage::pending"):
-        if legacy_pending in order:
-            idx = order.index(legacy_pending)
-            order.remove(legacy_pending)
-            meta = coerce_mapping(plan.get("epic_triage_meta")) or coerce_mapping(
-                plan.get("epic_synthesis_meta")
-            )
-            confirmed = set(
-                (coerce_mapping(meta.get("triage_stages")) or coerce_mapping(meta.get("synthesis_stages"))).keys()
-            )
-            to_inject = [
-                stage_id
-                for stage_id, name in zip(TRIAGE_STAGE_IDS, TRIAGE_STAGE_NAMES, strict=True)
-                if name not in confirmed and stage_id not in order
-            ]
-            for offset, stage_id in enumerate(to_inject):
-                order.insert(idx + offset, stage_id)
+        if _replace_pending_with_stages(order, plan, legacy_pending):
             break
-
     if plan.pop("pending_plan_gate", False):
-        if WORKFLOW_CREATE_PLAN_ID not in order:
-            insert_at = 0
-            for idx, issue_id in enumerate(order):
-                if issue_id.startswith("triage::") or issue_id.startswith("synthesis::"):
-                    insert_at = idx + 1
-            order.insert(insert_at, WORKFLOW_CREATE_PLAN_ID)
+        _insert_create_plan_step(order)
     else:
         plan.pop("pending_plan_gate", None)
+
+
+def _rename_synthesis_queue_ids(order: list[str]) -> None:
+    for index, issue_id in enumerate(order):
+        if issue_id.startswith("synthesis::"):
+            order[index] = "triage::" + issue_id[len("synthesis::"):]
+
+
+def _rename_synthesis_skipped_entry(skipped: dict, old_key: str) -> None:
+    new_key = "triage::" + old_key[len("synthesis::"):]
+    entry = skipped.pop(old_key)
+    if isinstance(entry, dict):
+        entry["issue_id"] = new_key
+    skipped[new_key] = entry
+
+
+def _retag_synthesized_out(skipped: dict) -> None:
+    for entry in skipped.values():
+        if isinstance(entry, dict) and entry.get("kind") == "synthesized_out":
+            entry["kind"] = "triaged_out"
+
+
+def _rename_cluster_triage_versions(plan: dict[str, Any]) -> None:
+    for cluster in coerce_mapping(plan.get("clusters")).values():
+        if isinstance(cluster, dict):
+            rename_key(cluster, "synthesis_version", "triage_version")
 
 
 def migrate_synthesis_to_triage(
@@ -139,29 +182,61 @@ def migrate_synthesis_to_triage(
     ``helpers._merge_epic_triage_meta`` for the merge rule.
     """
     order: list[str] = coerce_sequence(plan.get("queue_order"))
-    for index, issue_id in enumerate(order):
-        if issue_id.startswith("synthesis::"):
-            order[index] = "triage::" + issue_id[len("synthesis::"):]
+    _rename_synthesis_queue_ids(order)
 
     skipped: dict = coerce_mapping(plan.get("skipped"))
     for old_key in [key for key in skipped if key.startswith("synthesis::")]:
-        new_key = "triage::" + old_key[len("synthesis::"):]
-        entry = skipped.pop(old_key)
-        if isinstance(entry, dict):
-            entry["issue_id"] = new_key
-        skipped[new_key] = entry
+        _rename_synthesis_skipped_entry(skipped, old_key)
 
     _merge_epic_triage_meta(
         plan, plan.pop("epic_synthesis_meta", None), report=report
     )
+    _retag_synthesized_out(skipped)
+    _rename_cluster_triage_versions(plan)
 
-    for entry in skipped.values():
-        if isinstance(entry, dict) and entry.get("kind") == "synthesized_out":
-            entry["kind"] = "triaged_out"
 
-    for cluster in coerce_mapping(plan.get("clusters")).values():
-        if isinstance(cluster, dict):
-            rename_key(cluster, "synthesis_version", "triage_version")
+_LEGACY_PLAN_KEYS = (
+    "epics",
+    "epic_synthesis_meta",
+    "pending_plan_gate",
+    "uncommitted_findings",
+)
+
+
+def _plan_schema_version(plan: dict[str, Any]) -> int:
+    version = plan.get("version", 1)
+    return version if isinstance(version, int) else 1
+
+
+def _needs_legacy_upgrade(
+    plan: dict[str, Any],
+    original_version: int,
+    *,
+    queue_order: Any,
+    skipped: Any,
+    clusters: Any,
+    meta: Any,
+) -> bool:
+    if original_version < V7_SCHEMA_VERSION or bool(plan.get("deferred")):
+        return True
+    if any(key in plan for key in _LEGACY_PLAN_KEYS):
+        return True
+    return _has_synthesis_artifacts(
+        queue_order=queue_order,
+        skipped=skipped,
+        clusters=clusters,
+        meta=meta,
+    )
+
+
+def _apply_legacy_upgrades(
+    plan: dict[str, Any], *, report: RepairReport | None
+) -> None:
+    migrate_deferred_to_skipped(plan)
+    migrate_epics_to_clusters(plan)
+    migrate_v5_to_v6(plan)
+    migrate_synthesis_to_triage(plan, report=report)
+    ensure_container_types(plan, report=report)
 
 
 def upgrade_plan_to_v7(
@@ -169,56 +244,27 @@ def upgrade_plan_to_v7(
 ) -> bool:
     """Apply legacy migrations once and normalize onto v7-only keys."""
     changed = False
-    original_version = plan.get("version", 1)
-    if not isinstance(original_version, int):
-        original_version = 1
-
+    original_version = _plan_schema_version(plan)
     ensure_container_types(plan, report=report)
     meta = plan.get("epic_triage_meta")
     queue_order = coerce_sequence(plan.get("queue_order"))
     skipped = coerce_mapping(plan.get("skipped"))
     clusters = coerce_mapping(plan.get("clusters"))
-    has_synthesis_artifacts = _has_synthesis_artifacts(
+    if _needs_legacy_upgrade(
+        plan,
+        original_version,
         queue_order=queue_order,
         skipped=skipped,
         clusters=clusters,
         meta=meta,
-    )
-
-    needs_legacy_upgrade = (
-        original_version < V7_SCHEMA_VERSION
-        or bool(plan.get("deferred"))
-        or "epics" in plan
-        or "epic_synthesis_meta" in plan
-        or "pending_plan_gate" in plan
-        or "uncommitted_findings" in plan
-        or has_synthesis_artifacts
-    )
-
-    if needs_legacy_upgrade:
-        migrate_deferred_to_skipped(plan)
-        migrate_epics_to_clusters(plan)
-        migrate_v5_to_v6(plan)
-        migrate_synthesis_to_triage(plan, report=report)
+    ):
+        _apply_legacy_upgrades(plan, report=report)
         changed = True
-        ensure_container_types(plan, report=report)
 
     normalize_cluster_defaults(plan, report=report)
-
-    changed = _drop_legacy_plan_keys(
-        plan,
-        (
-            "epics",
-            "epic_synthesis_meta",
-            "pending_plan_gate",
-            "uncommitted_findings",
-        ),
-    ) or changed
-
-    meta = plan.get("epic_triage_meta")
-    if _cleanup_synthesis_meta(meta):
+    changed = _drop_legacy_plan_keys(plan, _LEGACY_PLAN_KEYS) or changed
+    if _cleanup_synthesis_meta(plan.get("epic_triage_meta")):
         changed = True
-
     if plan.get("version") != V7_SCHEMA_VERSION:
         plan["version"] = V7_SCHEMA_VERSION
         changed = True

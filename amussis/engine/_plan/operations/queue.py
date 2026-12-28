@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.operations.promoted_ids import add_promoted_ids, prune_promoted_ids
 from amussis.engine.contracts.plan_types import (
@@ -22,43 +24,21 @@ def remove_id_from_lists(plan: PlanModel, issue_id: str) -> None:
     skipped.pop(issue_id, None)
 
 
-def _resolve_position(
-    order: list[str],
-    position: str,
-    target: str | None = None,
-    offset: int | None = None,
-    issue_ids: list[str] | None = None,
-    anchor_idx: int | None = None,
-) -> int:
-    """Resolve a position specifier to an insertion index.
+@dataclass(frozen=True)
+class _MoveSpec:
+    """Placement request for a top/bottom/before/after move."""
 
-    ``issue_ids`` are the IDs being moved — used to calculate relative
-    positions when they already exist in the list.
+    position: str
+    target: str | None = None
+    offset: int | None = None
 
-    ``anchor_idx`` is the first moving id's original position expressed in
-    clean-order coordinates — the anchor for ``up``/``down`` offsets. It must
-    be captured before the moving ids are stripped from ``order``; by the
-    time this runs, they are gone and the position cannot be recovered.
-    """
-    moving = set(issue_ids or [])
 
-    if position == "top":
-        return 0
-    if position == "bottom":
-        return len(order)
+@dataclass(frozen=True)
+class _OffsetMove:
+    """Placement request for an up/down move with a concrete offset."""
 
-    if position in {"before", "after"} and target:
-        return _resolve_relative_position(order, moving, position=position, target=target)
-
-    if position in {"up", "down"} and offset is not None:
-        return _resolve_offset_position(
-            order,
-            position=position,
-            offset=offset,
-            current_idx=anchor_idx,
-        )
-
-    return len(order)
+    position: str
+    offset: int
 
 
 def _resolve_relative_position(
@@ -72,21 +52,6 @@ def _resolve_relative_position(
         if item_id == target and item_id not in moving:
             return i if position == "before" else i + 1
     return 0 if position == "before" else len(order)
-
-
-def _resolve_offset_position(
-    order: list[str],
-    *,
-    position: str,
-    offset: int,
-    current_idx: int | None,
-) -> int:
-    """Insertion index for ``up``/``down``, clamped to the queue edges."""
-    if current_idx is None:
-        return max(0, len(order) - offset) if position == "up" else len(order)
-    if position == "up":
-        return max(0, current_idx - offset)
-    return min(len(order), current_idx + offset)
 
 
 def _is_protected_skip_entry(entry: object) -> bool:
@@ -104,6 +69,69 @@ def _is_durable_skip_entry(entry: object) -> bool:
         "wontfix",
         "false_positive",
     )
+
+
+def _raise_for_protected_skips(
+    issue_ids: list[str], skipped: dict[str, SkipEntry]
+) -> None:
+    refused = [
+        fid for fid in issue_ids if _is_protected_skip_entry(skipped.get(fid))
+    ]
+    if refused:
+        raise ValueError(
+            "Cannot move protected skip(s) "
+            + ", ".join(sorted(set(refused)))
+            + ": a durable skip with a note is deliberate judgment; "
+            "use `plan unskip --force` to reopen it."
+        )
+
+
+def _collect_movers(
+    issue_ids: list[str],
+    skipped: dict[str, SkipEntry],
+    protected_ids: set[str],
+    triage_ids: set[str],
+) -> list[str]:
+    movers: list[str] = []
+    seen_movers: set[str] = set()
+    for fid in issue_ids:
+        if fid in triage_ids or fid in protected_ids or fid in seen_movers:
+            continue
+        if _is_durable_skip_entry(skipped.get(fid)):
+            continue
+        seen_movers.add(fid)
+        movers.append(fid)
+    return movers
+
+
+def _apply_move(
+    order: list[str],
+    movers: list[str],
+    spec: _MoveSpec,
+) -> None:
+    moving_set = set(movers)
+    original_order = list(order)
+    clean_order = [item_id for item_id in order if item_id not in moving_set]
+    order[:] = clean_order
+
+    if spec.position in ("up", "down") and spec.offset is not None:
+        _apply_offset_swaps(
+            order,
+            movers,
+            _OffsetMove(spec.position, spec.offset),
+            original_order,
+        )
+    else:
+        _apply_block_move(order, movers, spec)
+
+
+def _update_promoted_ids(
+    plan: PlanModel, movers: list[str], position: str
+) -> None:
+    if position == "top":
+        add_promoted_ids(plan, movers)
+    elif position == "bottom":
+        prune_promoted_ids(plan, set(movers))
 
 
 def move_items(
@@ -131,27 +159,8 @@ def move_items(
 
     protected_ids = guarded_protected_ids(plan, candidates=issue_ids)
     skipped: dict[str, SkipEntry] = coerce_mapping(plan["skipped"])
-    refused = [
-        fid
-        for fid in issue_ids
-        if _is_protected_skip_entry(skipped.get(fid))
-    ]
-    if refused:
-        raise ValueError(
-            "Cannot move protected skip(s) "
-            + ", ".join(sorted(set(refused)))
-            + ": a durable skip with a note is deliberate judgment; "
-            "use `plan unskip --force` to reopen it."
-        )
-    movers: list[str] = []
-    seen_movers: set[str] = set()
-    for fid in issue_ids:
-        if fid in TRIAGE_IDS or fid in protected_ids or fid in seen_movers:
-            continue
-        if _is_durable_skip_entry(skipped.get(fid)):
-            continue
-        seen_movers.add(fid)
-        movers.append(fid)
+    _raise_for_protected_skips(issue_ids, skipped)
+    movers = _collect_movers(issue_ids, skipped, protected_ids, TRIAGE_IDS)
     if not movers:
         return 0
 
@@ -159,30 +168,15 @@ def move_items(
     for fid in movers:
         skipped.pop(fid, None)
 
-    # Strip every moving id (all copies — duplicate guard), then re-insert.
-    moving_set = set(movers)
-    original_order = list(order)
-    clean_order = [item_id for item_id in order if item_id not in moving_set]
-    order[:] = clean_order
-
-    if position in ("up", "down") and offset is not None:
-        _apply_offset_swaps(order, movers, position, offset, original_order)
-    else:
-        _apply_block_move(order, movers, position, target)
-
-    if position == "top":
-        add_promoted_ids(plan, movers)
-    elif position == "bottom":
-        prune_promoted_ids(plan, set(movers))
-
+    _apply_move(order, movers, _MoveSpec(position, target, offset))
+    _update_promoted_ids(plan, movers, position)
     return len(movers)
 
 
 def _apply_block_move(
     order: list[str],
     movers: list[str],
-    position: str,
-    target: str | None,
+    spec: _MoveSpec,
 ) -> None:
     """Move ``movers`` as one block to top/bottom/before/after.
 
@@ -190,13 +184,13 @@ def _apply_block_move(
     """
     moving_set = set(movers)
     rest = list(order)
-    if position == "top":
+    if spec.position == "top":
         idx = 0
-    elif position == "bottom":
+    elif spec.position == "bottom":
         idx = len(rest)
-    elif position in {"before", "after"} and target:
+    elif spec.position in {"before", "after"} and spec.target:
         idx = _resolve_relative_position(
-            rest, moving_set, position=position, target=target
+            rest, moving_set, position=spec.position, target=spec.target
         )
     else:
         idx = len(rest)
@@ -205,11 +199,115 @@ def _apply_block_move(
     order[:] = rest
 
 
+def _dedupe_order(order: list[str]) -> list[str]:
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for fid in order:
+        if fid not in seen:
+            seen.add(fid)
+            deduped.append(fid)
+    return deduped
+
+
+def _queued_and_absent_movers(
+    movers: list[str], deduped_order: list[str], moving_set: set[str]
+) -> tuple[list[str], list[str]]:
+    original_ids = set(deduped_order)
+    queued = [fid for fid in deduped_order if fid in moving_set]
+    absent = [fid for fid in movers if fid not in original_ids]
+    return queued, absent
+
+
+def _non_movers_before(
+    order: list[str], upto: int, moving_set: set[str]
+) -> int:
+    count = 0
+    for item_id in order[:upto]:
+        if item_id not in moving_set:
+            count += 1
+    return count
+
+
+def _target_non_movers(
+    order: list[str],
+    current_idx: int,
+    move: _OffsetMove,
+    moving_set: set[str],
+) -> int:
+    non_movers_above = _non_movers_before(order, current_idx, moving_set)
+    if move.position == "up":
+        return max(0, non_movers_above - move.offset)
+    total_non_movers = _non_movers_before(order, len(order), moving_set)
+    return min(total_non_movers, non_movers_above + move.offset)
+
+
+def _non_mover_positions(
+    order: list[str], moving_set: set[str]
+) -> list[int]:
+    positions: list[int] = []
+    for idx, item_id in enumerate(order):
+        if item_id not in moving_set:
+            positions.append(idx)
+    return positions
+
+
+def _leading_mover_stack_end(
+    order: list[str], moving_set: set[str]
+) -> int:
+    insert_at = 0
+    while insert_at < len(order) and order[insert_at] in moving_set:
+        insert_at += 1
+    return insert_at
+
+
+def _landing_index(
+    order: list[str], moving_set: set[str], target_non_movers: int
+) -> int:
+    positions = _non_mover_positions(order, moving_set)
+    if target_non_movers >= len(positions):
+        # After the last non-mover — not necessarily the end:
+        # fellow movers landed earlier may sit past it and keep
+        # their relative order ahead of this one (queue order).
+        if positions:
+            return positions[-1] + 1
+        return len(order)
+    if target_non_movers == 0:
+        # Stack after already-moved items sitting at the top.
+        return _leading_mover_stack_end(order, moving_set)
+    # Land immediately after the target-th non-mover. Fellow
+    # movers already landed beyond it stay after; movers not yet
+    # processed keep their slots. (The target==0 up case above
+    # is the one place movers stack: leading movers are skipped
+    # so a contiguous block keeps its internal order.)
+    return positions[target_non_movers - 1] + 1
+
+
+def _place_queued_mover(
+    order: list[str],
+    fid: str,
+    move: _OffsetMove,
+    moving_set: set[str],
+) -> None:
+    current_idx = order.index(fid)
+    target_non_movers = _target_non_movers(order, current_idx, move, moving_set)
+    # Land ``fid`` so exactly ``target_non_movers`` non-movers sit
+    # before it (previously moved items keep their stacked order).
+    order.pop(current_idx)
+    insert_at = _landing_index(order, moving_set, target_non_movers)
+    order.insert(insert_at, fid)
+
+
+def _place_absent_mover(order: list[str], fid: str, move: _OffsetMove) -> None:
+    if move.position == "up":
+        order.insert(max(0, len(order) - move.offset), fid)
+    else:
+        order.append(fid)
+
+
 def _apply_offset_swaps(
     order: list[str],
     movers: list[str],
-    position: str,
-    offset: int,
+    move: _OffsetMove,
     original_order: list[str],
 ) -> None:
     """Up/down: each moving id swaps ``offset`` slots, one item at a time.
@@ -229,60 +327,17 @@ def _apply_offset_swaps(
     # caller strips movers, but swap accounting needs the live list.
     # Deduplicated: a hand-edited plan may carry a mover twice;
     # restoring verbatim would re-insert it once per copy.
-    deduped_order: list[str] = []
-    _seen: set[str] = set()
-    for _fid in original_order:
-        if _fid not in _seen:
-            _seen.add(_fid)
-            deduped_order.append(_fid)
+    deduped_order = _dedupe_order(original_order)
     order[:] = deduped_order
     # Relative order of movers in the queue governs processing order
     # (callers may pass cluster-member order instead of queue order).
-    queued_movers = [fid for fid in deduped_order if fid in moving_set]
-    absent_movers = [fid for fid in movers if fid not in _seen]
+    queued_movers, absent_movers = _queued_and_absent_movers(
+        movers, deduped_order, moving_set
+    )
     for fid in queued_movers:
-        current_idx = order.index(fid)
-        non_movers_above = sum(
-            1 for item_id in order[:current_idx] if item_id not in moving_set
-        )
-        if position == "up":
-            target_non_movers = max(0, non_movers_above - offset)
-        else:
-            total_non_movers = sum(
-                1 for item_id in order if item_id not in moving_set
-            )
-            target_non_movers = min(total_non_movers, non_movers_above + offset)
-        # Land ``fid`` so exactly ``target_non_movers`` non-movers sit
-        # before it (previously moved items keep their stacked order).
-        order.pop(current_idx)
-        non_mover_positions = [
-            idx for idx, item_id in enumerate(order) if item_id not in moving_set
-        ]
-        if target_non_movers >= len(non_mover_positions):
-            # After the last non-mover — not necessarily the end:
-            # fellow movers landed earlier may sit past it and keep
-            # their relative order ahead of this one (queue order).
-            insert_at = (
-                non_mover_positions[-1] + 1 if non_mover_positions else len(order)
-            )
-        elif target_non_movers == 0:
-            insert_at = 0
-            # Stack after already-moved items sitting at the top.
-            while insert_at < len(order) and order[insert_at] in moving_set:
-                insert_at += 1
-        else:
-            # Land immediately after the target-th non-mover. Fellow
-            # movers already landed beyond it stay after; movers not yet
-            # processed keep their slots. (The target==0 up case above
-            # is the one place movers stack: leading movers are skipped
-            # so a contiguous block keeps its internal order.)
-            insert_at = non_mover_positions[target_non_movers - 1] + 1
-        order.insert(insert_at, fid)
+        _place_queued_mover(order, fid, move, moving_set)
     for fid in absent_movers:
-        if position == "up":
-            order.insert(max(0, len(order) - offset), fid)
-        else:
-            order.append(fid)
+        _place_absent_mover(order, fid, move)
 
 
 def remove_queue_entries(plan: PlanModel, issue_ids: list[str]) -> list[str]:

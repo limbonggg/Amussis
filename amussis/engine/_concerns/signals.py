@@ -21,33 +21,36 @@ def _metric_for_signal_name(name: str) -> str | None:
     return None
 
 
-def _parse_complexity_signals(detail: dict[str, Any]) -> dict[str, float]:
-    """Read params/nesting measurements from structural complexity signals.
+def _numeric_count(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
 
-    Structured ``complexity_measurements`` (``{name, count}`` emitted by the
-    complexity detector) are authoritative; the label regexes remain as a
-    fallback for issue payloads persisted before measurements existed.
-    """
-    result: dict[str, float] = {}
-    raw_measurements = detail.get("complexity_measurements", [])
-    if isinstance(raw_measurements, list):
-        for measurement in raw_measurements:
-            if not isinstance(measurement, dict):
-                continue
-            metric = _metric_for_signal_name(str(measurement.get("name", "")))
-            count = measurement.get("count")
-            if (
-                metric is None
-                or isinstance(count, bool)
-                or not isinstance(count, (int, float))
-            ):
-                continue
-            result[metric] = max(result.get(metric, 0.0), float(count))
 
-    raw_signals = detail.get("complexity_signals", [])
+def _measurement_metric(measurement: object) -> tuple[str, float] | None:
+    if not isinstance(measurement, dict):
+        return None
+    metric = _metric_for_signal_name(str(measurement.get("name", "")))
+    count = _numeric_count(measurement.get("count"))
+    if metric is None or count is None:
+        return None
+    return metric, count
+
+
+def _apply_measurements(result: dict[str, float], raw_measurements: object) -> None:
+    if not isinstance(raw_measurements, list):
+        return
+    for measurement in raw_measurements:
+        parsed = _measurement_metric(measurement)
+        if parsed is None:
+            continue
+        metric, count = parsed
+        result[metric] = max(result.get(metric, 0.0), count)
+
+
+def _apply_signal_strings(result: dict[str, float], raw_signals: object) -> None:
     if not isinstance(raw_signals, list):
-        return result
-
+        return
     for signal in raw_signals:
         if not isinstance(signal, str):
             continue
@@ -63,7 +66,40 @@ def _parse_complexity_signals(detail: dict[str, Any]) -> dict[str, float]:
                 result.get("max_nesting", 0),
                 float(nesting.group(1)),
             )
+
+
+def _parse_complexity_signals(detail: dict[str, Any]) -> dict[str, float]:
+    """Read params/nesting measurements from structural complexity signals.
+
+    Structured ``complexity_measurements`` (``{name, count}`` emitted by the
+    complexity detector) are authoritative; the label regexes remain as a
+    fallback for issue payloads persisted before measurements existed.
+    """
+    result: dict[str, float] = {}
+    _apply_measurements(result, detail.get("complexity_measurements", []))
+    _apply_signal_strings(result, detail.get("complexity_signals", []))
     return result
+
+
+def _update_structural_signals(signals: ConcernSignals, detail: dict[str, Any]) -> None:
+    _update_max_signal(signals, "loc", detail.get("loc", 0))
+    parsed = _parse_complexity_signals(detail)
+    for key in ("max_params", "max_nesting"):
+        if key in parsed:
+            _update_max_signal(signals, key, parsed[key])
+
+
+def _handle_smells_finding(
+    signals: ConcernSignals,
+    detail: dict[str, Any],
+    monster_funcs: list[str],
+) -> None:
+    if detail.get("smell_id") != "monster_function":
+        return
+    _update_max_signal(signals, "monster_loc", detail.get("loc", 0))
+    function_name = detail.get("function", "")
+    if isinstance(function_name, str) and function_name:
+        monster_funcs.append(function_name)
 
 
 def _extract_signals(issues: list[dict[str, Any]]) -> ConcernSignals:
@@ -77,17 +113,9 @@ def _extract_signals(issues: list[dict[str, Any]]) -> ConcernSignals:
         detail = detail_raw if isinstance(detail_raw, dict) else {}
 
         if detector == "structural":
-            _update_max_signal(signals, "loc", detail.get("loc", 0))
-            parsed = _parse_complexity_signals(detail)
-            for key in ("max_params", "max_nesting"):
-                if key in parsed:
-                    _update_max_signal(signals, key, parsed[key])
-
-        if detector == "smells" and detail.get("smell_id") == "monster_function":
-            _update_max_signal(signals, "monster_loc", detail.get("loc", 0))
-            function_name = detail.get("function", "")
-            if isinstance(function_name, str) and function_name:
-                monster_funcs.append(function_name)
+            _update_structural_signals(signals, detail)
+        if detector == "smells":
+            _handle_smells_finding(signals, detail, monster_funcs)
 
     if monster_funcs:
         signals["monster_funcs"] = monster_funcs

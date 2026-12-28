@@ -26,6 +26,20 @@ def _detail_kind(detail) -> str:
     return kind
 
 
+def _review_grouping_key(issue: dict, detector: str) -> str:
+    detail = coerce_mapping(issue.get("detail"))
+    dimension = detail.get("dimension", "")
+    if dimension:
+        return f"review::{dimension}"
+    return f"detector::{detector}"
+
+
+def _detector_kind_key(prefix: str, detector: str, kind: str) -> str:
+    if kind:
+        return f"{prefix}::{detector}::{kind}"
+    return f"{prefix}::{detector}"
+
+
 def grouping_key(issue: dict, meta: DetectorMeta | None) -> str | None:
     """Compute a deterministic grouping key for a issue.
 
@@ -38,25 +52,15 @@ def grouping_key(issue: dict, meta: DetectorMeta | None) -> str | None:
         return f"detector::{detector}"
 
     if is_review_defect_work_item(issue) or is_assessment_request(issue):
-        detail = coerce_mapping(issue.get("detail"))
-        dimension = detail.get("dimension", "")
-        if dimension:
-            return f"review::{dimension}"
-        return f"detector::{detector}"
+        return _review_grouping_key(issue, detector)
 
     if meta.needs_judgment:
         return None
 
-    if meta.action_type == "auto_fix":
-        kind = _detail_kind(coerce_mapping(issue.get("detail")))
-        if kind:
-            return f"auto::{detector}::{kind}"
-        return f"auto::{detector}"
-
     kind = _detail_kind(coerce_mapping(issue.get("detail")))
-    if kind:
-        return f"detector::{detector}::{kind}"
-    return f"detector::{detector}"
+    if meta.action_type == "auto_fix":
+        return _detector_kind_key("auto", detector, kind)
+    return _detector_kind_key("detector", detector, kind)
 
 
 def cluster_name_from_key(key: str) -> str:
@@ -72,6 +76,24 @@ def cluster_name_from_key(key: str) -> str:
     return f"{AUTO_PREFIX}{key.replace('::', '-')}"
 
 
+def _review_description(count: int, detector: str, members: list[dict]) -> str:
+    detail = coerce_mapping(members[0].get("detail")) if members else {}
+    dimension = detail.get("dimension", detector)
+    return f"Address {count} {dimension} review issues"
+
+
+def _description_subject(
+    members: list[dict], meta: DetectorMeta | None, detector: str
+) -> str:
+    display = meta.display if meta else detector
+    kind = (
+        _detail_kind(coerce_mapping(members[0].get("detail"))) if members else ""
+    )
+    if kind:
+        return f"{display} ({kind})"
+    return display
+
+
 def generate_description(
     members: list[dict],
     meta: DetectorMeta | None,
@@ -81,15 +103,9 @@ def generate_description(
     detector = members[0].get("detector", "") if members else ""
 
     if is_review_defect_work_item(members[0]) or is_assessment_request(members[0]):
-        detail = (coerce_mapping(members[0].get("detail"))) if members else {}
-        dimension = detail.get("dimension", detector)
-        return f"Address {count} {dimension} review issues"
+        return _review_description(count, detector, members)
 
-    display = meta.display if meta else detector
-    kind = (
-        _detail_kind(coerce_mapping(members[0].get("detail"))) if members else ""
-    )
-    subject = f"{display} ({kind})" if kind else display
+    subject = _description_subject(members, meta, detector)
 
     if meta and meta.action_type == "auto_fix":
         return f"Remove {count} {subject} issues"
@@ -124,6 +140,16 @@ _ACTION_TYPE_TEMPLATES: dict[str, str] = {
 }
 
 
+def _fixer_action(meta: DetectorMeta, subtype: str | None) -> str | None:
+    if subtype and meta.fixers:
+        matched_fixer = subtype_has_fixer(meta, subtype)
+        if matched_fixer:
+            return f"amussis autofix {matched_fixer} --dry-run"
+    elif meta.action_type == "auto_fix" and meta.fixers:
+        return f"amussis autofix {meta.fixers[0]} --dry-run"
+    return None
+
+
 def generate_action(
     meta: DetectorMeta | None,
     subtype: str | None,
@@ -132,12 +158,9 @@ def generate_action(
     if meta is None:
         return "review and fix each issue"
 
-    if subtype and meta.fixers:
-        matched_fixer = subtype_has_fixer(meta, subtype)
-        if matched_fixer:
-            return f"amussis autofix {matched_fixer} --dry-run"
-    elif meta.action_type == "auto_fix" and meta.fixers:
-        return f"amussis autofix {meta.fixers[0]} --dry-run"
+    fixer_action = _fixer_action(meta, subtype)
+    if fixer_action is not None:
+        return fixer_action
 
     if meta.tool == "move":
         return "amussis move"

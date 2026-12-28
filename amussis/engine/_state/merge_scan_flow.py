@@ -218,6 +218,20 @@ def _find_deregistered_detectors(existing: dict[str, Any]) -> set[str]:
     return deregistered
 
 
+def _ran_detectors(
+    options: MergeScanOptions, unconfirmed_detectors: frozenset[str]
+) -> set[str] | None:
+    if options.potentials is None:
+        return None
+    return set(options.potentials.keys()) - unconfirmed_detectors
+
+
+def _clean_zero_carryover_lang(options: MergeScanOptions) -> str | None:
+    if options.include_slow and not options.import_merge:
+        return options.lang
+    return None
+
+
 def derive_detector_coverage(
     state: StateModel,
     options: MergeScanOptions,
@@ -228,49 +242,40 @@ def derive_detector_coverage(
 ) -> DetectorCoverage:
     """Derive confirmed, deregistered, and suspect detector sets."""
     unconfirmed_detectors = frozenset(options.unconfirmed_detectors)
-    ran_detectors = (
-        set(options.potentials.keys()) - unconfirmed_detectors
-        if options.potentials is not None
-        else None
-    )
+    ran_detectors = _ran_detectors(options, unconfirmed_detectors)
     confirmed_detectors = set(current_by_detector) - unconfirmed_detectors
     if ran_detectors is not None:
         confirmed_detectors.update(ran_detectors)
-    lang = options.lang
-    if (
-        ran_detectors is not None
-        and options.include_slow
-        and not options.import_merge
-        and lang
-    ):
-        # Clean-zero runs: some phases publish no potentials entry when they
-        # find nothing, so a successful zero is indistinguishable from
-        # "never ran" in this scan's inventory alone. The previous scan's
-        # inventory for this language is the phase-set evidence: with slow
-        # phases included, a detector that ran last scan and has no reduced
-        # coverage this scan ran clean. Genuine failures record reduced
-        # coverage (``unconfirmed_detectors``) and stay suspect.
-        #
-        # Carryover is evidence-bounded: it only confirms ids still registered
-        # globally (``DetectorMeta`` has no lang, so the registry cannot prove
-        # this language's phase set — ids deregistered everywhere drop here),
-        # only ids in the declared phase set, and never ids a crashed phase
-        # left unexecuted (``unexecuted_detectors``, by real id). The scan
-        # workflow supplies both sets from its selected phases, so the label
-        # fallback (a crashed phase recorded under its label) cannot confirm:
-        # undeclared ids intersect out, declared-but-crashed ids are
-        # unexecuted. A caller that omits the set falls back to the last
-        # boundary scan's recorded phase set; with no recorded set there is no
-        # carryover at all (a clean zero cannot be told from a crashed phase).
-        _carry_over_clean_zero_detectors(
-            state,
-            options,
-            lang=lang,
-            previous_potentials=previous_potentials,
-            unconfirmed_detectors=unconfirmed_detectors,
-            ran_detectors=ran_detectors,
-        )
-        confirmed_detectors.update(ran_detectors)
+        lang = _clean_zero_carryover_lang(options)
+        if lang:
+            # Clean-zero runs: some phases publish no potentials entry when they
+            # find nothing, so a successful zero is indistinguishable from
+            # "never ran" in this scan's inventory alone. The previous scan's
+            # inventory for this language is the phase-set evidence: with slow
+            # phases included, a detector that ran last scan and has no reduced
+            # coverage this scan ran clean. Genuine failures record reduced
+            # coverage (``unconfirmed_detectors``) and stay suspect.
+            #
+            # Carryover is evidence-bounded: it only confirms ids still registered
+            # globally (``DetectorMeta`` has no lang, so the registry cannot prove
+            # this language's phase set — ids deregistered everywhere drop here),
+            # only ids in the declared phase set, and never ids a crashed phase
+            # left unexecuted (``unexecuted_detectors``, by real id). The scan
+            # workflow supplies both sets from its selected phases, so the label
+            # fallback (a crashed phase recorded under its label) cannot confirm:
+            # undeclared ids intersect out, declared-but-crashed ids are
+            # unexecuted. A caller that omits the set falls back to the last
+            # boundary scan's recorded phase set; with no recorded set there is no
+            # carryover at all (a clean zero cannot be told from a crashed phase).
+            _carry_over_clean_zero_detectors(
+                state,
+                options,
+                lang=lang,
+                previous_potentials=previous_potentials,
+                unconfirmed_detectors=unconfirmed_detectors,
+                ran_detectors=ran_detectors,
+            )
+            confirmed_detectors.update(ran_detectors)
     deregistered_detectors: set[str] = set()
     if options.potentials is not None and not options.import_merge:
         deregistered_detectors = _find_deregistered_detectors(existing)
@@ -287,6 +292,16 @@ def derive_detector_coverage(
         deregistered=deregistered_detectors,
         suspect=transient_suspect_detectors | unconfirmed_detectors,
         diff_suspect=transient_suspect_detectors - unconfirmed_detectors,
+    )
+
+
+def _is_deregistered_resolved_issue(
+    issue: dict[str, Any], deregistered: set[str] | frozenset[str]
+) -> bool:
+    return (
+        issue.get("status") == Status.AUTO_RESOLVED
+        and issue.get("resolution_kind") == "scan_absent"
+        and str(issue.get("detector") or "").strip() in deregistered
     )
 
 
@@ -332,12 +347,8 @@ def apply_scan_dispositions(
     )
     if coverage.deregistered:
         for issue in existing.values():
-            if (
-                isinstance(issue, dict)
-                and issue.get("status") == Status.AUTO_RESOLVED
-                and issue.get("resolution_kind") == "scan_absent"
-                and str(issue.get("detector") or "").strip()
-                in coverage.deregistered
+            if isinstance(issue, dict) and _is_deregistered_resolved_issue(
+                issue, coverage.deregistered
             ):
                 issue["note"] = (
                     "Auto-resolved: detector "

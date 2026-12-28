@@ -200,6 +200,62 @@ class _ModeAccum:
     issue_count: int = 0
 
 
+def _record_loc_cap(
+    accum: _ModeAccum, file_key: str, weight: float, issue: Issue
+) -> None:
+    if _charges_many_files(issue):
+        accum.file_cap[file_key] = accum.file_cap.get(file_key, 0.0) + weight
+    else:
+        accum.file_cap[file_key] = max(
+            accum.file_cap.get(file_key, 0.0), weight
+        )
+
+
+def _record_file_based_issue(
+    accum: _ModeAccum, issue: Issue, *, use_loc_weight: bool
+) -> None:
+    weight = _issue_weight(issue, use_loc_weight=use_loc_weight)
+    file_key = issue.get("file", "")
+    accum.by_file[file_key] = accum.by_file.get(file_key, 0.0) + weight
+    if use_loc_weight:
+        _record_loc_cap(accum, file_key, weight, issue)
+    accum.by_file_count[file_key] = accum.by_file_count.get(file_key, 0) + 1
+    accum.issue_count += 1
+
+
+def _mode_weighted_total(accum: _ModeAccum, *, use_loc_weight: bool) -> float:
+    if use_loc_weight:
+        return sum(
+            min(total, accum.file_cap.get(file_key, total))
+            for file_key, total in accum.by_file.items()
+        )
+    return sum(
+        min(total, _file_count_cap(accum.by_file_count.get(file_key, 0)))
+        for file_key, total in accum.by_file.items()
+    )
+
+
+def _non_file_based_failures_by_mode(
+    detector: str, issues: dict[str, Issue], policy
+) -> dict[ScoreMode, tuple[int, float]]:
+    issue_count: dict[ScoreMode, int] = {mode: 0 for mode in SCORING_MODES}
+    weighted_failures: dict[ScoreMode, float] = {
+        mode: 0.0 for mode in SCORING_MODES
+    }
+    for mode in SCORING_MODES:
+        for issue in _iter_scoring_candidates(
+            detector, issues, policy.excluded_zones, mode=mode
+        ):
+            if not is_failure(issue, mode):
+                continue
+            weight = _issue_weight(issue, use_loc_weight=False)
+            issue_count[mode] += 1
+            weighted_failures[mode] += weight
+    return {
+        mode: (issue_count[mode], weighted_failures[mode]) for mode in SCORING_MODES
+    }
+
+
 def _file_based_failures_by_mode(
     detector: str,
     issues: dict[str, Issue],
@@ -219,43 +275,25 @@ def _file_based_failures_by_mode(
     accum: dict[ScoreMode, _ModeAccum] = {mode: _ModeAccum() for mode in SCORING_MODES}
 
     for mode in SCORING_MODES:
-        a = accum[mode]
+        accum_for_mode = accum[mode]
         for issue in _iter_scoring_candidates(
             detector, issues, policy.excluded_zones, mode=mode
         ):
             if not is_failure(issue, mode):
                 continue
-
-            weight = _issue_weight(issue, use_loc_weight=policy.use_loc_weight)
-            file_key = issue.get("file", "")
-            a.by_file[file_key] = a.by_file.get(file_key, 0.0) + weight
-            if policy.use_loc_weight:
-                if _charges_many_files(issue):
-                    a.file_cap[file_key] = (
-                        a.file_cap.get(file_key, 0.0) + weight
-                    )
-                else:
-                    a.file_cap[file_key] = max(
-                        a.file_cap.get(file_key, 0.0), weight
-                    )
-            a.by_file_count[file_key] = a.by_file_count.get(file_key, 0) + 1
-            a.issue_count += 1
-
-    out: dict[ScoreMode, tuple[int, float]] = {}
-    for mode in SCORING_MODES:
-        a = accum[mode]
-        if policy.use_loc_weight:
-            weighted = sum(
-                min(weighted_sum, a.file_cap.get(file_key, weighted_sum))
-                for file_key, weighted_sum in a.by_file.items()
+            _record_file_based_issue(
+                accum_for_mode, issue, use_loc_weight=policy.use_loc_weight
             )
-        else:
-            weighted = sum(
-                min(weighted_sum, _file_count_cap(a.by_file_count.get(file_key, 0)))
-                for file_key, weighted_sum in a.by_file.items()
-            )
-        out[mode] = (a.issue_count, weighted)
-    return out
+
+    return {
+        mode: (
+            accum[mode].issue_count,
+            _mode_weighted_total(
+                accum[mode], use_loc_weight=policy.use_loc_weight
+            ),
+        )
+        for mode in SCORING_MODES
+    }
 
 
 def detector_stats_by_mode(
@@ -264,10 +302,7 @@ def detector_stats_by_mode(
     potential: int,
 ) -> dict[ScoreMode, tuple[float, int, float]]:
     """Compute (pass_rate, issue_count, weighted_failures) for each score mode."""
-    if potential <= 0:
-        return {mode: (1.0, 0, 0.0) for mode in SCORING_MODES}
-
-    if is_scoring_excluded_detector(detector):
+    if potential <= 0 or is_scoring_excluded_detector(detector):
         return {mode: (1.0, 0, 0.0) for mode in SCORING_MODES}
 
     policy = detector_policy(detector)
@@ -276,24 +311,7 @@ def detector_stats_by_mode(
     if policy.file_based:
         mode_failures = _file_based_failures_by_mode(detector, issues, policy)
     else:
-        issue_count: dict[ScoreMode, int] = {mode: 0 for mode in SCORING_MODES}
-        weighted_failures: dict[ScoreMode, float] = {
-            mode: 0.0 for mode in SCORING_MODES
-        }
-
-        for mode in SCORING_MODES:
-            for issue in _iter_scoring_candidates(
-                detector, issues, policy.excluded_zones, mode=mode
-            ):
-                if not is_failure(issue, mode):
-                    continue
-                weight = _issue_weight(issue, use_loc_weight=False)
-                issue_count[mode] += 1
-                weighted_failures[mode] += weight
-
-        mode_failures = {
-            mode: (issue_count[mode], weighted_failures[mode]) for mode in SCORING_MODES
-        }
+        mode_failures = _non_file_based_failures_by_mode(detector, issues, policy)
 
     out: dict[ScoreMode, tuple[float, int, float]] = {}
     for mode in SCORING_MODES:

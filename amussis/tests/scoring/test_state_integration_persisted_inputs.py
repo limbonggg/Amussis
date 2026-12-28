@@ -38,35 +38,19 @@ from amussis.engine._state.schema import (
     empty_state,
     ensure_state_defaults,
 )
-
-_PRIOR_FILE_HEALTH = {
-    "score": 40.0,
-    "strict": 30.0,
-    "verified_strict_score": 25.0,
-    "checks": 400,
-    "failing": 240,
-    "tier": 1,
-    "detectors": {"structural": {"potential": 400}},
-}
-
-_OPEN_ISSUE = {
-    "unused_1": {
-        "id": "unused_1",
-        "detector": "unused",
-        "status": "open",
-        "confidence": "high",
-        "file": "a.py",
-        "zone": "production",
-        "tier": 2,
-    }
-}
+from amussis.tests.scoring._scoring_support import (
+    OPEN_ISSUE as _OPEN_ISSUE,
+    PRIOR_FILE_HEALTH_STRICT as _PRIOR_FILE_HEALTH,
+    assert_carried_file_health,
+    assert_empty_scores_read_perfect,
+    state_with_prior_file_health,
+)
 
 
 def _state_with_prior_file_health(potentials: dict) -> dict:
-    state = empty_state()
-    state["potentials"] = potentials
-    state["dimension_scores"] = {"File health": dict(_PRIOR_FILE_HEALTH)}
-    return state
+    return state_with_prior_file_health(
+        potentials, prior_health=_PRIOR_FILE_HEALTH
+    )
 
 
 @pytest.mark.parametrize("scan_path", [7, ["src"], {"prefix": "src"}, True, 3.5])
@@ -173,10 +157,7 @@ def test_both_nothing_measured_exits_mark_prior_scores_carried(potentials):
 
     _update_objective_health(state, {})
 
-    carried = state["dimension_scores"]["File health"]
-    assert carried["carried_forward"] is True
-    assert carried["status"] == "carried_forward"
-    assert carried["score"] == 40.0
+    assert_carried_file_health(state)
     assert state["overall_score"] == 40.0
     assert state["strict_score"] == 30.0
     assert state["verified_strict_score"] == 25.0
@@ -194,11 +175,9 @@ def test_nothing_measured_without_prior_scores_still_reads_perfect(potentials):
 
     _update_objective_health(state, {})
 
-    assert state["dimension_scores"] == {}
+    assert_empty_scores_read_perfect(state)
     assert state["overall_score"] == 100.0
-    assert state["objective_score"] == 100.0
-    assert state["strict_score"] == 100.0
-    assert state["verified_strict_score"] == 100.0
+    assert state["dimension_scores"] == {}
 
 
 @pytest.mark.parametrize("potentials", [{"python": {"unused": 0}}, {"python": {}}])

@@ -8,7 +8,7 @@ the reconcile pipeline itself stays focused on its ordered mutation steps.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
@@ -132,13 +132,37 @@ def _has_triage_signal(order: Sequence[str], result: ReconcileResult) -> bool:
     )
 
 
-def _triage_gated_review(triage_snapshot: TriageSnapshot) -> bool:
+def _triage_completed_current(triage_snapshot: TriageSnapshot) -> bool:
     return (
         triage_snapshot.triage_has_run
         and not triage_snapshot.has_triage_in_queue
         and not triage_snapshot.is_triage_stale
-        and bool(triage_snapshot.live_open_ids)
     )
+
+
+def _triage_gated_review(triage_snapshot: TriageSnapshot) -> bool:
+    return _triage_completed_current(triage_snapshot) and bool(
+        triage_snapshot.live_open_ids
+    )
+
+
+def _is_open_defect_issue(issue: object) -> bool:
+    return (
+        isinstance(issue, dict)
+        and issue.get("status") == Status.OPEN
+        and not is_assessment_request(issue)
+    )
+
+
+def _execution_candidates(
+    order: Sequence[str], skipped: Mapping[str, Any]
+) -> set[str]:
+    return {
+        item
+        for item in order
+        if not item.startswith(("subjective::", "workflow::", "triage::"))
+        and item not in skipped
+    }
 
 
 def _promoted_execution_ids(
@@ -147,23 +171,13 @@ def _promoted_execution_ids(
     state: StateModel,
 ) -> set[str]:
     skipped = coerce_mapping(plan["skipped"])
-    execution_ids = {
-        item
-        for item in order
-        if not item.startswith(("subjective::", "workflow::", "triage::"))
-        and item not in skipped
-    }
+    execution_ids = _execution_candidates(order, skipped)
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
-    promoted_execution_ids: set[str] = set()
-    for issue_id in execution_ids:
-        issue = issues.get(issue_id) if isinstance(issues, dict) else None
-        if (
-            isinstance(issue, dict)
-            and issue.get("status") == Status.OPEN
-            and not is_assessment_request(issue)
-        ):
-            promoted_execution_ids.add(issue_id)
-    return promoted_execution_ids
+    return {
+        issue_id
+        for issue_id in execution_ids
+        if _is_open_defect_issue(issues.get(issue_id))
+    }
 
 
 def _has_real_work(state: StateModel, plan: PlanModel, *, suppressed: bool) -> bool:
@@ -192,18 +206,39 @@ def _has_review_postflight(
     )
 
 
+def _has_postflight_assessment(
+    policy: object,
+    subjective_issues: Mapping[str, Any],
+    *,
+    has_initial_review: bool,
+    suppressed: bool,
+) -> bool:
+    return (
+        (_has_policy_backlog(policy) or _has_open_assessment_request(subjective_issues))
+        and not has_initial_review
+        and not suppressed
+    )
+
+
+def _suppressed_real_work(suppressed: bool, has_real_work: bool) -> bool:
+    return suppressed and has_real_work
+
+
+def _clear_competing_lanes(
+    preserve_triaged_execution: bool, suppressed_real_work: bool
+) -> bool:
+    return preserve_triaged_execution or suppressed_real_work
+
+
 def _has_ready_reassessment_blockers(
     plan: PlanModel,
     state: StateModel,
     triage_snapshot: TriageSnapshot,
 ) -> bool:
     triage_meta = coerce_mapping(plan["epic_triage_meta"])
-    if not (
-        triage_meta.get("last_completed_at")
-        and triage_snapshot.triage_has_run
-        and not triage_snapshot.has_triage_in_queue
-        and not triage_snapshot.is_triage_stale
-    ):
+    if not triage_meta.get("last_completed_at"):
+        return False
+    if not _triage_completed_current(triage_snapshot):
         return False
     # Deferred through the public queue facade: importing the queue
     # package at call time keeps the sync -> queue edge out of the module graph.
@@ -228,6 +263,58 @@ def _has_ready_reassessment_blockers(
     return bool(ready_blockers)
 
 
+class _DisplayBaseLanes(NamedTuple):
+    order: list[str]
+    fresh_boundary: bool
+    suppressed: bool
+    has_initial_review: bool
+    has_postflight_assessment: bool
+    prefer_scan: bool
+    has_workflow: bool
+    has_triage: bool
+
+
+def _base_display_lanes(
+    plan: PlanModel,
+    state: StateModel,
+    *,
+    result: ReconcileResult,
+    policy: object | None,
+    target_strict: float,
+) -> _DisplayBaseLanes:
+    order = _queue_order(plan)
+    fresh_boundary = _fresh_boundary_from_scores(plan)
+    policy = _resolve_policy(state, plan, policy, target_strict=target_strict)
+    # Objective/CI suppresses subjective lanes outright.
+    suppressed = subjective_synthesis_suppressed(state)
+    # Initial review is the snapshot's initial lane: split shared-builder
+    # items by ``initial_review`` as the snapshot does (file "." in scope).
+    # Persisted requests likewise serve the postflight lane below.
+    subjective_issues = _scoped_subjective_issues(state)
+    has_initial_review = _initial_review_signal(
+        state, plan, subjective_issues, target_strict=target_strict
+    )
+    fresh_boundary = fresh_boundary or has_initial_review
+    has_postflight_assessment = _has_postflight_assessment(
+        policy,
+        subjective_issues,
+        has_initial_review=has_initial_review,
+        suppressed=suppressed,
+    )
+    prefer_scan, has_workflow = _workflow_signals(order, result)
+    has_triage = _has_triage_signal(order, result)
+    return _DisplayBaseLanes(
+        order=order,
+        fresh_boundary=fresh_boundary,
+        suppressed=suppressed,
+        has_initial_review=has_initial_review,
+        has_postflight_assessment=has_postflight_assessment,
+        prefer_scan=prefer_scan,
+        has_workflow=has_workflow,
+        has_triage=has_triage,
+    )
+
+
 def resolve_reconcile_display_phase(
     plan: PlanModel,
     state: StateModel,
@@ -245,56 +332,44 @@ def resolve_reconcile_display_phase(
     Keep this equivalent to ``snapshot._derive_display_phase`` for materialized
     plan states. See ``test_phase_derivation_equivalence_matrix``.
     """
-    order = _queue_order(plan)
-    fresh_boundary = _fresh_boundary_from_scores(plan)
-    policy = _resolve_policy(
-        state, plan, policy, target_strict=target_strict
+    lanes = _base_display_lanes(
+        plan,
+        state,
+        result=result,
+        policy=policy,
+        target_strict=target_strict,
     )
-    # Objective/CI suppresses subjective lanes outright.
-    suppressed = subjective_synthesis_suppressed(state)
-    # Initial review is the snapshot's initial lane: split shared-builder
-    # items by ``initial_review`` as the snapshot does (file "." in scope).
-    # Persisted requests likewise serve the postflight lane below.
-    subjective_issues = _scoped_subjective_issues(state)
-    has_initial_review = _initial_review_signal(
-        state, plan, subjective_issues, target_strict=target_strict
-    )
-    fresh_boundary = fresh_boundary or has_initial_review
-    has_postflight_assessment = (
-        _has_policy_backlog(policy) or _has_open_assessment_request(subjective_issues)
-    ) and not has_initial_review and not suppressed
-    prefer_scan, has_workflow = _workflow_signals(order, result)
-    has_triage = _has_triage_signal(order, result)
-
     triage_snapshot = build_triage_snapshot(plan, state)
     triage_gated_review = _triage_gated_review(triage_snapshot)
-
     # Queue membership alone is not execution work: a queued id the
     # snapshot universe cannot serve (closed, suppressed, zone-skipped,
     # or outside the scan path) must not hold the persisted phase in
     # execute while the snapshot derives scan. Assessment requests are
     # review-lane work, never execute-lane work.
-    promoted_execution_ids = _promoted_execution_ids(order, plan, state)
-    has_real_work = _has_real_work(state, plan, suppressed=suppressed)
+    promoted_execution_ids = _promoted_execution_ids(lanes.order, plan, state)
+    has_real_work = _has_real_work(state, plan, suppressed=lanes.suppressed)
     has_review_postflight = _has_review_postflight(
         plan,
         state,
         triage_gated_review=triage_gated_review,
         has_real_work=has_real_work,
     )
-
-    if preserve_triaged_execution or (suppressed and has_real_work):
+    prefer_scan = lanes.prefer_scan
+    has_initial_review = lanes.has_initial_review
+    has_postflight_assessment = lanes.has_postflight_assessment
+    has_workflow = lanes.has_workflow
+    has_triage = lanes.has_triage
+    suppressed_real_work = _suppressed_real_work(lanes.suppressed, has_real_work)
+    if _clear_competing_lanes(preserve_triaged_execution, suppressed_real_work):
         prefer_scan = False
         has_initial_review = False
         has_postflight_assessment = False
         has_workflow = False
         has_triage = False
         has_review_postflight = False
-
     has_reassessment_blockers = _has_ready_reassessment_blockers(
         plan, state, triage_snapshot
-    ) and not (suppressed and has_real_work)
-
+    ) and not suppressed_real_work
     return derive_display_phase(
         LifecycleSignals(
             has_initial_review=has_initial_review,
@@ -303,7 +378,7 @@ def resolve_reconcile_display_phase(
             has_triage=has_triage,
             has_review_postflight=has_review_postflight,
             has_execution=has_real_work,
-            fresh_boundary=fresh_boundary,
+            fresh_boundary=lanes.fresh_boundary,
             prefer_scan=prefer_scan,
             has_reassessment_blockers=has_reassessment_blockers,
             has_promoted_execution=has_promoted_execution_candidate(

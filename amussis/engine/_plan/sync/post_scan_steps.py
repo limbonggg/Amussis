@@ -218,6 +218,30 @@ def run_boundary_pipeline(
     )
 
 
+def _rollback_failed_save(
+    state: StateModel,
+    target_path: Path | None,
+    exc: BaseException,
+    *,
+    persist_state: Callable[[], None] | None,
+    restore_state_fn: Callable[[StateModel, Path | None], bool],
+    emit_warning_fn: Callable[[str], None],
+) -> bool | None:
+    if not isinstance(exc, OSError):
+        emit_warning_fn(f"Plan reconciliation could not be saved: {exc}")
+    if restore_state_fn(state, target_path):
+        return True
+    # Only an enclosing scan transaction can leak the undo.
+    if persist_state is not None:
+        return None
+    return False
+
+
+def _restored_plan_or_empty(state: StateModel) -> PlanModel:
+    restored_plan = state.get("plan")
+    return restored_plan if isinstance(restored_plan, dict) else empty_plan()
+
+
 def persist_reconciled_plan(
     *,
     state: StateModel,
@@ -251,19 +275,18 @@ def persist_reconciled_plan(
             save_succeeded = True
         except (*PLAN_LOAD_EXCEPTIONS, TypeError) as exc:
             logger.warning("Plan reconciliation save failed: %s", exc)
-            if not isinstance(exc, OSError):
-                emit_warning_fn(f"Plan reconciliation could not be saved: {exc}")
-            if not restore_state_fn(state, target_path):
-                # Only an enclosing scan transaction can leak the undo.
-                if persist_state is not None:
-                    raise
-            else:
-                restored_plan = state.get("plan")
-                plan = (
-                    restored_plan
-                    if isinstance(restored_plan, dict)
-                    else empty_plan()
-                )
+            rollback = _rollback_failed_save(
+                state,
+                target_path,
+                exc,
+                persist_state=persist_state,
+                restore_state_fn=restore_state_fn,
+                emit_warning_fn=emit_warning_fn,
+            )
+            if rollback is None:
+                raise
+            if rollback:
+                plan = _restored_plan_or_empty(state)
                 result = None
                 resurfaced_count = rescan_reset_count = 0
                 postflight_changed = dirty = False

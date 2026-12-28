@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from amussis.base.coercions import coerce_percent
+from amussis.base.coercions import coerce_percent, coerce_sequence
 from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 from amussis.engine.contracts.review_dimensions.metadata import (
@@ -74,15 +74,9 @@ def _compute_dimension_score(
         coerce_percent(assessment.get("score")) if isinstance(assessment, dict) else None
     )
     assessment_score = 0.0 if assessment_value is None else assessment_value
-    reset_pending = bool(
-        isinstance(assessment, dict)
-        and (
-            assessment.get("reset_by") == "scan_reset_subjective"
-            or assessment.get("source") == "scan_reset_subjective"
-            or assessment.get("placeholder") is True
-        )
-    )
-    if reset_pending or _is_unreadable_assessment(assessment, has_assessment):
+    if _assessment_reset_pending(assessment) or _is_unreadable_assessment(
+        assessment, has_assessment
+    ):
         score = 0.0
         pass_rate = 0.0
     elif has_assessment:
@@ -92,6 +86,16 @@ def _compute_dimension_score(
         score = 0.0
         pass_rate = 0.0
     return score, pass_rate, assessment_score
+
+
+def _assessment_reset_pending(assessment: dict | None) -> bool:
+    if not isinstance(assessment, dict):
+        return False
+    return (
+        assessment.get("reset_by") == "scan_reset_subjective"
+        or assessment.get("source") == "scan_reset_subjective"
+        or assessment.get("placeholder") is True
+    )
 
 
 def _is_unreadable_assessment(assessment: dict | None, has_assessment: bool) -> bool:
@@ -108,28 +112,40 @@ def _is_unreadable_assessment(assessment: dict | None, has_assessment: bool) -> 
     return coerce_percent(assessment.get("score")) is None
 
 
+def _extract_component_names(raw_components: object) -> list[str]:
+    return [
+        item.strip()
+        for item in coerce_sequence(raw_components)
+        if isinstance(item, str) and item.strip()
+    ]
+
+
+def _clamped_component_score(value: Any) -> float | None:
+    if not is_numeric(value):
+        return None
+    return display_score(max(0.0, min(100.0, float(value))))
+
+
+def _extract_component_scores(raw_component_scores: object) -> dict[str, float]:
+    if not isinstance(raw_component_scores, dict):
+        return {}
+    component_scores: dict[str, float] = {}
+    for key, value in raw_component_scores.items():
+        if not isinstance(key, str) or not key.strip():
+            continue
+        score = _clamped_component_score(value)
+        if score is None:
+            continue
+        component_scores[key.strip()] = score
+    return component_scores
+
+
 def _extract_components(assessment: dict) -> tuple[list[str], dict[str, float]]:
     """Extract component names and scores from an assessment dict."""
-    components: list[str] = []
-    component_scores: dict[str, float] = {}
-    raw_components = assessment.get("components")
-    if isinstance(raw_components, list):
-        components = [
-            str(item).strip()
-            for item in raw_components
-            if isinstance(item, str) and item.strip()
-        ]
-    raw_component_scores = assessment.get("component_scores")
-    if isinstance(raw_component_scores, dict):
-        for key, value in raw_component_scores.items():
-            if not isinstance(key, str) or not key.strip():
-                continue
-            if not is_numeric(value):
-                continue
-            component_scores[key.strip()] = display_score(
-                max(0.0, min(100.0, float(value)))
-            )
-    return components, component_scores
+    return (
+        _extract_component_names(assessment.get("components")),
+        _extract_component_scores(assessment.get("component_scores")),
+    )
 
 
 def _normalized_allowed_dimensions(

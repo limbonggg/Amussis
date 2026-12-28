@@ -7,6 +7,11 @@ from typing import Any, cast
 
 from amussis.base.coercions import coerce_confidence, coerce_mapping
 from amussis.base.rounding import rounded_confidence
+from amussis.engine._scoring.state_coverage_helpers import (
+    _coverage_for_history_lang,
+    _latest_coverage_entry,
+    _single_coverage_entry,
+)
 from amussis.engine.contracts.coverage_types import ScanCoverageRecord
 from amussis.engine.contracts.issues import is_scoring_excluded_detector
 from amussis.engine.contracts.state_types import StateModel
@@ -29,39 +34,15 @@ def _active_scan_coverage(state: StateModel) -> ScanCoverageRecord:
     scan_coverage = coerce_mapping(state.get("scan_coverage"))
     if not scan_coverage:
         return {}
-
-    latest_name: str | None = None
-    latest_key: tuple[int, int | str] | None = None
-    for name, payload in scan_coverage.items():
-        if not isinstance(payload, dict):
-            continue
-        sequence = payload.get("coverage_seq")
-        if isinstance(sequence, int) and not isinstance(sequence, bool):
-            key: tuple[int, int | str] = (1, sequence)
-        else:
-            stamp = payload.get("updated_at")
-            if not isinstance(stamp, str) or not stamp:
-                continue
-            key = (0, stamp)
-        if latest_key is None or key > latest_key:
-            latest_name, latest_key = str(name), key
-    if latest_name is not None:
-        payload = scan_coverage[latest_name]
-        return cast(ScanCoverageRecord, payload) if isinstance(payload, dict) else {}
-
-    history = state.get("scan_history")
-    if isinstance(history, list) and history:
-        latest = history[-1]
-        if isinstance(latest, dict):
-            lang_name = latest.get("lang")
-            if isinstance(lang_name, str) and lang_name:
-                payload = scan_coverage.get(lang_name)
-                if isinstance(payload, dict):
-                    return cast(ScanCoverageRecord, payload)
-
-    if len(scan_coverage) == 1:
-        only = next(iter(scan_coverage.values()))
-        return cast(ScanCoverageRecord, only) if isinstance(only, dict) else {}
+    latest = _latest_coverage_entry(scan_coverage)
+    if latest is not None:
+        return latest
+    history_coverage = _coverage_for_history_lang(state, scan_coverage)
+    if history_coverage is not None:
+        return history_coverage
+    single = _single_coverage_entry(scan_coverage)
+    if single is not None:
+        return single
     return {}
 
 

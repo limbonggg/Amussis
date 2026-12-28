@@ -23,29 +23,8 @@ import pytest
 from amussis.engine._scoring.detection import detector_stats_by_mode
 from amussis.engine._scoring.policy.core import is_failure
 from amussis.engine._scoring.subjective.core import append_subjective_dimensions
-
-def _issue(
-    detector: str,
-    *,
-    status: str = "open",
-    confidence: str = "high",
-    file: str = "a.py",
-    zone: str = "production",
-    detail: dict | None = None,
-) -> dict:
-    issue = {
-        "detector": detector,
-        "status": status,
-        "confidence": confidence,
-        "file": file,
-        "zone": zone,
-    }
-    if detail is not None:
-        issue["detail"] = detail
-    return issue
-
-def _issues_dict(*issues: dict) -> dict:
-    return {str(index): issue for index, issue in enumerate(issues)}
+from amussis.tests.scoring._issue_factories import issues_dict as _issues_dict
+from amussis.tests.scoring._issue_factories import make_issue as _issue
 
 class TestHolisticIsNotAScoreWeight:
     """The 10x weight ranks work; it is not a check in any pool."""

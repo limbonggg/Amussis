@@ -33,6 +33,7 @@ from amussis.engine._plan.schema.normalize import (
     ensure_container_types,
     normalize_cluster_defaults,
 )
+from amussis.engine.state_api import coerce_declared_version
 
 
 def _sqlite_store_supplies_payload(plan_path: Path) -> bool:
@@ -171,19 +172,7 @@ def _declared_plan_version(data: dict[str, Any]) -> int | None:
     the caller rather than being silently assumed old: assuming 1 would run the
     migration ladder over a file that may be from the future.
     """
-    raw = data.get("version", 1)
-    if isinstance(raw, bool):
-        return None
-    if isinstance(raw, int):
-        return raw
-    if isinstance(raw, float):
-        return int(raw) if raw.is_integer() else None
-    if isinstance(raw, str):
-        try:
-            return int(raw.strip())
-        except ValueError:
-            return None
-    return None
+    return coerce_declared_version(data.get("version", 1))
 
 
 def _load_validated_plan(

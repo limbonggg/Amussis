@@ -151,6 +151,23 @@ def step_summary(step: ActionStep) -> str:
     return step.get("title", "")
 
 
+def _is_fixed_resolve_detail(detail: object) -> bool:
+    if not isinstance(detail, dict):
+        return True
+    return detail.get("status") in (None, Status.FIXED)
+
+
+def _resolve_entry_issue_ids(entry: object) -> list[str]:
+    if not isinstance(entry, dict) or entry.get("action") != "resolve":
+        return []
+    if not _is_fixed_resolve_detail(entry.get("detail")):
+        return []
+    issue_ids = entry.get("issue_ids")
+    if not isinstance(issue_ids, list):
+        return []
+    return [issue_id for issue_id in issue_ids if isinstance(issue_id, str)]
+
+
 def _fixed_resolved_ids(plan: PlanModel) -> set[str]:
     """Return IDs with a recorded fixed resolve, including legacy entries.
 
@@ -161,16 +178,7 @@ def _fixed_resolved_ids(plan: PlanModel) -> set[str]:
     """
     fixed_ids: set[str] = set()
     for entry in plan.get("execution_log") or []:
-        if not isinstance(entry, dict) or entry.get("action") != "resolve":
-            continue
-        detail = entry.get("detail")
-        if isinstance(detail, dict) and detail.get("status") not in (None, Status.FIXED):
-            continue
-        issue_ids = entry.get("issue_ids")
-        if isinstance(issue_ids, list):
-            fixed_ids.update(
-                issue_id for issue_id in issue_ids if isinstance(issue_id, str)
-            )
+        fixed_ids.update(_resolve_entry_issue_ids(entry))
     return fixed_ids
 
 
@@ -209,6 +217,33 @@ def _ref_matches_fixed(ref: str, fixed_ids: set[str]) -> bool:
     )
 
 
+def _refs_are_fixed(
+    refs: list[str],
+    fixed_ids: set[str],
+    resolved_refs: set[str] | None,
+    open_refs: set[str] | None,
+) -> bool:
+    if resolved_refs is not None and not any(ref in resolved_refs for ref in refs):
+        return False
+    if open_refs is not None:
+        return all(ref not in open_refs for ref in refs)
+    return all(_ref_matches_fixed(ref, fixed_ids) for ref in refs)
+
+
+def _step_should_complete(
+    step: object,
+    fixed_ids: set[str],
+    resolved_refs: set[str] | None,
+    open_refs: set[str] | None,
+) -> bool:
+    if not isinstance(step, dict) or step.get("done"):
+        return False
+    refs = coerce_sequence(step.get("issue_refs"))
+    if not refs:
+        return False
+    return _refs_are_fixed(refs, fixed_ids, resolved_refs, open_refs)
+
+
 def auto_complete_steps(
     plan: PlanModel,
     *,
@@ -231,24 +266,12 @@ def auto_complete_steps(
 
     for name, cluster in coerce_mapping(plan["clusters"]).items():
         for i, step in enumerate(coerce_sequence(cluster.get("action_steps"))):
-            if not isinstance(step, dict) or step.get("done"):
+            if not _step_should_complete(step, fixed_ids, resolved_refs, open_refs):
                 continue
-            refs = coerce_sequence(step.get("issue_refs"))
-            if not refs:
-                continue
-            if resolved_refs is not None and not any(
-                ref in resolved_refs for ref in refs
-            ):
-                continue
-            if open_refs is not None:
-                all_fixed = all(ref not in open_refs for ref in refs)
-            else:
-                all_fixed = all(_ref_matches_fixed(ref, fixed_ids) for ref in refs)
-            if all_fixed:
-                step["done"] = True
-                messages.append(
-                    f"  Step {i + 1} of '{name}' auto-completed: {step.get('title', '')}"
-                )
+            step["done"] = True
+            messages.append(
+                f"  Step {i + 1} of '{name}' auto-completed: {step.get('title', '')}"
+            )
     return messages
 
 

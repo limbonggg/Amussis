@@ -119,6 +119,27 @@ def _issue_summary(state: StateModel, issue_id: str) -> str:
     return issue_id
 
 
+def _current_strict_score(current_dim: dict[str, Any]) -> float | None:
+    try:
+        from amussis.engine._scoring.results.core import compute_health_score
+
+        return compute_health_score(current_dim, score_key="strict")
+    except (ImportError, TypeError, ValueError, KeyError):
+        return None
+
+
+def _scope_qualification(start: Mapping[str, Any]) -> str | None:
+    # Seeding stamps partial-scope baselines; the PR body must not present a
+    # scoped start as a full-project baseline. Engine-local read of the same
+    # stamped keys (this layer cannot import the app display helper).
+    qualification = start.get("scope_qualification")
+    if isinstance(qualification, str) and qualification.strip():
+        return qualification.strip()
+    if start.get("partial_scope") is True:
+        return "measured on incomplete potentials"
+    return None
+
+
 def _score_delta_line(plan: PlanModel, state: StateModel) -> str:
     """Build a score delta summary line from plan_start_scores to current."""
     start = coerce_mapping(plan.get("plan_start_scores"))
@@ -130,31 +151,67 @@ def _score_delta_line(plan: PlanModel, state: StateModel) -> str:
     if start_strict is None:
         return ""
 
-    try:
-        from amussis.engine._scoring.results.core import compute_health_score
-
-        current_strict = compute_health_score(current_dim, score_key="strict")
-    except (ImportError, TypeError, ValueError, KeyError):
+    current_strict = _current_strict_score(current_dim)
+    if current_strict is None:
         return ""
 
     delta = current_strict - start_strict
     sign = "+" if delta >= 0 else ""
-    # Seeding stamps partial-scope baselines; the PR body must not present a
-    # scoped start as a full-project baseline. Engine-local read of the same
-    # stamped keys (this layer cannot import the app display helper).
-    qualification = start.get("scope_qualification")
-    if not (isinstance(qualification, str) and qualification.strip()):
-        qualification = (
-            "measured on incomplete potentials"
-            if start.get("partial_scope") is True
-            else None
-        )
+    qualification = _scope_qualification(start)
     suffix = (
-        f" (plan-start baseline partial scope: {qualification.strip()})"
-        if isinstance(qualification, str) and qualification.strip()
+        f" (plan-start baseline partial scope: {qualification})"
+        if qualification
         else ""
     )
     return f"Score: {start_strict:.1f} → {current_strict:.1f} strict ({sign}{delta:.1f}){suffix}"
+
+
+def _issue_lines(state: StateModel, issue_ids: list[str]) -> list[str]:
+    lines: list[str] = []
+    for fid in issue_ids:
+        summary = _issue_summary(state, fid)
+        if summary and summary != fid:
+            lines.append(f"- `{fid}` — {summary}")
+        else:
+            lines.append(f"- `{fid}`")
+    return lines
+
+
+def _commit_record_lines(
+    state: StateModel, record: Mapping[str, Any]
+) -> tuple[list[str], int]:
+    sha = str(record.get("sha") or "?")[:7]
+    note = record.get("note") or ""
+    issue_ids = coerce_sequence(record.get("issue_ids"))
+    header = f"**{sha}**"
+    if note:
+        header += f" — {note}"
+    return [header, *_issue_lines(state, issue_ids), ""], len(issue_ids)
+
+
+def _summary_sentence(total_issues: int, commit_count: int) -> str:
+    issue_word = "issue" if total_issues == 1 else "issues"
+    commit_word = "commit" if commit_count == 1 else "commits"
+    return f"{total_issues} {issue_word} resolved across {commit_count} {commit_word}"
+
+
+def _commit_section_lines(
+    plan: PlanModel, state: StateModel, commit_log: list[object]
+) -> list[str]:
+    lines: list[str] = ["### Commits", ""]
+    total_issues = 0
+    for record in commit_log:
+        if not isinstance(record, dict):
+            continue
+        record_lines, issue_count = _commit_record_lines(state, record)
+        lines.extend(record_lines)
+        total_issues += issue_count
+    lines.append("### Summary")
+    lines.append(_summary_sentence(total_issues, len(commit_log)))
+    score_line = _score_delta_line(plan, state)
+    if score_line:
+        lines.append(score_line)
+    return lines
 
 
 def generate_pr_body(plan: PlanModel, state: StateModel) -> str:
@@ -163,43 +220,38 @@ def generate_pr_body(plan: PlanModel, state: StateModel) -> str:
 
     commit_log: list[object] = coerce_sequence(plan.get("commit_log"))
     if commit_log:
-        lines.append("### Commits")
-        lines.append("")
-        total_issues = 0
-        for record in commit_log:
-            if not isinstance(record, dict):
-                continue
-            sha = str(record.get("sha") or "?")[:7]
-            note = record.get("note") or ""
-            issue_ids = coerce_sequence(record.get("issue_ids"))
-            total_issues += len(issue_ids)
-
-            header = f"**{sha}**"
-            if note:
-                header += f" — {note}"
-            lines.append(header)
-
-            for fid in issue_ids:
-                summary = _issue_summary(state, fid)
-                if summary and summary != fid:
-                    lines.append(f"- `{fid}` — {summary}")
-                else:
-                    lines.append(f"- `{fid}`")
-            lines.append("")
-
-        lines.append("### Summary")
-        commit_count = len(commit_log)
-        lines.append(
-            f"{total_issues} issue{'s' if total_issues != 1 else ''} "
-            f"resolved across {commit_count} commit{'s' if commit_count != 1 else ''}"
-        )
-        score_line = _score_delta_line(plan, state)
-        if score_line:
-            lines.append(score_line)
+        lines.extend(_commit_section_lines(plan, state, commit_log))
     else:
         lines.append("*No commits recorded yet.*")
 
     return "\n".join(lines)
+
+
+def _collect_fid_scopes(uncommitted: list[str]) -> tuple[set[str], set[str]]:
+    detectors: set[str] = set()
+    dirs: set[str] = set()
+    for fid in uncommitted:
+        parts = fid.split("::")
+        detectors.add(parts[0])
+        if len(parts) >= 2:
+            file_part = parts[1]
+            slash_idx = file_part.rfind("/")
+            if slash_idx > 0:
+                dirs.add(file_part[: slash_idx + 1])
+    return detectors, dirs
+
+
+def _scope_summary(detectors: set[str], dirs: set[str]) -> str:
+    summary_parts: list[str] = []
+    if len(detectors) == 1:
+        summary_parts.append(f"{next(iter(detectors))}")
+    else:
+        summary_parts.append(
+            f"{len(detectors)} detector{'s' if len(detectors) != 1 else ''}"
+        )
+    if len(dirs) == 1:
+        summary_parts.append(f"in {next(iter(dirs))}")
+    return " ".join(summary_parts)
 
 
 def suggest_commit_message(
@@ -211,32 +263,11 @@ def suggest_commit_message(
     if not uncommitted:
         return ""
 
-    detectors: set[str] = set()
-    dirs: set[str] = set()
-    for fid in uncommitted:
-        parts = fid.split("::")
-        if parts:
-            detectors.add(parts[0])
-        if len(parts) >= 2:
-            file_part = parts[1]
-            slash_idx = file_part.rfind("/")
-            if slash_idx > 0:
-                dirs.add(file_part[:slash_idx + 1])
-
-    summary_parts: list[str] = []
-    if len(detectors) == 1:
-        summary_parts.append(f"{next(iter(detectors))}")
-    else:
-        summary_parts.append(f"{len(detectors)} detector{'s' if len(detectors) != 1 else ''}")
-    if len(dirs) == 1:
-        summary_parts.append(f"in {next(iter(dirs))}")
-
-    summary = " ".join(summary_parts)
-
+    detectors, dirs = _collect_fid_scopes(uncommitted)
     return template.format(
         status="autofix",
         count=len(uncommitted),
-        summary=summary,
+        summary=_scope_summary(detectors, dirs),
     )
 
 

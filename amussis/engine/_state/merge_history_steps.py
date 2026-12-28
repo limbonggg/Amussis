@@ -56,6 +56,10 @@ def _stamp_boundary_scan(
         unknown_entry["deferred_scans_since_boundary"] = 0
 
 
+def _timestamp_candidates(values: tuple[object, object]) -> set[str]:
+    return {ts for ts in values if isinstance(ts, str) and ts}
+
+
 def _history_timestamp_candidates(
     latest: object,
     metadata: Mapping[str, Any],
@@ -65,19 +69,17 @@ def _history_timestamp_candidates(
     # and its reconciliation must never rewrite this row's snapshot.
     row_lang = latest.get("lang") if isinstance(latest, dict) else None
     row_key = row_lang.strip().lower() if isinstance(row_lang, str) else ""
-    candidates = {
-        ts
-        for ts in (
+    candidates = _timestamp_candidates(
+        (
             metadata.get("last_measurement_scan"),
             metadata.get("last_deferred_scan"),
         )
-        if isinstance(ts, str) and ts
-    }
+    )
     entry = metadata.get(row_key) if row_key else None
     if isinstance(entry, dict):
         candidates.update(
-            ts
-            for ts in (entry.get("last_scan"), entry.get("last_deferred_scan"))
-            if isinstance(ts, str) and ts
+            _timestamp_candidates(
+                (entry.get("last_scan"), entry.get("last_deferred_scan"))
+            )
         )
     return candidates

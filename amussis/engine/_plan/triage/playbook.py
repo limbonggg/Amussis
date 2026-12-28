@@ -159,6 +159,51 @@ def _first_unmet_prerequisite(
     return None
 
 
+def _stage_readiness(
+    stage_map: dict,
+) -> tuple[list[StageReadiness], dict[str, bool], dict[str, bool]]:
+    readiness: list[StageReadiness] = []
+    recorded: dict[str, bool] = {}
+    confirmed: dict[str, bool] = {}
+    for stage_name, _label in TRIAGE_STAGE_LABELS:
+        payload = stage_map.get(stage_name, {})
+        is_recorded = isinstance(payload, dict) and stage_name in stage_map
+        is_confirmed = (
+            bool(payload.get("confirmed_at")) if isinstance(payload, dict) else False
+        )
+        readiness.append(
+            StageReadiness(
+                name=stage_name,
+                recorded=is_recorded,
+                confirmed=is_confirmed,
+            )
+        )
+        recorded[stage_name] = is_recorded
+        confirmed[stage_name] = is_confirmed
+    return readiness, recorded, confirmed
+
+
+def _next_stage_progress(
+    recorded: dict[str, bool],
+    confirmed: dict[str, bool],
+) -> tuple[str | None, str | None, str | None]:
+    for stage_name, label in TRIAGE_STAGE_LABELS:
+        if recorded[stage_name]:
+            continue
+        missing = _first_unmet_prerequisite(stage_name, recorded, confirmed)
+        if missing is None:
+            return stage_name, None, triage_manual_stage_command(stage_name)
+        prerequisite_label = _STAGE_LABEL_BY_NAME.get(
+            missing.stage_name, missing.stage_name
+        )
+        if missing.require_confirmation and recorded.get(missing.stage_name, False):
+            blocked_reason = f"{label} blocked until {prerequisite_label} is confirmed."
+            return None, blocked_reason, _confirm_stage_command(missing.stage_name)
+        blocked_reason = f"{label} blocked until {prerequisite_label} is recorded."
+        return None, blocked_reason, triage_manual_stage_command(missing.stage_name)
+    return None, None, None
+
+
 def compute_triage_progress(stages_data: dict) -> TriageProgress:
     """Return canonical triage-stage progression for display and validation.
 
@@ -169,45 +214,10 @@ def compute_triage_progress(stages_data: dict) -> TriageProgress:
     happened. The stored map is the only honest view.
     """
     stage_map = stages_data if isinstance(stages_data, dict) else {}
-    readiness: list[StageReadiness] = []
-    recorded: dict[str, bool] = {}
-    confirmed: dict[str, bool] = {}
-
-    for stage_name, _label in TRIAGE_STAGE_LABELS:
-        payload = stage_map.get(stage_name, {})
-        is_recorded = isinstance(payload, dict) and stage_name in stage_map
-        is_confirmed = bool(payload.get("confirmed_at")) if isinstance(payload, dict) else False
-        readiness.append(
-            StageReadiness(
-                name=stage_name,
-                recorded=is_recorded,
-                confirmed=is_confirmed,
-            )
-        )
-        recorded[stage_name] = is_recorded
-        confirmed[stage_name] = is_confirmed
-
-    current_stage: str | None = None
-    blocked_reason: str | None = None
-    next_command: str | None = None
-
-    for stage_name, label in TRIAGE_STAGE_LABELS:
-        if recorded[stage_name]:
-            continue
-        missing = _first_unmet_prerequisite(stage_name, recorded, confirmed)
-        if missing is None:
-            current_stage = stage_name
-            next_command = triage_manual_stage_command(stage_name)
-        else:
-            prerequisite_label = _STAGE_LABEL_BY_NAME.get(missing.stage_name, missing.stage_name)
-            if missing.require_confirmation and recorded.get(missing.stage_name, False):
-                blocked_reason = f"{label} blocked until {prerequisite_label} is confirmed."
-                next_command = _confirm_stage_command(missing.stage_name)
-            else:
-                blocked_reason = f"{label} blocked until {prerequisite_label} is recorded."
-                next_command = triage_manual_stage_command(missing.stage_name)
-        break
-
+    readiness, recorded, confirmed = _stage_readiness(stage_map)
+    current_stage, blocked_reason, next_command = _next_stage_progress(
+        recorded, confirmed
+    )
     return TriageProgress(
         stages=tuple(readiness),
         current_stage=current_stage,

@@ -132,6 +132,38 @@ def _rekey_tool_smell(prefix: list[str], segments: list[str]) -> str | None:
     return "::".join(prefix + trimmed + [segments[-1]])
 
 
+def _rekey_security_v3_id(
+    parts: list[str], record: dict[str, Any], issue_id: str
+) -> str | None:
+    if not (parts[0] == "security" and len(parts) >= 3 and parts[2] == "security"):
+        return None
+    # C++ security-tools records carry detail.check_id and keep their
+    # dedupe token; generic/bandit records digest stored content.
+    rebuilt = rekey_security_id(parts, record)
+    return rebuilt or issue_id
+
+
+def _v3_name_parts(
+    parts: list[str],
+) -> tuple[list[str], list[str], str] | None:
+    name = "::".join(parts[2:])
+    if not name:
+        return None
+    return parts[:2], name.split("::"), name
+
+
+def _rekey_v3_tail(
+    issue_id: str, prefix: list[str], segments: list[str], name: str
+) -> str:
+    last = segments[-1]
+    if _OCCURRENCE_RE.match(last):
+        return _rekey_occurrence(issue_id, prefix, segments, last)
+    rekeyed = _rekey_tool_smell(prefix, segments)
+    if rekeyed is not None:
+        return rekeyed
+    return "::".join(prefix + [_strip_trailing_line(name)])
+
+
 def rekey_v3_id(issue_id: str, item: dict[str, Any] | None = None) -> str:
     """Map one v3 issue id to its v4 (position-free) spelling.
 
@@ -146,29 +178,20 @@ def rekey_v3_id(issue_id: str, item: dict[str, Any] | None = None) -> str:
         return issue_id
     parts = issue_id.split("::")
     record = item if isinstance(item, dict) else {}
-    if parts[0] == "security" and len(parts) >= 3 and parts[2] == "security":
-        # C++ security-tools records carry detail.check_id and keep their
-        # dedupe token; generic/bandit records digest stored content.
-        rebuilt = rekey_security_id(parts, record)
-        return rebuilt or issue_id
-    name = "::".join(parts[2:])
-    if not name:
+    security_rekeyed = _rekey_security_v3_id(parts, record, issue_id)
+    if security_rekeyed is not None:
+        return security_rekeyed
+    name_parts = _v3_name_parts(parts)
+    if name_parts is None:
         return issue_id
-    segments = name.split("::")
-    prefix = parts[:2]
+    prefix, segments, name = name_parts
     rekeyed = _rekey_structured_family(prefix, segments)
     if rekeyed is not None:
         return rekeyed
     rekeyed = _rekey_ktlint(prefix, segments, record)
     if rekeyed is not None:
         return rekeyed
-    last = segments[-1]
-    if _OCCURRENCE_RE.match(last):
-        return _rekey_occurrence(issue_id, prefix, segments, last)
-    rekeyed = _rekey_tool_smell(prefix, segments)
-    if rekeyed is not None:
-        return rekeyed
-    return "::".join(prefix + [_strip_trailing_line(name)])
+    return _rekey_v3_tail(issue_id, prefix, segments, name)
 
 
 def disambiguate_id(new_id: str, taken: set[str]) -> str:

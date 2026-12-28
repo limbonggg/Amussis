@@ -16,6 +16,21 @@ def encode_index_text(value: str) -> str:
     return "".join(out)
 
 
+def _decode_escape(value: str, index: int) -> tuple[str, int] | None:
+    length = len(value)
+    if index + 1 < length and value[index + 1] == "\\":
+        return "\\", index + 2
+    if index + 5 < length and value[index + 1] == "u":
+        raw = value[index + 2 : index + 6]
+        try:
+            code = int(raw, 16)
+        except ValueError:
+            return None
+        if 0xD800 <= code <= 0xDFFF:
+            return chr(code), index + 6
+    return None
+
+
 def decode_index_text(value: str) -> str:
     if "\\" not in value:
         return value
@@ -28,22 +43,11 @@ def decode_index_text(value: str) -> str:
             out.append(char)
             index += 1
             continue
-        if index + 1 < length and value[index + 1] == "\\":
-            out.append("\\")
-            index += 2
+        decoded = _decode_escape(value, index)
+        if decoded is not None:
+            text, index = decoded
+            out.append(text)
             continue
-        if index + 5 < length and value[index + 1] == "u":
-            raw = value[index + 2 : index + 6]
-            try:
-                code = int(raw, 16)
-            except ValueError:
-                out.append(char)
-                index += 1
-                continue
-            if 0xD800 <= code <= 0xDFFF:
-                out.append(chr(code))
-                index += 6
-                continue
         out.append(char)
         index += 1
     return "".join(out)

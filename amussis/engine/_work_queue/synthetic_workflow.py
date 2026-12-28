@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import shlex
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from amussis.engine.plan_state import PlanModel
@@ -81,24 +81,40 @@ def _stage_planning_tools(
     return tools
 
 
-def _triage_progression_target(plan: PlanModel) -> tuple[str | None, bool]:
-    """Return current triage stage target and whether it requires confirmation."""
-    meta = coerce_mapping(plan.get("epic_triage_meta"))
+def _unconfirmed_stage(meta: dict[str, Any]) -> str | None:
     triage_stages = coerce_mapping(meta.get("triage_stages")) or {}
     for stage, _sid in TRIAGE_STAGE_SPECS:
         stage_payload = triage_stages.get(stage)
-        if isinstance(stage_payload, dict) and stage_payload and not stage_payload.get("confirmed_at"):
-            return stage, True
+        if (
+            isinstance(stage_payload, dict)
+            and stage_payload
+            and not stage_payload.get("confirmed_at")
+        ):
+            return stage
+    return None
 
-    order = set(coerce_sequence(plan.get("queue_order")))
+
+def _queued_progression_stage(order: set[str]) -> str | None:
     for stage, sid in TRIAGE_STAGE_SPECS:
         if sid not in order:
             continue
-        return stage, False
+        return stage
+    return None
 
+
+def _triage_progression_target(plan: PlanModel) -> tuple[str | None, bool]:
+    """Return current triage stage target and whether it requires confirmation."""
+    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    stage = _unconfirmed_stage(meta)
+    if stage is not None:
+        return stage, True
+
+    order = set(coerce_sequence(plan.get("queue_order")))
+    queued = _queued_progression_stage(order)
+    if queued is not None:
+        return queued, False
     if "triage::commit" in order:
         return "commit", False
-
     return None, False
 
 

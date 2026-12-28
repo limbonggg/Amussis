@@ -646,6 +646,26 @@ def _measured_state(
     }
 
 
+def _legacy_font_dimensions() -> dict:
+    long_dimension = (
+        "Operational ownership for resilient service ownership across "
+        "bounded contexts and operational review responsibility "
+        "with sustained operational ownership review evidence "
+    ) * 3
+    missing = _mk_dim(0.0, strict=0.0, subjective=False)
+    del missing["score"]
+    del missing["strict"]
+    return {
+        long_dimension: _mk_dim(82.0, strict=74.0, subjective=False),
+        "File health": _mk_dim(91.0, strict=88.0, subjective=False),
+        "Code quality": _mk_dim(86.0, strict=80.0, subjective=False),
+        "Duplication": _mk_dim(77.0, strict=70.0, subjective=False),
+        "Security": _mk_dim(94.0, strict=90.0, subjective=False),
+        "Test health": _mk_dim(68.0, strict=61.0, subjective=False),
+        "Unmeasured dimension": missing,
+    }
+
+
 def _render_with_recorder(
     state: dict,
     tmp_path,
@@ -847,23 +867,7 @@ class TestScorecardRendering:
         self, tmp_path, monkeypatch
     ):
         legacy_font = _install_legacy_latin1_default_font(monkeypatch)
-        long_dimension = (
-            "Operational ownership for resilient service ownership across "
-            "bounded contexts and operational review responsibility "
-            "with sustained operational ownership review evidence "
-        ) * 3
-        missing = _mk_dim(0.0, strict=0.0, subjective=False)
-        del missing["score"]
-        del missing["strict"]
-        dimensions = {
-            long_dimension: _mk_dim(82.0, strict=74.0, subjective=False),
-            "File health": _mk_dim(91.0, strict=88.0, subjective=False),
-            "Code quality": _mk_dim(86.0, strict=80.0, subjective=False),
-            "Duplication": _mk_dim(77.0, strict=70.0, subjective=False),
-            "Security": _mk_dim(94.0, strict=90.0, subjective=False),
-            "Test health": _mk_dim(68.0, strict=61.0, subjective=False),
-            "Unmeasured dimension": missing,
-        }
+        dimensions = _legacy_font_dimensions()
         project_name = "owner/bitmap-fallback"
 
         output, recorder = _render_with_recorder(

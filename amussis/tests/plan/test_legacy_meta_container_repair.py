@@ -8,8 +8,6 @@ simply gone. The normalizer now guards both containers, so the load records
 the repair, warns, and keeps the original bytes beside the plan.
 """
 
-import json
-
 import pytest
 
 from amussis.base.repair import RepairReport, discarded_shape
@@ -18,26 +16,14 @@ from amussis.engine._plan.schema.version_upgrades import (
     migrate_synthesis_to_triage,
 )
 from amussis.engine.plan_state import load_plan
-
-# ``active_triage_issue_ids`` exempt — see test_plan_meta_container_repair.
-LEGACY_META_ID_LIST_KEYS = (
-    "synthesized_ids",
-    "dismissed_ids",
-    "undispositioned_issue_ids",
-)
-
-CORRUPT_CONTAINERS = (
-    pytest.param(None, id="null"),
-    pytest.param(42, id="number"),
-    pytest.param("review::a.py::x", id="string"),
-    pytest.param({"review::a.py::x": True}, id="object"),
+from amussis.tests.plan._meta_repair_fixtures import (
+    CORRUPT_CONTAINERS,
+    LEGACY_META_ID_LIST_KEYS,
+    assert_valid_plan_loads_without_repair,
+    write_plan,
 )
 
 NON_DICT_CORRUPT_CONTAINERS = CORRUPT_CONTAINERS[:3]
-
-
-def _write(path, payload: dict) -> None:
-    path.write_text(json.dumps(payload))
 
 
 @pytest.mark.parametrize("corrupt", CORRUPT_CONTAINERS)
@@ -94,7 +80,7 @@ def test_a_corrupt_legacy_container_loads_and_the_repair_is_visible(
 ) -> None:
     """The plan loads, the user is told, and the original bytes are kept."""
     path = tmp_path / "plan.json"
-    _write(
+    write_plan(
         path,
         {"version": 6, "epic_synthesis_meta": {"dismissed_ids": corrupt}},
     )
@@ -113,17 +99,13 @@ def test_a_valid_legacy_container_loads_without_a_repair_warning(
     tmp_path, capsys
 ) -> None:
     """A healthy legacy plan is neither rewritten nor reported."""
-    path = tmp_path / "plan.json"
-    _write(
-        path,
+    plan = assert_valid_plan_loads_without_repair(
+        tmp_path,
+        capsys,
         {"version": 6, "epic_synthesis_meta": {"synthesized_ids": ["review::a.py::x"]}},
+        ["review::a.py::x"],
     )
-
-    plan = load_plan(path)
-
     assert plan["epic_triage_meta"]["triaged_ids"] == ["review::a.py::x"]
-    assert "repaired" not in capsys.readouterr().err.lower()
-    assert not list(tmp_path.glob("plan.json.corrupted*"))
 
 
 HOSTILE_CLUSTER_NAME = "evil\nname\x1b[31m"
@@ -161,7 +143,7 @@ def test_a_hostile_cluster_name_repair_warns_without_control_chars(
 ) -> None:
     """The load-time repair warning must not echo terminal control codes."""
     path = tmp_path / "plan.json"
-    _write(
+    write_plan(
         path,
         {
             "version": 8,
@@ -196,7 +178,7 @@ def test_a_non_dict_top_level_legacy_meta_loads_with_a_warning(
 ) -> None:
     """The load path warns and quarantines, like the canonical container."""
     path = tmp_path / "plan.json"
-    _write(path, {"version": 6, "epic_synthesis_meta": 42})
+    write_plan(path, {"version": 6, "epic_synthesis_meta": 42})
 
     plan = load_plan(path)
 
@@ -311,7 +293,7 @@ def test_the_fold_reports_repairs_when_given_a_report() -> None:
 def test_a_corrupt_triage_stages_loads_with_a_warning(tmp_path, capsys) -> None:
     """A stage-map repair through the load path warns like every other."""
     path = tmp_path / "plan.json"
-    _write(
+    write_plan(
         path,
         {"version": 8, "epic_triage_meta": {"triage_stages": "corrupt"}},
     )
@@ -333,7 +315,7 @@ def test_a_renamed_legacy_key_repair_is_recorded_not_silent(
     landing slot after the rename, recording the repair in the load
     pre-pass."""
     path = tmp_path / "plan.json"
-    _write(path, {"version": 8, "uncommitted_findings": "junk"})
+    write_plan(path, {"version": 8, "uncommitted_findings": "junk"})
 
     plan = load_plan(path)
 

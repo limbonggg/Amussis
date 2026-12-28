@@ -22,6 +22,22 @@ from amussis.engine._plan.triage.protection import (
 from amussis.engine.contracts.issues import utc_now
 
 
+def _normalize_skip_kind(kind: str) -> str:
+    return "temporary" if kind is None else str(kind)
+
+
+def _optional_text(value: str | None) -> str | None:
+    return None if value is None else str(value)
+
+
+def _normalize_review_after(review_after: int | None) -> int | None:
+    return review_after if isinstance(review_after, int) else None
+
+
+def _normalize_scan_count(scan_count: int) -> int:
+    return scan_count if isinstance(scan_count, int) else 0
+
+
 def skip_items(
     plan: PlanModel,
     issue_ids: list[str],
@@ -43,12 +59,12 @@ def skip_items(
     (wontfix ↔ false_positive) is allowed with the caller's own note /
     attestation gates (enforced at the command layer).
     """
-    kind_value = "temporary" if kind is None else str(kind)
-    reason_value = None if reason is None else str(reason)
-    note_value = None if note is None else str(note)
-    attestation_value = None if attestation is None else str(attestation)
-    review_after_value = review_after if isinstance(review_after, int) else None
-    scan_count_value = scan_count if isinstance(scan_count, int) else 0
+    kind_value = _normalize_skip_kind(kind)
+    reason_value = _optional_text(reason)
+    note_value = _optional_text(note)
+    attestation_value = _optional_text(attestation)
+    review_after_value = _normalize_review_after(review_after)
+    scan_count_value = _normalize_scan_count(scan_count)
     ensure_plan_defaults(plan)
     clear_protected_triage_artifacts(plan)
     protected_ids = guarded_protected_ids(plan, candidates=issue_ids)

@@ -46,6 +46,43 @@ def _is_test_importer(importer: str) -> bool:
     return any(part in {"tests", "test"} for part in p.parts)
 
 
+def _single_use_candidate(
+    filepath: str,
+    entry: dict,
+    path: Path,
+    barrel_names: set[str],
+) -> dict | None:
+    try:
+        p = resolve_scan_file(filepath, scan_root=path)
+        if not p.exists():
+            return None
+        if p.name in barrel_names:
+            return None
+        if _is_lang_plugin_entrypoint(p):
+            return None
+        importer = list(entry["importers"])[0]
+        if _is_test_importer(importer):
+            return None
+        loc = count_lines(p)
+        if loc < 20 or loc > 300:
+            return None
+        sole_importer = rel_to_project(importer)
+        return {
+            "file": filepath,
+            "loc": loc,
+            "sole_importer": sole_importer,
+            "reason": f"Only imported by {sole_importer} — consider inlining",
+            "import_count": entry.get("import_count", 0),
+        }
+    except (OSError, UnicodeDecodeError) as exc:
+        log_best_effort_failure(
+            logger,
+            f"read single-use detector candidate {filepath}",
+            exc,
+        )
+        return None
+
+
 def detect_single_use_abstractions(
     path: Path,
     graph: dict,
@@ -60,38 +97,9 @@ def detect_single_use_abstractions(
     for filepath, entry in graph.items():
         if entry["importer_count"] != 1:
             continue
-        try:
-            p = resolve_scan_file(filepath, scan_root=path)
-            if not p.exists():
-                continue
-            basename = p.name
-            if basename in barrel_names:
-                continue
-            if _is_lang_plugin_entrypoint(p):
-                continue
-            importer = list(entry["importers"])[0]
-            if _is_test_importer(importer):
-                continue
-            loc = count_lines(p)
-            if loc < 20 or loc > 300:
-                continue
-            sole_importer = rel_to_project(importer)
-            entries.append(
-                {
-                    "file": filepath,
-                    "loc": loc,
-                    "sole_importer": sole_importer,
-                    "reason": f"Only imported by {sole_importer} — consider inlining",
-                    "import_count": entry.get("import_count", 0),
-                }
-            )
-        except (OSError, UnicodeDecodeError) as exc:
-            log_best_effort_failure(
-                logger,
-                f"read single-use detector candidate {filepath}",
-                exc,
-            )
-            continue
+        candidate = _single_use_candidate(filepath, entry, path, barrel_names)
+        if candidate is not None:
+            entries.append(candidate)
     return sorted(entries, key=lambda e: (-e["loc"], e["file"])), len(graph)
 
 

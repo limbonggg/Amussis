@@ -4,21 +4,19 @@ from __future__ import annotations
 
 import amussis.state_score_snapshot as state_score_snapshot_mod
 from amussis.engine._state.scoring import suppression_metrics as engine_suppression_metrics
+from amussis.tests.scoring._score_snapshot_helpers import (
+    assert_canonical_score_snapshot,
+    patch_canonical_score_getters,
+)
 
 
 def test_state_score_snapshot_loads_all_canonical_scores(monkeypatch) -> None:
     state = {"issues": {}}
-    monkeypatch.setattr(state_score_snapshot_mod, "get_overall_score", lambda _state: 81.0)
-    monkeypatch.setattr(state_score_snapshot_mod, "get_objective_score", lambda _state: 73.0)
-    monkeypatch.setattr(state_score_snapshot_mod, "get_strict_score", lambda _state: 69.0)
-    monkeypatch.setattr(
-        state_score_snapshot_mod,
-        "get_verified_strict_score",
-        lambda _state: 64.0,
-    )
+    patch_canonical_score_getters(monkeypatch)
 
     snapshot = state_score_snapshot_mod.score_snapshot(state)
 
+    assert_canonical_score_snapshot(snapshot, state_score_snapshot_mod)
     assert snapshot == state_score_snapshot_mod.ScoreSnapshot(
         overall=81.0,
         objective=73.0,
