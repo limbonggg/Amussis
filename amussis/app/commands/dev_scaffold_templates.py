@@ -2,6 +2,16 @@
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
+
+class _ScaffoldNames(NamedTuple):
+    """Identity fields substituted into the generated plugin ``__init__``."""
+
+    lang_name: str
+    class_name: str
+    default_src: str
+
 
 def _empty_review_override() -> str:
     """Return an empty JSON override file body."""
@@ -9,12 +19,13 @@ def _empty_review_override() -> str:
 
 
 def _init_template(
-    lang_name: str,
-    class_name: str,
+    names: _ScaffoldNames,
     ext_repr: str,
     marker_repr: str,
-    default_src: str,
 ) -> str:
+    lang_name = names.lang_name
+    class_name = names.class_name
+    default_src = names.default_src
     return (
         f'''"""Language configuration for {lang_name}."""\n\n'''
         "from __future__ import annotations\n\n"
@@ -266,11 +277,9 @@ def build_scaffold_files(
 
     return {
         "__init__.py": _init_template(
-            lang_name,
-            class_name,
+            _ScaffoldNames(lang_name, class_name, default_src),
             ext_repr,
             marker_repr,
-            default_src,
         ),
         "phases.py": _phases_template(),
         "commands.py": _commands_template(lang_name),

@@ -50,24 +50,28 @@ def _load_cluster_or_raise(cluster_name: str) -> dict:
     return cluster
 
 
+def _print_cluster_present_field(cluster: dict, key: str, label: str) -> None:
+    value = cluster.get(key)
+    if value is not None:
+        print(colorize(f"  {label}: {value}", "dim"))
+
+
+def _print_cluster_text_field(cluster: dict, key: str, label: str) -> None:
+    text = cluster.get(key) or ""
+    if text:
+        print(colorize(f"  {label}: {text}", "dim"))
+
+
 def _print_cluster_metadata(cluster_name: str, cluster: dict) -> None:
     auto_tag = "Auto-generated" if cluster.get("auto") else "Manual"
     cluster_key = cluster.get("cluster_key", "")
     key_type = f" ({cluster_key.split('::', 1)[0]})" if cluster_key else ""
     print(colorize(f"  Cluster: {cluster_name}", "bold"))
     print(colorize(f"  Type: {auto_tag}{key_type}", "dim"))
-    priority = cluster.get("priority")
-    if priority is not None:
-        print(colorize(f"  Priority: {priority}", "dim"))
-    dep_order = cluster.get("dependency_order")
-    if dep_order is not None:
-        print(colorize(f"  Dependency order: {dep_order}", "dim"))
-    desc = cluster.get("description") or ""
-    if desc:
-        print(colorize(f"  Description: {desc}", "dim"))
-    action = cluster.get("action") or ""
-    if action:
-        print(colorize(f"  Action: {action}", "dim"))
+    _print_cluster_present_field(cluster, "priority", "Priority")
+    _print_cluster_present_field(cluster, "dependency_order", "Dependency order")
+    _print_cluster_text_field(cluster, "description", "Description")
+    _print_cluster_text_field(cluster, "action", "Action")
 
 
 def _print_cluster_steps(steps: list[dict | str]) -> None:
@@ -86,34 +90,43 @@ def _short_member_id(fid: str) -> str:
     return fid.rsplit("::", 1)[-1]
 
 
+def _wrap_member_ids(issue_ids: list[str], label: str) -> list[str]:
+    lines: list[str] = []
+    current = label
+    for i, sid in enumerate(_short_member_id(fid) for fid in issue_ids):
+        sep = ", " if i > 0 else ""
+        if len(current) + len(sep) + len(sid) > 100 and current != label:
+            lines.append(current)
+            current = "    " + sid
+        else:
+            current += sep + sid
+    lines.append(current)
+    return lines
+
+
+def _print_compact_members(issue_ids: list[str]) -> None:
+    label = f"  Members ({len(issue_ids)}): "
+    for line in _wrap_member_ids(issue_ids, label):
+        print(colorize(line, "dim"))
+    print(colorize("  Full detail: amussis show <member-id> --no-budget", "dim"))
+
+
+def _print_detailed_members(args: argparse.Namespace, issue_ids: list[str]) -> None:
+    issues = _load_issues_best_effort(args)
+    print(colorize(f"  Members ({len(issue_ids)}):", "dim"))
+    for idx, fid in enumerate(issue_ids, 1):
+        _print_cluster_member(idx, fid, issues.get(fid))
+
+
 def _print_cluster_members(args: argparse.Namespace, issue_ids: list[str], *, has_steps: bool) -> None:
     print()
     if not issue_ids:
         print(colorize("  Members: (none)", "dim"))
         return
-
     if has_steps:
-        short_ids = [_short_member_id(fid) for fid in issue_ids]
-        label = f"  Members ({len(issue_ids)}): "
-        lines: list[str] = []
-        current = label
-        for i, sid in enumerate(short_ids):
-            sep = ", " if i > 0 else ""
-            if len(current) + len(sep) + len(sid) > 100 and current != label:
-                lines.append(current)
-                current = "    " + sid
-            else:
-                current += sep + sid
-        lines.append(current)
-        for line in lines:
-            print(colorize(line, "dim"))
-        print(colorize(f"  Full detail: amussis show <member-id> --no-budget", "dim"))
+        _print_compact_members(issue_ids)
         return
-
-    issues = _load_issues_best_effort(args)
-    print(colorize(f"  Members ({len(issue_ids)}):", "dim"))
-    for idx, fid in enumerate(issue_ids, 1):
-        _print_cluster_member(idx, fid, issues.get(fid))
+    _print_detailed_members(args, issue_ids)
 
 
 def _print_cluster_commands(cluster_name: str) -> None:

@@ -36,22 +36,27 @@ def _state(scan_count: int = 3) -> dict[str, object]:
     state["scan_count"] = scan_count
     items = state["work_items"]
     assert isinstance(items, dict)
-    items["unused::pkg/a.py::foo"] = {
-        "id": "unused::pkg/a.py::foo",
-        "status": "open",
-        "detector": "unused",
-        "file": "pkg/a.py",
-        "tier": 1,
-        "confidence": "high",
-        "summary": "Unused foo",
-    }
+    items.update(
+        {
+            "unused::pkg/a.py::foo": {
+                "id": "unused::pkg/a.py::foo",
+                "status": "open",
+                "detector": "unused",
+                "file": "pkg/a.py",
+                "tier": 1,
+                "confidence": "high",
+                "summary": "Unused foo",
+            }
+        }
+    )
     state["issues"] = items
     return state
 
 
 def _write_json(path: Path, state: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+    payload = json.dumps(state, indent=2, ensure_ascii=True) + "\n"
+    path.write_text(payload, encoding="utf-8")
 
 
 def _run_cli(
@@ -230,9 +235,10 @@ def test_cli_state_migrate_refuses_symlinked_db_exit3_victim_untouched(
     root.mkdir()
     victim = tmp_path / "victim.sqlite"
     with contextlib.closing(sqlite3.connect(str(victim))) as conn:
-        conn.execute("CREATE TABLE victim_data (value TEXT)")
-        conn.execute("INSERT INTO victim_data VALUES ('precious')")
-        conn.commit()
+        conn.executescript(
+            "CREATE TABLE victim_data (value TEXT);"
+            "INSERT INTO victim_data VALUES ('precious');"
+        )
     victim_bytes = victim.read_bytes()
 
     data_json = root / "data.json"

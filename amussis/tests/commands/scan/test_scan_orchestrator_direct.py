@@ -172,23 +172,8 @@ def test_prepare_scan_runtime_resets_script_import_caches(monkeypatch, tmp_path)
     )
     monkeypatch.setattr(
         scan_workflow_mod,
-        "resolve_scan_profile",
-        lambda _profile, _lang: "full",
-    )
-    monkeypatch.setattr(
-        scan_workflow_mod,
-        "effective_include_slow",
-        lambda include_slow, _profile: include_slow,
-    )
-    monkeypatch.setattr(
-        scan_workflow_mod,
         "reset_script_import_caches",
         lambda scan_path: calls.append(scan_path),
-    )
-    monkeypatch.setattr(
-        scan_workflow_mod,
-        "_seed_runtime_coverage_warnings",
-        lambda _lang: [],
     )
 
     with runtime_scope(RuntimeContext(project_root=tmp_path)):

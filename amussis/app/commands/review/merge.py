@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 from typing import cast
 
 from amussis.app.commands.helpers.query import write_query
@@ -14,7 +15,7 @@ from amussis.base.output.issues import issue_weight
 from amussis.base.output.terminal import colorize
 from amussis.state_io import mutate_state
 from amussis.state_io import StateModel, utc_now
-from amussis.state_score_snapshot import score_snapshot
+from amussis.state_score_snapshot import ScoreSnapshot, score_snapshot
 from amussis.engine.work_queue import list_open_review_issues
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
 from amussis.intelligence.review.merge_decision import ReviewIssueStatePayload
@@ -115,6 +116,71 @@ def similarity_threshold(args: argparse.Namespace) -> float:
     return similarity
 
 
+def _run_dry_merge(
+    open_holistic: list[ReviewIssueStatePayload],
+    *,
+    similarity: float,
+    timestamp: str,
+) -> None:
+    merge_groups = merge_decision.merge_groups(
+        open_holistic, similarity_threshold=similarity
+    )
+    if not merge_groups:
+        print(
+            colorize(
+                "\n  No duplicate issue concepts found at the current similarity threshold.\n",
+                "dim",
+            )
+        )
+        return
+    merged_pairs = _apply_merge_groups(
+        merge_groups,
+        dry_run=True,
+        timestamp=timestamp,
+    )
+    _print_merge_preview(merge_groups, merged_pairs)
+    print(colorize("\n  Dry run only: no state changes written.\n", "yellow"))
+
+
+def _merge_and_report(
+    state_file: Path | None,
+    *,
+    similarity: float,
+    timestamp: str,
+    prev: ScoreSnapshot,
+    narrative: object,
+) -> None:
+    merge_groups, merged_pairs, merged_state = mutate_state(
+        lambda current: _merge_in_place(
+            current,
+            similarity=similarity,
+            timestamp=timestamp,
+        ),
+        state_file,
+    )
+    if not merge_groups:
+        print(
+            colorize(
+                "\n  No duplicate issue concepts found at the current similarity threshold.\n",
+                "dim",
+            )
+        )
+        return
+    _print_merge_preview(merge_groups, merged_pairs)
+    print(colorize("\n  State updated with merged issue groups.", "green"))
+    show_score_with_plan_context(merged_state, prev)
+    write_query(
+        {
+            "command": "review",
+            "action": "merge",
+            "groups": len(merge_groups),
+            "duplicates_merged": sum(len(group) - 1 for group in merge_groups),
+            "next_command": "amussis show review --status open",
+            "narrative": narrative,
+        }
+    )
+
+
 def do_merge(args: argparse.Namespace) -> None:
     """Merge conceptually duplicate open review issues."""
     similarity = similarity_threshold(args)
@@ -144,51 +210,12 @@ def do_merge(args: argparse.Namespace) -> None:
     timestamp = utc_now()
 
     if dry_run:
-        merge_groups = merge_decision.merge_groups(open_holistic, similarity_threshold=similarity)
-        if not merge_groups:
-            print(
-                colorize(
-                    "\n  No duplicate issue concepts found at the current similarity threshold.\n",
-                    "dim",
-                )
-            )
-            return
-        merged_pairs = _apply_merge_groups(
-            merge_groups,
-            dry_run=True,
-            timestamp=timestamp,
-        )
-        _print_merge_preview(merge_groups, merged_pairs)
-        print(colorize("\n  Dry run only: no state changes written.\n", "yellow"))
+        _run_dry_merge(open_holistic, similarity=similarity, timestamp=timestamp)
         return
-
-    merge_groups, merged_pairs, merged_state = mutate_state(
-        lambda current: _merge_in_place(
-            current,
-            similarity=similarity,
-            timestamp=timestamp,
-        ),
+    _merge_and_report(
         state_file,
-    )
-    if not merge_groups:
-        print(
-            colorize(
-                "\n  No duplicate issue concepts found at the current similarity threshold.\n",
-                "dim",
-            )
-        )
-        return
-
-    _print_merge_preview(merge_groups, merged_pairs)
-    print(colorize("\n  State updated with merged issue groups.", "green"))
-    show_score_with_plan_context(merged_state, prev)
-    write_query(
-        {
-            "command": "review",
-            "action": "merge",
-            "groups": len(merge_groups),
-            "duplicates_merged": sum(len(group) - 1 for group in merge_groups),
-            "next_command": "amussis show review --status open",
-            "narrative": narrative,
-        }
+        similarity=similarity,
+        timestamp=timestamp,
+        prev=prev,
+        narrative=narrative,
     )

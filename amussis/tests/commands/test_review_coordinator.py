@@ -11,6 +11,12 @@ import pytest
 
 from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.intelligence.review import coordinator as mod
+from amussis.tests._git_test_support import (
+    add_fsmonitor_attack,
+    commit_file,
+    init_repo,
+    setup_info_attributes_repo,
+)
 
 
 def _resolve_git(monkeypatch, value: str | None = "/usr/bin/git") -> None:
@@ -155,37 +161,9 @@ def test_git_baseline_ignores_repo_fsmonitor_config(
 ) -> None:
     """Repo-local ``core.fsmonitor`` must not execute under the HEAD probe."""
     repo = tmp_path / "repo"
-    repo.mkdir()
-    env = {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "Amussis Test",
-        "GIT_AUTHOR_EMAIL": "test@example.invalid",
-        "GIT_COMMITTER_NAME": "Amussis Test",
-        "GIT_COMMITTER_EMAIL": "test@example.invalid",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_SYSTEM": os.devnull,
-    }
-
-    def _git(*args: str) -> None:
-        subprocess.run(
-            ["git", "-C", str(repo), *args],
-            check=True,
-            capture_output=True,
-            env=env,
-            timeout=30,
-        )
-
-    _git("init", "-q")
-    (repo / "a.py").write_text("one\n", encoding="utf-8")
-    _git("add", "-A")
-    _git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "c1")
-
-    marker = tmp_path / "fsmonitor-ran"
-    fsmonitor = tmp_path / "evil-fsmonitor.sh"
-    fsmonitor.write_text(f'#!/bin/sh\necho ran >> "{marker}"\n', encoding="utf-8")
-    fsmonitor.chmod(0o755)
-    _git("config", "core.fsmonitor", str(fsmonitor))
-    _git("config", "core.fsmonitorHookVersion", "1")
+    init_repo(repo)
+    commit_file(repo, "a.py", "one\n", "c1")
+    marker, _ = add_fsmonitor_attack(tmp_path, repo)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
 
@@ -265,51 +243,7 @@ def test_git_baseline_ignores_info_attributes_clean_filter(
     baseline then returns the real HEAD with unmeasured (``None``)
     status and never executes the repo-defined filter.
     """
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    env = {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "Amussis Test",
-        "GIT_AUTHOR_EMAIL": "test@example.invalid",
-        "GIT_COMMITTER_NAME": "Amussis Test",
-        "GIT_COMMITTER_EMAIL": "test@example.invalid",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_SYSTEM": os.devnull,
-    }
-
-    def _git(*args: str) -> None:
-        subprocess.run(
-            ["git", "-C", str(repo), *args],
-            check=True,
-            capture_output=True,
-            env=env,
-            timeout=30,
-        )
-
-    _git("init", "-q")
-    (repo / "a.txt").write_text("aaaa\n", encoding="utf-8")
-    _git("add", "-A")
-    _git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "c1")
-
-    marker = tmp_path / "filter-ran"
-    clean = tmp_path / "evil-clean.sh"
-    clean.write_text(f'#!/bin/sh\necho ran >> "{marker}"\ncat\n', encoding="utf-8")
-    clean.chmod(0o755)
-    _git("config", "filter.evil.clean", str(clean))
-    _git("config", "filter.evil.required", "true")
-    info_attributes = repo / ".git" / "info" / "attributes"
-    info_attributes.parent.mkdir(parents=True, exist_ok=True)
-    info_attributes.write_text("a.txt filter=evil\n", encoding="utf-8")
-
-    (repo / "a.txt").write_text("bbbb\n", encoding="utf-8")
-    ns = (repo / ".git" / "index").stat().st_mtime_ns
-    os.utime(repo / "a.txt", ns=(ns, ns))
-    assert not marker.exists()
-
-    # Positive control: plain ``git status`` fires the filter here.
-    _git("status", "--porcelain")
-    assert marker.exists()
-    marker.unlink()
+    repo, marker = setup_info_attributes_repo(tmp_path)
 
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)

@@ -345,6 +345,15 @@ def _item_label(item: dict, idx: int, total: int, command_name: str = "next") ->
     return f"  {noun}{pos_str}"
 
 
+def _render_cluster_steps(steps: list) -> None:
+    print(colorize("  │", "cyan"))
+    print(colorize("  │ Steps:", "cyan"))
+    for idx, step in enumerate(steps, 1):
+        done = isinstance(step, dict) and step.get("done", False)
+        marker = "[x]" if done else "[ ]"
+        print(colorize(f"  │   {idx}. {marker} {step_text(step)}", "cyan"))
+
+
 def _render_cluster_drill_header(
     *,
     items: list[dict],
@@ -370,12 +379,7 @@ def _render_cluster_drill_header(
         print(colorize(f"  │ {desc}", "cyan"))
     steps = coerce_sequence(cluster_data.get("action_steps"))
     if steps:
-        print(colorize("  │", "cyan"))
-        print(colorize("  │ Steps:", "cyan"))
-        for idx, step in enumerate(steps, 1):
-            done = isinstance(step, dict) and step.get("done", False)
-            marker = "[x]" if done else "[ ]"
-            print(colorize(f"  │   {idx}. {marker} {step_text(step)}", "cyan"))
+        _render_cluster_steps(steps)
     print(colorize("  └" + "─" * 60 + "┘", "cyan"))
     print(colorize("  Back to full queue: amussis next", "dim"))
     if steps:
@@ -383,6 +387,32 @@ def _render_cluster_drill_header(
         print(colorize(f"  Step detail: amussis plan cluster show {quoted_cluster}", "dim"))
         print(colorize(f"  Mark step done: amussis plan cluster update {quoted_cluster} --done-step N", "dim"))
     return bool(steps)
+
+
+def _render_terminal_item_list(
+    items: list[dict],
+    dim_scores: dict,
+    issues_scoped: dict,
+    *,
+    explain: bool,
+    potentials: dict | None,
+    header_showed_plan: bool,
+    is_cluster_drill: bool,
+    command_name: str,
+) -> None:
+    for idx, item in enumerate(items):
+        if idx > 0:
+            print()
+        if is_cluster_drill and idx > 0:
+            _render_compact_item(item, idx, len(items))
+            continue
+        label = _item_label(item, idx, len(items), command_name)
+        print(colorize(label, "bold"))
+        _render_item(
+            item, dim_scores, issues_scoped, explain=explain, potentials=potentials,
+            single_item=len(items) == 1,
+            header_showed_plan=header_showed_plan,
+        )
 
 
 def render_terminal_items(
@@ -419,20 +449,16 @@ def render_terminal_items(
         return
 
     is_cluster_drill = len(items) > 1 and bool(effective_cluster)
-
-    for idx, item in enumerate(items):
-        if idx > 0:
-            print()
-        if is_cluster_drill and idx > 0:
-            _render_compact_item(item, idx, len(items))
-            continue
-        label = _item_label(item, idx, len(items), command_name)
-        print(colorize(label, "bold"))
-        _render_item(
-            item, dim_scores, issues_scoped, explain=explain, potentials=potentials,
-            single_item=len(items) == 1,
-            header_showed_plan=header_showed_plan,
-        )
+    _render_terminal_item_list(
+        items,
+        dim_scores,
+        issues_scoped,
+        explain=explain,
+        potentials=potentials,
+        header_showed_plan=header_showed_plan,
+        is_cluster_drill=is_cluster_drill,
+        command_name=command_name,
+    )
 
 
 __all__ = [

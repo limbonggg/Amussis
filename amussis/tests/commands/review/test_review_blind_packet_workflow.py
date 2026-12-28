@@ -12,23 +12,18 @@ the generated blind packet, not the constant that builds it.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
-import sys
 from pathlib import Path
 
 from amussis.engine._state.schema import empty_state
-
-REPO_ROOT = Path(__file__).resolve().parents[4]
+from amussis.tests._cli_harness import run_cli, write_tree
 
 
 def _fixture_project(tmp_path: Path) -> Path:
-    root = tmp_path / "project"
-    (root / "src").mkdir(parents=True)
-    (root / "src" / "sample.py").write_text(
-        "def answer():\n    return 42\n", encoding="utf-8"
+    return write_tree(
+        tmp_path / "project",
+        {"src/sample.py": "def answer():\n    return 42\n"},
     )
-    return root
 
 
 def _scanned_project(tmp_path: Path) -> Path:
@@ -43,47 +38,18 @@ def _scanned_project(tmp_path: Path) -> Path:
     return root
 
 
-def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
-    env = dict(os.environ)
-    for key in (
-        "AMUSSIS_ROOT",
-        "AMUSSIS_OPERATOR_CONFIG",
-        "AMUSSIS_TRUST_PLUGINS",
-        "AMUSSIS_LOG_LEVEL",
-    ):
-        env.pop(key, None)
-    env["AMUSSIS_ROOT"] = str(root)
-    env["AMUSSIS_OPERATOR_CONFIG"] = str(tmp_path / "operator-config.json")
-    python_path = [str(REPO_ROOT)]
-    if env.get("PYTHONPATH"):
-        python_path.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(python_path)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return env
-
-
 def _prepare(tmp_path: Path) -> tuple[subprocess.CompletedProcess[str], Path]:
     root = _scanned_project(tmp_path)
-    result = subprocess.run(  # noqa: S603 - fixed interpreter, no shell
-        [
-            sys.executable,
-            "-B",
-            "-m",
-            "amussis",
-            "review",
-            "--prepare",
-            "--path",
-            ".",
-            "--dimensions",
-            "naming_quality",
-        ],
-        cwd=root,
-        env=_cli_env(root, tmp_path),
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
+    result = run_cli(
+        tmp_path,
+        root,
+        "review",
+        "--prepare",
+        "--path",
+        ".",
+        "--dimensions",
+        "naming_quality",
         timeout=120,
-        check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return result, root

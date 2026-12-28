@@ -10,12 +10,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
-import subprocess  # nosec B404
-import sys
-from pathlib import Path
 
-from amussis.tests._hermetic_state import child_sandbox_env
+from amussis.tests._process_probes import run_probe_script
 
 import amussis.app.commands.helpers.issue_id_display as display_mod
 import amussis.app.commands.next as next_pkg
@@ -23,8 +19,6 @@ import amussis.app.commands.status as status_pkg
 import amussis.intelligence.review.importing.parse as review_import_parse_mod
 import amussis.languages.typescript.fixers.import_rewrite as ts_import_rewrite_mod
 import amussis.languages.typescript.fixers.syntax_scan as ts_syntax_scan_mod
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def test_direct_coverage_priority_modules_behavior():
@@ -58,14 +52,7 @@ def _modules_after(import_statements: str) -> set[str]:
         f"{import_statements}\n"
         "print(json.dumps(sorted(sys.modules)))\n"
     )
-    completed = subprocess.run(  # nosec B603
-        [sys.executable, "-c", script],
-        env={**os.environ, **child_sandbox_env()},
-        capture_output=True,
-        text=True,
-        check=True,
-        cwd=REPO_ROOT,
-    )
+    completed = run_probe_script(script)
     return set(json.loads(completed.stdout))
 
 
@@ -166,14 +153,7 @@ def test_importing_language_packages_does_not_mutate_the_registry():
         "import amussis.languages.typescript\n"
         "print(json.dumps({'before': before, 'after': state.all_keys()}))\n"
     )
-    completed = subprocess.run(  # nosec B603
-        [sys.executable, "-c", script],
-        env={**os.environ, **child_sandbox_env()},
-        capture_output=True,
-        text=True,
-        check=True,
-        cwd=REPO_ROOT,
-    )
+    completed = run_probe_script(script)
 
     observed = json.loads(completed.stdout)
     assert observed["before"] == []

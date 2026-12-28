@@ -5,15 +5,14 @@ from __future__ import annotations
 import argparse
 
 import amussis.app.cli_support.parser_groups_plan_impl as plan_group_mod
+from amussis.tests.commands._parser_group_test_helpers import parse_command
 
 
 def test_add_plan_parser_registers_plan_command_and_subcommands() -> None:
-    parser = argparse.ArgumentParser(prog="amussis")
-    sub = parser.add_subparsers(dest="command")
-
-    plan_group_mod.add_plan_parser(sub)
-
-    args = parser.parse_args(["plan", "--state", "state.json", "show"])
+    args = parse_command(
+        plan_group_mod.add_plan_parser,
+        ["plan", "--state", "state.json", "show"],
+    )
     assert args.command == "plan"
     assert args.state == "state.json"
     assert args.plan_action == "show"

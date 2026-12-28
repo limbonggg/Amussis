@@ -13,6 +13,7 @@ from amussis.app.commands.helpers.queue_progress import (
     cluster_absent_from_execution_reason,
     plan_start_qualification,
 )
+from amussis.app.commands.plan.queue_render_helpers import apply_score_payload, scorecard_dimensions_payload
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.discovery.file_paths import safe_write_text
@@ -31,7 +32,6 @@ from amussis.engine.work_queue import (
     explain_queue,
     filter_cluster_focus,
 )
-from amussis.engine.scorecard.projection import scorecard_dimensions_payload
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
 from amussis.state_scoring import measured_score_snapshot
 
@@ -137,19 +137,7 @@ def _build_next_payload(
     )
     if filters:
         payload["queue"]["filters"] = filters
-    scores = measured_score_snapshot(state)
-    payload["overall_score"] = getattr(scores, "overall", state.get("overall_score"))
-    payload["objective_score"] = getattr(
-        scores, "objective", state.get("objective_score")
-    )
-    payload["strict_score"] = getattr(scores, "strict", state.get("strict_score"))
-    payload["scorecard_dimensions"] = scorecard_dimensions_payload(
-        state,
-        dim_scores=coerce_mapping(state.get("dimension_scores")),
-    )
-    payload["subjective_measures"] = [
-        row for row in payload["scorecard_dimensions"] if row.get("subjective")
-    ]
+    apply_score_payload(payload, state, measured_score_snapshot, scorecard_dimensions_payload)
     return payload
 
 

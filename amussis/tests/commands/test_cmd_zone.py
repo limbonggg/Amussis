@@ -23,7 +23,6 @@ from amussis.base.config import ConfigView
 
 import pytest
 
-import amussis.app.commands.scan.workflow as workflow
 import amussis.app.commands.zone as zone_mod
 import amussis.base.config as config_mod
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
@@ -38,7 +37,6 @@ from amussis.base.config.zone_scope import (
 )
 from amussis.base.exception_sets import EXIT_USAGE, CommandError, UsageError
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
-from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.schema import empty_state
 from amussis.engine.contracts.zones import (
     EXCLUDED_ZONE_VALUES,
@@ -47,8 +45,7 @@ from amussis.engine.contracts.zones import (
     Zone,
     zone_removes_findings,
 )
-from amussis.languages.framework import make_lang_run
-from amussis.languages.python import PythonConfig
+from amussis.tests.commands._scanned_state_helpers import make_scanned_state
 
 ATTEST = "I have actually reviewed the file and I am not gaming the score"
 
@@ -742,35 +739,7 @@ def _scanned_state(tmp_path, monkeypatch):
     dimension rows and can only ever report 100.
     """
     root = _project(tmp_path, monkeypatch, files=("src/owner.py",))
-    state_dir = root / ".amussis"
-    state_dir.mkdir(parents=True, exist_ok=True)
-    runtime = workflow.ScanRuntime(
-        args=SimpleNamespace(force_resolve=False),
-        state_path=state_dir / "state-python.json",
-        state=empty_state(),
-        path=root,
-        config={"ignore": [], "needs_rescan": False},
-        settings=ConfigView.from_mapping({"ignore": [], "needs_rescan": False}),
-        lang=make_lang_run(PythonConfig()),
-        lang_label="",
-        profile="full",
-        effective_include_slow=True,
-        zone_overrides=None,
-    )
-    issue = make_issue(
-        "test_coverage",
-        "src/owner.py",
-        "untested_module",
-        tier=3,
-        confidence="high",
-        summary="Synthetic owner has no direct mapping",
-        detail={"kind": "untested_module", "loc": 40, "loc_weight": 2.0},
-    )
-    with runtime_scope(RuntimeContext(project_root=root)):
-        workflow.merge_scan_results(
-            runtime, [issue], {"test_coverage": 10}, {"total_files": 1}
-        )
-    return root, runtime.state_path
+    return root, make_scanned_state(root)
 
 
 class TestZoneSetDoesNotMoveTheScore:

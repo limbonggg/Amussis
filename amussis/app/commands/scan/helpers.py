@@ -34,29 +34,23 @@ class _ScanLang(Protocol):
     default_scan_profile: str
 
 
-def audit_excluded_dirs(
-    exclusions: tuple[str, ...],
-    scanned_files: list[str],
-    project_root: Path,
-) -> list[dict]:
-    """Check if any --exclude directory has zero references from scanned code.
-
-    Returns issues for directories that appear stale (no file references them).
-    """
-    if not exclusions:
-        return []
-
-    project_root = Path(project_root)
-    candidate_dirs = [
+def _candidate_exclusion_dirs(
+    exclusions: tuple[str, ...], project_root: Path
+) -> list[str]:
+    candidates = [
         ex_dir
         for ex_dir in exclusions
         if ex_dir not in DEFAULT_EXCLUSIONS and (project_root / ex_dir).is_dir()
     ]
-    ignored = git_ignored_paths(candidate_dirs, str(project_root))
-    candidate_dirs = [ex_dir for ex_dir in candidate_dirs if ex_dir not in ignored]
-    if not candidate_dirs:
-        return []
+    ignored = git_ignored_paths(candidates, str(project_root))
+    return [ex_dir for ex_dir in candidates if ex_dir not in ignored]
 
+
+def _unreferenced_dirs(
+    candidate_dirs: list[str],
+    scanned_files: list[str],
+    project_root: Path,
+) -> set[str]:
     unresolved = set(candidate_dirs)
     for filepath in scanned_files:
         if not unresolved:
@@ -74,26 +68,47 @@ def audit_excluded_dirs(
         matched = {ex_dir for ex_dir in unresolved if ex_dir in content}
         if matched:
             unresolved.difference_update(matched)
+    return unresolved
 
-    stale_issues = []
-    for ex_dir in candidate_dirs:
-        if ex_dir not in unresolved:
-            continue
-        stale_issues.append(
-            state_mod.make_issue(
-                "stale_exclude",
-                ex_dir,
-                ex_dir,
-                tier=4,
-                confidence="low",
-                summary=(
-                    f"Excluded directory '{ex_dir}' has 0 references from scanned code — "
-                    "may be stale"
-                ),
-                detail={"directory": ex_dir, "references": 0},
-            )
-        )
-    return stale_issues
+
+def _stale_exclude_issue(ex_dir: str) -> dict:
+    return state_mod.make_issue(
+        "stale_exclude",
+        ex_dir,
+        ex_dir,
+        tier=4,
+        confidence="low",
+        summary=(
+            f"Excluded directory '{ex_dir}' has 0 references from scanned code — "
+            "may be stale"
+        ),
+        detail={"directory": ex_dir, "references": 0},
+    )
+
+
+def audit_excluded_dirs(
+    exclusions: tuple[str, ...],
+    scanned_files: list[str],
+    project_root: Path,
+) -> list[dict]:
+    """Check if any --exclude directory has zero references from scanned code.
+
+    Returns issues for directories that appear stale (no file references them).
+    """
+    if not exclusions:
+        return []
+
+    root = Path(project_root)
+    candidate_dirs = _candidate_exclusion_dirs(exclusions, root)
+    if not candidate_dirs:
+        return []
+
+    unresolved = _unreferenced_dirs(candidate_dirs, scanned_files, root)
+    return [
+        _stale_exclude_issue(ex_dir)
+        for ex_dir in candidate_dirs
+        if ex_dir in unresolved
+    ]
 
 
 def collect_codebase_metrics(
@@ -163,6 +178,23 @@ def _format_hidden_by_detector(hidden_by_detector: dict[str, int]) -> str:
     return ", ".join(f"{det}: +{count}" for det, count in hidden_by_detector.items())
 
 
+def _missing_lang_suggestion(root: Path, lang_name: str) -> str:
+    suggestion = " Omit `--lang` to auto-detect."
+    try:
+        detected = lang_api.auto_detect_lang(root)
+    except ValueError as exc:
+        logger.debug(
+            "Auto-detect failed while warning for explicit lang on %s: %s", root, exc
+        )
+    else:
+        if detected and detected != lang_name:
+            suggestion = (
+                f" Detected `{detected}` for this path — use `--lang {detected}` "
+                "or omit `--lang`."
+            )
+    return suggestion
+
+
 def warn_explicit_lang_with_no_files(
     args: argparse.Namespace, lang: _ScanLang | None, path: Path, metrics: dict[str, int] | None
 ) -> None:
@@ -173,22 +205,8 @@ def warn_explicit_lang_with_no_files(
     if metrics.get("total_files", 0) > 0:
         return
 
-    suggestion = " Omit `--lang` to auto-detect."
     root = path if path.is_dir() else path.parent
-    try:
-        detected = lang_api.auto_detect_lang(root)
-    except ValueError as exc:
-        detected = None
-        logger.debug(
-            "Auto-detect failed while warning for explicit lang on %s: %s", root, exc
-        )
-    else:
-        if detected and detected != lang.name:
-            suggestion = (
-                f" Detected `{detected}` for this path — use `--lang {detected}` "
-                "or omit `--lang`."
-            )
-
+    suggestion = _missing_lang_suggestion(root, lang.name)
     print(
         colorize(
             f"  ⚠ No {lang.name} source files found under `{path}`.{suggestion}",

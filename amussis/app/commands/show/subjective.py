@@ -56,6 +56,24 @@ def _subjective_dimension_keys(dim_scores: dict) -> set[str]:
     return keys
 
 
+def _is_matching_subjective_issue(
+    issue_id: str,
+    issue: object,
+    dim_scores: dict,
+    subjective_keys: set[str],
+) -> bool:
+    if not isinstance(issue, dict) or issue.get("status") != Status.OPEN:
+        return False
+    if not str(issue_id).startswith("review::"):
+        return False
+    raw_dimension = str(coerce_mapping(issue.get("detail")).get("dimension", ""))
+    dimension = normalize_dimension_name(raw_dimension)
+    if not dimension:
+        return False
+    aliases = {dimension, dimension_cli_key(raw_dimension)}
+    return not dim_scores or bool(aliases & subjective_keys)
+
+
 def _open_subjective_review_ids(state: dict) -> list[str]:
     """Open ``review::`` findings that carry a subjective dimension detail.
 
@@ -67,18 +85,13 @@ def _open_subjective_review_ids(state: dict) -> list[str]:
     issue_map = work_items_of(state) or coerce_mapping(state.get("issues"))
     matched: list[str] = []
     for issue_id, issue in (issue_map or {}).items():
-        if not isinstance(issue, dict) or issue.get("status") != Status.OPEN:
-            continue
-        if not str(issue_id).startswith("review::"):
-            continue
-        raw_dimension = str(coerce_mapping(issue.get("detail")).get("dimension", ""))
-        dimension = normalize_dimension_name(raw_dimension)
-        if not dimension:
-            continue
-        aliases = {dimension, dimension_cli_key(raw_dimension)}
-        if dim_scores and not aliases & subjective_keys:
-            continue
-        matched.append(issue_id)
+        if _is_matching_subjective_issue(
+            issue_id,
+            issue,
+            dim_scores,
+            subjective_keys,
+        ):
+            matched.append(issue_id)
     return matched
 
 

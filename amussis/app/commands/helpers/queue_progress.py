@@ -48,7 +48,7 @@ from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
 _logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from amussis.engine.work_queue import QueueContext, WorkQueueItem
+    from amussis.engine.work_queue import QueueContext, QueueSnapshot, WorkQueueItem
 
 
 def plan_ordered_in_queue(items: Sequence[WorkQueueItem], plan: Mapping[str, Any]) -> int:
@@ -88,6 +88,25 @@ def plan_ordered_in_queue(items: Sequence[WorkQueueItem], plan: Mapping[str, Any
     return count
 
 
+def _empty_cluster_reason(
+    cluster: str, cluster_data: Mapping[str, Any], member_count: int
+) -> str:
+    policy = str(cluster_data.get("execution_policy") or "")
+    status = str(cluster_data.get("execution_status") or "")
+    member_word = "member" if member_count == 1 else "members"
+    if status != "active" and (
+        policy == "planned_only" or status in {"review", "deferred"}
+    ):
+        return (
+            f"Cluster '{cluster}' is planned-only with {member_count} "
+            f"recorded {member_word}, but none are in the execution queue."
+        )
+    return (
+        f"Cluster '{cluster}' has {member_count} recorded {member_word}, "
+        "but none are in the execution queue for this view."
+    )
+
+
 def cluster_absent_from_execution_reason(
     plan: Mapping[str, Any] | None,
     cluster: str | None,
@@ -106,20 +125,7 @@ def cluster_absent_from_execution_reason(
     member_ids = set(coerce_sequence(cluster_data.get("issue_ids")))
     if not member_ids:
         return f"Cluster '{cluster}' has no member issues recorded in the plan."
-    policy = str(cluster_data.get("execution_policy") or "")
-    status = str(cluster_data.get("execution_status") or "")
-    member_word = "member" if len(member_ids) == 1 else "members"
-    if status != "active" and (
-        policy == "planned_only" or status in {"review", "deferred"}
-    ):
-        return (
-            f"Cluster '{cluster}' is planned-only with {len(member_ids)} "
-            f"recorded {member_word}, but none are in the execution queue."
-        )
-    return (
-        f"Cluster '{cluster}' has {len(member_ids)} recorded {member_word}, "
-        "but none are in the execution queue for this view."
-    )
+    return _empty_cluster_reason(cluster, cluster_data, len(member_ids))
 
 
 @dataclass(frozen=True)
@@ -226,6 +232,83 @@ def score_display_mode(
     return ScoreDisplayMode.LIVE
 
 
+def _resolve_context(
+    state: StateModel,
+    plan: PlanModel | None,
+    context: QueueContext | None,
+) -> tuple[QueueContext, PlanModel | None]:
+    if context is not None:
+        return context, context.plan
+    return queue_context(state, plan=plan), plan
+
+
+def _build_queue_items(
+    state: StateModel,
+    *,
+    effective_plan: PlanModel | None,
+    context: QueueContext | None,
+    ctx: QueueContext,
+) -> list[WorkQueueItem]:
+    result = build_execution_queue(
+        state,
+        options=QueueBuildOptions(
+            status="open",
+            count=None,
+            plan=effective_plan if context is None else None,
+            include_skipped=False,
+            subjective_threshold=(
+                context.target_strict
+                if context is not None
+                else QueueBuildOptions().subjective_threshold
+            ),
+            context=ctx,
+        ),
+    )
+    return result.get("items", [])
+
+
+def _collapsed_items(
+    canonical_items: list[WorkQueueItem],
+    effective_plan: PlanModel | None,
+) -> list[WorkQueueItem]:
+    if effective_plan and not effective_plan.get("active_cluster"):
+        return collapse_clusters(canonical_items, effective_plan)
+    return canonical_items
+
+
+def _plan_queue_counts(
+    items: list[WorkQueueItem],
+    effective_plan: PlanModel | None,
+    snapshot: QueueSnapshot,
+) -> tuple[int, int, int]:
+    if not effective_plan:
+        return 0, 0, 0
+    skipped = len(coerce_mapping(effective_plan.get("skipped")))
+    plan_ordered = plan_ordered_in_queue(items, effective_plan)
+    stale_plan_ordered = count_stale_plan_ordered(effective_plan, snapshot)
+    return plan_ordered, stale_plan_ordered, skipped
+
+
+def _objective_backlog_total(
+    state: StateModel,
+    all_issues: Mapping[str, Any],
+    effective_plan: PlanModel | None,
+) -> int:
+    return objective_backlog_count(
+        all_issues,
+        scan_path_of(state),
+        skipped_ids=set(coerce_mapping((effective_plan or {}).get("skipped")).keys()),
+    )
+
+
+def _focus_ephemeral(
+    focus_cluster: str | None, effective_plan: PlanModel | None
+) -> bool:
+    return focus_cluster is not None and focus_cluster != (
+        effective_plan or {}
+    ).get("active_cluster")
+
+
 def plan_aware_queue_breakdown(
     state: StateModel,
     plan: PlanModel | None = None,
@@ -252,57 +335,29 @@ def plan_aware_queue_breakdown(
     has an active one (``next --scope``).  Callers that do not resolve keep
     the historical fallback to the persisted ``active_cluster``.
     """
-    effective_plan = context.plan if context is not None else plan
-
-    ctx = context if context is not None else queue_context(state, plan=effective_plan)
-    result = build_execution_queue(
-        state,
-        options=QueueBuildOptions(
-            status="open",
-            count=None,
-            plan=effective_plan if context is None else None,
-            include_skipped=False,
-            subjective_threshold=(
-                context.target_strict
-                if context is not None
-                else QueueBuildOptions().subjective_threshold
-            ),
-            context=ctx,
-        ),
+    ctx, effective_plan = _resolve_context(state, plan, context)
+    items = _build_queue_items(
+        state, effective_plan=effective_plan, context=context, ctx=ctx
     )
-
-    items = result.get("items", [])
     snapshot = ctx.snapshot
     lifecycle_phase = snapshot.phase
     canonical_items = items
-    if effective_plan and not effective_plan.get("active_cluster"):
-        items = collapse_clusters(items, effective_plan)
+    items = _collapsed_items(canonical_items, effective_plan)
 
     queue_total = len(items)
     subjective, workflow = count_queue_categories(items)
-
-    plan_ordered = 0
-    stale_plan_ordered = 0
-    skipped = 0
-    if effective_plan:
-        skipped = len(coerce_mapping(effective_plan.get("skipped")))
-        plan_ordered = plan_ordered_in_queue(items, effective_plan)
-        stale_plan_ordered = count_stale_plan_ordered(effective_plan, snapshot)
-
+    plan_ordered, stale_plan_ordered, skipped = _plan_queue_counts(
+        items, effective_plan, snapshot
+    )
     focus_queue_total, focus_plan_ordered = _focus_queue_counts(
         canonical_items, effective_plan, focus
     )
 
     all_issues = work_items_of(state) or coerce_mapping(state.get("issues"))
-    objective_backlog = objective_backlog_count(
-        all_issues,
-        scan_path_of(state),
-        skipped_ids=set(coerce_mapping((effective_plan or {}).get("skipped")).keys()),
-    )
+    objective_backlog = _objective_backlog_total(state, all_issues, effective_plan)
     non_queued_backlog = non_queued_objective_backlog(
         objective_backlog, canonical_items, lifecycle_phase
     )
-
     focus_cluster, focus_cluster_count, focus_cluster_total = focus_cluster_summary(
         effective_plan,
         focus=focus,
@@ -323,10 +378,7 @@ def plan_aware_queue_breakdown(
         focus_cluster_count=focus_cluster_count,
         focus_cluster_total=focus_cluster_total,
         focus_queue_total=focus_queue_total,
-        focus_ephemeral=(
-            focus_cluster is not None
-            and focus_cluster != (effective_plan or {}).get("active_cluster")
-        ),
+        focus_ephemeral=_focus_ephemeral(focus_cluster, effective_plan),
         focus_plan_ordered=focus_plan_ordered,
         non_queued_objective_backlog=non_queued_backlog,
     )

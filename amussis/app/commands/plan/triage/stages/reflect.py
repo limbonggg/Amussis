@@ -91,6 +91,85 @@ def _mentions_rework_dimensions(report: str, rework_warnings: list[dict]) -> boo
     )
 
 
+def _print_rework_warning(warning: object) -> None:
+    if not isinstance(warning, dict):
+        return
+    print(
+        colorize(
+            f"    {safe_display(warning.get('dimension', '?'), limit=0)}: "
+            f"{safe_display(warning.get('resolved', warning.get('resolved_count', 0)), limit=0)} resolved, "
+            f"{safe_display(warning.get('new_open', warning.get('new_open_count', 0)), limit=0)} new open",
+            "yellow",
+        )
+    )
+
+
+def _warn_unaddressed_rework(report: str, epic_meta: dict) -> None:
+    strategist_briefing = epic_meta.get("strategist_briefing", {})
+    rework_warnings = (
+        strategist_briefing.get("rework_warnings", [])
+        if isinstance(strategist_briefing, dict)
+        else []
+    )
+    if not rework_warnings or _mentions_rework_dimensions(report, rework_warnings):
+        return
+    print(colorize("  Warning: strategist flagged rework loops not addressed:", "yellow"))
+    for warning in rework_warnings:
+        _print_rework_warning(warning)
+
+
+def _validate_reflect_accounting(
+    *,
+    report: str,
+    review_issues: dict,
+    epic_meta: dict,
+) -> tuple[set[str], set[str], list[str], list[str]]:
+    accounting_ids = reflect_accounting_ids(
+        set(review_issues.keys()),
+        coerce_mapping(epic_meta.get("issue_dispositions")),
+    )
+    (accounting_ok, cited_ids, missing_ids, duplicate_ids), accounting_report = captured_stdout(
+        validate_and_report_reflect_accounting,
+        report=report,
+        valid_ids=accounting_ids,
+    )
+    if not accounting_ok:
+        raise refuse_usage(
+            safe_block(accounting_report)
+            or "Reflect report must account for every open review issue exactly once."
+        )
+    return accounting_ids, cited_ids, missing_ids, duplicate_ids
+
+
+def _refuse_blocking_skip_evidence(report: str) -> None:
+    from amussis.engine.plan_triage import (
+        format_evidence_failures_for_display,
+        validate_reflect_skip_evidence,
+    )
+
+    blocking_skips = [
+        failure
+        for failure in validate_reflect_skip_evidence(report)
+        if failure.blocking
+    ]
+    if blocking_skips:
+        raise refuse_usage(
+            format_evidence_failures_for_display(blocking_skips, stage_label="reflect").strip()
+        )
+
+
+def _validate_reflect_backlog(report: str, triage_input: object) -> list[BacklogDecision]:
+    auto_clusters = getattr(triage_input, "auto_clusters", None) or {}
+    auto_cluster_names = sorted(auto_clusters.keys())
+    _, backlog_warnings = validate_backlog_decisions(
+        report=report,
+        auto_cluster_names=auto_cluster_names,
+    )
+    for warning in backlog_warnings:
+        print(colorize(f"  Warning: {safe_display(warning, limit=0)}", "yellow"))
+    return parse_backlog_decisions(report)
+
+
 def _validate_reflect_submission(
     *,
     report: str,
@@ -135,65 +214,17 @@ def _validate_reflect_submission(
     )
 
     epic_meta = coerce_mapping(plan.get("epic_triage_meta"))
-    strategist_briefing = epic_meta.get("strategist_briefing", {})
-    rework_warnings = strategist_briefing.get("rework_warnings", []) if isinstance(strategist_briefing, dict) else []
-    if rework_warnings and not _mentions_rework_dimensions(report, rework_warnings):
-        print(colorize("  Warning: strategist flagged rework loops not addressed:", "yellow"))
-        for warning in rework_warnings:
-            if not isinstance(warning, dict):
-                continue
-            print(
-                colorize(
-                    f"    {safe_display(warning.get('dimension', '?'), limit=0)}: "
-                    f"{safe_display(warning.get('resolved', warning.get('resolved_count', 0)), limit=0)} resolved, "
-                    f"{safe_display(warning.get('new_open', warning.get('new_open_count', 0)), limit=0)} new open",
-                    "yellow",
-                )
-            )
+    _warn_unaddressed_rework(report, epic_meta)
 
-    accounting_ids = reflect_accounting_ids(
-        set(review_issues.keys()),
-        coerce_mapping(epic_meta.get("issue_dispositions")),
-    )
-
-    (accounting_ok, cited_ids, missing_ids, duplicate_ids), accounting_report = captured_stdout(
-        validate_and_report_reflect_accounting,
+    accounting_ids, cited_ids, missing_ids, duplicate_ids = _validate_reflect_accounting(
         report=report,
-        valid_ids=accounting_ids,
+        review_issues=review_issues,
+        epic_meta=epic_meta,
     )
-    if not accounting_ok:
-        raise refuse_usage(
-            safe_block(accounting_report)
-            or "Reflect report must account for every open review issue exactly once."
-        )
-
-    from amussis.engine.plan_triage import (
-        format_evidence_failures_for_display,
-        validate_reflect_skip_evidence,
-    )
-
-    blocking_skips = [
-        failure
-        for failure in validate_reflect_skip_evidence(report)
-        if failure.blocking
-    ]
-    if blocking_skips:
-        raise refuse_usage(
-            format_evidence_failures_for_display(blocking_skips, stage_label="reflect").strip()
-        )
+    _refuse_blocking_skip_evidence(report)
 
     disposition_ledger = parse_reflect_dispositions(report, accounting_ids)
-
-    auto_clusters = getattr(triage_input, "auto_clusters", None) or {}
-    auto_cluster_names = sorted(auto_clusters.keys())
-    _, backlog_warnings = validate_backlog_decisions(
-        report=report,
-        auto_cluster_names=auto_cluster_names,
-    )
-    for warning in backlog_warnings:
-        print(colorize(f"  Warning: {safe_display(warning, limit=0)}", "yellow"))
-
-    backlog_decisions = parse_backlog_decisions(report)
+    backlog_decisions = _validate_reflect_backlog(report, triage_input)
 
     return (
         triage_input,
@@ -206,6 +237,63 @@ def _validate_reflect_submission(
         disposition_ledger,
         backlog_decisions,
     )
+
+
+def _build_reflect_stage(
+    *,
+    report: str,
+    issue_count: int,
+    cited_ids: set[str],
+    missing_ids: list[str],
+    duplicate_ids: list[str],
+    recurring_dims: list[str],
+    existing_stage: dict | None,
+) -> dict:
+    now = utc_now()
+    existing = coerce_mapping(existing_stage)
+    first_recorded_at = (
+        str(existing.get("first_recorded_at") or "")
+        or str(existing.get("timestamp") or "")
+        or now
+    )
+    return {
+        "stage": "reflect",
+        "report": report,
+        "cited_ids": sorted(cited_ids),
+        "timestamp": now,
+        "first_recorded_at": first_recorded_at,
+        "issue_count": issue_count,
+        "missing_issue_ids": missing_ids,
+        "duplicate_issue_ids": duplicate_ids,
+        "recurring_dims": recurring_dims,
+    }
+
+
+def _record_reflect_dispositions(
+    meta: dict,
+    reflect_stage: dict,
+    scoped_ledger: list[ReflectDisposition],
+) -> None:
+    reflect_stage["disposition_ledger"] = [d.to_dict() for d in scoped_ledger]
+    dispositions = coerce_mapping(meta.get("issue_dispositions"))
+    meta["issue_dispositions"] = dispositions
+    for d in scoped_ledger:
+        entry = coerce_mapping(dispositions.get(d.issue_id))
+        dispositions[d.issue_id] = entry
+        decision = "skip" if d.decision == "permanent_skip" else d.decision
+        entry["decision"] = decision
+        entry["target"] = d.target
+        entry["decision_source"] = "reflect"
+
+
+def _apply_reuse_confirmation(
+    reflect_stage: dict,
+    existing_stage: dict | None,
+    is_reuse: bool,
+) -> None:
+    if is_reuse and existing_stage and existing_stage.get("confirmed_at"):
+        reflect_stage["confirmed_at"] = existing_stage["confirmed_at"]
+        reflect_stage["confirmed_text"] = existing_stage.get("confirmed_text", "")
 
 
 def _persist_reflect_stage(
@@ -233,48 +321,27 @@ def _persist_reflect_stage(
     if not is_reuse:
         cascade_clear_dispositions(meta, "reflect")
 
-    now = utc_now()
-    existing = coerce_mapping(existing_stage)
-    first_recorded_at = (
-        str(existing.get("first_recorded_at") or "")
-        or str(existing.get("timestamp") or "")
-        or now
+    reflect_stage = _build_reflect_stage(
+        report=report,
+        issue_count=issue_count,
+        cited_ids=cited_ids,
+        missing_ids=missing_ids,
+        duplicate_ids=duplicate_ids,
+        recurring_dims=recurring_dims,
+        existing_stage=existing_stage,
     )
-    reflect_stage: dict = {
-        "stage": "reflect",
-        "report": report,
-        "cited_ids": sorted(cited_ids),
-        "timestamp": now,
-        "first_recorded_at": first_recorded_at,
-        "issue_count": issue_count,
-        "missing_issue_ids": missing_ids,
-        "duplicate_issue_ids": duplicate_ids,
-        "recurring_dims": recurring_dims,
-    }
     scoped_ledger = [
         disposition
         for disposition in disposition_ledger
         if disposition.issue_id not in protected_ids
     ]
     if scoped_ledger:
-        reflect_stage["disposition_ledger"] = [d.to_dict() for d in scoped_ledger]
-        dispositions = coerce_mapping(meta.get("issue_dispositions"))
-        meta["issue_dispositions"] = dispositions
-        for d in scoped_ledger:
-            entry = coerce_mapping(dispositions.get(d.issue_id))
-            dispositions[d.issue_id] = entry
-            decision = "skip" if d.decision == "permanent_skip" else d.decision
-            entry["decision"] = decision
-            entry["target"] = d.target
-            entry["decision_source"] = "reflect"
-
+        _record_reflect_dispositions(meta, reflect_stage, scoped_ledger)
     if backlog_decisions:
         reflect_stage["backlog_decisions"] = [d.to_dict() for d in backlog_decisions]
 
     stages["reflect"] = reflect_stage
-    if is_reuse and existing_stage and existing_stage.get("confirmed_at"):
-        reflect_stage["confirmed_at"] = existing_stage["confirmed_at"]
-        reflect_stage["confirmed_text"] = existing_stage.get("confirmed_text", "")
+    _apply_reuse_confirmation(reflect_stage, existing_stage, is_reuse)
     cleared = cascade_clear_later_confirmations(stages, "reflect")
 
     save_plan_with_log(

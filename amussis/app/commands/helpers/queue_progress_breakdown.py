@@ -1,6 +1,6 @@
 """Private computation helpers for plan-aware queue breakdowns."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
@@ -18,6 +18,17 @@ _NON_QUEUED_BACKLOG_GATED_PHASES = frozenset(
         "triage",
     }
 )
+
+
+def _collect_snapshot_item_ids(
+    items: Iterable[object], item_ids: set[str]
+) -> None:
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        item_id = item.get("id")
+        if isinstance(item_id, str) and item_id:
+            item_ids.add(item_id)
 
 
 def snapshot_item_ids(snapshot: object) -> set[str] | None:
@@ -44,11 +55,7 @@ def snapshot_item_ids(snapshot: object) -> set[str] | None:
         if items is None:
             continue
         saw_partition = True
-        for item in items:
-            if isinstance(item, dict):
-                item_id = item.get("id")
-                if isinstance(item_id, str) and item_id:
-                    item_ids.add(item_id)
+        _collect_snapshot_item_ids(items, item_ids)
     if not saw_partition:
         return None
     return item_ids

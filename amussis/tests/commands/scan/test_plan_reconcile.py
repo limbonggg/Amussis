@@ -79,6 +79,36 @@ def _make_issue(
     return {"detector": detector, "file": file, "status": status, **extra}
 
 
+def _stub_plan_load(monkeypatch, plan: dict) -> None:
+    monkeypatch.setattr(
+        post_scan_mod,
+        "resolve_plan_load_status",
+        lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
+    )
+
+
+def _stub_if_set(
+    monkeypatch, target: object, name: str, replacement: object | None
+) -> None:
+    if replacement is None:
+        return
+    if isinstance(target, str):
+        monkeypatch.setattr(f"{target}.{name}", replacement)
+    else:
+        monkeypatch.setattr(target, name, replacement)
+
+
+def _plan_start_scores(
+    strict: float, overall: float, objective: float, verified: float
+) -> dict:
+    return {
+        "strict": strict,
+        "overall": overall,
+        "objective": objective,
+        "verified": verified,
+    }
+
+
 class TestPlanHasUserContent:
 
     def test_empty_plan_has_no_user_content(self):
@@ -138,10 +168,7 @@ class TestSeedPlanStartScores:
 
     def test_does_not_reseed_when_scores_exist(self):
         plan = empty_plan()
-        plan["plan_start_scores"] = {
-            "strict": 70.0, "overall": 75.0,
-            "objective": 72.0, "verified": 68.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(70.0, 75.0, 72.0, 68.0)
         state = _make_state(
             strict_score=85.0, overall_score=90.0,
             objective_score=88.0, verified_strict_score=80.0,
@@ -570,10 +597,7 @@ class TestSyncPlanStartScoresAndLog:
 
     def test_no_change_when_already_seeded(self, monkeypatch):
         plan = empty_plan()
-        plan["plan_start_scores"] = {
-            "strict": 70.0, "overall": 75.0,
-            "objective": 72.0, "verified": 68.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(70.0, 75.0, 72.0, 68.0)
         state = _make_state(
             strict_score=85.0, overall_score=90.0,
             objective_score=88.0, verified_strict_score=80.0,
@@ -589,10 +613,7 @@ class TestSyncPlanStartScoresAndLog:
 
     def test_clears_when_queue_empty(self, monkeypatch):
         plan = empty_plan()
-        plan["plan_start_scores"] = {
-            "strict": 70.0, "overall": 75.0,
-            "objective": 72.0, "verified": 68.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(70.0, 75.0, 72.0, 68.0)
         state = _make_state()
 
         monkeypatch.setattr(
@@ -609,6 +630,54 @@ class TestSyncPlanStartScoresAndLog:
 
 class TestReconcilePlanPostScanProgression:
 
+    @staticmethod
+    def _stub_progression_post_scan(
+        monkeypatch,
+        *,
+        plan: dict,
+        progression_file: Path,
+        save_state=None,
+        reconcile_plan=None,
+        sync_plan_start_scores=None,
+        stub_append_log_entry: bool = False,
+        stub_display_reconcile: bool = False,
+    ) -> None:
+        """Stub the plan/state/progression I/O seams shared by these pins."""
+        _stub_plan_load(monkeypatch, plan)
+        monkeypatch.setattr(
+            "amussis.engine._state.progression_io.progression_path",
+            lambda: progression_file,
+        )
+        monkeypatch.setattr(
+            post_scan_mod, "apply_plan_reconciliation", lambda **_kwargs: (False, 0)
+        )
+        monkeypatch.setattr(
+            reconcile_mod,
+            "_sync_postflight_scan_completion_and_log",
+            lambda *args, **kwargs: False,
+        )
+        if stub_append_log_entry:
+            monkeypatch.setattr(reconcile_mod, "append_log_entry", lambda *_a, **_k: None)
+        if stub_display_reconcile:
+            monkeypatch.setattr(
+                reconcile_mod, "_display_reconcile_results", lambda *_a, **_k: None
+            )
+        monkeypatch.setattr(
+            reconcile_mod, "maybe_append_entered_planning", lambda *_a, **_k: None
+        )
+        monkeypatch.setattr(
+            post_scan_mod,
+            "save_state",
+            save_state or (lambda _state, _path=None, **_kwargs: None),
+        )
+        _stub_if_set(monkeypatch, post_scan_mod, "reconcile_plan", reconcile_plan)
+        _stub_if_set(
+            monkeypatch,
+            reconcile_mod,
+            "_sync_plan_start_scores_and_log",
+            sync_plan_start_scores,
+        )
+
     def test_emits_plan_checkpoint_on_scan_boundary_without_subjective_queue(
         self,
         monkeypatch,
@@ -616,12 +685,7 @@ class TestReconcilePlanPostScanProgression:
     ) -> None:
         progression_file = tmp_path / "progression.jsonl"
         plan = empty_plan()
-        plan["plan_start_scores"] = {
-            "strict": 70.0,
-            "overall": 72.0,
-            "objective": 80.0,
-            "verified": 68.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(70.0, 72.0, 80.0, 68.0)
         plan["execution_log"] = [
             {
                 "timestamp": "2026-01-02T00:00:00Z",
@@ -662,11 +726,7 @@ class TestReconcilePlanPostScanProgression:
             path=progression_file,
         )
 
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(
             "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
@@ -678,12 +738,7 @@ class TestReconcilePlanPostScanProgression:
         monkeypatch.setattr(reconcile_mod, "maybe_append_entered_planning", lambda *_a, **_k: None)
 
         def fake_reconcile(_plan, _state, **_kwargs):
-            _plan["plan_start_scores"] = {
-                "strict": 74.5,
-                "overall": 76.0,
-                "objective": 90.0,
-                "verified": 73.5,
-            }
+            _plan["plan_start_scores"] = _plan_start_scores(74.5, 76.0, 90.0, 73.5)
             _plan["previous_plan_start_scores"] = {
                 "strict": 70.0,
                 "overall": 72.0,
@@ -751,40 +806,18 @@ class TestReconcilePlanPostScanProgression:
         runtime = _runtime(state=state)
         saved: dict = {}
 
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
-        monkeypatch.setattr(
-            "amussis.engine._state.progression_io.progression_path",
-            lambda: tmp_path / "progression.jsonl",
-        )
-        monkeypatch.setattr(
-            post_scan_mod, "apply_plan_reconciliation", lambda **_kwargs: (False, 0)
-        )
-        monkeypatch.setattr(
-            reconcile_mod,
-            "_sync_postflight_scan_completion_and_log",
-            lambda *args, **kwargs: False,
-        )
-        monkeypatch.setattr(reconcile_mod, "append_log_entry", lambda *_a, **_k: None)
-        monkeypatch.setattr(
-            reconcile_mod, "_display_reconcile_results", lambda *_a, **_k: None
-        )
-        monkeypatch.setattr(
-            reconcile_mod, "maybe_append_entered_planning", lambda *_a, **_k: None
-        )
-
         def fake_reconcile(_plan, state_, **_kwargs):
             state_["issues"]["review::naming"]["status"] = "open"
             return reconcile_mod.ReconcileResult()
 
-        monkeypatch.setattr(post_scan_mod, "reconcile_plan", fake_reconcile)
-        monkeypatch.setattr(
-            post_scan_mod,
-            "save_state",
-            lambda state_, _path=None, **_kwargs: saved.update(state_),
+        self._stub_progression_post_scan(
+            monkeypatch,
+            plan=plan,
+            progression_file=tmp_path / "progression.jsonl",
+            reconcile_plan=fake_reconcile,
+            save_state=lambda state_, _path=None, **_kwargs: saved.update(state_),
+            stub_append_log_entry=True,
+            stub_display_reconcile=True,
         )
 
         reconcile_mod.reconcile_plan_post_scan(runtime)
@@ -826,21 +859,6 @@ class TestReconcilePlanPostScanProgression:
             )
         )
 
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
-        monkeypatch.setattr(
-            "amussis.engine._state.progression_io.progression_path",
-            lambda: progression_file,
-        )
-        monkeypatch.setattr(post_scan_mod, "apply_plan_reconciliation", lambda **_kwargs: (False, 0))
-        monkeypatch.setattr(reconcile_mod, "_sync_postflight_scan_completion_and_log", lambda *args, **kwargs: False)
-        monkeypatch.setattr(reconcile_mod, "append_log_entry", lambda *_a, **_k: None)
-        monkeypatch.setattr(reconcile_mod, "_display_reconcile_results", lambda *_a, **_k: None)
-        monkeypatch.setattr(reconcile_mod, "maybe_append_entered_planning", lambda *_a, **_k: None)
-
         def fake_reconcile(_plan, _state, **_kwargs):
             _plan["plan_start_scores"] = {"strict": 74.5}
             _plan["previous_plan_start_scores"] = {"strict": 70.0}
@@ -852,20 +870,19 @@ class TestReconcilePlanPostScanProgression:
                 checkpoint_prev_start={"strict": 70.0},
             )
 
-        monkeypatch.setattr(post_scan_mod, "reconcile_plan", fake_reconcile)
-        monkeypatch.setattr(
-            reconcile_mod,
-            "_sync_plan_start_scores_and_log",
-            lambda _plan, _state: (
-                _plan.__setitem__("plan_start_scores", {})
-                or _plan.__setitem__("previous_plan_start_scores", {})
-                or True
-            ),
-        )
-        monkeypatch.setattr(
-            post_scan_mod,
-            "save_state",
-            lambda _state, _path=None, **_kwargs: None,
+        def fake_sync_start_scores(_plan, _state):
+            _plan["plan_start_scores"] = {}
+            _plan["previous_plan_start_scores"] = {}
+            return True
+
+        self._stub_progression_post_scan(
+            monkeypatch,
+            plan=plan,
+            progression_file=progression_file,
+            reconcile_plan=fake_reconcile,
+            sync_plan_start_scores=fake_sync_start_scores,
+            stub_append_log_entry=True,
+            stub_display_reconcile=True,
         )
 
         reconcile_mod.reconcile_plan_post_scan(runtime)
@@ -891,32 +908,17 @@ class TestReconcilePlanPostScanProgression:
         plan["plan_start_scores"] = {"strict": 70.0}
         runtime = _runtime(state=_make_state(strict_score=74.5))
 
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
-        monkeypatch.setattr(
-            "amussis.engine._state.progression_io.progression_path",
-            lambda: progression_file,
-        )
-        monkeypatch.setattr(post_scan_mod, "apply_plan_reconciliation", lambda **_kwargs: (False, 0))
-        monkeypatch.setattr(reconcile_mod, "_sync_plan_start_scores_and_log", lambda *_a, **_k: False)
-        monkeypatch.setattr(reconcile_mod, "_sync_postflight_scan_completion_and_log", lambda *args, **kwargs: False)
-        monkeypatch.setattr(reconcile_mod, "_display_reconcile_results", lambda *_a, **_k: None)
-        monkeypatch.setattr(reconcile_mod, "maybe_append_entered_planning", lambda *_a, **_k: None)
-        monkeypatch.setattr(
-            post_scan_mod,
-            "save_state",
-            lambda _state, _path=None, **_kwargs: None,
-        )
-        monkeypatch.setattr(
-            post_scan_mod,
-            "reconcile_plan",
-            lambda _plan, _state, **_kwargs: (
-                _plan["queue_order"].append("subjective::naming_quality")
-                or reconcile_mod.ReconcileResult(communicate_score=QueueSyncResult())
-            ),
+        def fake_reconcile(_plan, _state, **_kwargs):
+            _plan["queue_order"].append("subjective::naming_quality")
+            return reconcile_mod.ReconcileResult(communicate_score=QueueSyncResult())
+
+        self._stub_progression_post_scan(
+            monkeypatch,
+            plan=plan,
+            progression_file=progression_file,
+            reconcile_plan=fake_reconcile,
+            sync_plan_start_scores=lambda *_a, **_k: False,
+            stub_display_reconcile=True,
         )
 
         reconcile_mod.reconcile_plan_post_scan(runtime)
@@ -950,23 +952,11 @@ class TestReconcilePlanPostScanProgression:
             )
         )
 
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
-        monkeypatch.setattr(
-            "amussis.engine._state.progression_io.progression_path",
-            lambda: progression_file,
-        )
-        monkeypatch.setattr(post_scan_mod, "apply_plan_reconciliation", lambda **_kwargs: (False, 0))
-        monkeypatch.setattr(reconcile_mod, "_sync_plan_start_scores_and_log", lambda *_a, **_k: False)
-        monkeypatch.setattr(reconcile_mod, "_sync_postflight_scan_completion_and_log", lambda *args, **kwargs: False)
-        monkeypatch.setattr(reconcile_mod, "maybe_append_entered_planning", lambda *_a, **_k: None)
-        monkeypatch.setattr(
-            post_scan_mod,
-            "save_state",
-            lambda _state, _path=None, **_kwargs: None,
+        self._stub_progression_post_scan(
+            monkeypatch,
+            plan=plan,
+            progression_file=progression_file,
+            sync_plan_start_scores=lambda *_a, **_k: False,
         )
 
         reconcile_mod.reconcile_plan_post_scan(runtime)
@@ -984,31 +974,15 @@ class TestReconcilePlanPostScanProgression:
         plan["previous_plan_start_scores"] = {"strict": 70.0}
         runtime = _runtime(state=_make_state(strict_score=74.5))
 
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
-        monkeypatch.setattr(
-            "amussis.engine._state.progression_io.progression_path",
-            lambda: progression_file,
-        )
-        monkeypatch.setattr(post_scan_mod, "apply_plan_reconciliation", lambda **_kwargs: (False, 0))
-        monkeypatch.setattr(reconcile_mod, "_sync_plan_start_scores_and_log", lambda *_a, **_k: False)
-        monkeypatch.setattr(reconcile_mod, "_sync_postflight_scan_completion_and_log", lambda *args, **kwargs: False)
-        monkeypatch.setattr(reconcile_mod, "_display_reconcile_results", lambda *_a, **_k: None)
-        monkeypatch.setattr(reconcile_mod, "maybe_append_entered_planning", lambda *_a, **_k: None)
-        monkeypatch.setattr(
-            post_scan_mod,
-            "save_state",
-            lambda _state, _path=None, **_kwargs: None,
-        )
-        monkeypatch.setattr(
-            post_scan_mod,
-            "reconcile_plan",
-            lambda _plan, _state, **_kwargs: reconcile_mod.ReconcileResult(
+        self._stub_progression_post_scan(
+            monkeypatch,
+            plan=plan,
+            progression_file=progression_file,
+            reconcile_plan=lambda _plan, _state, **_kwargs: reconcile_mod.ReconcileResult(
                 communicate_score=QueueSyncResult()
             ),
+            sync_plan_start_scores=lambda *_a, **_k: False,
+            stub_display_reconcile=True,
         )
 
         reconcile_mod.reconcile_plan_post_scan(runtime)
@@ -1243,11 +1217,7 @@ class TestPersistStateOnlyAfterStatusSync:
             "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
         )
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=empty_plan(), degraded=False),
-        )
+        _stub_plan_load(monkeypatch, empty_plan())
         monkeypatch.setattr(
             post_scan_mod,
             "save_state",

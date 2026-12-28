@@ -57,6 +57,15 @@ _FONT_SEARCH_DIRS = (
 _FONT_BASENAME_INDEX: dict[str, str] | None = None
 
 
+def _index_font_dir(base: str, index: dict[str, str]) -> None:
+    if not os.path.isdir(base):
+        return
+    for dirpath, _dirnames, filenames in os.walk(base):
+        for filename in filenames:
+            if filename.lower().endswith((".ttf", ".otf")):
+                index.setdefault(filename.lower(), os.path.join(dirpath, filename))
+
+
 def _font_basename_index() -> dict[str, str]:
     """Index every font file under the usual share dirs by lowercase basename.
 
@@ -71,20 +80,8 @@ def _font_basename_index() -> dict[str, str]:
         return _FONT_BASENAME_INDEX
     index: dict[str, str] = {}
     for base in _FONT_SEARCH_DIRS:
-        if not os.path.isdir(base):
-            continue
-        for dirpath, _dirnames, filenames in os.walk(base):
-            for filename in filenames:
-                if not filename.lower().endswith((".ttf", ".otf")):
-                    continue
-                index.setdefault(filename.lower(), os.path.join(dirpath, filename))
-    user_fonts = os.path.expanduser("~/.local/share/fonts")
-    if os.path.isdir(user_fonts):
-        for dirpath, _dirnames, filenames in os.walk(user_fonts):
-            for filename in filenames:
-                if not filename.lower().endswith((".ttf", ".otf")):
-                    continue
-                index.setdefault(filename.lower(), os.path.join(dirpath, filename))
+        _index_font_dir(base, index)
+    _index_font_dir(os.path.expanduser("~/.local/share/fonts"), index)
     _FONT_BASENAME_INDEX = index
     return index
 

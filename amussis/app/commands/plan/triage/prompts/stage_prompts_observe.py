@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 from amussis.base.prompt_text import (
     fence_lines,
@@ -68,6 +69,74 @@ Before finishing, do a self-check:
 """
 
 
+class _BatchPosition(NamedTuple):
+    """One batch's ordinal within the observe run."""
+
+    current: int
+    total: int
+
+
+def _observe_batch_header(
+    batch: _BatchPosition,
+    dimension_group: list[str],
+    issue_count: int,
+    repo_root: Path,
+) -> str:
+    dimensions_text = ", ".join(single_line(dim) for dim in dimension_group)
+    return (
+        f"You are observe batch {batch.current}/{batch.total}.\n"
+        f"Dimensions assigned to you: {dimensions_text}\n"
+        f"Total issues in this batch: {issue_count}\n\n"
+        f"Repo root: {single_line(repo_root)}"
+    )
+
+
+def _observe_related_files_suffix(detail: Mapping[str, object]) -> str:
+    related_files = detail.get("related_files")
+    if not isinstance(related_files, list):
+        return ""
+    paths = [path for path in related_files if isinstance(path, str)]
+    if not paths:
+        return ""
+    return "\n  Related files: " + ", ".join(f"`{path}`" for path in paths)
+
+
+def _observe_evidence_suffix(detail: Mapping[str, object]) -> str:
+    evidence = detail.get("evidence")
+    if not isinstance(evidence, list):
+        return ""
+    return "".join(
+        f"\n  Evidence: {claim}"
+        for claim in evidence
+        if isinstance(claim, str)
+    )
+
+
+def _observe_suggestion_suffix(detail: Mapping[str, object]) -> str:
+    suggestion = detail.get("suggestion")
+    if isinstance(suggestion, str) and suggestion:
+        return f"\n  Suggestion: {suggestion}"
+    return ""
+
+
+def _observe_issue_line(fid: str, item: WorkItem) -> str:
+    detail = item.get("detail", {}) if isinstance(item.get("detail"), dict) else {}
+    dim = detail.get("dimension", "unknown")
+    title = item.get("summary", item.get("title", fid))
+    file_path = item.get("file", detail.get("file_path", ""))
+    description = detail.get("description", item.get("description", ""))
+    line = f"- [{fid}] ({dim}) **{title}**"
+    if file_path:
+        line += f" — `{file_path}`"
+    if description:
+        line += f"\n  {description[:300]}"
+    line += f"\n  Issue ID: {fid}"
+    line += _observe_related_files_suffix(detail)
+    line += _observe_evidence_suffix(detail)
+    line += _observe_suggestion_suffix(detail)
+    return line
+
+
 def build_observe_batch_prompt(
     batch_index: int,
     total_batches: int,
@@ -85,50 +154,29 @@ def build_observe_batch_prompt(
     The orchestrator merges batch outputs and records observe once.
     """
     parts: list[str] = [format_untrusted_data_notice()]
-
-    dimensions_text = ", ".join(single_line(dim) for dim in dimension_group)
     parts.append(
-        f"You are observe batch {batch_index}/{total_batches}.\n"
-        f"Dimensions assigned to you: {dimensions_text}\n"
-        f"Total issues in this batch: {len(issues_subset)}\n\n"
-        f"Repo root: {single_line(repo_root)}"
+        _observe_batch_header(
+            _BatchPosition(batch_index, total_batches),
+            dimension_group,
+            len(issues_subset),
+            repo_root,
+        )
     )
     if strategist_guidance:
         parts.append(
             "## Strategic Context\n\n"
-            + fence_lines(strategist_guidance.strip().splitlines(), origin="strategist_guidance")
+            + fence_lines(
+                strategist_guidance.strip().splitlines(),
+                origin="strategist_guidance",
+            )
         )
 
     parts.append("## Issues to Verify\n")
     for fid, f in sorted(issues_subset.items()):
-        detail = f.get("detail", {}) if isinstance(f.get("detail"), dict) else {}
-        dim = detail.get("dimension", "unknown")
-        title = f.get("summary", f.get("title", fid))
-        file_path = f.get("file", detail.get("file_path", ""))
-        description = detail.get("description", f.get("description", ""))
-        line = f"- [{fid}] ({dim}) **{title}**"
-        if file_path:
-            line += f" — `{file_path}`"
-        if description:
-            line += f"\n  {description[:300]}"
-        line += f"\n  Issue ID: {fid}"
-        related_files = detail.get("related_files")
-        if isinstance(related_files, list):
-            paths = [path for path in related_files if isinstance(path, str)]
-            if paths:
-                line += "\n  Related files: " + ", ".join(f"`{path}`" for path in paths)
-        evidence = detail.get("evidence")
-        if isinstance(evidence, list):
-            for claim in evidence:
-                if isinstance(claim, str):
-                    line += f"\n  Evidence: {claim}"
-        suggestion = detail.get("suggestion")
-        if isinstance(suggestion, str) and suggestion:
-            line += f"\n  Suggestion: {suggestion}"
+        line = _observe_issue_line(fid, f)
         parts.append(fence_lines(line.splitlines(), origin="observe_issue"))
 
     parts.append(_observe_batch_instructions(len(issues_subset), total_batches))
-
     return "\n\n".join(parts)
 
 

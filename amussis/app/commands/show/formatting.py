@@ -86,6 +86,19 @@ def _append_pattern_evidence(parts: list[str], detail: dict) -> None:
         parts.append(f"evidence: {', '.join(summary_parts)}")
 
 
+def _format_display_entry(
+    key: str, label: str, formatter: DetailFormatter | None, value: object
+) -> str | None:
+    if key == "lines":
+        value = coerce_line_numbers(value) or None
+    if value is None or value == 0:
+        if key == "importers" and value is not None:
+            return f"{label}: {safe_display(value, limit=0)}"
+        return None
+    rendered = formatter(value) if formatter else safe_display(value, limit=0)
+    return f"{label}: {rendered}"
+
+
 def format_detail(detail: object) -> list[str]:
     """Build display parts from a finding's detail payload.
 
@@ -100,15 +113,9 @@ def format_detail(detail: object) -> list[str]:
 
     parts: list[str] = []
     for key, label, formatter in DETAIL_DISPLAY:
-        value = detail.get(key)
-        if key == "lines":
-            value = coerce_line_numbers(value) or None
-        if value is None or value == 0:
-            if key == "importers" and value is not None:
-                parts.append(f"{label}: {safe_display(value, limit=0)}")
-            continue
-        rendered = formatter(value) if formatter else safe_display(value, limit=0)
-        parts.append(f"{label}: {rendered}")
+        rendered = _format_display_entry(key, label, formatter, detail.get(key))
+        if rendered is not None:
+            parts.append(rendered)
 
     _append_fn_pair_detail(parts, detail)
     _append_pattern_evidence(parts, detail)

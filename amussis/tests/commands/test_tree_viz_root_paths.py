@@ -10,14 +10,13 @@ treemap embedded paths that resolve against the wrong tree.
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from amussis import cli
 from amussis.app.output.visualize_data import _collect_file_data
+from amussis.tests.commands._exit_code_cli_probe import invoke_main_exit_code
 
 
 def _make_project(tmp_path: Path) -> tuple[Path, Path]:
@@ -38,17 +37,20 @@ def _run_cli(
     project: Path,
     argv: list[str],
 ) -> tuple[int, str, str]:
-    monkeypatch.chdir(cwd)
-    monkeypatch.setenv("AMUSSIS_ROOT", str(project))
-    monkeypatch.setattr(sys, "argv", ["amussis", *argv])
-    try:
-        cli.main()
-    except SystemExit as exc:
-        code = int(exc.code or 0)
-    else:
-        code = 0
+    code = invoke_main_exit_code(
+        monkeypatch, cwd=cwd, project=project, argv=argv
+    )
     captured = capsys.readouterr()
     return code, captured.out, captured.err
+
+
+def _assert_tree_focus_renders_src_pkg(out: str) -> None:
+    lines = [line for line in out.splitlines() if line.strip()]
+    assert lines[0].startswith("pkg/")
+    assert "src/" not in out
+    assert "a.py" in out
+    assert "b.py" not in out
+    assert "test_a.py" not in out
 
 
 def _embedded_tree(html: str) -> dict:
@@ -317,12 +319,7 @@ def test_tree_focus_on_the_scan_target_itself_keeps_the_root(
     )
 
     assert code == 0, err
-    lines = [line for line in out.splitlines() if line.strip()]
-    assert lines[0].startswith("pkg/")
-    assert "src/" not in out
-    assert "a.py" in out
-    assert "b.py" not in out
-    assert "test_a.py" not in out
+    _assert_tree_focus_renders_src_pkg(out)
 
 
 def test_tree_focus_accepts_the_scan_target_path_on_a_non_src_scan(
@@ -449,9 +446,4 @@ def test_tree_focus_on_a_src_scan_target_resolves_scan_relative_paths(
     )
 
     assert code == 0, err
-    lines = [line for line in out.splitlines() if line.strip()]
-    assert lines[0].startswith("pkg/")
-    assert "src/" not in out
-    assert "a.py" in out
-    assert "b.py" not in out
-    assert "test_a.py" not in out
+    _assert_tree_focus_renders_src_pkg(out)

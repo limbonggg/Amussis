@@ -86,14 +86,10 @@ def _require_zone_attestation(args: argparse.Namespace, zone_value: str, verb: s
     return _zone_attestation(args, zone_value, verb, require=True)
 
 
-def _clear_global_override(
-    filepath: str,
-    config: dict,
-    candidates: list[tuple[Path, str]],
-    view: ZoneOverrideView,
-) -> None:
-    """Remove one global entry and disclose its reach, or that it was ignored."""
-    global_key = next(
+def _find_global_override_key(
+    candidates: list[tuple[Path, str]], view: ZoneOverrideView
+) -> str | None:
+    return next(
         (
             key
             for _, key in candidates
@@ -101,37 +97,36 @@ def _clear_global_override(
         ),
         None,
     )
-    if global_key is None:
-        existing = next((c for c, _ in candidates if c.exists()), None)
-        if existing is None:
-            raise UsageError(
-                f"No global zone override for {filepath}, and no such file in "
-                "the project."
-            )
-        if not existing.is_file():
-            raise UsageError(
-                f"Zone overrides apply to single files; {filepath} is a "
-                "directory."
-            )
-        print(
-            colorize(
-                f"  No global override found for {candidates[0][1]}",
-                "yellow",
-            )
+
+
+def _report_missing_global_override(
+    filepath: str, candidates: list[tuple[Path, str]]
+) -> None:
+    existing = next((c for c, _ in candidates if c.exists()), None)
+    if existing is None:
+        raise UsageError(
+            f"No global zone override for {filepath}, and no such file in "
+            "the project."
         )
-        return
-
-    _require_operator_scope_target()
-    config["needs_rescan"] = True
-    save_config_or_exit(config)
-    removal = _remove_zone_override(
-        global_key, global_scope=True, project_root=get_project_root()
+    if not existing.is_file():
+        raise UsageError(
+            f"Zone overrides apply to single files; {filepath} is a "
+            "directory."
+        )
+    print(
+        colorize(
+            f"  No global override found for {candidates[0][1]}",
+            "yellow",
+        )
     )
 
-    shadowing_projects = sum(
-        1 for bucket in view.other_projects.values() if global_key in bucket
-    )
-    print(f"  Cleared global override for {global_key} (was {removal.removed_global})")
+
+def _print_global_override_details(
+    global_key: str,
+    view: ZoneOverrideView,
+    removal: ZoneOverrideRemoval,
+    shadowing_projects: int,
+) -> None:
     if global_key in view.project:
         print(
             colorize(
@@ -159,6 +154,32 @@ def _clear_global_override(
                 "yellow",
             )
         )
+
+
+def _clear_global_override(
+    filepath: str,
+    config: dict,
+    candidates: list[tuple[Path, str]],
+    view: ZoneOverrideView,
+) -> None:
+    """Remove one global entry and disclose its reach, or that it was ignored."""
+    global_key = _find_global_override_key(candidates, view)
+    if global_key is None:
+        _report_missing_global_override(filepath, candidates)
+        return
+
+    _require_operator_scope_target()
+    config["needs_rescan"] = True
+    save_config_or_exit(config)
+    removal = _remove_zone_override(
+        global_key, global_scope=True, project_root=get_project_root()
+    )
+
+    shadowing_projects = sum(
+        1 for bucket in view.other_projects.values() if global_key in bucket
+    )
+    print(f"  Cleared global override for {global_key} (was {removal.removed_global})")
+    _print_global_override_details(global_key, view, removal, shadowing_projects)
     print(
         colorize(
             f"  Removed from the operator config: "

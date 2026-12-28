@@ -76,32 +76,63 @@ def validate_and_report_reflect_accounting(
     return result
 
 
+def _print_observe_summary(stages: dict) -> None:
+    observe_stage = coerce_mapping(stages["observe"])
+    print(
+        colorize(
+            f"    Observe: {safe_display(observe_stage.get('issue_count', '?'), limit=0)} issues analysed",
+            "dim",
+        )
+    )
+
+
+def _print_reflect_summary(stages: dict) -> None:
+    reflect_stage = coerce_mapping(stages["reflect"])
+    recurring = reflect_stage.get("recurring_dims", [])
+    if recurring:
+        print(colorize(f"    Reflect: {len(recurring)} recurring dimension(s)", "dim"))
+    else:
+        print(colorize("    Reflect: no recurring patterns", "dim"))
+
+
+def _print_organize_summary(plan: dict) -> None:
+    manual = manual_clusters_with_issues(plan)
+    print(colorize(f"    Organize: {len(manual)} enriched cluster(s)", "dim"))
+    clusters = coerce_mapping(plan.get("clusters"))
+    for name in manual:
+        cluster = clusters.get(name, {})
+        steps = cluster.get("action_steps", [])
+        print(
+            colorize(
+                f"      {safe_display(name, limit=0)}: {len(steps)} steps", "dim"
+            )
+        )
+
+
+def _print_enrich_summary(stages: dict) -> None:
+    shallow = coerce_mapping(stages["enrich"]).get("shallow_count", 0)
+    if shallow:
+        print(
+            colorize(
+                f"    Enrich: {safe_display(shallow, limit=0)} step(s) still without detail",
+                "dim",
+            )
+        )
+    else:
+        print(colorize("    Enrich: all steps detailed", "dim"))
+
+
 def _print_complete_summary(plan: dict, stages: dict) -> None:
     print(colorize("  Triage summary:", "bold"))
     if "observe" in stages:
-        observe_stage = coerce_mapping(stages["observe"])
-        print(colorize(f"    Observe: {safe_display(observe_stage.get('issue_count', '?'), limit=0)} issues analysed", "dim"))
+        _print_observe_summary(stages)
     if "reflect" in stages:
-        reflect_stage = coerce_mapping(stages["reflect"])
-        recurring = reflect_stage.get("recurring_dims", [])
-        if recurring:
-            print(colorize(f"    Reflect: {len(recurring)} recurring dimension(s)", "dim"))
-        else:
-            print(colorize("    Reflect: no recurring patterns", "dim"))
+        _print_reflect_summary(stages)
     if "organize" not in stages:
         return
-    manual = manual_clusters_with_issues(plan)
-    print(colorize(f"    Organize: {len(manual)} enriched cluster(s)", "dim"))
-    for name in manual:
-        cluster = coerce_mapping(plan.get("clusters")).get(name, {})
-        steps = cluster.get("action_steps", [])
-        print(colorize(f"      {safe_display(name, limit=0)}: {len(steps)} steps", "dim"))
+    _print_organize_summary(plan)
     if "enrich" in stages:
-        shallow = coerce_mapping(stages["enrich"]).get("shallow_count", 0)
-        if shallow:
-            print(colorize(f"    Enrich: {safe_display(shallow, limit=0)} step(s) still without detail", "dim"))
-        else:
-            print(colorize("    Enrich: all steps detailed", "dim"))
+        _print_enrich_summary(stages)
     if "sense-check" in stages:
         print(colorize("    Sense-check: content, structure & value verified", "dim"))
 

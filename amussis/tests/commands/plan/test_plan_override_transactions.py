@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import copy
 
 import pytest
@@ -24,6 +23,12 @@ from amussis.engine.plan_state import (
     load_plan,
     save_plan,
 )
+from amussis.tests.commands.plan._plan_command_helpers import (
+    resolve_namespace,
+    seed_open_review_state,
+    skip_namespace,
+)
+from amussis.tests.commands.plan._plan_workflow_helpers import workflow_resolve_args
 
 _ATTEST = "I have actually reviewed this and I am not gaming the score."
 
@@ -52,16 +57,12 @@ def test_resolving_strategy_persists_fixed_status(
     save_plan(_seed_plan(issue_id), state_file)
 
     override_resolve.cmd_plan_resolve(
-        argparse.Namespace(
-            patterns=[pattern],
+        resolve_namespace(
+            [pattern],
             attest=_ATTEST,
             note="Configured explicit test execution and verified the completed CI run.",
-            confirm=False,
-            force_resolve=False,
             state=state_file,
             lang="python",
-            path=".",
-            exclude=None,
         )
     )
 
@@ -70,23 +71,6 @@ def test_resolving_strategy_persists_fixed_status(
     assert resolved["resolved_at"]
     assert resolved["resolution_attestation"]["text"] == _ATTEST
     assert issue_id not in load_plan(state_file)["queue_order"]
-
-
-def _seed_state() -> tuple[dict, str]:
-    state = state_mod.empty_state()
-    state["last_scan"] = "2026-03-01T00:00:00+00:00"
-    state["scan_count"] = 3
-    issue = state_mod.make_issue(
-        "review",
-        "src/example.py",
-        "sample-issue",
-        tier=1,
-        confidence="high",
-        summary="sample",
-    )
-    issue_id = issue["id"]
-    state["work_items"][issue_id] = issue
-    return state, issue_id
 
 
 def _seed_plan(issue_id: str) -> dict:
@@ -102,7 +86,7 @@ def test_plan_state_transaction_rolls_back_on_plan_write_failure(
     state_file = tmp_path / "state.json"
     plan_file = state_file
 
-    initial_state, issue_id = _seed_state()
+    initial_state, issue_id = seed_open_review_state()
     initial_plan = _seed_plan(issue_id)
     state_mod.save_state(initial_state, state_file)
     save_plan(initial_plan, plan_file)
@@ -149,7 +133,7 @@ def test_cmd_plan_skip_permanent_rollback_when_plan_write_fails(
     state_file = tmp_path / "state.json"
     plan_file = tmp_path / "plan.json"
 
-    initial_state, issue_id = _seed_state()
+    initial_state, issue_id = seed_open_review_state()
     initial_plan = _seed_plan(issue_id)
     state_mod.save_state(initial_state, state_file)
     save_plan(initial_plan, plan_file)
@@ -159,13 +143,10 @@ def test_cmd_plan_skip_permanent_rollback_when_plan_write_fails(
         state=copy.deepcopy(initial_state),
         state_path=state_file,
     )
-    args = argparse.Namespace(
+    args = skip_namespace(
+        [issue_id],
         runtime=runtime,
-        patterns=[issue_id],
-        reason=None,
-        review_after=None,
         permanent=True,
-        false_positive=False,
         note="intentional debt",
         attest=_ATTEST,
     )
@@ -198,7 +179,7 @@ def test_cmd_plan_resolve_out_of_order_keeps_state_and_plan_unchanged(
     state_file = tmp_path / "state.json"
     plan_file = tmp_path / "plan.json"
 
-    state, first_id = _seed_state()
+    state, first_id = seed_open_review_state()
     second = state_mod.make_issue(
         "review",
         "src/example.py",
@@ -223,17 +204,12 @@ def test_cmd_plan_resolve_out_of_order_keeps_state_and_plan_unchanged(
     )
     with pytest.raises(CommandError) as excinfo:
         override_resolve.cmd_plan_resolve(
-            argparse.Namespace(
+            resolve_namespace(
+                [second_id],
                 runtime=runtime,
-                patterns=[second_id],
                 note="Verified the requested item but it is not at the front of the plan queue",
                 attest=_ATTEST,
-                confirm=False,
-                force_resolve=False,
                 state=state_file,
-                lang=None,
-                path=".",
-                exclude=None,
             )
         )
     assert excinfo.value.exit_code == 3
@@ -261,9 +237,7 @@ def test_resolve_workflow_two_saves_keep_pretransaction_backup(tmp_path) -> None
     plan_file = tmp_path / ".amussis" / "state.json"
     before = plan_file.read_bytes()
 
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
+    args = workflow_resolve_args()
     outcome = override_resolve_workflow.resolve_workflow_patterns(
         args,
         synthetic_ids=[WORKFLOW_CREATE_PLAN_ID],

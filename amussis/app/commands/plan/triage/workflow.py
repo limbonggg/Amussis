@@ -131,6 +131,35 @@ def _show_stage_requirements(args: argparse.Namespace) -> None:
     print(format_validation_requirements(getattr(args, "stage", None)))
 
 
+def _ensure_report_loaded(args: argparse.Namespace) -> None:
+    if getattr(args, "report", None):
+        return
+    report_file = getattr(args, "report_file", None)
+    if report_file:
+        args.report = _read_report_file(report_file)
+
+
+def _dispatch_triage_action(
+    args: argparse.Namespace, *, state: dict, services: TriageServices
+) -> bool:
+    if getattr(args, "stage_prompt", None) or getattr(args, "stage_prompt_preview", None):
+        cmd_stage_prompt(args, services=services)
+        return True
+    if getattr(args, "start", False):
+        _cmd_triage_start(args, state=state, services=services)
+        return True
+    if getattr(args, "confirm", None):
+        cmd_confirm_stage(args, services=services)
+        return True
+    if getattr(args, "complete", False):
+        cmd_triage_complete(args, services=services)
+        return True
+    if getattr(args, "confirm_existing", False):
+        cmd_confirm_existing(args, services=services)
+        return True
+    return False
+
+
 def run_triage_workflow(
     args: argparse.Namespace,
     *,
@@ -142,29 +171,12 @@ def run_triage_workflow(
         _show_stage_requirements(args)
         return
 
-    if not getattr(args, "report", None):
-        report_file = getattr(args, "report_file", None)
-        if report_file:
-            args.report = _read_report_file(report_file)
-
+    _ensure_report_loaded(args)
     runtime = services.command_runtime(args)
     state = runtime.state
     require_issue_inventory_fn(state)
 
-    if getattr(args, "stage_prompt", None) or getattr(args, "stage_prompt_preview", None):
-        cmd_stage_prompt(args, services=services)
-        return
-    if getattr(args, "start", False):
-        _cmd_triage_start(args, state=state, services=services)
-        return
-    if getattr(args, "confirm", None):
-        cmd_confirm_stage(args, services=services)
-        return
-    if getattr(args, "complete", False):
-        cmd_triage_complete(args, services=services)
-        return
-    if getattr(args, "confirm_existing", False):
-        cmd_confirm_existing(args, services=services)
+    if _dispatch_triage_action(args, state=state, services=services):
         return
 
     stage = getattr(args, "stage", None)

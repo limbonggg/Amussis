@@ -19,18 +19,18 @@ dimension keys with ``repr()``, which escapes controls.
 
 from __future__ import annotations
 
-import io
-from contextlib import redirect_stdout
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from amussis.app.commands.helpers.query import QueryLoadResult
-from amussis.app.commands.review import prepare as prepare_mod
 from amussis.intelligence.review.dimensions.parse import validate_requested_dimensions
 from amussis.app.commands.review.preflight import review_rerun_preflight
+from amussis.tests.commands.review._preflight_args import preflight_args
+from amussis.tests.commands.review._prepare_summary_capture import (
+    capture_prepare_summary,
+)
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.terminal import safe_display
 from amussis.intelligence.review.dimensions import normalize_dimension_name
@@ -57,17 +57,6 @@ _LOAD_QUERY = "amussis.app.commands.review.preflight.load_query_result"
 _TIP_PREFIX = "  Tip: target only unscored dimensions with --dimensions "
 
 
-def _make_args(**overrides) -> SimpleNamespace:
-    defaults = {
-        "force_review_rerun": False,
-        "dimensions": None,
-        "run_batches": True,
-        "external_start": False,
-    }
-    defaults.update(overrides)
-    return SimpleNamespace(**defaults)
-
-
 def _state_with_prior_review() -> dict:
     return {"subjective_assessments": {"naming_quality": {"score": 82.0}}}
 
@@ -92,7 +81,7 @@ def _prepared_query(dimensions: list[str]) -> QueryLoadResult:
 
 def _run_preflight(dimensions: list[str], capsys) -> tuple[str, CommandError]:
     """Drive the rerun gate with explicitly requested dimensions."""
-    args = _make_args(dimensions=", ".join(dimensions))
+    args = preflight_args(run_batches=True, dimensions=", ".join(dimensions))
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context()):
         with pytest.raises(CommandError) as excinfo:
             review_rerun_preflight(_state_with_prior_review(), args)
@@ -139,20 +128,8 @@ def test_preflight_tip_truncates_overlong_name(capsys):
     assert f"{_TIP_PREFIX}{rendered}" in err
 
 
-def _prepare_summary(data: dict) -> str:
-    out = io.StringIO()
-    with redirect_stdout(out):
-        prepare_mod._print_prepare_summary(
-            data,
-            next_command="amussis review --import issues.json",
-            retrospective=False,
-            blind_path=Path(".amussis/blind.json"),
-        )
-    return out.getvalue()
-
-
 def test_prepare_warning_sanitizes_packet_dimension_name():
-    output = _prepare_summary(
+    output = capture_prepare_summary(
         {"invalid_dimensions": {"requested": ["naming_quality", _HOSTILE]}}
     )
 
@@ -162,7 +139,7 @@ def test_prepare_warning_sanitizes_packet_dimension_name():
 
 
 def test_prepare_warning_renders_canonical_names_unchanged():
-    output = _prepare_summary(
+    output = capture_prepare_summary(
         {"invalid_dimensions": {"requested": ["type_safety", "naming_quality"]}}
     )
 
@@ -171,7 +148,7 @@ def test_prepare_warning_renders_canonical_names_unchanged():
 
 def test_prepare_warning_caps_long_source_list():
     names = [f"custom_{i:02d}" for i in range(7)]
-    output = _prepare_summary({"invalid_dimensions": {"default": names}})
+    output = capture_prepare_summary({"invalid_dimensions": {"default": names}})
 
     assert (
         "    default: custom_00, custom_01, custom_02, custom_03, custom_04,"
@@ -181,7 +158,7 @@ def test_prepare_warning_caps_long_source_list():
 
 def test_prepare_warning_truncates_overlong_name():
     long_name = "z" * 100
-    output = _prepare_summary({"invalid_dimensions": {"default": [long_name]}})
+    output = capture_prepare_summary({"invalid_dimensions": {"default": [long_name]}})
 
     rendered = safe_display(long_name)
     assert rendered.endswith("…")

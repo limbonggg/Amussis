@@ -30,6 +30,7 @@ from amussis.cli import create_parser
 from amussis.engine._plan.persistence import load_plan, save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.schema import empty_state
+from amussis.tests.commands.plan._plan_runtime_support import install_plan_runtime
 
 ISSUE_ID = "review::src/frontend.rs::ownership"
 
@@ -189,14 +190,7 @@ def test_empty_output_is_refused_instead_of_ignored(monkeypatch, tmp_path, capsy
 
 def test_empty_output_is_refused_for_the_markdown_plan(monkeypatch, tmp_path, capsys):
     """The bare `plan --output ""` path refuses it the same way."""
-    monkeypatch.setattr(
-        plan_cmd,
-        "command_runtime",
-        lambda args: type("Ctx", (), {"state": {
-            "issues": {},
-            "last_scan": "2025-01-01",
-        }, "config": {}})(),
-    )
+    install_plan_runtime(monkeypatch)
     args = type("Args", (), {"lang": None, "path": ".", "output": ""})()
     with pytest.raises(UsageError) as excinfo:
         plan_cmd.cmd_plan_output(args)

@@ -76,6 +76,13 @@ from amussis.intelligence.review.importing.parse import (
     load_import_issues_data,
     resolve_override_context,
 )
+from .cmd_helpers import (
+    _assessment_timestamps,
+    _dimension_has_refreshable_context,
+    _reconcile_import_provenance,
+    _report_import_preflight,
+    _run_import_commit,
+)
 from .plan_sync import PlanImportSyncRequest, sync_plan_after_import
 from .protection import _protected_review_issue_ids_for_import
 from amussis.intelligence.review.importing.policy import (
@@ -232,25 +239,10 @@ def _append_assessment_import_audit(
         return
     provenance = import_payload.get("provenance")
     provenance_dict = provenance if isinstance(provenance, dict) else {}
-    reconcile_provenance: dict = {}
-    if assessment_policy.mode in TRUSTED_ASSESSMENT_MODES:
-        import_id = uuid4().hex
-        for dimension in imported_assessment_keys(import_payload):
-            payload = coerce_mapping(working_state.get("subjective_assessments")).get(dimension)
-            if isinstance(payload, dict):
-                payload["assessment_import_id"] = import_id
-        reconcile_provenance = {
-            "assessment_import_id": import_id,
-            "reconciled_scan_count": working_state.get("scan_count", 0),
-        }
-    assessments = coerce_mapping(working_state.get("subjective_assessments"))
-    assessment_timestamps = {
-        dimension: assessment["assessed_at"]
-        for dimension in sorted(imported_assessment_keys(import_payload))
-        if isinstance(assessments, dict)
-        and isinstance(assessment := assessments.get(dimension), dict)
-        and isinstance(assessment.get("assessed_at"), str)
-    }
+    reconcile_provenance = _reconcile_import_provenance(
+        working_state, assessment_policy, import_payload
+    )
+    assessment_timestamps = _assessment_timestamps(working_state, import_payload)
     append_assessment_import_audit(
         working_state,
         {
@@ -494,16 +486,10 @@ def _has_refreshable_scorecard_context(state: dict) -> bool:
     if not isinstance(dim_scores, dict) or not dim_scores:
         return False
 
-    for data in dim_scores.values():
-        if not isinstance(data, dict):
-            continue
-        detectors = coerce_mapping(data.get("detectors"))
-        if "subjective_assessment" in detectors:
-            continue
-        if (coerce_count(data.get("checks")) or 0) <= 0:
-            continue
-        return True
-    return False
+    return any(
+        _dimension_has_refreshable_context(data)
+        for data in dim_scores.values()
+    )
 
 
 def _refresh_scorecard_after_import(
@@ -532,6 +518,55 @@ def _refresh_scorecard_after_import(
     return True
 
 
+def _prepare_import_run(
+    import_file,
+    state: dict,
+    lang,
+    state_file,
+    *,
+    import_config: ReviewImportConfig | None,
+    dry_run: bool,
+) -> tuple[
+    ReviewImportConfig,
+    Path | None,
+    NormalizedReviewImportPayload,
+    str | None,
+    AssessmentImportPolicyModel,
+    ExpectedEvidenceExtraction,
+]:
+    resolved_import_config = import_config or ReviewImportConfig()
+    target_state_file = Path(state_file) if state_file is not None else None
+    issues_data, _override_enabled, override_attest = _resolve_import_payload(
+        import_file,
+        lang_name=lang.name,
+        import_config=resolved_import_config,
+        drift_state=state,
+    )
+    expected_extraction, assessment_policy = _report_import_preflight(
+        import_file,
+        issues_data,
+        refuse_identity_failed=False,
+        colorize_fn=colorize,
+        expected_evidence_for_import=_expected_evidence_for_import,
+    )
+    _guard_pending_import_scores_match(
+        state=state,
+        state_file=target_state_file,
+        import_file=str(import_file),
+        issues_data=issues_data,
+        assessment_policy=assessment_policy,
+        dry_run=dry_run,
+    )
+    return (
+        resolved_import_config,
+        target_state_file,
+        issues_data,
+        override_attest,
+        assessment_policy,
+        expected_extraction,
+    )
+
+
 def do_import(
     import_file,
     state,
@@ -549,75 +584,40 @@ def do_import(
     the follow-up scan.  The caller re-raises the returned error after its own
     essential work, so an explicitly requested badge still fails the command.
     """
-    resolved_import_config = import_config or ReviewImportConfig()
-    state_file = Path(state_file) if state_file is not None else None
-    issues_data, _override_enabled, override_attest = _resolve_import_payload(
+    (
+        resolved_import_config,
+        state_file,
+        issues_data,
+        override_attest,
+        assessment_policy,
+        expected_extraction,
+    ) = _prepare_import_run(
         import_file,
-        lang_name=lang.name,
-        import_config=resolved_import_config,
-        drift_state=state,
-    )
-    print_coverage_warnings(
-        issues_data["_coverage_warnings"],
-        colorize_fn=colorize,
-    )
-    expected_extraction = _expected_evidence_for_import(issues_data)
-    print_coverage_warnings(expected_extraction.warnings, colorize_fn=colorize)
-
-    assessment_policy: AssessmentImportPolicyModel = (
-        assessment_policy_model_from_payload(issues_data)
-    )
-    print_assessment_mode_banner(
-        assessment_policy.to_dict(),
-        colorize_fn=colorize,
-    )
-    print_assessment_policy_notice(
-        assessment_policy.to_dict(),
-        import_file=str(import_file),
-        colorize_fn=colorize,
-    )
-    _guard_pending_import_scores_match(
-        state=state,
-        state_file=state_file,
-        import_file=str(import_file),
-        issues_data=issues_data,
-        assessment_policy=assessment_policy, dry_run=dry_run,
+        state,
+        lang,
+        state_file,
+        import_config=import_config,
+        dry_run=dry_run,
     )
 
     prev = score_snapshot(state)
-
-    def _apply(current: dict) -> _ImportCommit:
-        return _apply_import_mutation(
-            current,
-            issues_data=issues_data,
-            lang_name=lang.name,
-            preserve_open_issue_ids=_protected_review_issue_ids_for_import(current),
-            assessment_policy=assessment_policy,
-            override_attest=override_attest,
-            import_file=import_file,
-            allow_partial=resolved_import_config.allow_partial,
-            expected_evidence=expected_extraction.evidence,
-            config=resolved_import_config.config,
-            packet_binding=expected_extraction.packet_binding,
-            resolve_missing=resolved_import_config.resolve_missing,
-        )
-
+    display_state, commit = _run_import_commit(
+        state=state,
+        state_file=state_file,
+        dry_run=dry_run,
+        issues_data=issues_data,
+        lang_name=lang.name,
+        import_file=import_file,
+        assessment_policy=assessment_policy,
+        override_attest=override_attest,
+        import_config=resolved_import_config,
+        expected_extraction=expected_extraction,
+        apply_import_mutation=_apply_import_mutation,
+        protected_ids_fn=_protected_review_issue_ids_for_import,
+        persist_import_state=_persist_import_state,
+        build_working_state=_build_working_state,
+    )
     label = "Holistic review"
-    if dry_run:
-        display_state = _build_working_state(state, state_file)
-        commit = _apply(display_state)
-    else:
-        commit = _persist_import_state(
-            state=state,
-            state_file=state_file,
-            apply=_apply,
-            assessment_mode=assessment_policy.mode,
-            config=resolved_import_config.config,
-            import_file=str(import_file),
-            import_payload=issues_data,
-        )
-        display_state = state
-
     diff = commit.diff
     provisional_count = commit.provisional_count
     report_review_import_outcome(
@@ -673,29 +673,12 @@ def do_validate_import(
         drift_state=state,
     )
 
-    print_coverage_warnings(
-        issues_data["_coverage_warnings"],
+    expected_extraction, assessment_policy = _report_import_preflight(
+        import_file,
+        issues_data,
+        refuse_identity_failed=True,
         colorize_fn=colorize,
-    )
-    expected_extraction = _expected_evidence_for_import(issues_data)
-    print_coverage_warnings(expected_extraction.warnings, colorize_fn=colorize)
-    if expected_extraction.identity_failed:
-        reasons = "; ".join(expected_extraction.warnings)
-        raise PacketValidationError(
-            "reviewed packet identity does not bind to any retained prepared "
-            f"packet: {reasons} "
-            "Re-copy the packet_sha256 printed by `amussis review --prepare`, "
-            "or omit reviewed_packet to record coverage as unknown."
-        )
-    assessment_policy = assessment_policy_model_from_payload(issues_data)
-    print_assessment_mode_banner(
-        assessment_policy.to_dict(),
-        colorize_fn=colorize,
-    )
-    print_assessment_policy_notice(
-        assessment_policy.to_dict(),
-        import_file=str(import_file),
-        colorize_fn=colorize,
+        expected_evidence_for_import=_expected_evidence_for_import,
     )
     _guard_pending_import_scores_match(
         state=state,

@@ -2,27 +2,13 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import amussis.app.commands.backlog.cmd as backlog_mod
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
-
-
-def _args(**overrides):
-    base = {
-        "count": 1,
-        "scope": None,
-        "status": "open",
-        "group": "item",
-        "format": "terminal",
-        "explain": False,
-        "output": None,
-        "lang": None,
-        "path": ".",
-        "state": None,
-    }
-    base.update(overrides)
-    return SimpleNamespace(**base)
+from amussis.tests.commands._command_fixtures import (
+    queue_command_args,
+    triage_pending_issues,
+    triage_pending_plan,
+)
 
 
 def test_cmd_backlog_uses_backlog_queue(monkeypatch) -> None:
@@ -45,7 +31,7 @@ def test_cmd_backlog_uses_backlog_queue(monkeypatch) -> None:
 
     monkeypatch.setattr(backlog_mod, "build_and_render_queue", _build_and_render)
 
-    backlog_mod.cmd_backlog(_args())
+    backlog_mod.cmd_backlog(queue_command_args())
 
     assert captured["view"] is backlog_mod.BACKLOG_QUEUE_VIEW
     deps = captured["deps"]
@@ -57,33 +43,8 @@ def test_cmd_backlog_prints_triage_banner_and_state_line_while_pending(
 ) -> None:
     """Backlog hands out direct resolve commands; while triage is pending it
     must banner the phase instead of teaching queue bypass in silence."""
-    from amussis.engine._plan.schema import empty_plan
-
-    plan = empty_plan()
-    plan["plan_start_scores"] = {"strict": 72.0}
-    plan["epic_triage_meta"] = {"triaged_ids": ["review::old"]}
-    issues = {
-        "obj::1": {
-            "id": "obj::1",
-            "status": "open",
-            "detector": "complexity",
-            "summary": "Objective work still open",
-        },
-        "review::old": {
-            "id": "review::old",
-            "status": "open",
-            "detector": "review",
-            "summary": "Previously triaged review issue",
-            "detail": {"dimension": "naming"},
-        },
-        "review::new": {
-            "id": "review::new",
-            "status": "open",
-            "detector": "review",
-            "summary": "New review issue",
-            "detail": {"dimension": "naming"},
-        },
-    }
+    plan = triage_pending_plan()
+    issues = triage_pending_issues()
     state = {
         "issues": issues,
         "dimension_scores": {},
@@ -109,7 +70,7 @@ def test_cmd_backlog_prints_triage_banner_and_state_line_while_pending(
         lambda *_args, **_kwargs: rendered.append(True),
     )
 
-    backlog_mod.cmd_backlog(_args())
+    backlog_mod.cmd_backlog(queue_command_args())
 
     out = capsys.readouterr().out
     assert rendered == [True]

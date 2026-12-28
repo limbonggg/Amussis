@@ -61,29 +61,33 @@ def render_uncommitted_reminder(plan: dict | None) -> None:
         log(f"  uncommitted reminder skipped: {exc}")
 
 
-def render_single_item_resolution_hint(items: list[dict]) -> None:
+def _single_resolution_item(items: list[dict]) -> dict | None:
     if len(items) != 1:
-        return
-    kind = items[0].get("kind", "issue")
-    if kind in ("cluster", "workflow_stage", "workflow_action"):
-        return
-    if kind != "issue":
-        return
+        return None
     item = items[0]
-    if is_assessment_request(item):
-        dim_key = (coerce_mapping(item.get("detail"))).get("dimension", "")
-        primary = item.get("primary_command", "")
-        if not primary:
-            primary = (
-                f"amussis review --prepare --dimensions {quote_shell_arg(str(dim_key))}"
-                if dim_key
-                else "amussis review --prepare"
-            )
-        print(colorize("\n  Review with:", "dim"))
-        print(f"    {primary}")
-        print_agent_guidance(SUBJECTIVE_REVIEW_GUIDANCE)
-        return
+    kind = item.get("kind", "issue")
+    if kind in ("cluster", "workflow_stage", "workflow_action"):
+        return None
+    if kind != "issue":
+        return None
+    return item
 
+
+def _print_assessment_resolution_hint(item: dict) -> None:
+    dim_key = (coerce_mapping(item.get("detail"))).get("dimension", "")
+    primary = item.get("primary_command", "")
+    if not primary:
+        primary = (
+            f"amussis review --prepare --dimensions {quote_shell_arg(str(dim_key))}"
+            if dim_key
+            else "amussis review --prepare"
+        )
+    print(colorize("\n  Review with:", "dim"))
+    print(f"    {primary}")
+    print_agent_guidance(SUBJECTIVE_REVIEW_GUIDANCE)
+
+
+def _print_regular_resolution_hint(item: dict) -> None:
     primary = item.get("primary_command", "")
     if is_auto_fix_item(item) and is_auto_fix_command(primary):
         print(colorize("\n  Fix with:", "dim"))
@@ -91,7 +95,6 @@ def render_single_item_resolution_hint(items: list[dict]) -> None:
         print(colorize("  Or resolve individually:", "dim"))
     else:
         print(colorize("\n  Resolve with:", "dim"))
-
     item_id = quote_shell_arg(safe_display(item["id"], limit=0))
     print(
         f'    amussis plan resolve {item_id}'
@@ -101,6 +104,16 @@ def render_single_item_resolution_hint(items: list[dict]) -> None:
         f'    amussis plan skip --permanent {item_id} --note "<why>" '
         f'--attest "{ATTEST_EXAMPLE}"'
     )
+
+
+def render_single_item_resolution_hint(items: list[dict]) -> None:
+    item = _single_resolution_item(items)
+    if item is None:
+        return
+    if is_assessment_request(item):
+        _print_assessment_resolution_hint(item)
+        return
+    _print_regular_resolution_hint(item)
 
 
 def _render_frozen_queue_status(
@@ -181,19 +194,27 @@ def _render_live_queue_block(
         print(colorize(text, style))
 
 
+def _subjective_drag(health_breakdown: dict) -> float:
+    return sum(
+        float(e.get("overall_drag", 0) or 0)
+        for e in health_breakdown.get("entries", [])
+        if isinstance(e, dict) and e.get("pool") == "subjective"
+    )
+
+
+def _mechanical_drag(health_breakdown: dict) -> float:
+    return sum(
+        float(e.get("overall_drag", 0) or 0)
+        for e in health_breakdown.get("entries", [])
+        if isinstance(e, dict) and e.get("pool") != "subjective"
+    )
+
+
 def _render_subjective_bottleneck(dim_scores: dict) -> None:
     try:
         health_breakdown = compute_health_breakdown(dim_scores)
-        subjective_drag = sum(
-            float(e.get("overall_drag", 0) or 0)
-            for e in health_breakdown.get("entries", [])
-            if isinstance(e, dict) and e.get("pool") == "subjective"
-        )
-        mechanical_drag = sum(
-            float(e.get("overall_drag", 0) or 0)
-            for e in health_breakdown.get("entries", [])
-            if isinstance(e, dict) and e.get("pool") != "subjective"
-        )
+        subjective_drag = _subjective_drag(health_breakdown)
+        mechanical_drag = _mechanical_drag(health_breakdown)
         if subjective_drag <= mechanical_drag or subjective_drag <= 5.0:
             return
         print(colorize(
@@ -211,6 +232,31 @@ def _render_subjective_bottleneck(dim_scores: dict) -> None:
         log(f"  subjective bottleneck banner skipped: {exc}")
 
 
+def _count_part(count: int, label: str) -> list[str]:
+    return [f"{count} {label}"] if count else []
+
+
+def _open_review_part(count: int) -> list[str]:
+    if not count:
+        return []
+    return [f"{count} review work item{'s' if count != 1 else ''} open"]
+
+
+def _coverage_open_part(coverage_open: int) -> list[str]:
+    if coverage_open <= 0:
+        return []
+    verb = "needs" if coverage_open == 1 else "need"
+    return [f"{pluralize(coverage_open, 'assessment request')} {verb} review"]
+
+
+def _open_review_count(issues_scoped: dict) -> int:
+    return sum(
+        1
+        for issue in issues_scoped.values()
+        if issue.get("status") == Status.OPEN and issue.get("detector") == "review"
+    )
+
+
 def _subjective_summary_parts(
     *,
     followup,
@@ -223,25 +269,44 @@ def _subjective_summary_parts(
     low_dims = len(followup.low_assessed)
     unassessed_count = len(unassessed_subjective)
     stale_count = sum(1 for entry in subjective_entries if entry.get("stale"))
-    open_review_count = sum(
-        1
-        for issue in issues_scoped.values()
-        if issue.get("status") == Status.OPEN and issue.get("detector") == "review"
-    )
+    open_review_count = _open_review_count(issues_scoped)
     if low_dims:
         parts.append(f"{low_dims} dimension{'s' if low_dims != 1 else ''} below target")
-    if stale_count:
-        parts.append(f"{stale_count} stale")
-    if unassessed_count:
-        parts.append(f"{unassessed_count} unassessed")
-    if open_review_count:
-        parts.append(
-            f"{open_review_count} review work item{'s' if open_review_count != 1 else ''} open"
-        )
-    if coverage_open > 0:
-        verb = "needs" if coverage_open == 1 else "need"
-        parts.append(f"{pluralize(coverage_open, 'assessment request')} {verb} review")
+    parts.extend(_count_part(stale_count, "stale"))
+    parts.extend(_count_part(unassessed_count, "unassessed"))
+    parts.extend(_open_review_part(open_review_count))
+    parts.extend(_coverage_open_part(coverage_open))
     return parts
+
+
+def _objective_open(breakdown: QueueBreakdown | None, queue_total: int) -> bool:
+    if breakdown is None:
+        return queue_total > 0
+    return breakdown.objective_backlog > 0 or breakdown.objective_actionable > 0
+
+
+def _should_render_subjective_bottleneck(
+    strict_score: float | None, dim_scores: dict, objective_open: bool
+) -> bool:
+    return strict_score is not None and bool(dim_scores) and not objective_open
+
+
+def _print_cycle_tip(queue_total: int) -> None:
+    if queue_total <= 10:
+        return
+    print(colorize(
+        "\n  Tip: after structural fixes (splitting files, moving code), rescan to "
+        "let cascade effects settle: `amussis scan --path .` — run it anytime; "
+        "the cycle boundary fires when the queue drains.",
+        "dim",
+    ))
+
+
+def _print_subjective_summary(parts: list[str]) -> None:
+    if not parts:
+        return
+    print(colorize(f"\n  Subjective: {', '.join(parts)}.", "cyan"))
+    print(colorize("  Run `amussis show subjective` for details.", "dim"))
 
 
 def render_followup_nudges(
@@ -285,25 +350,14 @@ def render_followup_nudges(
         plan_start_strict=plan_start_strict,
     )
 
-    if breakdown is None:
-        objective_open = queue_total > 0
-    else:
-        objective_open = (
-            breakdown.objective_backlog > 0 or breakdown.objective_actionable > 0
-        )
-    if strict_score is not None and dim_scores and not objective_open:
+    objective_open = _objective_open(breakdown, queue_total)
+    if _should_render_subjective_bottleneck(strict_score, dim_scores, objective_open):
         _render_subjective_bottleneck(dim_scores)
 
     for style, message in followup.integrity_lines:
         print(colorize(f"\n  {message}", style))
 
-    if queue_total > 10:
-        print(colorize(
-            "\n  Tip: after structural fixes (splitting files, moving code), rescan to "
-            "let cascade effects settle: `amussis scan --path .` — run it anytime; "
-            "the cycle boundary fires when the queue drains.",
-            "dim",
-        ))
+    _print_cycle_tip(queue_total)
 
     coverage_open, _coverage_reasons, _holistic_reasons = subjective_coverage_breakdown(
         issues_scoped
@@ -315,6 +369,4 @@ def render_followup_nudges(
         issues_scoped=issues_scoped,
         coverage_open=coverage_open,
     )
-    if parts:
-        print(colorize(f"\n  Subjective: {', '.join(parts)}.", "cyan"))
-        print(colorize("  Run `amussis show subjective` for details.", "dim"))
+    _print_subjective_summary(parts)

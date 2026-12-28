@@ -45,6 +45,25 @@ def _detect(fixer: FixerConfig, path: Path) -> list[dict]:
     return entries
 
 
+def _fix_result_symbols(result: dict) -> str:
+    removed = result.get("removed", [])
+    if not removed:
+        return result.get("summary", "fixed")
+    symbols = ", ".join(removed[:5])
+    if len(removed) > 5:
+        symbols += f" (+{len(removed) - 5})"
+    return symbols
+
+
+def _print_fix_result(result: dict) -> None:
+    symbols = _fix_result_symbols(result)
+    extra = f"  ({result['lines_removed']} lines)" if result.get("lines_removed") else ""
+    print(f"  {rel(result['file'])}{extra}  →  {symbols}")
+    warning = result.get("warning")
+    if warning:
+        print(colorize(f"    warning: {warning}", "yellow"))
+
+
 def _print_fix_summary(
     fixer: FixerConfig,
     results: list[dict],
@@ -61,18 +80,7 @@ def _print_fix_summary(
         )
     )
     for result in results[:30]:
-        removed = result.get("removed", [])
-        if removed:
-            symbols = ", ".join(removed[:5])
-            if len(removed) > 5:
-                symbols += f" (+{len(removed) - 5})"
-        else:
-            symbols = result.get("summary", "fixed")
-        extra = f"  ({result['lines_removed']} lines)" if result.get("lines_removed") else ""
-        print(f"  {rel(result['file'])}{extra}  →  {symbols}")
-        warning = result.get("warning")
-        if warning:
-            print(colorize(f"    warning: {warning}", "yellow"))
+        _print_fix_result(result)
     if len(results) > 30:
         print(f"  ... and {len(results) - 30} more")
 

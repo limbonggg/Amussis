@@ -70,6 +70,44 @@ def require_prerequisite(
     )
 
 
+def _require_attestation(
+    request: AutoConfirmStageRequest, attestation: str | None
+) -> str:
+    if not attestation or not attestation.strip():
+        raise refuse_blocked(
+            f"{request.blocked_heading}\n"
+            f"  Run: {request.confirm_cmd}\n"
+            f"  {request.inline_hint}"
+        )
+    return attestation.strip()
+
+
+def _validate_stage_attestation(
+    request: AutoConfirmStageRequest, confirmed_text: str
+) -> None:
+    validation_err = validate_attestation_diagnostic(
+        confirmed_text,
+        request.stage_name,
+        dimensions=request.dimensions,
+        cluster_names=request.cluster_names,
+    )
+    if validation_err:
+        raise refuse_usage(validation_err.display)
+
+
+def _validate_observe_citations(stage_record: dict) -> None:
+    observe_count = coerce_count(stage_record.get("issue_count"))
+    min_citations = observe_min_citations(observe_count or 0)
+    cited = coerce_sequence(stage_record.get("cited_ids"))
+    if len(cited) < min_citations:
+        raise refuse_blocked(
+            f"Cannot auto-confirm observe: only {len(cited)} issue ID(s) cited "
+            f"in report (need {min_citations}+).\n"
+            "  Cite at least 10% of issues or 5, whichever is smaller. "
+            "Re-record observe with more issue citations, then confirm."
+        )
+
+
 def confirm_stage(
     *,
     plan: dict,
@@ -93,34 +131,10 @@ def confirm_stage(
     resolved_utc_now = utc_now_fn or utc_now
     if stage_record.get("confirmed_at"):
         return True
-    if not attestation or not attestation.strip():
-        raise refuse_blocked(
-            f"{request.blocked_heading}\n"
-            f"  Run: {request.confirm_cmd}\n"
-            f"  {request.inline_hint}"
-        )
-
-    confirmed_text = attestation.strip()
-    validation_err = validate_attestation_diagnostic(
-        confirmed_text,
-        request.stage_name,
-        dimensions=request.dimensions,
-        cluster_names=request.cluster_names,
-    )
-    if validation_err:
-        raise refuse_usage(validation_err.display)
-
+    confirmed_text = _require_attestation(request, attestation)
+    _validate_stage_attestation(request, confirmed_text)
     if request.stage_name == "observe":
-        observe_count = coerce_count(stage_record.get("issue_count"))
-        min_citations = observe_min_citations(observe_count or 0)
-        cited = coerce_sequence(stage_record.get("cited_ids"))
-        if len(cited) < min_citations:
-            raise refuse_blocked(
-                f"Cannot auto-confirm observe: only {len(cited)} issue ID(s) cited "
-                f"in report (need {min_citations}+).\n"
-                "  Cite at least 10% of issues or 5, whichever is smaller. "
-                "Re-record observe with more issue citations, then confirm."
-            )
+        _validate_observe_citations(stage_record)
 
     stage_record["confirmed_at"] = resolved_utc_now()
     stage_record["confirmed_text"] = confirmed_text
@@ -163,29 +177,24 @@ def auto_confirm_observe_if_attested(
     )
 
 
-def auto_confirm_reflect_for_organize(
-    *,
+def _resolve_reflect_triage_input(
     args: argparse.Namespace,
     plan: dict,
-    stages: dict,
-    attestation: str | None,
-    deps: ReflectAutoConfirmDeps | None = None,
-    utc_now_fn=None,
-) -> bool:
-    """Auto-confirm reflect after validating its issue accounting."""
-    reflect_stage = stages.get("reflect")
-    if not isinstance(reflect_stage, dict):
-        raise refuse_blocked(
-            "Cannot organize: reflect stage not recorded.\n"
-            '  Run: amussis plan triage --stage reflect --report "..."'
-        )
+    deps: ReflectAutoConfirmDeps,
+) -> TriageInput:
+    if deps.triage_input is not None:
+        return deps.triage_input
+    runtime_factory = deps.command_runtime_fn or command_runtime
+    runtime = runtime_factory(args)
+    return deps.collect_triage_input_fn(plan, runtime.state)
 
-    resolved_deps = deps or ReflectAutoConfirmDeps()
-    triage_input = resolved_deps.triage_input
-    if triage_input is None:
-        runtime_factory = resolved_deps.command_runtime_fn or command_runtime
-        runtime = runtime_factory(args)
-        triage_input = resolved_deps.collect_triage_input_fn(plan, runtime.state)
+
+def _validate_reflect_accounting(
+    *,
+    plan: dict,
+    reflect_stage: dict,
+    triage_input: TriageInput,
+) -> None:
     review_issues = triage_input.review_issues
     accounting_ids = reflect_accounting_ids(
         set(review_issues.keys()),
@@ -207,15 +216,47 @@ def auto_confirm_reflect_for_organize(
     reflect_stage["missing_issue_ids"] = missing_ids
     reflect_stage["duplicate_issue_ids"] = duplicate_ids
 
+
+def _reflect_dimensions(triage_input: TriageInput, recurring: dict | None) -> list[str]:
+    _by_dim, observe_dims = observe_dimension_breakdown(triage_input)
+    recurring_keys = list(recurring.keys()) if recurring else []
+    return sorted(set(recurring_keys + observe_dims))
+
+
+def _manual_cluster_names(plan: dict) -> list[str]:
+    return [
+        name
+        for name, cluster in coerce_mapping(plan.get("clusters")).items()
+        if not cluster.get("auto")
+    ]
+
+
+def auto_confirm_reflect_for_organize(
+    *,
+    args: argparse.Namespace,
+    plan: dict,
+    stages: dict,
+    attestation: str | None,
+    deps: ReflectAutoConfirmDeps | None = None,
+    utc_now_fn=None,
+) -> bool:
+    """Auto-confirm reflect after validating its issue accounting."""
+    reflect_stage = stages.get("reflect")
+    if not isinstance(reflect_stage, dict):
+        raise refuse_blocked(
+            "Cannot organize: reflect stage not recorded.\n"
+            '  Run: amussis plan triage --stage reflect --report "..."'
+        )
+
+    resolved_deps = deps or ReflectAutoConfirmDeps()
+    triage_input = _resolve_reflect_triage_input(args, plan, resolved_deps)
+    _validate_reflect_accounting(
+        plan=plan, reflect_stage=reflect_stage, triage_input=triage_input
+    )
     recurring = resolved_deps.detect_recurring_patterns_fn(
-        review_issues,
+        triage_input.review_issues,
         triage_input.resolved_issues,
     )
-    _by_dim, observe_dims = observe_dimension_breakdown(triage_input)
-    reflect_dims = sorted(set((list(recurring.keys()) if recurring else []) + observe_dims))
-    reflect_clusters = [
-        name for name, cluster in coerce_mapping(plan.get("clusters")).items() if not cluster.get("auto")
-    ]
     return confirm_stage(
         plan=plan,
         stage_record=reflect_stage,
@@ -226,8 +267,8 @@ def auto_confirm_reflect_for_organize(
             blocked_heading="Cannot organize: reflect stage not confirmed.",
             confirm_cmd="amussis plan triage --confirm reflect",
             inline_hint="Or pass --attestation to auto-confirm reflect inline.",
-            dimensions=reflect_dims,
-            cluster_names=reflect_clusters,
+            dimensions=_reflect_dimensions(triage_input, recurring),
+            cluster_names=_manual_cluster_names(plan),
         ),
         save_plan_fn=resolved_deps.save_plan_fn,
         utc_now_fn=utc_now_fn,

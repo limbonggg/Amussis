@@ -60,7 +60,24 @@ def test_lang_opt_is_refused_before_preflight_writes(monkeypatch, tmp_path):
     assert not (tmp_path / ".amussis").exists()
 
 
-def test_disabled_badge_is_skipped_not_failed(monkeypatch):
+@pytest.mark.parametrize(
+    ("args", "config", "env"),
+    (
+        (SimpleNamespace(badge_path="out.png", no_badge=True), {}, {}),
+        (
+            SimpleNamespace(badge_path="out.png", no_badge=False),
+            {"generate_scorecard": False},
+            {},
+        ),
+        (
+            SimpleNamespace(badge_path=None, no_badge=False),
+            {},
+            {"AMUSSIS_NO_BADGE": "true", "AMUSSIS_BADGE_PATH": "out.png"},
+        ),
+    ),
+    ids=("no-badge-flag", "generate-scorecard-false", "no-badge-env"),
+)
+def test_disabled_badge_is_skipped_not_failed(monkeypatch, args, config, env):
     """Every disable route yields ``ok=True``, so a disabled badge is skipped.
 
     ``get_badge_config`` returns ``(None, True)`` for ``--no-badge``,
@@ -79,28 +96,12 @@ def test_disabled_badge_is_skipped_not_failed(monkeypatch):
 
     assert load_optional_scorecard_module() is not None
 
-    cases = [
-        (SimpleNamespace(badge_path="out.png", no_badge=True), {}, {}),
-        (
-            SimpleNamespace(badge_path="out.png", no_badge=False),
-            {"generate_scorecard": False},
-            {},
-        ),
-        (
-            SimpleNamespace(badge_path=None, no_badge=False),
-            {},
-            {"AMUSSIS_NO_BADGE": "true", "AMUSSIS_BADGE_PATH": "out.png"},
-        ),
-    ]
-    for args, config, env in cases:
-        for key, value in env.items():
-            monkeypatch.setenv(key, value)
-        _path, result = emit_scorecard_badge(
-            args, ConfigView.from_mapping(config), {}
-        )
-        assert result is not None and result.ok is True, (args, config, env)
-        for key in env:
-            monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    _path, result = emit_scorecard_badge(
+        args, ConfigView.from_mapping(config), {}
+    )
+    assert result is not None and result.ok is True, (args, config, env)
 
 
 def test_do_import_returns_a_deferred_badge_failure(monkeypatch, tmp_path):

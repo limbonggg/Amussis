@@ -44,47 +44,19 @@ from amussis.state_io import (
 )
 
 logger = logging.getLogger(__name__)
-from amussis.base.output.terminal import colorize
-from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
-
-
-def scope_narrowing_disclosure(
-    prev_scan_path: object,
-    new_scan_path: str,
-    *,
-    carried_open: int,
-) -> str | None:
-    """Describe a scan-scope narrowing, or ``None`` when the scope did not narrow.
-
-    Narrowing is a prefix change toward a proper subdirectory of the
-    previously persisted scope (``.`` -> ``src/sub``, ``src`` -> ``src/sub``).
-    A same-scope re-scan, a widening, and a disjoint repoint are not
-    narrowings and disclose nothing here; disjoint repoints are already
-    surfaced through the non-comparable score snapshot in
-    :func:`merge_scan_results`. The message states the carried count so the
-    operator sees that the headline still counts those findings.
-    """
-    if not isinstance(prev_scan_path, str) or not prev_scan_path:
-        return None
-    prev = prev_scan_path.rstrip("/")
-    new = new_scan_path.rstrip("/")
-    if prev == new:
-        return None
-    if prev not in (".", "") and not new.startswith(prev + "/"):
-        return None
-    noun = "finding" if carried_open == 1 else "findings"
-    return (
-        f"Scan scope narrowed: {prev_scan_path} -> {new_scan_path}. "
-        f"{carried_open} open {noun} outside the new scope are carried and "
-        "still counted in the headline scores; exclude them explicitly "
-        "(zone/exclude) to stop counting them."
-    )
-
-
-def print_scope_narrowing_disclosure(message: str | None) -> None:
-    """Print the narrowing disclosure loudly in the scan output itself."""
-    if message:
-        print(colorize(f"  ! {message}", "yellow"))
+from amussis.app.commands.scan.workflow_reporting_helpers import (
+    _attested_excludes,
+    _has_provisional_expiry,
+    _merge_legacy_slots,
+    _partial_scope_label,
+    _previous_merge_snapshot,
+    _provisional_stamp_is_future,
+    _semantic_corrections,
+    _update_zone_distribution,
+    print_scope_narrowing_disclosure,
+    scope_narrowing_disclosure,
+)
+from amussis.state_scoring import ScoreSnapshot
 
 
 class ScanStateContractError(ValueError):
@@ -105,22 +77,6 @@ class ScanTargetUnscannableError(ScanStateContractError):
     """
 
     exit_code: ClassVar[int] = EXIT_BLOCKED
-
-def _attested_excludes(config: ConfigView) -> tuple[str, ...]:
-    """Operator-attested exclude patterns from the effective scan config.
-
-    ``exclude`` is an operator-scope key: only ``amussis exclude`` writes
-    it, under the same judgment attestation ``suppress`` requires. So the
-    persisted config list — not the combined CLI+config discovery scope — is
-    what makes a scan-time exclusion verified. A legacy non-list value (a
-    bare string, say) carries no usable pattern list: it normalizes to empty,
-    which keeps the strict exemption out of reach rather than iterating the
-    string character by character or raising mid-scan.
-    """
-    raw = config.get("exclude")
-    if not isinstance(raw, (list, tuple)):
-        return ()
-    return tuple(p for p in raw if isinstance(p, str) and p)
 
 def _clear_needs_rescan_flag(config: dict[str, object]) -> None:
     """Best-effort clear for config.needs_rescan after a successful scan merge."""
@@ -219,22 +175,7 @@ def _scan_review_cache(
     legacy = review_cache.pop("detectors", None)
     detectors, fingerprint = load_detector_cache(state_path)
     if isinstance(legacy, dict):
-        for detector, slots in legacy.items():
-            if not isinstance(slots, dict):
-                continue
-            if any(not isinstance(value, dict) for value in slots.values()):
-                # A pre-salt flat payload cannot be attributed to a language;
-                # hand it over whole and let ``_detector_cache`` purge it.
-                detectors.setdefault(detector, slots)
-                continue
-            current = detectors.get(detector)
-            if not isinstance(current, dict) or any(
-                not isinstance(value, dict) for value in current.values()
-            ):
-                detectors[detector] = dict(slots)
-                continue
-            for lang_name, payload in slots.items():
-                current.setdefault(lang_name, payload)
+        _merge_legacy_slots(detectors, legacy)
     return {"detectors": detectors}, fingerprint
 
 
@@ -369,10 +310,10 @@ def _expire_provisional_overrides(state: StateModel, *, now: str) -> list[str]:
         payload = assessments.get(key)
         if not isinstance(payload, dict):
             continue
-        if "provisional_until_scan" not in payload and not payload.get("provisional_override"):
+        if not _has_provisional_expiry(payload):
             continue
         expires_at = payload.get("provisional_until_scan")
-        if isinstance(expires_at, int) and not isinstance(expires_at, bool) and expires_at > current_scan_index:
+        if _provisional_stamp_is_future(expires_at, current_scan_index):
             continue
         _apply_assessment_reset(payload, source="scan_reset_subjective", now=now)
         expired.append(key)
@@ -429,6 +370,125 @@ def _reset_subjective_assessments_for_scan_reset(
     return len(reset_keys)
 
 
+def _merge_scan_location(
+    runtime: ScanRuntime,
+) -> tuple[str, str | None, str | None, bool]:
+    scan_path_rel = rel(str(runtime.path))
+    lang_name = runtime.lang.name if runtime.lang else None
+    prev_scan_path = scan_path_of(runtime.state, lang_name)
+    path_changed = prev_scan_path is not None and prev_scan_path != scan_path_rel
+    return scan_path_rel, lang_name, prev_scan_path, path_changed
+
+
+def _merge_detector_sets(
+    runtime: ScanRuntime, deleted_only: bool
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    if deleted_only:
+        return frozenset[str](), frozenset[str](), frozenset[str]()
+    _persist_scan_coverage(runtime.state, runtime.lang)
+    unconfirmed = _reduced_detector_ids(runtime.lang)
+    declared = _declared_detector_ids(
+        runtime.lang,
+        include_slow=runtime.effective_include_slow,
+        profile=runtime.profile,
+    )
+    unexecuted = _unexecuted_detector_ids(runtime.lang)
+    return unconfirmed, declared, unexecuted
+
+
+def _merge_boundary_peek(runtime: ScanRuntime, deleted_only: bool) -> None:
+    if deleted_only:
+        runtime.deferred_scan = False
+        runtime.expired_provisional_keys = []
+        return
+    runtime.deferred_scan = peek_scan_deferred(runtime)
+    runtime.expired_provisional_keys = _expire_provisional_overrides(
+        runtime.state, now=utc_now()
+    )
+
+
+def _merge_options(
+    runtime: ScanRuntime,
+    *,
+    scan_path_rel: str,
+    lang_name: str | None,
+    deleted_only: bool,
+    unconfirmed_detectors: frozenset[str],
+    declared_detectors: frozenset[str],
+    unexecuted_detectors: frozenset[str],
+    potentials: dict[str, int],
+    codebase_metrics: dict[str, Any] | None,
+    target_score: float,
+) -> MergeScanOptions:
+    return MergeScanOptions(
+        lang=lang_name,
+        scan_path=scan_path_rel,
+        force_resolve=getattr(runtime.args, "force_resolve", False),
+        unconfirmed_detectors=unconfirmed_detectors,
+        declared_detectors=declared_detectors,
+        unexecuted_detectors=unexecuted_detectors,
+        record_scan=not deleted_only,
+        canonical_false_positive_ids=load_scan_false_positive_skip_ids(
+            runtime.state_path
+        ),
+        exclude=get_exclusions(),
+        attested_excludes=_attested_excludes(runtime.settings),
+        potentials=None if deleted_only else potentials,
+        codebase_metrics=None if deleted_only else codebase_metrics,
+        include_slow=runtime.effective_include_slow,
+        ignore=runtime.settings.ignore,
+        subjective_integrity_target=target_score,
+        deferred=runtime.deferred_scan,
+        scan_profile=runtime.profile,
+        project_root=str(get_project_root()),
+        zone_map=runtime.lang.zone_map if runtime.lang else None,
+        semantic_corrections=_semantic_corrections(runtime, scan_path_rel),
+        scoped_files=runtime.scoped_files,
+        partial_scope_label=_partial_scope_label(runtime),
+    )
+
+
+def _persist_merge_result(runtime: ScanRuntime, target_score: float) -> None:
+    mark_stale_holistic(runtime.state, runtime.settings.holistic_max_age_days)
+    save_state(
+        runtime.state,
+        runtime.state_path,
+        subjective_integrity_target=target_score,
+        # ``merge_scan`` just recomputed stats/score; the only mutation
+        # since (``mark_stale_holistic``) writes a human note, not scoring.
+        stats_fresh=True,
+    )
+    _persist_detector_cache(runtime)
+    _reconcile_plan_post_scan(runtime)
+    _clear_needs_rescan_flag(runtime.config)
+
+
+def _merge_result(
+    runtime: ScanRuntime,
+    diff: dict[str, object],
+    prev: ScoreSnapshot,
+    prev_dim_scores: dict[str, Any],
+    prev_scan_path: str | None,
+    scan_path_rel: str,
+) -> ScanMergeResult:
+    carried_open = open_scope_breakdown(
+        _state_issues(runtime.state), scan_path_rel
+    )["out_of_scope"]
+    return ScanMergeResult(
+        diff=diff,
+        prev_overall=prev.overall,
+        prev_objective=prev.objective,
+        prev_strict=prev.strict,
+        prev_verified=prev.verified,
+        prev_dim_scores=prev_dim_scores,
+        scope_disclosure=scope_narrowing_disclosure(
+            prev_scan_path,
+            scan_path_rel,
+            carried_open=carried_open,
+        ),
+    )
+
+
 def merge_scan_results(
     runtime: ScanRuntime,
     issues: list[dict[str, Any]],
@@ -449,111 +509,45 @@ def merge_scan_results(
         runtime.state = state
         deleted_only = is_deleted_only_scope(runtime.scoped_files, get_project_root())
 
-        scan_path_rel = rel(str(runtime.path))
-        lang_name = runtime.lang.name if runtime.lang else None
-        prev_scan_path = scan_path_of(runtime.state, lang_name)
-        path_changed = prev_scan_path is not None and prev_scan_path != scan_path_rel
-
-        if not path_changed:
-            prev = measured_score_snapshot(runtime.state)
-        else:
-            prev = ScoreSnapshot(None, None, None, None)
-        prev_dim_scores = (
-            coerce_mapping(runtime.state.get("dimension_scores")) if not path_changed else {}
+        scan_path_rel, lang_name, prev_scan_path, path_changed = (
+            _merge_scan_location(runtime)
         )
-
-        if runtime.lang and runtime.lang.zone_map is not None and not deleted_only:
-            runtime.state["zone_distribution"] = runtime.lang.zone_map.counts()
-        if deleted_only:
-            unconfirmed_detectors = frozenset[str]()
-            declared_detectors = frozenset[str]()
-            unexecuted_detectors = frozenset[str]()
-        else:
-            _persist_scan_coverage(runtime.state, runtime.lang)
-            unconfirmed_detectors = _reduced_detector_ids(runtime.lang)
-            declared_detectors = _declared_detector_ids(
-                runtime.lang,
-                include_slow=runtime.effective_include_slow,
-                profile=runtime.profile,
-            )
-            unexecuted_detectors = _unexecuted_detector_ids(runtime.lang)
-        runtime.declared_detectors = declared_detectors
-
+        prev, prev_dim_scores = _previous_merge_snapshot(runtime, path_changed)
+        _update_zone_distribution(runtime, deleted_only)
+        unconfirmed, declared, unexecuted = _merge_detector_sets(
+            runtime, deleted_only
+        )
+        runtime.declared_detectors = declared
         runtime.prev_last_scan = last_scan_for_lang(runtime.state, lang_name) or None
-
         # Boundary peek folds lifecycle counts; expiry runs unconditionally.
-        if deleted_only:
-            runtime.deferred_scan = False
-            runtime.expired_provisional_keys = []
-        else:
-            runtime.deferred_scan = peek_scan_deferred(runtime)
-            runtime.expired_provisional_keys = _expire_provisional_overrides(runtime.state, now=utc_now())
-
+        _merge_boundary_peek(runtime, deleted_only)
         diff = merge_scan(
             runtime.state,
             issues,
-            options=MergeScanOptions(
-                lang=runtime.lang.name if runtime.lang else None,
-                scan_path=scan_path_rel,
-                force_resolve=getattr(runtime.args, "force_resolve", False),
-                unconfirmed_detectors=unconfirmed_detectors,
-                declared_detectors=declared_detectors,
-                unexecuted_detectors=unexecuted_detectors,
-                record_scan=not deleted_only,
-                canonical_false_positive_ids=load_scan_false_positive_skip_ids(
-                    runtime.state_path
-                ),
-                exclude=get_exclusions(),
-                attested_excludes=_attested_excludes(runtime.settings),
-                potentials=None if deleted_only else potentials,
-                codebase_metrics=None if deleted_only else codebase_metrics,
-                include_slow=runtime.effective_include_slow,
-                ignore=runtime.settings.ignore,
-                subjective_integrity_target=target_score,
-                deferred=runtime.deferred_scan, scan_profile=runtime.profile,
-                project_root=str(get_project_root()),
-                zone_map=runtime.lang.zone_map if runtime.lang else None,
-                semantic_corrections=(
-                    getattr(runtime.lang, "semantic_corrections", None)
-                    if runtime.lang is not None and scan_path_rel == "." and runtime.scoped_files is None
-                    else None
-                ),
-                scoped_files=runtime.scoped_files,
-                partial_scope_label=(f"changed-since:{runtime.changed_since_ref}" if runtime.changed_since_ref else None),
+            options=_merge_options(
+                runtime,
+                scan_path_rel=scan_path_rel,
+                lang_name=lang_name,
+                deleted_only=deleted_only,
+                unconfirmed_detectors=unconfirmed,
+                declared_detectors=declared,
+                unexecuted_detectors=unexecuted,
+                potentials=potentials,
+                codebase_metrics=codebase_metrics,
+                target_score=target_score,
             ),
         )
-
         runtime.scan_diff = diff
         runtime.prev_dim_scores = prev_dim_scores
         if not deleted_only:
-            mark_stale_holistic(runtime.state, runtime.settings.holistic_max_age_days)
-            save_state(
-                runtime.state,
-                runtime.state_path,
-                subjective_integrity_target=target_score,
-                # ``merge_scan`` just recomputed stats/score; the only mutation
-                # since (``mark_stale_holistic``) writes a human note, not scoring.
-                stats_fresh=True,
-            )
-            _persist_detector_cache(runtime)
-            _reconcile_plan_post_scan(runtime)
-            _clear_needs_rescan_flag(runtime.config)
-
-        carried_open = open_scope_breakdown(
-            _state_issues(runtime.state), scan_path_rel
-        )["out_of_scope"]
-        return ScanMergeResult(
-            diff=diff,
-            prev_overall=prev.overall,
-            prev_objective=prev.objective,
-            prev_strict=prev.strict,
-            prev_verified=prev.verified,
-            prev_dim_scores=prev_dim_scores,
-            scope_disclosure=scope_narrowing_disclosure(
-                prev_scan_path,
-                scan_path_rel,
-                carried_open=carried_open,
-            ),
+            _persist_merge_result(runtime, target_score)
+        return _merge_result(
+            runtime,
+            diff,
+            prev,
+            prev_dim_scores,
+            prev_scan_path,
+            scan_path_rel,
         )
 
     return mutate_state(

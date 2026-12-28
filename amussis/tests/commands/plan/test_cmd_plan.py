@@ -13,6 +13,7 @@ from amussis.base.exception_sets import (
     ScanRequiredError,
     UsageError,
 )
+from amussis.tests.commands.plan._plan_runtime_support import install_plan_runtime
 
 
 class TestCmdPlanOutput:
@@ -20,14 +21,7 @@ class TestCmdPlanOutput:
 
     def test_no_scan_prints_warning(self, monkeypatch, capsys):
         """When no scan has been performed, should print a warning."""
-        monkeypatch.setattr(
-            plan_cmd,
-            "command_runtime",
-            lambda args: type("Ctx", (), {"state": {
-                "issues": {},
-                "last_scan": None,
-            }})(),
-        )
+        install_plan_runtime(monkeypatch, last_scan=None)
 
         class FakeArgs:
             lang = None
@@ -43,14 +37,7 @@ class TestCmdPlanOutput:
 
     def test_writes_to_output_file(self, monkeypatch, tmp_path):
         """When --output is specified, plan should be written to file."""
-        monkeypatch.setattr(
-            plan_cmd,
-            "command_runtime",
-            lambda args: type("Ctx", (), {"state": {
-                "issues": {},
-                "last_scan": "2025-01-01",
-            }, "config": {}})(),
-        )
+        install_plan_runtime(monkeypatch)
         monkeypatch.setattr(
             plan_mod, "generate_plan_md", lambda state: "# Plan\n\nNothing to do."
         )
@@ -72,14 +59,7 @@ class TestCmdPlanOutput:
     def test_refuses_to_overwrite_existing_output(self, monkeypatch, tmp_path, capsys):
         """An existing --output file is a usage refusal (exit 2), not a printed
         note followed by exit 0."""
-        monkeypatch.setattr(
-            plan_cmd,
-            "command_runtime",
-            lambda args: type("Ctx", (), {"state": {
-                "issues": {},
-                "last_scan": "2025-01-01",
-            }, "config": {}})(),
-        )
+        install_plan_runtime(monkeypatch)
         monkeypatch.setattr(
             plan_mod, "generate_plan_md", lambda state: "# Plan\n\nNothing to do."
         )
@@ -100,14 +80,7 @@ class TestCmdPlanOutput:
 
     def test_prints_plan_when_no_output(self, monkeypatch, capsys):
         """When no --output, plan should be printed to stdout."""
-        monkeypatch.setattr(
-            plan_cmd,
-            "command_runtime",
-            lambda args: type("Ctx", (), {"state": {
-                "issues": {},
-                "last_scan": "2025-01-01",
-            }, "config": {}})(),
-        )
+        install_plan_runtime(monkeypatch)
         monkeypatch.setattr(
             plan_mod, "generate_plan_md", lambda state: "# Plan\n\n## Tier 1"
         )
@@ -133,14 +106,7 @@ class TestCmdPlanOutput:
         plan that did not exist. ``next --output`` and ``show --output`` raise
         CommandError here; plan now matches.
         """
-        monkeypatch.setattr(
-            plan_cmd,
-            "command_runtime",
-            lambda args: type("Ctx", (), {"state": {
-                "issues": {},
-                "last_scan": "2025-01-01",
-            }, "config": {}})(),
-        )
+        install_plan_runtime(monkeypatch)
         monkeypatch.setattr(
             plan_mod, "generate_plan_md", lambda state: "# Plan\n\nNothing to do."
         )

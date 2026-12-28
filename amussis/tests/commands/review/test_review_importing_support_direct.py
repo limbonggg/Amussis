@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +23,9 @@ from amussis.engine._state.progression import (
 )
 from amussis.state import empty_state as build_empty_state
 from amussis.tests._import_edges import imports_under
+from amussis.tests.commands.review._review_import_test_helpers import (
+    stub_result_rendering,
+)
 
 @pytest.fixture(autouse=True)
 def _stub_plan_lock(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,6 +85,52 @@ def _patch_basic_plan_sync_runtime(
         lambda _plan, _state, assessment_mode, **_kwargs: _no_changes(),
     )
     monkeypatch.setattr(plan_sync_mod, "append_log_entry", lambda *_a, **_k: None)
+
+
+def _patch_checkpoint_sync_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    plan: dict,
+    progression_file: Path,
+    boundary_ready: bool,
+    reconcile_plan: Callable[..., object],
+) -> None:
+    monkeypatch.setattr(plan_sync_mod, "has_living_plan", lambda _path=None: True)
+    monkeypatch.setattr(plan_sync_mod, "load_plan", lambda _path=None: plan)
+    monkeypatch.setattr(plan_sync_mod, "save_plan", lambda _plan, _path=None: None)
+    monkeypatch.setattr(
+        "amussis.engine._state.progression_io.progression_path",
+        lambda: progression_file,
+    )
+    monkeypatch.setattr(
+        plan_sync_mod,
+        "queue_boundary_ready",
+        lambda *_a, **_k: boundary_ready,
+    )
+    monkeypatch.setattr(
+        plan_sync_mod,
+        "sync_plan_after_review_import",
+        lambda _plan, _state, inject_triage=False: None,
+    )
+    monkeypatch.setattr(
+        plan_sync_mod,
+        "sync_import_scores_needed",
+        lambda _plan, _state, assessment_mode, **_kwargs: _no_changes(),
+    )
+    monkeypatch.setattr(plan_sync_mod, "append_log_entry", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        plan_sync_mod, "maybe_append_entered_planning", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(plan_sync_mod, "reconcile_plan", reconcile_plan)
+
+
+@pytest.fixture
+def _report_outcome_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
+    stub_result_rendering(
+        monkeypatch,
+        results_mod,
+        write_query=lambda _payload: None,
+    )
 
 
 def _sync_request(**kwargs) -> object:
@@ -451,39 +502,14 @@ def test_sync_plan_after_import_does_not_emit_plan_checkpoint_when_boundary_not_
 ) -> None:
     progression_file = tmp_path / "progression.jsonl"
     plan = {"queue_order": ["subjective::naming_quality"], "refresh_state": {}}
-
-    monkeypatch.setattr(plan_sync_mod, "has_living_plan", lambda _path=None: True)
-    monkeypatch.setattr(plan_sync_mod, "load_plan", lambda _path=None: plan)
-    monkeypatch.setattr(plan_sync_mod, "save_plan", lambda _plan, _path=None: None)
-    monkeypatch.setattr(
-        "amussis.engine._state.progression_io.progression_path",
-        lambda: progression_file,
-    )
-    monkeypatch.setattr(
-        plan_sync_mod,
-        "queue_boundary_ready",
-        lambda *_a, **_k: False,
-    )
-    monkeypatch.setattr(
-        plan_sync_mod,
-        "sync_plan_after_review_import",
-        lambda _plan, _state, inject_triage=False: None,
-    )
-    monkeypatch.setattr(
-        plan_sync_mod,
-        "sync_import_scores_needed",
-        lambda _plan, _state, assessment_mode, **_kwargs: _no_changes(),
-    )
-    monkeypatch.setattr(plan_sync_mod, "append_log_entry", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        plan_sync_mod,
-        "maybe_append_entered_planning",
-        lambda *_a, **_k: None,
-    )
-    monkeypatch.setattr(
-        plan_sync_mod,
-        "reconcile_plan",
-        lambda *_a, **_k: pytest.fail("reconcile_plan should not run"),
+    _patch_checkpoint_sync_runtime(
+        monkeypatch,
+        plan=plan,
+        progression_file=progression_file,
+        boundary_ready=False,
+        reconcile_plan=lambda *_a, **_k: pytest.fail(
+            "reconcile_plan should not run"
+        ),
     )
 
     plan_sync_mod.sync_plan_after_import(
@@ -509,39 +535,12 @@ def test_sync_plan_after_import_does_not_emit_plan_checkpoint_when_already_resol
         "previous_plan_start_scores": {"strict": 70.0},
         "refresh_state": {},
     }
-
-    monkeypatch.setattr(plan_sync_mod, "has_living_plan", lambda _path=None: True)
-    monkeypatch.setattr(plan_sync_mod, "load_plan", lambda _path=None: plan)
-    monkeypatch.setattr(plan_sync_mod, "save_plan", lambda _plan, _path=None: None)
-    monkeypatch.setattr(
-        "amussis.engine._state.progression_io.progression_path",
-        lambda: progression_file,
-    )
-    monkeypatch.setattr(
-        plan_sync_mod,
-        "queue_boundary_ready",
-        lambda *_a, **_k: True,
-    )
-    monkeypatch.setattr(
-        plan_sync_mod,
-        "sync_plan_after_review_import",
-        lambda _plan, _state, inject_triage=False: None,
-    )
-    monkeypatch.setattr(
-        plan_sync_mod,
-        "sync_import_scores_needed",
-        lambda _plan, _state, assessment_mode, **_kwargs: _no_changes(),
-    )
-    monkeypatch.setattr(plan_sync_mod, "append_log_entry", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        plan_sync_mod,
-        "maybe_append_entered_planning",
-        lambda *_a, **_k: None,
-    )
-    monkeypatch.setattr(
-        plan_sync_mod,
-        "reconcile_plan",
-        lambda *_a, **_k: plan_sync_mod.ReconcileResult(
+    _patch_checkpoint_sync_runtime(
+        monkeypatch,
+        plan=plan,
+        progression_file=progression_file,
+        boundary_ready=True,
+        reconcile_plan=lambda *_a, **_k: plan_sync_mod.ReconcileResult(
             communicate_score=plan_constants_mod.QueueSyncResult()
         ),
     )
@@ -1332,23 +1331,23 @@ def test_refresh_scorecard_after_import_skips_subjective_only_state(monkeypatch)
     assert calls == []
 
 
-def test_report_review_import_outcome_writes_query_payload(monkeypatch) -> None:
+def test_report_review_import_outcome_writes_query_payload(
+    monkeypatch, _report_outcome_stubs
+) -> None:
     captured: list[dict] = []
-    monkeypatch.setattr(results_mod.narrative_core, "compute_narrative", lambda *_a, **_k: {"summary": "ok"})
-    monkeypatch.setattr(results_mod, "print_skipped_validation_details", lambda *_a, **_k: None)
-    monkeypatch.setattr(results_mod, "print_assessments_summary", lambda *_a, **_k: None)
     monkeypatch.setattr(
-        results_mod,
-        "print_open_review_summary",
-        lambda *_a, **_k: "amussis next",
+        results_mod.narrative_core,
+        "compute_narrative",
+        lambda *_a, **_k: {"summary": "ok"},
     )
     monkeypatch.setattr(
         results_mod,
         "print_review_import_scores_and_integrity",
         lambda *_a, **_k: [{"name": "Design coherence", "score": 95.0}],
     )
-    monkeypatch.setattr(results_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
-    monkeypatch.setattr(results_mod, "write_query", lambda payload: captured.append(payload))
+    monkeypatch.setattr(
+        results_mod, "write_query", lambda payload: captured.append(payload)
+    )
 
     results_mod.report_review_import_outcome(
         state={"issues": {}},
@@ -1370,23 +1369,9 @@ def test_report_review_import_outcome_writes_query_payload(monkeypatch) -> None:
     assert payload["assessment_import"]["mode"] == "issues_only"
 
 
-def test_report_review_import_outcome_reports_provisional_warning(capsys, monkeypatch) -> None:
-    monkeypatch.setattr(results_mod.narrative_core, "compute_narrative", lambda *_a, **_k: {})
-    monkeypatch.setattr(results_mod, "print_skipped_validation_details", lambda *_a, **_k: None)
-    monkeypatch.setattr(results_mod, "print_assessments_summary", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        results_mod,
-        "print_open_review_summary",
-        lambda *_a, **_k: "amussis next",
-    )
-    monkeypatch.setattr(
-        results_mod,
-        "print_review_import_scores_and_integrity",
-        lambda *_a, **_k: [],
-    )
-    monkeypatch.setattr(results_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
-    monkeypatch.setattr(results_mod, "write_query", lambda _payload: None)
-
+def test_report_review_import_outcome_reports_provisional_warning(
+    capsys, _report_outcome_stubs
+) -> None:
     results_mod.report_review_import_outcome(
         state={"issues": {}},
         lang_name="python",
@@ -1403,28 +1388,14 @@ def test_report_review_import_outcome_reports_provisional_warning(capsys, monkey
     assert "manual override assessments are provisional" in out
 
 
-def test_report_review_import_outcome_renders_diff_warnings(capsys, monkeypatch) -> None:
+def test_report_review_import_outcome_renders_diff_warnings(
+    capsys, _report_outcome_stubs
+) -> None:
     """Cross-dimension duplicate warnings must reach the import output.
 
     ``diff["warnings"]`` carried the annotation lines but nothing printed
     them; this pins the renderer so a warn-only flag is never silent.
     """
-    monkeypatch.setattr(results_mod.narrative_core, "compute_narrative", lambda *_a, **_k: {})
-    monkeypatch.setattr(results_mod, "print_skipped_validation_details", lambda *_a, **_k: None)
-    monkeypatch.setattr(results_mod, "print_assessments_summary", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        results_mod,
-        "print_open_review_summary",
-        lambda *_a, **_k: "amussis next",
-    )
-    monkeypatch.setattr(
-        results_mod,
-        "print_review_import_scores_and_integrity",
-        lambda *_a, **_k: [],
-    )
-    monkeypatch.setattr(results_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
-    monkeypatch.setattr(results_mod, "write_query", lambda _payload: None)
-
     results_mod.report_review_import_outcome(
         state={"issues": {}},
         lang_name="python",

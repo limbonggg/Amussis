@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import re
+from typing import NoReturn
 
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
 from amussis.base.output.terminal import colorize, safe_block, safe_display
@@ -14,6 +15,7 @@ from amussis.engine.plan_triage import (
 )
 
 from amussis.engine.plan_triage import require_readable_protection
+from ..display.rows import recurring_pattern_lines
 from ..services import TriageServices, default_triage_services
 from amussis.engine.plan_triage import TriageStages
 from .shared import (
@@ -137,6 +139,33 @@ def validate_attestation_diagnostic(
     return validator() if validator is not None else None
 
 
+def _observe_auto_skip_entry(
+    issue_id: str, verdict: str, disp: dict, created_at: str
+) -> dict:
+    return {
+        "issue_id": issue_id,
+        "kind": "triage_observe_auto",
+        "reason": verdict,
+        "note": disp.get("verdict_reasoning", ""),
+        "created_at": created_at,
+        "skipped_at_scan": 0,
+    }
+
+
+def _mark_observe_auto_disposition(disp: dict, verdict: str) -> None:
+    disp["decision"] = "skip"
+    disp["target"] = verdict
+    disp["decision_source"] = "observe_auto"
+
+
+def _auto_skipped_ids(dispositions: dict) -> set[str]:
+    return {
+        issue_id
+        for issue_id, disp in dispositions.items()
+        if disp.get("decision_source") == "observe_auto"
+    }
+
+
 def _apply_observe_auto_skips(
     plan: dict,
     meta: dict,
@@ -168,24 +197,14 @@ def _apply_observe_auto_skips(
             continue
         if issue_id in skipped:
             continue
-        skipped[issue_id] = {
-            "issue_id": issue_id,
-            "kind": "triage_observe_auto",
-            "reason": verdict,
-            "note": disp.get("verdict_reasoning", ""),
-            "created_at": utc_now(),
-            "skipped_at_scan": 0,
-        }
-        disp["decision"] = "skip"
-        disp["target"] = verdict
-        disp["decision_source"] = "observe_auto"
+        skipped[issue_id] = _observe_auto_skip_entry(
+            issue_id, verdict, disp, utc_now()
+        )
+        _mark_observe_auto_disposition(disp, verdict)
         count += 1
 
     if count:
-        auto_skipped_ids = {
-            issue_id for issue_id, disp in dispositions.items()
-            if disp.get("decision_source") == "observe_auto"
-        }
+        auto_skipped_ids = _auto_skipped_ids(dispositions)
         plan["queue_order"] = [
             fid for fid in queue_order if fid not in auto_skipped_ids
         ]
@@ -238,6 +257,56 @@ def observe_min_citations(issue_count: int) -> int:
     return min(5, max(1, issue_count // 10)) if issue_count > 0 else 0
 
 
+def _print_observe_summary(obs: dict) -> tuple[list, int, list]:
+    print(colorize("  Stage: OBSERVE — Verify queued issues against the code", "bold"))
+    print(colorize("  " + "─" * 54, "dim"))
+
+    by_dim = coerce_mapping(obs.get("dimension_counts"))
+    dim_names = coerce_sequence(obs.get("dimension_names")) or sorted(by_dim)
+    observe_count = coerce_count(obs.get("issue_count"))
+    issue_count = 0 if observe_count is None else observe_count
+    print(f"  Your analysis covered {issue_count} issues across {len(by_dim)} dimensions:")
+    for dim in dim_names:
+        print(f"    {safe_display(dim, limit=0)}: {safe_display(by_dim.get(dim, 0), limit=0)} issues")
+
+    cited = coerce_sequence(obs.get("cited_ids"))
+    if cited:
+        print(f"  You cited {len(cited)} issue IDs in your report.")
+    return dim_names, issue_count, cited
+
+
+def _citation_bracket_example(report_text: object) -> str:
+    bracket_example = "[fixture_]"
+    if not isinstance(report_text, str):
+        return bracket_example
+    hash_match = re.search(r"hash\s*:\s*(\S+)", report_text, re.IGNORECASE)
+    if not hash_match:
+        return bracket_example
+    suffix = hash_match.group(1).strip().strip("`\"'").rsplit("::", 1)[-1]
+    if suffix:
+        return f"[{suffix[:8].lower()}]"
+    return bracket_example
+
+
+def _raise_low_citations(
+    *,
+    cited_count: int,
+    min_citations: int,
+    report_text: object,
+) -> NoReturn:
+    bracket_example = _citation_bracket_example(report_text)
+    raise refuse_blocked(
+        f"Cannot confirm: only {cited_count} issue ID(s) cited in report (need {min_citations}+).\n"
+        "  Accepted citation forms — a bare non-hex suffix on a `- hash:` line does NOT count:\n"
+        "    - the full issue ID literally, e.g. `review::<path>::<suffix>`\n"
+        f"    - the bracketed first 8 chars of the suffix, lowercased (when unambiguous), e.g. `{bracket_example}`\n"
+        "    - a bare hex suffix (8+ hex chars) for hex-suffixed issue IDs, including on a `- hash:` line\n"
+        "  Your observe report should reference specific issues to prove\n"
+        "  you actually read them. Cite at least 10% of issues or 5, whichever is smaller.\n"
+        "  Re-record observe with more issue citations, then re-confirm."
+    )
+
+
 def confirm_observe(
     args: argparse.Namespace,
     plan: dict,
@@ -253,41 +322,13 @@ def confirm_observe(
         return
 
     obs = coerce_mapping(stages["observe"])
-
-    print(colorize("  Stage: OBSERVE — Verify queued issues against the code", "bold"))
-    print(colorize("  " + "─" * 54, "dim"))
-
-    by_dim = coerce_mapping(obs.get("dimension_counts"))
-    dim_names = coerce_sequence(obs.get("dimension_names")) or sorted(by_dim)
-    observe_count = coerce_count(obs.get("issue_count"))
-    issue_count = 0 if observe_count is None else observe_count
-    print(f"  Your analysis covered {issue_count} issues across {len(by_dim)} dimensions:")
-    for dim in dim_names:
-        print(f"    {safe_display(dim, limit=0)}: {safe_display(by_dim.get(dim, 0), limit=0)} issues")
-
-    cited = coerce_sequence(obs.get("cited_ids"))
-    if cited:
-        print(f"  You cited {len(cited)} issue IDs in your report.")
-
+    dim_names, issue_count, cited = _print_observe_summary(obs)
     min_citations = observe_min_citations(issue_count)
     if len(cited) < min_citations:
-        bracket_example = "[fixture_]"
-        report_text = obs.get("report")
-        if isinstance(report_text, str):
-            hash_match = re.search(r"hash\s*:\s*(\S+)", report_text, re.IGNORECASE)
-            if hash_match:
-                suffix = hash_match.group(1).strip().strip("`\"'").rsplit("::", 1)[-1]
-                if suffix:
-                    bracket_example = f"[{suffix[:8].lower()}]"
-        raise refuse_blocked(
-            f"Cannot confirm: only {len(cited)} issue ID(s) cited in report (need {min_citations}+).\n"
-            "  Accepted citation forms — a bare non-hex suffix on a `- hash:` line does NOT count:\n"
-            "    - the full issue ID literally, e.g. `review::<path>::<suffix>`\n"
-            f"    - the bracketed first 8 chars of the suffix, lowercased (when unambiguous), e.g. `{bracket_example}`\n"
-            "    - a bare hex suffix (8+ hex chars) for hex-suffixed issue IDs, including on a `- hash:` line\n"
-            "  Your observe report should reference specific issues to prove\n"
-            "  you actually read them. Cite at least 10% of issues or 5, whichever is smaller.\n"
-            "  Re-record observe with more issue citations, then re-confirm."
+        _raise_low_citations(
+            cited_count=len(cited),
+            min_citations=min_citations,
+            report_text=obs.get("report"),
         )
 
     finalize_stage_confirmation(
@@ -318,6 +359,43 @@ def confirm_observe(
     )
 
 
+def _print_reflect_recurring(recurring: dict) -> None:
+    if not recurring:
+        print("  No recurring patterns detected.")
+        return
+    print(f"  Your strategy identified {len(recurring)} recurring dimension(s):")
+    for line in recurring_pattern_lines(recurring):
+        print(line)
+
+
+def _print_reflect_report(ref: dict) -> None:
+    report = ref.get("report", "")
+    if not report:
+        return
+    print()
+    print(colorize("  ┌─ Your strategy briefing ───────────────────────┐", "cyan"))
+    report_lines = safe_block(report).strip().splitlines()
+    for line in report_lines[:8]:
+        print(colorize(f"  │ {line}", "cyan"))
+    if len(report_lines) > 8:
+        print(colorize("  │ ...", "cyan"))
+    print(colorize("  └" + "─" * 51 + "┘", "cyan"))
+
+
+def _reflect_dimensions(recurring: dict, observe_stage: dict) -> list[str]:
+    observe_dims = list(coerce_sequence(observe_stage.get("dimension_names")))
+    recurring_dims = list(recurring.keys()) if recurring else []
+    return sorted(set(recurring_dims + observe_dims))
+
+
+def _reflect_cluster_names(plan: dict) -> list:
+    return [
+        name
+        for name, cluster in coerce_mapping(plan.get("clusters")).items()
+        if not coerce_mapping(cluster).get("auto")
+    ]
+
+
 def confirm_reflect(
     args: argparse.Namespace,
     plan: dict,
@@ -338,37 +416,15 @@ def confirm_reflect(
     print(colorize("  Stage: REFLECT — Form strategy & present to user", "bold"))
     print(colorize("  " + "─" * 50, "dim"))
 
-    review_issues = si.review_issues
-    recurring = resolved_services.detect_recurring_patterns(review_issues, si.resolved_issues)
-    if recurring:
-        print(f"  Your strategy identified {len(recurring)} recurring dimension(s):")
-        for dim, info in sorted(recurring.items()):
-            resolved_count = len(info["resolved"])
-            open_count = len(info["open"])
-            label = "potential loop" if open_count >= resolved_count else "root cause unaddressed"
-            print(f"    {dim}: {resolved_count} resolved, {open_count} still open — {label}")
-    else:
-        print("  No recurring patterns detected.")
-
-    report = ref.get("report", "")
-    if report:
-        print()
-        print(colorize("  ┌─ Your strategy briefing ───────────────────────┐", "cyan"))
-        report_lines = safe_block(report).strip().splitlines()
-        for line in report_lines[:8]:
-            print(colorize(f"  │ {line}", "cyan"))
-        if len(report_lines) > 8:
-            print(colorize("  │ ...", "cyan"))
-        print(colorize("  └" + "─" * 51 + "┘", "cyan"))
+    recurring = resolved_services.detect_recurring_patterns(
+        si.review_issues, si.resolved_issues
+    )
+    _print_reflect_recurring(recurring)
+    _print_reflect_report(ref)
 
     observe_stage = coerce_mapping(stages.get("observe"))
-    observe_dims = list(coerce_sequence(observe_stage.get("dimension_names")))
-    reflect_dims = sorted(set((list(recurring.keys()) if recurring else []) + observe_dims))
-    reflect_clusters = [
-        name
-        for name, cluster in coerce_mapping(plan.get("clusters")).items()
-        if not coerce_mapping(cluster).get("auto")
-    ]
+    reflect_dims = _reflect_dimensions(recurring, observe_stage)
+    reflect_clusters = _reflect_cluster_names(plan)
 
     finalize_stage_confirmation(
         plan=plan,

@@ -20,62 +20,12 @@ from amussis.app.commands.helpers.workflow_mode import (
     is_direct_mode_forced,
 )
 from amussis.base.exception_sets import PlanGateBlockedError
-from amussis.engine._plan.schema import empty_plan
-
-
-def _first_cycle_plan() -> dict:
-    plan = empty_plan()
-    plan["epic_triage_meta"] = {}
-    return plan
-
-
-def _first_cycle_state() -> dict:
-    return {
-        "last_scan": "2026-03-12T10:00:00Z",
-        "issues": {
-            "review::new": {
-                "id": "review::new",
-                "status": "open",
-                "detector": "review",
-                "summary": "Imported review issue",
-                "detail": {"dimension": "naming"},
-            },
-        },
-    }
-
-
-def _pending_triage_plan() -> dict:
-    plan = empty_plan()
-    plan["plan_start_scores"] = {"strict": 72.0}
-    plan["epic_triage_meta"] = {"triaged_ids": ["review::old"]}
-    return plan
-
-
-def _pending_triage_state() -> dict:
-    return {
-        "issues": {
-            "obj::1": {
-                "id": "obj::1",
-                "status": "open",
-                "detector": "complexity",
-                "summary": "Objective work still open",
-            },
-            "review::old": {
-                "id": "review::old",
-                "status": "open",
-                "detector": "review",
-                "summary": "Previously triaged review issue",
-                "detail": {"dimension": "naming"},
-            },
-            "review::new": {
-                "id": "review::new",
-                "status": "open",
-                "detector": "review",
-                "summary": "New review issue",
-                "detail": {"dimension": "naming"},
-            },
-        }
-    }
+from amussis.tests.commands.helpers._triage_fixtures import (
+    first_cycle_plan as _first_cycle_plan,
+    first_cycle_state as _first_cycle_state,
+    pending_triage_plan as _pending_triage_plan,
+    pending_triage_state as _pending_triage_state,
+)
 
 
 class DirectModeForcedTests(unittest.TestCase):

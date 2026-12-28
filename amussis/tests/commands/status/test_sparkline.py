@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import amussis.app.commands.status.flow as flow_mod
 from amussis.app.commands.status.sparkline import (
     extract_strict_trend,
     format_sparkline,
 )
+from amussis.tests.commands._command_fixtures import call_print_score_section
 
 SPARK_CHARS = set("▁▂▃▄▅▆▇█")
 
@@ -99,13 +98,7 @@ def test_print_score_section_renders_sparkline_when_three_checkpoints_exist(
 
     monkeypatch.setattr("amussis.state_ops.load_progression", fake_load_progression)
 
-    flow_mod.print_score_section(
-        state={},
-        scores=SimpleNamespace(overall=90.0, objective=95.0, strict=85.0, verified=84.0),
-        plan={},
-        target_strict_score=95.0,
-        ctx=SimpleNamespace(),
-    )
+    call_print_score_section(flow_mod)
 
     out = capsys.readouterr().out
     spark_lines = _sparkline_lines(out)
@@ -130,13 +123,7 @@ def test_print_score_section_omits_sparkline_when_checkpoint_count_is_below_thre
 
     monkeypatch.setattr("amussis.state_ops.load_progression", fake_load_progression)
 
-    flow_mod.print_score_section(
-        state={},
-        scores=SimpleNamespace(overall=90.0, objective=95.0, strict=85.0, verified=84.0),
-        plan={},
-        target_strict_score=95.0,
-        ctx=SimpleNamespace(),
-    )
+    call_print_score_section(flow_mod)
 
     out = capsys.readouterr().out
     assert _sparkline_lines(out) == []
@@ -157,13 +144,7 @@ def test_print_score_section_ignores_sparkline_failures(
         raising_load_progression,
     )
 
-    flow_mod.print_score_section(
-        state={},
-        scores=SimpleNamespace(overall=90.0, objective=95.0, strict=85.0, verified=84.0),
-        plan={},
-        target_strict_score=95.0,
-        ctx=SimpleNamespace(),
-    )
+    call_print_score_section(flow_mod)
 
     out = capsys.readouterr().out
     assert "Scores: strict 85/100" in out

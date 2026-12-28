@@ -29,6 +29,7 @@ from amussis.base.coercions import (
     coerce_mapping,
     coerce_optional_mapping,
 )
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.tooling import check_config_staleness
 from amussis.intelligence.narrative.signals import (
@@ -157,6 +158,44 @@ def cmd_status(args: argparse.Namespace) -> None:
         raise
 
 
+def _emit_status_json(
+    state: StateModel,
+    settings: ConfigView | None,
+    stats: dict,
+    dim_scores: dict,
+    scorecard_dims: list[dict],
+    subjective_measures: list[dict],
+    suppression: dict,
+    blocking_open: int,
+    scoped: dict,
+) -> None:
+    emit_document(
+        _status_json_payload(
+            state,
+            stats,
+            dim_scores,
+            scorecard_dims,
+            subjective_measures,
+            suppression,
+            strict_target=compute_strict_target(
+                measured_score_snapshot(state).strict,
+                settings,
+                blocking_open=blocking_open,
+            ),
+            plan=load_plan(read_only=True),
+            scoped=scoped,
+        )
+    )
+
+
+def _print_status_strict_progress(strict_target: dict) -> None:
+    if not strict_target.get("blocking_open"):
+        return
+    lines, _target, _gap = format_strict_target_progress(strict_target)
+    for message, style in lines:
+        print(colorize(message, style))
+
+
 def _cmd_status(args: argparse.Namespace) -> None:
     json_mode = bool(getattr(args, "json", False))
     if getattr(args, "by_language", False):
@@ -184,22 +223,16 @@ def _cmd_status(args: argparse.Namespace) -> None:
     blocking_open = count_blocking_open(scoped)
 
     if json_mode:
-        emit_document(
-            _status_json_payload(
-                state,
-                stats,
-                dim_scores,
-                scorecard_dims,
-                subjective_measures,
-                suppression,
-                strict_target=compute_strict_target(
-                    measured_score_snapshot(state).strict,
-                    settings,
-                    blocking_open=blocking_open,
-                ),
-                plan=load_plan(read_only=True),
-                scoped=scoped,
-            )
+        _emit_status_json(
+            state,
+            settings,
+            stats,
+            dim_scores,
+            scorecard_dims,
+            subjective_measures,
+            suppression,
+            blocking_open,
+            scoped,
         )
         return
 
@@ -221,10 +254,7 @@ def _cmd_status(args: argparse.Namespace) -> None:
         settings,
         blocking_open=blocking_open,
     )
-    if strict_target.get("blocking_open"):
-        lines, _target, _gap = format_strict_target_progress(strict_target)
-        for message, style in lines:
-            print(colorize(message, style))
+    _print_status_strict_progress(strict_target)
 
 
 def _status_error_payload(exc: CommandError) -> dict[str, object]:

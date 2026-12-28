@@ -10,24 +10,17 @@ from amussis import cli
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine._plan.persistence import load_plan, plan_lock, save_plan
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._state.schema import empty_state
+from amussis.tests._state_fixtures import state_with_review_item
 
 
 def _write_queue(directory, label):
     directory.mkdir(parents=True, exist_ok=True)
     issue_id = f"review::src/{label}.rs::ownership"
-    state = empty_state()
-    state["last_scan"] = "2026-01-01T00:00:00+00:00"
-    state["work_items"][issue_id] = {
-        "id": issue_id,
-        "status": "open",
-        "detector": "review",
-        "file": f"src/{label}.rs",
-        "summary": f"{label} ownership defect",
-        "confidence": "high",
-        "tier": 3,
-        "detail": {"dimension": "design_coherence"},
-    }
+    state = state_with_review_item(
+        issue_id,
+        file=f"src/{label}.rs",
+        summary=f"{label} ownership defect",
+    )
     state_file = directory / "state.json"
     state_file.write_text(json.dumps(state))
     plan = empty_plan()

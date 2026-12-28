@@ -24,18 +24,8 @@ from amussis.base.exception_sets import CommandError, EXIT_USAGE
 from amussis.base.output.terminal import colorize
 
 
-def run_directory_move(args, source_abs: str, resolve_path_fn) -> None:
-    """Move a directory and update all import references."""
-    source_path = Path(source_abs)
-    dest_abs = resolve_path_fn(args.dest)
-    dry_run = getattr(args, "dry_run", False)
-
-    if Path(dest_abs).exists():
-        raise CommandError(
-            f"Destination already exists: {rel(dest_abs)}", exit_code=EXIT_USAGE
-        )
-
-    lang_name = None
+def _detect_move_language(args, source_abs: str) -> str:
+    lang_name: str | None = None
     if getattr(args, "lang", None):
         lang = resolve_lang(args)
         if lang:
@@ -53,7 +43,21 @@ def run_directory_move(args, source_abs: str, resolve_path_fn) -> None:
             f"(supported extensions: {supported_ext_hint()}).",
             exit_code=EXIT_USAGE,
         )
+    return lang_name
 
+
+def run_directory_move(args, source_abs: str, resolve_path_fn) -> None:
+    """Move a directory and update all import references."""
+    source_path = Path(source_abs)
+    dest_abs = resolve_path_fn(args.dest)
+    dry_run = getattr(args, "dry_run", False)
+
+    if Path(dest_abs).exists():
+        raise CommandError(
+            f"Destination already exists: {rel(dest_abs)}", exit_code=EXIT_USAGE
+        )
+
+    lang_name = _detect_move_language(args, source_abs)
     lang = lang_mod.get_lang(lang_name)
     move_mod = load_lang_move_module(lang_name)
 

@@ -70,9 +70,7 @@ def _resolve_state_link(link: Path, *, root: Path) -> Path:
             target=None,
             reason="it is a symlink loop or cannot be resolved",
         )
-        raise AssertionError(
-            "state-refusal helper returned instead of raising"
-        )
+        raise AssertionError("state-refusal helper returned instead of raising")
     return resolved
 
 
@@ -92,6 +90,261 @@ _PLUGIN_DIR_NAME = "plugins"
 def _is_nofollow_lock_sidecar(name: str) -> bool:
     """Whether *name* is a lock the ``O_NOFOLLOW`` helper refuses itself."""
     return name == "plan.lock" or name.endswith(".json.lock")
+
+
+def _resolve_walk_start(root: Path, state_dir: Path) -> Path | None:
+    if state_dir.is_symlink():
+        resolved = _resolve_state_link(state_dir, root=root)
+        if not resolved.is_dir() or not is_within(resolved, root):
+            return None
+        return resolved
+    if not state_dir.is_dir():
+        return None
+    return state_dir
+
+
+def _refuse_budget(
+    root: Path, directory: Path, via: Path | None, what: str, limit: int
+) -> None:
+    _refuse_state_entry(
+        root=root,
+        link=directory,
+        target=None,
+        via=via,
+        reason=f"it exceeds the state verification {what} budget of {limit}",
+        remedy=_STATE_WALK_BUDGET_REMEDY,
+    )
+
+
+def _check_walk_budgets(
+    *,
+    root: Path,
+    directory: Path,
+    depth: int,
+    via: Path | None,
+    scanned_paths: set[Path],
+) -> None:
+    if depth > _STATE_WALK_MAX_DEPTH:
+        _refuse_budget(root, directory, via, "depth", _STATE_WALK_MAX_DEPTH)
+    if directory not in scanned_paths and len(scanned_paths) >= _STATE_WALK_MAX_DIRS:
+        _refuse_budget(root, directory, via, "directory", _STATE_WALK_MAX_DIRS)
+
+
+def _check_entry_budget(
+    *,
+    root: Path,
+    directory: Path,
+    via: Path | None,
+    inspected: int,
+) -> None:
+    if inspected > _STATE_WALK_MAX_ENTRIES:
+        _refuse_budget(root, directory, via, "entry", _STATE_WALK_MAX_ENTRIES)
+
+
+def _is_child_plugin_scope(
+    directory: Path,
+    start: Path,
+    item_name: str,
+    plugin_root: Path,
+) -> bool:
+    return (
+        directory == start
+        and item_name.lower() == _PLUGIN_DIR_NAME
+        and plugin_root.is_dir()
+    )
+
+
+def _escaping_symlink_is_ignored(name: str, plugin_scope: bool) -> bool:
+    if plugin_scope:
+        return name.endswith(".py")
+    return _is_nofollow_lock_sidecar(name)
+
+
+def _plugin_scope_prunes(name: str, plugin_scope: bool, plugin_only: bool) -> bool:
+    return plugin_scope and plugin_only and name.lower() != "__pycache__"
+
+
+def _schedule_symlink_entry(
+    item,
+    *,
+    root: Path,
+    depth: int,
+    via: Path | None,
+    plugin_scope: bool,
+    plugin_only: bool,
+    child_plugin_only: bool,
+    plugin_root: Path,
+    pending: list[tuple[Path, int, Path | None, bool]],
+) -> None:
+    entry = Path(item.path)
+    target = _resolve_state_link(entry, root=root)
+    if not is_within(target, root):
+        if _escaping_symlink_is_ignored(entry.name, plugin_scope):
+            return
+        _refuse_state_entry(
+            root=root,
+            link=entry,
+            target=target,
+            via=via,
+            reason="an entry leads outside the project",
+        )
+    if not target.is_dir():
+        return
+    if child_plugin_only and target == plugin_root:
+        pending.append((plugin_root, depth + 1, entry, True))
+        return
+    if _plugin_scope_prunes(item.name, plugin_scope, plugin_only):
+        return
+    pending.append((target, depth + 1, entry, False))
+
+
+def _schedule_directory_entry(
+    item,
+    *,
+    depth: int,
+    via: Path | None,
+    plugin_scope: bool,
+    plugin_only: bool,
+    child_plugin_only: bool,
+    plugin_root: Path,
+    pending: list[tuple[Path, int, Path | None, bool]],
+) -> None:
+    if _plugin_scope_prunes(item.name, plugin_scope, plugin_only):
+        return
+    entry = Path(item.path)
+    if child_plugin_only and entry.resolve() == plugin_root:
+        pending.append((plugin_root, depth + 1, via, True))
+        return
+    pending.append((entry, depth + 1, via, False))
+
+
+def _process_scanned_item(
+    item,
+    *,
+    root: Path,
+    directory: Path,
+    start: Path,
+    plugin_root: Path,
+    depth: int,
+    via: Path | None,
+    plugin_scope: bool,
+    plugin_only: bool,
+    pending: list[tuple[Path, int, Path | None, bool]],
+) -> None:
+    child_plugin_only = _is_child_plugin_scope(
+        directory, start, item.name, plugin_root
+    )
+    if item.is_symlink():
+        _schedule_symlink_entry(
+            item,
+            root=root,
+            depth=depth,
+            via=via,
+            plugin_scope=plugin_scope,
+            plugin_only=plugin_only,
+            child_plugin_only=child_plugin_only,
+            plugin_root=plugin_root,
+            pending=pending,
+        )
+        return
+    if item.is_dir(follow_symlinks=False):
+        _schedule_directory_entry(
+            item,
+            depth=depth,
+            via=via,
+            plugin_scope=plugin_scope,
+            plugin_only=plugin_only,
+            child_plugin_only=child_plugin_only,
+            plugin_root=plugin_root,
+            pending=pending,
+        )
+
+
+def _scan_walk_directory(
+    directory: Path,
+    *,
+    root: Path,
+    start: Path,
+    plugin_root: Path,
+    depth: int,
+    via: Path | None,
+    plugin_only: bool,
+    pending: list[tuple[Path, int, Path | None, bool]],
+    inspected: int,
+) -> int:
+    plugin_scope = directory == plugin_root and directory != start
+    try:
+        with os.scandir(directory) as scanned:
+            for item in scanned:
+                inspected += 1
+                _check_entry_budget(
+                    root=root,
+                    directory=directory,
+                    via=via,
+                    inspected=inspected,
+                )
+                _process_scanned_item(
+                    item,
+                    root=root,
+                    directory=directory,
+                    start=start,
+                    plugin_root=plugin_root,
+                    depth=depth,
+                    via=via,
+                    plugin_scope=plugin_scope,
+                    plugin_only=plugin_only,
+                    pending=pending,
+                )
+    except OSError:
+        _refuse_state_entry(
+            root=root,
+            link=directory,
+            target=None,
+            via=via,
+            reason="it cannot be read",
+        )
+    return inspected
+
+
+def _validate_top_level_state_dir(root: Path, state_dir: Path) -> bool:
+    if state_dir.is_symlink():
+        resolved = _resolve_state_link(state_dir, root=root)
+        if not resolved.is_dir():
+            _refuse_state_entry(
+                root=root,
+                link=state_dir,
+                target=resolved,
+                reason="it does not point at an existing directory",
+            )
+        if not is_within(resolved, root):
+            _refuse_state_entry(
+                root=root,
+                link=state_dir,
+                target=resolved,
+                reason="it leads outside the project",
+            )
+        return True
+    if not state_dir.exists():
+        return False
+    if not state_dir.is_dir():
+        _refuse_state_entry(
+            root=root,
+            link=state_dir,
+            target=None,
+            reason="it is a file, not a directory",
+        )
+    return True
+
+
+def _validate_top_level_entry(entry: Path, *, root: Path) -> None:
+    resolved = _resolve_state_link(entry, root=root)
+    if not is_within(resolved, root):
+        _refuse_state_entry(
+            root=root,
+            link=entry,
+            target=resolved,
+            reason="an entry leads outside the project",
+        )
 
 
 def refuse_nested_state_entries(project_root: Path | None = None) -> None:
@@ -168,17 +421,9 @@ def refuse_nested_state_entries(project_root: Path | None = None) -> None:
     reads file content.
     """
     root = (project_root or get_project_root()).resolve()
-    state_dir = root / ".amussis"
-    if state_dir.is_symlink():
-        resolved = _resolve_state_link(state_dir, root=root)
-        if not resolved.is_dir() or not is_within(resolved, root):
-            return
-        start = resolved
-    elif not state_dir.is_dir():
+    start = _resolve_walk_start(root, root / ".amussis")
+    if start is None:
         return
-    else:
-        start = state_dir
-
     plugin_root = _resolve_state_link(start / _PLUGIN_DIR_NAME, root=root)
 
     pending: list[tuple[Path, int, Path | None, bool]] = [(start, 0, None, False)]
@@ -189,107 +434,26 @@ def refuse_nested_state_entries(project_root: Path | None = None) -> None:
         directory, depth, via, plugin_only = pending.pop()
         if (directory, plugin_only) in visited:
             continue
-        plugin_scope = directory == plugin_root and directory != start
-        if depth > _STATE_WALK_MAX_DEPTH:
-            _refuse_state_entry(
-                root=root,
-                link=directory,
-                target=None,
-                via=via,
-                reason=(
-                    "it exceeds the state verification depth budget of "
-                    f"{_STATE_WALK_MAX_DEPTH}"
-                ),
-                remedy=_STATE_WALK_BUDGET_REMEDY,
-            )
-        if (
-            directory not in scanned_paths
-            and len(scanned_paths) >= _STATE_WALK_MAX_DIRS
-        ):
-            _refuse_state_entry(
-                root=root,
-                link=directory,
-                target=None,
-                via=via,
-                reason=(
-                    "it exceeds the state verification directory budget of "
-                    f"{_STATE_WALK_MAX_DIRS}"
-                ),
-                remedy=_STATE_WALK_BUDGET_REMEDY,
-            )
+        _check_walk_budgets(
+            root=root,
+            directory=directory,
+            depth=depth,
+            via=via,
+            scanned_paths=scanned_paths,
+        )
         visited.add((directory, plugin_only))
         scanned_paths.add(directory)
-        try:
-            with os.scandir(directory) as scanned:
-                for item in scanned:
-                    inspected += 1
-                    if inspected > _STATE_WALK_MAX_ENTRIES:
-                        _refuse_state_entry(
-                            root=root,
-                            link=directory,
-                            target=None,
-                            via=via,
-                            reason=(
-                                "it exceeds the state verification entry budget "
-                                f"of {_STATE_WALK_MAX_ENTRIES}"
-                            ),
-                            remedy=_STATE_WALK_BUDGET_REMEDY,
-                        )
-                    child_plugin_only = (
-                        directory == start
-                        and item.name.lower() == _PLUGIN_DIR_NAME
-                        and plugin_root.is_dir()
-                    )
-                    if item.is_symlink():
-                        entry = Path(item.path)
-                        target = _resolve_state_link(entry, root=root)
-                        if not is_within(target, root):
-                            if plugin_scope and entry.name.endswith(".py"):
-                                continue
-                            if not plugin_scope and _is_nofollow_lock_sidecar(
-                                entry.name
-                            ):
-                                continue
-                            _refuse_state_entry(
-                                root=root,
-                                link=entry,
-                                target=target,
-                                via=via,
-                                reason="an entry leads outside the project",
-                            )
-                        if not target.is_dir():
-                            continue
-                        if child_plugin_only and target == plugin_root:
-                            pending.append((plugin_root, depth + 1, entry, True))
-                            continue
-                        if (
-                            plugin_scope
-                            and plugin_only
-                            and item.name.lower() != "__pycache__"
-                        ):
-                            continue
-                        pending.append((target, depth + 1, entry, False))
-                    elif item.is_dir(follow_symlinks=False):
-                        if (
-                            plugin_scope
-                            and plugin_only
-                            and item.name.lower() != "__pycache__"
-                        ):
-                            continue
-                        entry = Path(item.path)
-                        if child_plugin_only and entry.resolve() == plugin_root:
-                            pending.append((plugin_root, depth + 1, via, True))
-                            continue
-                        pending.append((entry, depth + 1, via, False))
-        except OSError:
-            _refuse_state_entry(
-                root=root,
-                link=directory,
-                target=None,
-                via=via,
-                reason="it cannot be read",
-            )
-            return
+        inspected = _scan_walk_directory(
+            directory,
+            root=root,
+            start=start,
+            plugin_root=plugin_root,
+            depth=depth,
+            via=via,
+            plugin_only=plugin_only,
+            pending=pending,
+            inspected=inspected,
+        )
 
 
 def refuse_untrusted_state_top_level(project_root: Path | None = None) -> None:
@@ -306,60 +470,22 @@ def refuse_untrusted_state_top_level(project_root: Path | None = None) -> None:
     """
     root = (project_root or get_project_root()).resolve()
     state_dir = root / ".amussis"
-
-    if state_dir.is_symlink():
-        resolved = _resolve_state_link(state_dir, root=root)
-        if not resolved.is_dir():
-            _refuse_state_entry(
-                root=root,
-                link=state_dir,
-                target=resolved,
-                reason="it does not point at an existing directory",
-            )
-        if not is_within(resolved, root):
-            _refuse_state_entry(
-                root=root,
-                link=state_dir,
-                target=resolved,
-                reason="it leads outside the project",
-            )
-    elif state_dir.exists() and not state_dir.is_dir():
-        _refuse_state_entry(
-            root=root,
-            link=state_dir,
-            target=None,
-            reason="it is a file, not a directory",
-        )
-    elif not state_dir.exists():
+    if not _validate_top_level_state_dir(root, state_dir):
         return
-
     try:
         with os.scandir(state_dir) as scanned:
             inspected = 0
             for item in scanned:
                 inspected += 1
-                if inspected > _STATE_WALK_MAX_ENTRIES:
-                    _refuse_state_entry(
-                        root=root,
-                        link=state_dir,
-                        target=None,
-                        reason=(
-                            "it exceeds the state verification entry budget of "
-                            f"{_STATE_WALK_MAX_ENTRIES}"
-                        ),
-                        remedy=_STATE_WALK_BUDGET_REMEDY,
-                    )
+                _check_entry_budget(
+                    root=root,
+                    directory=state_dir,
+                    via=None,
+                    inspected=inspected,
+                )
                 if not item.is_symlink():
                     continue
-                entry = Path(item.path)
-                resolved = _resolve_state_link(entry, root=root)
-                if not is_within(resolved, root):
-                    _refuse_state_entry(
-                        root=root,
-                        link=entry,
-                        target=resolved,
-                        reason="an entry leads outside the project",
-                    )
+                _validate_top_level_entry(Path(item.path), root=root)
     except OSError:
         _refuse_state_entry(
             root=root,

@@ -58,6 +58,74 @@ def _count_or_none(value: object) -> int | None:
     return coerce_count(value)
 
 
+def _string_list_field(data: dict, key: str) -> list[str]:
+    value = data.get(key)
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value or []]
+    return []
+
+
+def _entry_flags(
+    *,
+    is_subjective: bool,
+    detectors: dict,
+    checks: int | None,
+    data: dict,
+    subjective_meta: dict | None,
+) -> tuple[bool, bool, bool, bool]:
+    placeholder = bool(subjective_meta.get("placeholder")) if subjective_meta else False
+    not_scanned = bool(not is_subjective and not detectors and checks == 0)
+    carried_forward = bool(not is_subjective and data.get("carried_forward"))
+    partial_scope = bool(not is_subjective and data.get("partial_scope"))
+    return placeholder, not_scanned, carried_forward, partial_scope
+
+
+def _scorecard_entry(
+    name: str,
+    data: dict,
+    subjective_meta: dict | None,
+) -> dict:
+    detectors = coerce_mapping(data.get("detectors"))
+    is_subjective = subjective_meta is not None
+    score = coerce_percent(data.get("score"))
+    strict = coerce_percent(data.get("strict")) if "strict" in data else score
+    issues = _count_or_none(data.get("failing"))
+    checks = _count_or_none(data.get("checks"))
+    placeholder, not_scanned, carried_forward, partial_scope = _entry_flags(
+        is_subjective=is_subjective,
+        detectors=detectors,
+        checks=checks,
+        data=data,
+        subjective_meta=subjective_meta,
+    )
+    dim_key = str(subjective_meta.get("dimension_key", "")) if subjective_meta else ""
+    stale = bool(subjective_meta.get("stale")) if subjective_meta else False
+    cli_keys = (
+        list(subjective_meta.get("cli_keys", []))
+        if subjective_meta
+        else scorecard_dimension_cli_keys(name, data)
+    )
+    components = list(subjective_meta.get("components", [])) if subjective_meta else []
+    return {
+        "name": name,
+        "score": score,
+        "strict": strict,
+        "failing": issues,
+        "checks": checks,
+        "subjective": is_subjective,
+        "placeholder": placeholder,
+        "stale": stale,
+        "dimension_key": dim_key,
+        "not_scanned": not_scanned,
+        "carried_forward": carried_forward,
+        "partial_scope": partial_scope,
+        "partial_detectors": _string_list_field(data, "partial_detectors"),
+        "partial_scopes": _string_list_field(data, "partial_scopes"),
+        "cli_keys": cli_keys,
+        "components": components,
+    }
+
+
 def scorecard_dimension_entries(
     state: dict,
     *,
@@ -72,67 +140,10 @@ def scorecard_dimension_entries(
             dim_scores=dim_scores,
         )
     }
-    entries: list[dict] = []
-    for name, data in rows:
-        detectors = coerce_mapping(data.get("detectors"))
-        subjective_meta = subjective_by_name.get(name)
-        is_subjective = subjective_meta is not None
-        score = coerce_percent(data.get("score"))
-        strict = coerce_percent(data.get("strict")) if "strict" in data else score
-        issues = _count_or_none(data.get("failing"))
-        checks = _count_or_none(data.get("checks"))
-        placeholder = bool(subjective_meta.get("placeholder")) if subjective_meta else False
-        not_scanned = bool(
-            not is_subjective and not detectors and checks == 0
-        )
-        carried_forward = bool(
-            not is_subjective and data.get("carried_forward")
-        )
-        partial_scope = bool(
-            not is_subjective and data.get("partial_scope")
-        )
-        partial_detectors = (
-            [str(d) for d in data.get("partial_detectors") or []]
-            if isinstance(data.get("partial_detectors"), (list, tuple))
-            else []
-        )
-        partial_scopes = (
-            [str(s) for s in data.get("partial_scopes") or []]
-            if isinstance(data.get("partial_scopes"), (list, tuple))
-            else []
-        )
-        dim_key = str(subjective_meta.get("dimension_key", "")) if subjective_meta else ""
-        stale = bool(subjective_meta.get("stale")) if subjective_meta else False
-        cli_keys = (
-            list(subjective_meta.get("cli_keys", []))
-            if subjective_meta
-            else scorecard_dimension_cli_keys(name, data)
-        )
-        entries.append(
-            {
-                "name": name,
-                "score": score,
-                "strict": strict,
-                "failing": issues,
-                "checks": checks,
-                "subjective": is_subjective,
-                "placeholder": placeholder,
-                "stale": stale,
-                "dimension_key": dim_key,
-                "not_scanned": not_scanned,
-                "carried_forward": carried_forward,
-                "partial_scope": partial_scope,
-                "partial_detectors": partial_detectors,
-                "partial_scopes": partial_scopes,
-                "cli_keys": cli_keys,
-                "components": (
-                    list(subjective_meta.get("components", []))
-                    if subjective_meta
-                    else []
-                ),
-            }
-        )
-    return entries
+    return [
+        _scorecard_entry(name, data, subjective_by_name.get(name))
+        for name, data in rows
+    ]
 
 
 def show_scorecard_subjective_measures(state: dict) -> None:
@@ -190,6 +201,37 @@ def _scorecard_heading_style(entries: list[dict]) -> str:
     return "yellow" if any(e.get("subjective") and e.get("placeholder") for e in entries) else "dim"
 
 
+def _displayable_scope(scope: object) -> bool:
+    return bool(scope) and scope not in ("unknown", "project")
+
+
+def _partial_scope_suffix(entry: dict) -> str:
+    scopes = [
+        str(scope)
+        for scope in entry.get("partial_scopes") or ()
+        if _displayable_scope(scope)
+    ]
+    if scopes:
+        joined = ", ".join(safe_display(scope, limit=0) for scope in scopes)
+        return colorize(f"  [partial scope: {joined}]", "yellow")
+    return colorize("  [incomplete measurement]", "yellow")
+
+
+def _components_suffix(entry: dict) -> str:
+    components = entry.get("components")
+    if isinstance(components, list) and components:
+        return colorize(f"[{len(components)} components]", "dim")
+    return ""
+
+
+def _assessment_state_suffix(entry: dict) -> str:
+    if entry.get("placeholder"):
+        return colorize("[unassessed]", "yellow")
+    if entry.get("stale"):
+        return colorize("[stale — re-review]", "yellow")
+    return ""
+
+
 def _scorecard_entry_suffix(entry: dict) -> str:
     """Suffix disclosing aggregate structure and assessment state.
 
@@ -202,23 +244,12 @@ def _scorecard_entry_suffix(entry: dict) -> str:
     if entry.get("carried_forward"):
         return colorize("  ⟲ prior scan", "dim")
     if entry.get("partial_scope"):
-        scopes = [
-            str(scope)
-            for scope in entry.get("partial_scopes") or ()
-            if scope and scope != "unknown" and scope != "project"
-        ]
-        if scopes:
-            joined = ", ".join(safe_display(scope, limit=0) for scope in scopes)
-            return colorize(f"  [partial scope: {joined}]", "yellow")
-        return colorize("  [incomplete measurement]", "yellow")
-    parts: list[str] = []
-    components = entry.get("components")
-    if isinstance(components, list) and components:
-        parts.append(colorize(f"[{len(components)} components]", "dim"))
-    if entry.get("placeholder"):
-        parts.append(colorize("[unassessed]", "yellow"))
-    elif entry.get("stale"):
-        parts.append(colorize("[stale — re-review]", "yellow"))
+        return _partial_scope_suffix(entry)
+    parts = [
+        part
+        for part in (_components_suffix(entry), _assessment_state_suffix(entry))
+        if part
+    ]
     return ("  " + " ".join(parts)) if parts else ""
 
 

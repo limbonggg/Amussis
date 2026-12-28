@@ -122,6 +122,47 @@ def _resolve_offset_position(
     return (position, None, offset)
 
 
+def _moving_block_anchor(ordered_slice: list[str], item_set: set[str]) -> int:
+    anchor_raw = next(
+        (i for i, fid in enumerate(ordered_slice) if fid in item_set), None
+    )
+    if anchor_raw is None:
+        raise UsageError("Target is in the cluster but not in the queue.")
+    return anchor_raw
+
+
+def _at_cluster_vertical_edge(
+    position: str, anchor_clean: int, clean_len: int
+) -> str | None:
+    if position == "up" and anchor_clean == 0:
+        return "top"
+    if position == "down" and anchor_clean >= clean_len:
+        return "bottom"
+    return None
+
+
+def _moved_offset_target(
+    position: str,
+    offset: int,
+    clean: list[str],
+    anchor_clean: int,
+) -> tuple[str, str | None, int | None] | None:
+    idx = (
+        max(0, anchor_clean - offset)
+        if position == "up"
+        else min(len(clean), anchor_clean + offset)
+    )
+    if position == "up":
+        if idx < len(clean):
+            return ("before", clean[idx], None)
+        print(colorize("  Already at the top of the cluster.", "yellow"))
+        return None
+    if idx > 0:
+        return ("after", clean[idx - 1], None)
+    print(colorize("  Already at the bottom of the cluster.", "yellow"))
+    return None
+
+
 def _resolve_member_offset(
     position: str,
     target: str | None,
@@ -150,41 +191,18 @@ def _resolve_member_offset(
         )
 
     clean = [fid for fid in ordered_slice if fid not in item_set]
-    anchor_raw = next(
-        (i for i, fid in enumerate(ordered_slice) if fid in item_set), None
-    )
-    if anchor_raw is None:
-        raise UsageError(
-            "Target is in the cluster but not in the queue."
-        )
+    anchor_raw = _moving_block_anchor(ordered_slice, item_set)
     if not clean:
         print(colorize("  Already at the cluster boundary.", "yellow"))
         return None
     anchor_clean = sum(
         1 for fid in ordered_slice[:anchor_raw] if fid not in item_set
     )
-    if (position == "up" and anchor_clean == 0) or (
-        position == "down" and anchor_clean >= len(clean)
-    ):
-        label = "top" if position == "up" else "bottom"
-        print(colorize(f"  Already at the {label} of the cluster.", "yellow"))
+    edge = _at_cluster_vertical_edge(position, anchor_clean, len(clean))
+    if edge is not None:
+        print(colorize(f"  Already at the {edge} of the cluster.", "yellow"))
         return None
-    idx = (
-        max(0, anchor_clean - offset)
-        if position == "up"
-        else min(len(clean), anchor_clean + offset)
-    )
-    if position == "up":
-        member = clean[idx] if idx < len(clean) else None
-        if member is not None:
-            return ("before", member, None)
-        print(colorize("  Already at the top of the cluster.", "yellow"))
-        return None
-    member = clean[idx - 1] if idx > 0 else None
-    if member is not None:
-        return ("after", member, None)
-    print(colorize("  Already at the bottom of the cluster.", "yellow"))
-    return None
+    return _moved_offset_target(position, offset, clean, anchor_clean)
 
 
 def _validate_cluster_members(

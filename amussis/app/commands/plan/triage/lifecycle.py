@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from amussis.engine.plan_state import PlanModel
+from amussis.engine.contracts.plan_types import EpicTriageMeta
 from amussis.engine.plan_triage import (
     TRIAGE_STAGE_IDS,
     SubjectiveVisibility,
@@ -72,6 +73,78 @@ def _print_triage_start_block(reason: str, *, deps: TriageLifecycleDeps) -> None
     )
 
 
+def _resolve_triage_policy(
+    policy: SubjectiveVisibility | None,
+    state: StateModel | None,
+    *,
+    plan: PlanModel,
+) -> SubjectiveVisibility | None:
+    if policy is not None:
+        return policy
+    if state is None:
+        return None
+    return compute_subjective_visibility(state, plan=plan)
+
+
+def _mark_triage_already_active(
+    plan: PlanModel,
+    state: StateModel | None,
+    meta: EpicTriageMeta,
+    services: TriageServices,
+) -> None:
+    if state is not None:
+        ensure_active_triage_issue_ids(plan, state)
+        services.save_plan(plan)
+    meta.pop("triage_start_blocked", None)
+
+
+def _block_triage_start(
+    plan: PlanModel,
+    meta: EpicTriageMeta,
+    decision: TriageStartDecision,
+    services: TriageServices,
+    *,
+    deps: TriageLifecycleDeps,
+) -> TriageStartOutcome:
+    meta["triage_start_blocked"] = decision.reason
+    services.save_plan(plan)
+    _print_triage_start_block(decision.reason, deps=deps)
+    return TriageStartOutcome(status="blocked", reason=decision.reason)
+
+
+def _finalize_triage_start(
+    plan: PlanModel,
+    state: StateModel | None,
+    meta: EpicTriageMeta,
+    *,
+    services: TriageServices,
+    log_action: str | None,
+    log_actor: str,
+    log_detail: Mapping[str, object] | None,
+    start_message: str | None,
+    start_message_style: str,
+    deps: TriageLifecycleDeps,
+) -> None:
+    meta.pop("triage_start_blocked", None)
+    meta["triage_stages"] = coerce_mapping(meta.get("triage_stages"))
+    if state is not None:
+        ensure_active_triage_issue_ids(plan, state)
+
+    if log_action:
+        detail = dict(log_detail or {})
+        detail.setdefault("injected_stage_ids", list(TRIAGE_STAGE_IDS))
+        services.append_log_entry(
+            plan,
+            log_action,
+            actor=log_actor,
+            detail=detail,
+        )
+
+    services.save_plan(plan)
+    if start_message:
+        print(deps.colorize(start_message, start_message_style))
+
+
 def ensure_triage_started(
     plan: PlanModel,
     *,
@@ -94,15 +167,10 @@ def ensure_triage_started(
     """
     resolved_deps = deps or TriageLifecycleDeps()
     meta = ensure_triage_meta(plan)
-    resolved_policy = policy
-    if resolved_policy is None and state is not None:
-        resolved_policy = compute_subjective_visibility(state, plan=plan)
+    resolved_policy = _resolve_triage_policy(policy, state, plan=plan)
 
     if resolved_deps.has_triage_in_queue(plan):
-        if state is not None:
-            ensure_active_triage_issue_ids(plan, state)
-            services.save_plan(plan)
-        meta.pop("triage_start_blocked", None)
+        _mark_triage_already_active(plan, state, meta, services)
         return TriageStartOutcome(status="already_active", reason="already_active")
 
     decision = resolved_deps.decide_triage_start(
@@ -113,35 +181,27 @@ def ensure_triage_started(
         attested_override=bool(attestation and attestation.strip()),
     )
     if decision.action == "defer":
-        meta["triage_start_blocked"] = decision.reason
-        services.save_plan(plan)
-        _print_triage_start_block(decision.reason, deps=resolved_deps)
-        return TriageStartOutcome(status="blocked", reason=decision.reason)
+        return _block_triage_start(
+            plan,
+            meta,
+            decision,
+            services,
+            deps=resolved_deps,
+        )
 
     resolved_deps.inject_triage_stages(plan)
-    meta.pop("triage_start_blocked", None)
-    meta["triage_stages"] = coerce_mapping(meta.get("triage_stages"))
-    if state is not None:
-        ensure_active_triage_issue_ids(plan, state)
-
-    if log_action:
-        detail = dict(log_detail or {})
-        detail.setdefault("injected_stage_ids", list(TRIAGE_STAGE_IDS))
-        services.append_log_entry(
-            plan,
-            log_action,
-            actor=log_actor,
-            detail=detail,
-        )
-
-    services.save_plan(plan)
-    if start_message:
-        print(
-            resolved_deps.colorize(
-                start_message,
-                start_message_style,
-            )
-        )
+    _finalize_triage_start(
+        plan,
+        state,
+        meta,
+        services=services,
+        log_action=log_action,
+        log_actor=log_actor,
+        log_detail=log_detail,
+        start_message=start_message,
+        start_message_style=start_message_style,
+        deps=resolved_deps,
+    )
     return TriageStartOutcome(status="started", reason=decision.reason)
 
 

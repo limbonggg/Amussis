@@ -52,7 +52,7 @@ def test_explicit_state_queue_reads_its_sibling_plan(
     capsys,
 ):
     state_file, root_state = isolated_states
-    before = {path: path.read_bytes() for path in [state_file, root_state]}
+    before = (state_file.read_bytes(), root_state.read_bytes())
     argv = [
         "amussis",
         "--lang",
@@ -65,7 +65,7 @@ def test_explicit_state_queue_reads_its_sibling_plan(
     monkeypatch.setattr(sys, "argv", argv)
     cli.main()
     assert "Scoped TypeScript finding" in capsys.readouterr().out
-    assert {path: path.read_bytes() for path in before} == before
+    assert (state_file.read_bytes(), root_state.read_bytes()) == before
 
 
 def test_explicit_state_plan_reset_writes_only_its_sibling_plan(

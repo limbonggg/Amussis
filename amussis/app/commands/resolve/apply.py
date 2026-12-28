@@ -202,6 +202,52 @@ def _state_plan_access(
     )
 
 
+def _resolve_status_filter(args: argparse.Namespace, attestation: str | None) -> str:
+    if args.status == Status.OPEN or (
+        args.status == Status.FIXED and bool(attestation)
+    ):
+        return "all"
+    return Status.OPEN
+
+
+def _pattern_target_ids(
+    cluster_ids: list[str] | None, pattern: str, protected_ids: set[str]
+) -> list[str]:
+    if cluster_ids:
+        return cluster_ids
+    if pattern in protected_ids:
+        return []
+    return [pattern]
+
+
+def _resolve_issue_ids(
+    state: dict,
+    args: argparse.Namespace,
+    issue_ids: list[str],
+    *,
+    attestation: str | None,
+    protected_ids: set[str],
+) -> list[str]:
+    reattribute = args.status == Status.FIXED and bool(attestation)
+    verdict_reason = getattr(args, "verdict_reason", None)
+    resolved_ids: list[str] = []
+    for fid in issue_ids:
+        if fid in protected_ids:
+            continue
+        resolved_ids.extend(
+            state_mod.resolve_issues(
+                state,
+                fid,
+                args.status,
+                args.note,
+                attestation=attestation,
+                reattribute_auto_resolved=reattribute,
+                verdict_reason=verdict_reason,
+            )
+        )
+    return resolved_ids
+
+
 def _resolve_all_patterns(
     state: dict,
     args: argparse.Namespace,
@@ -215,12 +261,7 @@ def _resolve_all_patterns(
     if protected_ids is None:
         protected_ids = _locked_protected_ids(state, plan_access=fallback_plan_access)
     resolved_plan_access = _state_plan_access(state, fallback_plan_access)
-    status_filter = (
-        "all"
-        if args.status == Status.OPEN
-        or (args.status == Status.FIXED and bool(attestation))
-        else Status.OPEN
-    )
+    status_filter = _resolve_status_filter(args, attestation)
     zero_match: list[str] = []
     for pattern in args.patterns:
         if _pattern_matches_nothing(
@@ -230,38 +271,17 @@ def _resolve_all_patterns(
             plan_access=resolved_plan_access,
         ):
             zero_match.append(pattern)
-
         cluster_ids = _try_expand_cluster(pattern, plan_access=resolved_plan_access)
-        if cluster_ids:
-            for fid in cluster_ids:
-                if fid in protected_ids:
-                    continue
-                resolved = state_mod.resolve_issues(
-                    state,
-                    fid,
-                    args.status,
-                    args.note,
-                    attestation=attestation,
-                    reattribute_auto_resolved=(
-                        args.status == Status.FIXED and bool(attestation)
-                    ),
-                    verdict_reason=getattr(args, "verdict_reason", None),
-                )
-                all_resolved.extend(resolved)
-            continue
-
-        if pattern in protected_ids:
-            continue
-        resolved = state_mod.resolve_issues(
-            state,
-            pattern,
-            args.status,
-            args.note,
-            attestation=attestation,
-            reattribute_auto_resolved=args.status == Status.FIXED and bool(attestation),
-            verdict_reason=getattr(args, "verdict_reason", None),
+        target_ids = _pattern_target_ids(cluster_ids, pattern, protected_ids)
+        all_resolved.extend(
+            _resolve_issue_ids(
+                state,
+                args,
+                target_ids,
+                attestation=attestation,
+                protected_ids=protected_ids,
+            )
         )
-        all_resolved.extend(resolved)
 
     if zero_match and all_resolved:
         status_label = "resolved" if args.status == Status.OPEN else "open"

@@ -69,6 +69,43 @@ def _history_args(*, top: int = 10) -> argparse.Namespace:
     return argparse.Namespace(top=top)
 
 
+@pytest.fixture
+def stub_dispatch(monkeypatch):
+    """Install in-memory dispatch I/O seams for dispatch tests.
+
+    Returns an installer that patches config/plan/git/colorize boundaries for
+    *plan*. With ``update_pr=True`` PR-body refreshes record on the returned
+    list; otherwise any refresh fails the test.
+    """
+    saved: list[dict] = []
+    pr_updates: list[object] = []
+
+    def install(
+        plan: dict,
+        *,
+        config: dict | None = None,
+        update_pr: bool = False,
+    ) -> list[object]:
+        monkeypatch.setattr(commit_log_mod, "load_config", lambda: config or {})
+        monkeypatch.setattr(commit_log_mod, "load_plan", lambda: plan)
+        monkeypatch.setattr(commit_log_mod, "detect_git_context", lambda: _git_context())
+        monkeypatch.setattr(commit_log_mod, "save_plan", lambda p: saved.append(p))
+        if update_pr:
+            monkeypatch.setattr(
+                commit_log_mod, "_maybe_update_pr_body", pr_updates.append
+            )
+        else:
+            monkeypatch.setattr(
+                commit_log_mod,
+                "_maybe_update_pr_body",
+                lambda p: pytest.fail("PR body updated without --update-pr"),
+            )
+        monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
+        return pr_updates
+
+    return install
+
+
 def test_dispatch_warns_when_disabled(monkeypatch, capsys) -> None:
     monkeypatch.setattr(commit_log_mod, "load_config", lambda: {"commit_tracking_enabled": False})
     monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
@@ -116,7 +153,7 @@ def test_dispatch_routes_record_action(monkeypatch, capsys) -> None:
     assert len(saved) == 1
 
 
-def test_dispatch_record_updates_pr_body_after_success(monkeypatch, capsys) -> None:
+def test_dispatch_record_updates_pr_body_after_success(stub_dispatch, capsys) -> None:
     """An explicit --update-pr refreshes the PR body exactly once.
 
     Pins the opt-in post-record call: the record handler raises on every
@@ -124,14 +161,7 @@ def test_dispatch_record_updates_pr_body_after_success(monkeypatch, capsys) -> N
     and must not run it without the operator's flag.
     """
     plan = _base_plan(uncommitted=["smells::a.py::fn"])
-    pr_updates: list[object] = []
-
-    monkeypatch.setattr(commit_log_mod, "load_config", lambda: {})
-    monkeypatch.setattr(commit_log_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(commit_log_mod, "detect_git_context", lambda: _git_context())
-    monkeypatch.setattr(commit_log_mod, "save_plan", lambda p: None)
-    monkeypatch.setattr(commit_log_mod, "_maybe_update_pr_body", pr_updates.append)
-    monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
+    pr_updates = stub_dispatch(plan, update_pr=True)
 
     args = argparse.Namespace(
         commit_log_action="record", sha=None, branch=None, note=None, only=None,
@@ -142,20 +172,12 @@ def test_dispatch_record_updates_pr_body_after_success(monkeypatch, capsys) -> N
     assert pr_updates == [plan]
 
 
-def test_dispatch_record_leaves_pr_alone_without_update_flag(monkeypatch, capsys) -> None:
+def test_dispatch_record_leaves_pr_alone_without_update_flag(
+    stub_dispatch, capsys
+) -> None:
     """A record run never touches the network unless the operator asked for it."""
     plan = _base_plan(uncommitted=["smells::a.py::fn"])
-
-    monkeypatch.setattr(commit_log_mod, "load_config", lambda: {"commit_pr": 42})
-    monkeypatch.setattr(commit_log_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(commit_log_mod, "detect_git_context", lambda: _git_context())
-    monkeypatch.setattr(commit_log_mod, "save_plan", lambda p: None)
-    monkeypatch.setattr(
-        commit_log_mod,
-        "_maybe_update_pr_body",
-        lambda p: pytest.fail("PR body updated without --update-pr"),
-    )
-    monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
+    stub_dispatch(plan, config={"commit_pr": 42})
 
     args = argparse.Namespace(
         commit_log_action="record", sha=None, branch=None, note=None, only=None,

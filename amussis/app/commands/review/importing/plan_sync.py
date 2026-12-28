@@ -10,8 +10,22 @@ from typing import Protocol
 
 from amussis.app.commands.helpers.issue_id_display import short_issue_id
 from amussis.app.commands.helpers.queue_progress import plan_start_qualification
-from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from amussis.app.commands.review.importing.flags import imported_assessment_keys
+from amussis.app.commands.review.importing.plan_sync_helpers import (
+    apply_trusted_import_transitions,
+    attach_covered_subjective_prune,
+    build_plan_checkpoint_progression_event,
+    build_review_complete_progression_event,
+    build_review_import_sync_detail,
+    covered_subjective_ids,
+    prune_covered_queue_order,
+    prune_plan_cluster_ids,
+    prune_plan_override_ids,
+    request_fields,
+    should_log_plan_checkpoint,
+    should_reconcile_after_import,
+    transition_dirty,
+)
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
@@ -21,14 +35,9 @@ from amussis.engine.plan_ops import (
     ReconcileResult,
     ReviewImportSyncResult,
     append_log_entry,
-    clear_create_plan_sentinel,
-    clear_score_communicated_sentinel,
     collect_known_issue_ids,
     current_lifecycle_phase,
-    lifecycle_scan_count,
-    mark_subjective_review_completed,
     reconcile_plan,
-    refresh_generated_description,
     sync_import_scores_needed,
     sync_plan_after_review_import,
 )
@@ -38,12 +47,7 @@ from amussis.engine.plan_state import (
 from amussis.state_io import work_items_of
 from amussis.engine.work_queue import queue_boundary_ready
 from amussis.state_ops import (
-    execution_log_ids_since,
-    extract_review_payload_detail,
     append_progression_event,
-    build_plan_checkpoint_event,
-    build_review_complete_event,
-    last_plan_checkpoint_timestamp,
     maybe_append_entered_planning,
 )
 from amussis.engine.plan_triage import triage_stage_prompt_command
@@ -275,7 +279,9 @@ def _apply_import_plan_transitions(
     """Apply plan mutations driven by a review import before persistence/output."""
     import_result = _sync_review_delta(plan, state, sync_inputs)
     covered_pruned = (
-        _prune_covered_subjective_ids_from_plan(plan, covered_ids=sync_inputs.covered_ids)
+        _prune_covered_subjective_ids_from_plan(
+            plan, covered_ids=sync_inputs.covered_ids
+        )
         if trusted
         else []
     )
@@ -286,18 +292,13 @@ def _apply_import_plan_transitions(
         import_file=import_file,
         import_payload=import_payload,
     )
-    subjective_review_marked = False
-    if trusted:
-        clear_score_communicated_sentinel(plan)
-        clear_create_plan_sentinel(plan)
-        if sync_inputs.covered_ids:
-            subjective_review_marked = mark_subjective_review_completed(plan, scan_count=lifecycle_scan_count(state))
+    subjective_review_marked = apply_trusted_import_transitions(
+        plan, state, sync_inputs, trusted
+    )
 
     reconcile_result = ReconcileResult()
-    if was_boundary_ready and (
-        sync_inputs.has_review_issue_delta
-        or import_scores_result.changes
-        or (trusted and bool(sync_inputs.covered_ids))
+    if should_reconcile_after_import(
+        sync_inputs, import_scores_result, trusted, was_boundary_ready
     ):
         reconcile_result = reconcile_plan(
             plan,
@@ -310,21 +311,14 @@ def _apply_import_plan_transitions(
             # them at the import moment, not after they drain as
             # execution work.
             imported_review_ids=(
-                tuple(import_result.added_to_queue) if import_result is not None else ()
+                tuple(import_result.added_to_queue)
+                if import_result is not None
+                else ()
             ),
         )
-
-    if import_result is not None and covered_pruned:
-        import_result = ReviewImportSyncResult(
-            new_ids=import_result.new_ids,
-            added_to_queue=import_result.added_to_queue,
-            triage_injected=import_result.triage_injected,
-            stale_pruned_from_queue=import_result.stale_pruned_from_queue,
-            covered_subjective_pruned_from_queue=covered_pruned,
-            triage_injected_ids=import_result.triage_injected_ids,
-            triage_deferred=import_result.triage_deferred,
-        )
-
+    import_result = attach_covered_subjective_prune(
+        import_result, covered_pruned
+    )
     return _ImportPlanTransition(
         import_result=import_result,
         covered_pruned=covered_pruned,
@@ -340,59 +334,16 @@ def _prune_covered_subjective_ids_from_plan(
     covered_ids: tuple[str, ...],
 ) -> list[str]:
     """Prune subjective queue placeholders that were just covered by review import."""
-    covered = {
-        issue_id
-        for issue_id in covered_ids
-        if isinstance(issue_id, str)
-        and (
-            issue_id.startswith("subjective::")
-            or issue_id.startswith("subjective_review::.::")
-        )
-    }
-    # Legacy plans may still carry retired mirror rows (pre-load plans
-    # in tests/tools); prune those spellings for covered dimensions.
-    covered |= {
-        "subjective::" + issue_id.removeprefix("subjective_review::.::")
-        for issue_id in list(covered)
-        if issue_id.startswith("subjective_review::.::")
-    }
+    covered = covered_subjective_ids(covered_ids)
     if not covered:
         return []
-
-    order = plan.get("queue_order")
-    if not isinstance(order, list):
+    pruned = prune_covered_queue_order(plan, covered)
+    if pruned is None:
         return []
-
-    pruned = [issue_id for issue_id in order if issue_id in covered]
-    if not pruned:
-        return []
-
-    pruned_set = set(pruned)
-    order[:] = [issue_id for issue_id in order if issue_id not in pruned_set]
-
-    overrides = plan.get("overrides")
-    if isinstance(overrides, dict):
-        for issue_id in pruned_set:
-            overrides.pop(issue_id, None)
-
-    clusters = plan.get("clusters")
-    cluster_map = clusters if isinstance(clusters, dict) else {}
-    for cluster in cluster_map.values():
-        if not isinstance(cluster, dict):
-            continue
-        issue_ids = cluster.get("issue_ids")
-        if not isinstance(issue_ids, list):
-            continue
-        cluster["issue_ids"] = [
-            issue_id for issue_id in issue_ids if issue_id not in pruned_set
-        ]
-        description = cluster.get("description")
-        if isinstance(description, str):
-            cluster["description"] = refresh_generated_description(
-                description, len(cluster["issue_ids"])
-            )
-
-    return pruned
+    pruned_ids, pruned_set = pruned
+    prune_plan_override_ids(plan, pruned_set)
+    prune_plan_cluster_ids(plan.get("clusters"), pruned_set)
+    return pruned_ids
 
 
 def _append_review_import_sync_log(
@@ -406,49 +357,163 @@ def _append_review_import_sync_log(
     outcome: PlanImportSyncOutcome,
     scan_timestamp: str = "",
 ) -> None:
-    if not (
-        import_result is not None
-        or import_scores_result.changes
-        or pipeline_result.dirty
-        or covered_ids
-    ):
-        return
-    subjective = pipeline_result.subjective
-    triage = pipeline_result.triage
+    # Nothing changed: a fully no-op sync must not append a log entry.
+    if import_result is None and not import_scores_result.changes:
+        if not pipeline_result.dirty and not covered_ids:
+            return
     append_log_entry(
         plan,
         "review_import_sync",
         actor="system",
-        detail={
-            "trigger": "review_import",
-            "scan_timestamp": scan_timestamp,
-            "new_ids": sorted(import_result.new_ids) if import_result is not None else [],
-            "added_to_queue": import_result.added_to_queue if import_result is not None else [],
-            "workflow_injected_ids": pipeline_result.workflow_injected_ids,
-            "triage_injected": bool(triage and triage.injected),
-            "triage_injected_ids": list(triage.injected) if triage is not None else [],
-            "triage_deferred": bool(triage and triage.deferred),
-            "diff_new": diff.get("new", 0),
-            "diff_reopened": diff.get("reopened", 0),
-            "diff_auto_resolved": diff.get("auto_resolved", 0),
-            "stale_pruned_from_queue": (
-                import_result.stale_pruned_from_queue if import_result is not None else []
-            ),
-            "covered_subjective_pruned_from_queue": (
-                getattr(import_result, "covered_subjective_pruned_from_queue", [])
-                if import_result is not None
-                else []
-            ),
-            "covered_subjective": list(covered_ids),
-            "stale_sync_injected": sorted(subjective.injected) if subjective is not None else [],
-            "stale_sync_pruned": sorted(subjective.pruned) if subjective is not None else [],
-            "auto_cluster_changes": pipeline_result.auto_cluster_changes,
-            "import_scores_injected": list(getattr(import_scores_result, "injected", []) or []),
-            "import_scores_pruned": list(getattr(import_scores_result, "pruned", []) or []),
-            "sync_status": outcome.status,
-            "sync_message": outcome.message,
-        },
+        detail=build_review_import_sync_detail(
+            diff,
+            import_result,
+            import_scores_result,
+            pipeline_result,
+            covered_ids=covered_ids,
+            outcome_status=outcome.status,
+            outcome_message=outcome.message,
+            scan_timestamp=scan_timestamp,
+        ),
     )
+
+
+def _state_plan_path(state_file: str | Path | None) -> Path | None:
+    if state_file is None:
+        return None
+    return plan_path_for_state(Path(state_file))
+
+
+def _run_locked_plan_sync(
+    state: dict,
+    diff: dict,
+    *,
+    assessment_mode: str,
+    plan: dict,
+    plan_path: Path | None,
+    state_file: str | Path | None,
+    import_file: str | None,
+    import_payload: NormalizedReviewImportPayload | None,
+    target_strict: float,
+) -> tuple[str, _ImportSyncInputs, _ImportPlanTransition, PlanImportSyncOutcome]:
+    phase_before = current_lifecycle_phase(plan)
+    sync_inputs = _build_import_sync_inputs(diff, import_payload)
+    trusted = assessment_mode in TRUSTED_ASSESSMENT_MODES
+    known_ids, unreadable_sibling = collect_known_issue_ids(
+        Path(state_file) if state_file else None, state
+    )
+    was_boundary_ready = queue_boundary_ready(
+        state,
+        plan,
+        other_state_ids=known_ids,
+        has_unreadable_sibling=unreadable_sibling,
+    )
+    transition = _apply_import_plan_transitions(
+        plan,
+        state,
+        sync_inputs=sync_inputs,
+        assessment_mode=assessment_mode,
+        trusted=trusted,
+        import_file=import_file,
+        import_payload=import_payload,
+        target_strict=target_strict,
+        was_boundary_ready=was_boundary_ready,
+    )
+    outcome = PlanImportSyncOutcome(status="synced")
+    if transition_dirty(transition):
+        _append_review_import_sync_log(
+            plan,
+            diff,
+            transition.import_result,
+            transition.import_scores_result,
+            transition.reconcile_result,
+            covered_ids=sync_inputs.covered_ids,
+            outcome=outcome,
+            scan_timestamp=str(state.get("last_scan", "") or ""),
+        )
+        save_plan(plan, plan_path)
+    return phase_before, sync_inputs, transition, outcome
+
+
+def _emit_import_progression_events(
+    plan: dict,
+    state: dict,
+    *,
+    transition: _ImportPlanTransition,
+    phase_before: str,
+    assessment_mode: str,
+    import_payload: NormalizedReviewImportPayload | None,
+    import_file: str | None,
+    sync_inputs: _ImportSyncInputs,
+) -> None:
+    result = transition.reconcile_result
+    if should_log_plan_checkpoint(result):
+        try:
+            append_progression_event(
+                build_plan_checkpoint_progression_event(
+                    plan, state, phase_before
+                )
+            )
+        except Exception:
+            _logger.warning(
+                "Failed to append plan_checkpoint progression event",
+                exc_info=True,
+            )
+
+    if transition.subjective_review_marked:
+        try:
+            append_progression_event(
+                build_review_complete_progression_event(
+                    plan,
+                    state,
+                    assessment_mode=assessment_mode,
+                    import_payload=import_payload,
+                    import_result=transition.import_result,
+                    covered_ids=sync_inputs.covered_ids,
+                    assessment_keys=sync_inputs.assessment_keys,
+                    phase_before=phase_before,
+                    import_file=import_file,
+                )
+            )
+        except Exception:
+            _logger.warning(
+                "Failed to append subjective_review_completed progression event",
+                exc_info=True,
+            )
+
+    try:
+        maybe_append_entered_planning(
+            state,
+            plan,
+            source_command="review",
+            trigger_action="review_import",
+            issue_ids=None,
+            phase_before=phase_before,
+        )
+    except Exception:
+        _logger.warning(
+            "Failed to append entered_planning_mode progression event",
+            exc_info=True,
+        )
+
+
+def _print_import_sync_messages(
+    state: dict,
+    plan: dict,
+    transition: _ImportPlanTransition,
+    outcome: PlanImportSyncOutcome,
+) -> None:
+    result = transition.reconcile_result
+    if transition.import_result is not None:
+        _print_review_import_sync(
+            state,
+            transition.import_result,
+            workflow_injected=bool(result.workflow_injected_ids),
+            triage_injected=bool(result.triage and result.triage.injected),
+            outcome=outcome,
+        )
+    _print_auto_resolved_workflow_message(plan, result)
+    _print_workflow_injected_message(result.workflow_injected_ids)
 
 
 def sync_plan_after_import(
@@ -460,15 +525,9 @@ def sync_plan_after_import(
 ) -> PlanImportSyncOutcome:
     """Apply issue/workflow syncs after import in one load/save cycle."""
     try:
-        state_file = request.state_file if request is not None else None
-        config = request.config if request is not None else None
-        import_file = request.import_file if request is not None else None
-        import_payload = request.import_payload if request is not None else None
-
-        plan_path = None
+        state_file, config, import_file, import_payload = request_fields(request)
         target_strict = target_strict_score_from_config(config)
-        if state_file is not None:
-            plan_path = plan_path_for_state(Path(state_file))
+        plan_path = _state_plan_path(state_file)
         if not has_living_plan(plan_path):
             return PlanImportSyncOutcome(status="skipped")
 
@@ -476,125 +535,38 @@ def sync_plan_after_import(
             if not has_living_plan(plan_path):
                 return PlanImportSyncOutcome(status="skipped")
             plan = load_plan(plan_path)
-            phase_before = current_lifecycle_phase(plan)
-            sync_inputs = _build_import_sync_inputs(diff, import_payload)
-            trusted = assessment_mode in TRUSTED_ASSESSMENT_MODES
-            known_ids, unreadable_sibling = collect_known_issue_ids(
-                Path(state_file) if state_file else None, state
-            )
-            was_boundary_ready = queue_boundary_ready(
-                state, plan, other_state_ids=known_ids, has_unreadable_sibling=unreadable_sibling
-            )
-
-            transition = _apply_import_plan_transitions(
-                plan,
-                state,
-                sync_inputs=sync_inputs,
-                assessment_mode=assessment_mode,
-                trusted=trusted,
-                import_file=import_file,
-                import_payload=import_payload,
-                target_strict=target_strict,
-                was_boundary_ready=was_boundary_ready,
-            )
-            import_result = transition.import_result
-            covered_pruned = transition.covered_pruned
-            import_scores_result = transition.import_scores_result
-            result = transition.reconcile_result
-
-            dirty = bool(
-                import_result is not None
-                or covered_pruned
-                or import_scores_result.changes
-                or result.dirty
-            )
-            outcome = PlanImportSyncOutcome(status="synced")
-            if dirty:
-                _append_review_import_sync_log(
-                    plan,
+            phase_before, sync_inputs, transition, outcome = (
+                _run_locked_plan_sync(
+                    state,
                     diff,
-                    import_result,
-                    import_scores_result,
-                    result,
-                    covered_ids=sync_inputs.covered_ids,
-                    outcome=outcome,
-                    scan_timestamp=str(state.get("last_scan", "") or ""),
+                    assessment_mode=assessment_mode,
+                    plan=plan,
+                    plan_path=plan_path,
+                    state_file=state_file,
+                    import_file=import_file,
+                    import_payload=import_payload,
+                    target_strict=target_strict,
                 )
-                save_plan(plan, plan_path)
-
-        if (
-            result.communicate_score is not None
-            and result.communicate_score.auto_resolved
-        ):
-            try:
-                last_cp_ts = last_plan_checkpoint_timestamp()
-                cp_resolved, cp_skipped = execution_log_ids_since(plan, last_cp_ts)
-                cp_exec_summary = count_log_activity_since(plan, last_cp_ts)
-                append_progression_event(
-                    build_plan_checkpoint_event(
-                        state,
-                        plan,
-                        phase_before=phase_before,
-                        phase_after=current_lifecycle_phase(plan),
-                        trigger="subjective_review_cleared",
-                        source_command="review",
-                        resolved_since_last=cp_resolved or None,
-                        skipped_since_last=cp_skipped or None,
-                        execution_summary=cp_exec_summary,
-                    )
-                )
-            except Exception:
-                _logger.warning("Failed to append plan_checkpoint progression event", exc_info=True)
-
-        if transition.subjective_review_marked:
-            try:
-                new_review_ids = sorted(import_result.new_ids) if import_result is not None else []
-                dim_notes, issue_sums, prov = extract_review_payload_detail(import_payload)
-                append_progression_event(
-                    build_review_complete_event(
-                        state,
-                        assessment_mode=assessment_mode,
-                        covered_count=len(sync_inputs.covered_ids),
-                        new_ids_count=len(new_review_ids),
-                        phase_before=phase_before,
-                        phase_after=current_lifecycle_phase(plan),
-                        covered_dimensions=sorted(sync_inputs.assessment_keys),
-                        new_review_ids=new_review_ids,
-                        dimension_notes_summary=dim_notes,
-                        review_issue_summaries=issue_sums,
-                        import_file=import_file,
-                        provenance=prov or None,
-                    )
-                )
-            except Exception:
-                _logger.warning("Failed to append subjective_review_completed progression event", exc_info=True)
-
-        try:
-            maybe_append_entered_planning(
-                state,
-                plan,
-                source_command="review",
-                trigger_action="review_import",
-                issue_ids=None,
-                phase_before=phase_before,
             )
-        except Exception:
-            _logger.warning("Failed to append entered_planning_mode progression event", exc_info=True)
 
-        if import_result is not None:
-            _print_review_import_sync(
-                state,
-                import_result,
-                workflow_injected=bool(result.workflow_injected_ids),
-                triage_injected=bool(result.triage and result.triage.injected),
-                outcome=outcome,
-            )
-        _print_auto_resolved_workflow_message(plan, result)
-        _print_workflow_injected_message(result.workflow_injected_ids)
+        _emit_import_progression_events(
+            plan,
+            state,
+            transition=transition,
+            phase_before=phase_before,
+            assessment_mode=assessment_mode,
+            import_payload=import_payload,
+            import_file=import_file,
+            sync_inputs=sync_inputs,
+        )
+        _print_import_sync_messages(state, plan, transition, outcome)
         return outcome
     except PLAN_LOAD_EXCEPTIONS as exc:
         message = f"skipped plan sync after review import ({exc})"
-        print(colorize(f"  Plan sync degraded: {message}.", "yellow"), file=sys.stderr)
+        print(
+            colorize(f"  Plan sync degraded: {message}.", "yellow"),
+            file=sys.stderr,
+        )
         return PlanImportSyncOutcome(status="degraded", message=message)
 
 

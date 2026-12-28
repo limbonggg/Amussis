@@ -414,6 +414,52 @@ def resolve_workflow_patterns(
         )
     return replace(outcome, save_transaction=save_once)
 
+def _blocked_triage_outcome(
+    plan: PlanModel, synthetic_ids: list[str], *, force: bool
+) -> WorkflowResolveOutcome | None:
+    blocked_map = blocked_triage_stages(plan)
+    for synthetic_id in synthetic_ids:
+        if synthetic_id not in blocked_map:
+            continue
+        blocked_text = ", ".join(
+            dep.replace("triage::", "") for dep in blocked_map[synthetic_id]
+        )
+        print(colorize(f"  Cannot resolve {synthetic_id} — blocked by: {blocked_text}", "red"))
+        print(colorize("  Complete those stages first, or use --force-resolve to override.", "dim"))
+        if not force:
+            return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
+    return None
+
+
+def _run_workflow_gates(
+    args: argparse.Namespace, plan: PlanModel, gated_ids: list[str],
+    note: str | None, force: bool, save: PlanSaveTransaction,
+) -> WorkflowResolveOutcome | None:
+    blocked = _handle_missing_triage_stages(
+        plan, gated_ids=gated_ids, note=note, force=force, save=save
+    )
+    if blocked is not None:
+        return blocked
+    return _handle_scan_gate(
+        args, plan, gated_ids=gated_ids, note=note, force=force, save=save
+    )
+
+
+def _workflow_blocker_outcome(
+    args: argparse.Namespace, plan: PlanModel, synthetic_ids: list[str],
+    note: str | None, force: bool, save: PlanSaveTransaction,
+) -> WorkflowResolveOutcome | None:
+    blocked = _blocked_triage_outcome(plan, synthetic_ids, force=force)
+    if blocked is not None:
+        return blocked
+    gated_ids = [sid for sid in synthetic_ids if sid in WORKFLOW_GATE_IDS]
+    if not gated_ids:
+        return None
+    return _run_workflow_gates(
+        args, plan, gated_ids, note, force, save
+    )
+
+
 def _resolve_workflow_patterns_locked(
     args: argparse.Namespace,
     *,
@@ -426,59 +472,14 @@ def _resolve_workflow_patterns_locked(
     plan = load_plan()
     force = getattr(args, "force_resolve", False)
     save_once = save_transaction or PlanSaveTransaction(save_plan)
-
     synthetic_ids = prepare_resolution_targets(
         args, plan, synthetic_ids, real_patterns, state=state
     )
-
-    blocked_map = blocked_triage_stages(plan)
-    for synthetic_id in synthetic_ids:
-        if synthetic_id not in blocked_map:
-            continue
-        blocked_text = ", ".join(
-            dep.replace("triage::", "") for dep in blocked_map[synthetic_id]
-        )
-        print(
-            colorize(
-                f"  Cannot resolve {synthetic_id} — blocked by: {blocked_text}",
-                "red",
-            )
-        )
-        print(
-            colorize(
-                "  Complete those stages first, or use --force-resolve to override.",
-                "dim",
-            )
-        )
-        if not force:
-            return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
-
-    gated_ids = [
-        synthetic_id
-        for synthetic_id in synthetic_ids
-        if synthetic_id in WORKFLOW_GATE_IDS
-    ]
-    if gated_ids:
-        blocked = _handle_missing_triage_stages(
-            plan,
-            gated_ids=gated_ids,
-            note=note,
-            force=force,
-            save=save_once,
-        )
-        if blocked is not None:
-            return blocked
-        blocked = _handle_scan_gate(
-            args,
-            plan,
-            gated_ids=gated_ids,
-            note=note,
-            force=force,
-            save=save_once,
-        )
-        if blocked is not None:
-            return blocked
-
+    blocked = _workflow_blocker_outcome(
+        args, plan, synthetic_ids, note=note, force=force, save=save_once
+    )
+    if blocked is not None:
+        return blocked
     phase_before = current_lifecycle_phase(plan)
     step_messages = finalize_workflow_resolution(plan, synthetic_ids, note)
     for message in step_messages:
@@ -493,7 +494,6 @@ def _resolve_workflow_patterns_locked(
         phase_before=phase_before,
         save=save_once,
     )
-
     if not real_patterns:
         return WorkflowResolveOutcome(status="handled", remaining_patterns=[])
     return WorkflowResolveOutcome(

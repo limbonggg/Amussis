@@ -87,6 +87,51 @@ def serialize_item(item: WorkQueueItem) -> SerializedQueueItem:
     return serialized
 
 
+def _plan_has_summary_content(plan: Mapping[str, Any]) -> bool:
+    if not plan:
+        return False
+    return bool(
+        plan.get("queue_order")
+        or plan.get("skipped")
+        or plan.get("clusters")
+    )
+
+
+def _cluster_summary_entry(
+    name: str,
+    cluster: dict[str, Any],
+    warnings_by_cluster: Mapping[str, list[str]],
+) -> tuple[dict[str, Any], bool]:
+    member_ids = set(coerce_sequence(cluster.get("issue_ids")))
+    dependencies = _deduplicated(
+        coerce_sequence(cluster.get("depends_on_clusters"))
+    )
+    cluster_summary: dict[str, Any] = {
+        "name": name,
+        "description": cluster.get("description"),
+        "item_count": len(member_ids),
+        "depends_on_clusters": dependencies,
+    }
+    for key, value in _valid_dependency_metadata(cluster).items():
+        cluster_summary[key] = value
+    if warnings_by_cluster.get(name):
+        cluster_summary["dependency_warnings"] = warnings_by_cluster[name]
+    return cluster_summary, bool(dependencies)
+
+
+def _plan_summary_payload(
+    plan: Mapping[str, Any], clusters_summary: list[dict[str, Any]]
+) -> dict[str, Any]:
+    return {
+        "active": True,
+        "focus": plan.get("active_cluster"),
+        "clusters": clusters_summary,
+        "total_ordered": len(coerce_sequence(plan.get("queue_order"))),
+        "total_skipped": len(coerce_mapping(plan.get("skipped"))),
+        "plan_overrides_narrative": True,
+    }
+
+
 def _apply_plan_summary(
     payload: dict[str, Any],
     agent_notes: list[str],
@@ -94,44 +139,121 @@ def _apply_plan_summary(
     warnings_by_cluster: Mapping[str, list[str]],
 ) -> None:
     """Attach the living-plan summary and dependency guidance to *payload*."""
+    if not plan or not _plan_has_summary_content(plan):
+        return
     has_dependencies = False
-    if plan and (
-        plan.get("queue_order")
-        or plan.get("skipped")
-        or plan.get("clusters")
-    ):
-        clusters_summary = []
-        for name, cluster in coerce_mapping(plan.get("clusters")).items():
-            member_ids = set(coerce_sequence(cluster.get("issue_ids")))
-            dependencies = _deduplicated(
-                coerce_sequence(cluster.get("depends_on_clusters"))
-            )
-            has_dependencies = has_dependencies or bool(dependencies)
-            cluster_summary = {
-                "name": name,
-                "description": cluster.get("description"),
-                "item_count": len(member_ids),
-                "depends_on_clusters": dependencies,
-            }
-            for key, value in _valid_dependency_metadata(cluster).items():
-                cluster_summary[key] = value
-            if warnings_by_cluster.get(name):
-                cluster_summary["dependency_warnings"] = warnings_by_cluster[name]
-            clusters_summary.append(cluster_summary)
-        payload["plan"] = {
-            "active": True,
-            "focus": plan.get("active_cluster"),
-            "clusters": clusters_summary,
-            "total_ordered": len(coerce_sequence(plan.get("queue_order"))),
-            "total_skipped": len(coerce_mapping(plan.get("skipped"))),
-            "plan_overrides_narrative": True,
-        }
+    clusters_summary: list[dict[str, Any]] = []
+    for name, cluster in coerce_mapping(plan.get("clusters")).items():
+        cluster_summary, cluster_has_dependencies = _cluster_summary_entry(
+            name, cluster, warnings_by_cluster
+        )
+        has_dependencies = has_dependencies or cluster_has_dependencies
+        clusters_summary.append(cluster_summary)
+    payload["plan"] = _plan_summary_payload(plan, clusters_summary)
 
     if has_dependencies:
         agent_notes.append(
             "Cluster dependencies are informational only: queue order and resolve "
             "eligibility are unchanged; file-edit independence is not proven."
         )
+
+
+def _cluster_memberships(plan: Mapping[str, Any] | None) -> dict[str, list[str]]:
+    memberships_by_issue: dict[str, list[str]] = {}
+    if not plan:
+        return memberships_by_issue
+    for membership_name, raw_cluster in coerce_mapping(
+        plan.get("clusters")
+    ).items():
+        if not isinstance(membership_name, str):
+            continue
+        for issue_id in coerce_sequence(
+            coerce_mapping(raw_cluster).get("issue_ids")
+        ):
+            if isinstance(issue_id, str):
+                memberships_by_issue.setdefault(issue_id, []).append(
+                    membership_name
+                )
+    return memberships_by_issue
+
+
+def _attach_cluster_warnings(
+    serialized_item: dict[str, Any],
+    warnings_by_cluster: Mapping[str, list[str]],
+) -> None:
+    cluster_name = serialized_item.get("cluster_name") or serialized_item.get("id")
+    if isinstance(cluster_name, str) and warnings_by_cluster.get(cluster_name):
+        serialized_item["dependency_warnings"] = warnings_by_cluster[cluster_name]
+
+
+def _candidate_cluster_names(
+    serialized_item: dict[str, Any],
+    memberships_by_issue: Mapping[str, list[str]],
+) -> list[str]:
+    plan_cluster = coerce_mapping(serialized_item.get("plan_cluster"))
+    stamped_name = plan_cluster.get("name")
+    candidate_names: list[str] = []
+    if isinstance(stamped_name, str) and stamped_name:
+        candidate_names.append(stamped_name)
+    item_id = serialized_item.get("id")
+    if isinstance(item_id, str):
+        candidate_names.extend(memberships_by_issue.get(item_id, []))
+    return candidate_names
+
+
+def _attach_issue_warnings(
+    serialized_item: dict[str, Any],
+    memberships_by_issue: Mapping[str, list[str]],
+    warnings_by_cluster: Mapping[str, list[str]],
+) -> None:
+    names = _candidate_cluster_names(serialized_item, memberships_by_issue)
+    for candidate_name in dict.fromkeys(names):
+        candidate_warnings = warnings_by_cluster.get(candidate_name)
+        if candidate_warnings:
+            serialized_item["dependency_warnings"] = list(candidate_warnings)
+            break
+
+
+def _attach_dependency_warnings(
+    serialized: list[dict[str, Any]],
+    memberships_by_issue: Mapping[str, list[str]],
+    warnings_by_cluster: Mapping[str, list[str]],
+) -> None:
+    for serialized_item in serialized:
+        if serialized_item.get("kind") == "cluster":
+            _attach_cluster_warnings(serialized_item, warnings_by_cluster)
+        else:
+            _attach_issue_warnings(
+                serialized_item, memberships_by_issue, warnings_by_cluster
+            )
+
+
+def _query_queue_section(
+    queue: Mapping[str, Any], items: Sequence[WorkQueueItem], command: str
+) -> dict[str, Any]:
+    mode = "execution" if command == "next" else command
+    queue_section: dict[str, Any] = {
+        "total": queue.get("total", len(items)),
+        "mode": mode,
+    }
+    shown_total = queue.get("shown_total")
+    if shown_total is not None:
+        queue_section["shown_total"] = shown_total
+    return queue_section
+
+
+def _query_agent_notes(command: str) -> list[str]:
+    if command == "backlog":
+        return [
+            "This is backlog discovery, not the active execution queue.",
+            "Use `amussis next` for the current execution item.",
+            "Do NOT treat backlog rank as permission to bypass the living plan.",
+        ]
+    return [
+        "Do NOT use `amussis plan skip` unless the user explicitly asks you to skip an item.",
+        "If you cannot fix an item, report it and move to the next one.",
+        "For cluster items: if the autofix_hint finds 0 results, drill into individual issues with the primary_command.",
+    ]
 
 
 def build_query_payload(
@@ -145,69 +267,13 @@ def build_query_payload(
     """Build JSON payload for query.json and non-terminal output modes."""
     serialized = [serialize_item(item) for item in items]
     warnings_by_cluster = cluster_dependency_warnings(plan)
-    memberships_by_issue: dict[str, list[str]] = {}
-    if plan:
-        for membership_name, raw_cluster in coerce_mapping(
-            plan.get("clusters")
-        ).items():
-            if not isinstance(membership_name, str):
-                continue
-            for issue_id in coerce_sequence(
-                coerce_mapping(raw_cluster).get("issue_ids")
-            ):
-                if isinstance(issue_id, str):
-                    memberships_by_issue.setdefault(issue_id, []).append(
-                        membership_name
-                    )
-    for serialized_item in serialized:
-        if serialized_item.get("kind") == "cluster":
-            cluster_name = serialized_item.get("cluster_name") or serialized_item.get(
-                "id"
-            )
-            if isinstance(cluster_name, str) and warnings_by_cluster.get(cluster_name):
-                serialized_item["dependency_warnings"] = warnings_by_cluster[
-                    cluster_name
-                ]
-            continue
-        plan_cluster = coerce_mapping(serialized_item.get("plan_cluster"))
-        stamped_name = plan_cluster.get("name")
-        candidate_names: list[str] = []
-        if isinstance(stamped_name, str) and stamped_name:
-            candidate_names.append(stamped_name)
-        item_id = serialized_item.get("id")
-        if isinstance(item_id, str):
-            candidate_names.extend(memberships_by_issue.get(item_id, []))
-        for candidate_name in dict.fromkeys(candidate_names):
-            candidate_warnings = warnings_by_cluster.get(candidate_name)
-            if candidate_warnings:
-                serialized_item["dependency_warnings"] = list(candidate_warnings)
-                break
-
-    mode = "execution" if command == "next" else command
-    queue_section: dict[str, Any] = {
-        "total": queue.get("total", len(items)),
-        "mode": mode,
-    }
-    shown_total = queue.get("shown_total")
-    if shown_total is not None:
-        queue_section["shown_total"] = shown_total
-
-    agent_notes = [
-        "Do NOT use `amussis plan skip` unless the user explicitly asks you to skip an item.",
-        "If you cannot fix an item, report it and move to the next one.",
-        "For cluster items: if the autofix_hint finds 0 results, drill into individual issues with the primary_command.",
-    ]
-    if command == "backlog":
-        agent_notes = [
-            "This is backlog discovery, not the active execution queue.",
-            "Use `amussis next` for the current execution item.",
-            "Do NOT treat backlog rank as permission to bypass the living plan.",
-        ]
-
+    memberships_by_issue = _cluster_memberships(plan)
+    _attach_dependency_warnings(serialized, memberships_by_issue, warnings_by_cluster)
+    agent_notes = _query_agent_notes(command)
     payload: dict[str, Any] = {
         "command": command,
         "items": serialized,
-        "queue": queue_section,
+        "queue": _query_queue_section(queue, items, command),
         "narrative": narrative,
         "agent_notes": agent_notes,
     }

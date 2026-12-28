@@ -128,6 +128,15 @@ def _attempt_outcome(exit_code: int) -> str:
     }.get(exit_code, "failure")
 
 
+def _dest_values(args: argparse.Namespace, dests: tuple[str, ...]) -> list[str]:
+    values: list[str] = []
+    for dest in dests:
+        value = getattr(args, dest, None)
+        if isinstance(value, str) and value:
+            values.append(value)
+    return values
+
+
 def _attempt_subcommand(args: argparse.Namespace) -> str | None:
     """Derive the subcommand path from argparse dests — never raw argv.
 
@@ -137,17 +146,11 @@ def _attempt_subcommand(args: argparse.Namespace) -> str | None:
     keeps attempts attributable per stage without recording argument
     content.
     """
-    segments: list[str] = []
-    for dest in _ATTEMPT_SUBCOMMAND_DESTS:
-        value = getattr(args, dest, None)
-        if isinstance(value, str) and value:
-            segments.append(value)
+    segments = _dest_values(args, _ATTEMPT_SUBCOMMAND_DESTS)
     if segments == ["triage"]:
-        for dest in _TRIAGE_STAGE_DESTS:
-            value = getattr(args, dest, None)
-            if isinstance(value, str) and value:
-                segments.append(value)
-                break
+        stage_values = _dest_values(args, _TRIAGE_STAGE_DESTS)
+        if stage_values:
+            segments.append(stage_values[0])
     return "/".join(segments) if segments else None
 
 

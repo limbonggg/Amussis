@@ -851,6 +851,72 @@ class TestScanChangedSinceCLI(unittest.TestCase):
                 self.assertIn("Could not detect a language", plain_output)
                 self.assertIn("Pass --lang", plain_output)
 
+    def _scan_partial_and_assert_preserved(
+        self,
+        repo: Path,
+        state_path: Path,
+        a_open_before: set[str],
+        complete_before: dict[str, tuple],
+    ) -> None:
+        # Edit only b.py and commit.
+        (repo / "b.py").write_text(
+            "def clean_b(x: int) -> int:\n    try:\n        return x + 1\n    except:\n        pass\n",
+            encoding="utf-8",
+        )
+        _git(repo, "add", "b.py")
+        _git(repo, "commit", "-m", "edit b.py")
+
+        partial = self._run_cli(
+            repo, "scan", "--lang", "python", "--profile", "objective",
+            "--no-badge", "--changed-since", "HEAD~1",
+        )
+        self.assertEqual(partial.returncode, 0, partial.stderr)
+        self.assertIn("Partial scan (--changed-since HEAD~1): 1 changed file", partial.stdout)
+
+        state_after = json.loads(state_path.read_text(encoding="utf-8"))
+        a_open_after = self._open_work_items_by_file(state_after, "a.py")
+        b_resolved = {
+            k for k, v in state_after["work_items"].items()
+            if v.get("file") == "b.py" and v.get("status") == "auto_resolved"
+        }
+        b_open_after = self._open_work_items_by_file(state_after, "b.py")
+        self.assertEqual(a_open_after, a_open_before)
+        self.assertTrue(b_resolved)
+        self.assertTrue(any("empty_except" in k for k in b_open_after))
+
+        pots_after = state_after["potentials"]["python"]
+        for det, expected in complete_before.items():
+            rec = pots_after[det]
+            self.assertEqual((rec["value"], rec["scope"], rec["complete"]), expected)
+
+    def _assert_zero_changes_and_bad_args(self, repo: Path, state_path: Path) -> None:
+        # 0 changed files exits 0 cleanly without modifying state.
+        state_snapshot = state_path.read_text(encoding="utf-8")
+        zero = self._run_cli(
+            repo, "scan", "--lang", "python", "--profile", "objective",
+            "--no-badge", "--changed-since", "HEAD",
+        )
+        self.assertEqual(zero.returncode, 0, zero.stderr)
+        self.assertIn("No supported source files changed since HEAD", zero.stdout)
+        self.assertEqual(state_path.read_text(encoding="utf-8"), state_snapshot)
+
+        # Option-injection and invalid refs exit 2.
+        for bad_args in (
+            ("scan", "--changed-since", "--bad-flag"),
+            ("scan", "--changed-since=--evil"),
+            ("scan", "--changed-since", ""),
+            ("scan", "--changed-since", "nonexistent-ref-999"),
+        ):
+            with self.subTest(bad_args=bad_args):
+                res = self._run_cli(repo, *bad_args)
+                self.assertEqual(res.returncode, 2, res.stderr)
+
+    def _open_work_items_by_file(self, state: dict, filename: str) -> set[str]:
+        return {
+            k for k, v in state["work_items"].items()
+            if v.get("file") == filename and v.get("status") == "open"
+        }
+
     def test_cli_changed_since_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -872,10 +938,7 @@ class TestScanChangedSinceCLI(unittest.TestCase):
 
             state_path = repo / ".amussis" / "state.json"
             state_full = json.loads(state_path.read_text(encoding="utf-8"))
-            a_open_before = {
-                k for k, v in state_full["work_items"].items()
-                if v.get("file") == "a.py" and v.get("status") == "open"
-            }
+            a_open_before = self._open_work_items_by_file(state_full, "a.py")
             complete_before = {
                 det: (rec["value"], rec["scope"], rec["complete"])
                 for det, rec in state_full["potentials"]["python"].items()
@@ -883,64 +946,10 @@ class TestScanChangedSinceCLI(unittest.TestCase):
             }
             self.assertTrue(a_open_before)
             self.assertTrue(complete_before)
-
-            # Edit only b.py and commit.
-            (repo / "b.py").write_text(
-                "def clean_b(x: int) -> int:\n    try:\n        return x + 1\n    except:\n        pass\n",
-                encoding="utf-8",
+            self._scan_partial_and_assert_preserved(
+                repo, state_path, a_open_before, complete_before
             )
-            _git(repo, "add", "b.py")
-            _git(repo, "commit", "-m", "edit b.py")
-
-            partial = self._run_cli(
-                repo, "scan", "--lang", "python", "--profile", "objective",
-                "--no-badge", "--changed-since", "HEAD~1",
-            )
-            self.assertEqual(partial.returncode, 0, partial.stderr)
-            self.assertIn("Partial scan (--changed-since HEAD~1): 1 changed file", partial.stdout)
-
-            state_after = json.loads(state_path.read_text(encoding="utf-8"))
-            a_open_after = {
-                k for k, v in state_after["work_items"].items()
-                if v.get("file") == "a.py" and v.get("status") == "open"
-            }
-            b_resolved = {
-                k for k, v in state_after["work_items"].items()
-                if v.get("file") == "b.py" and v.get("status") == "auto_resolved"
-            }
-            b_open_after = {
-                k for k, v in state_after["work_items"].items()
-                if v.get("file") == "b.py" and v.get("status") == "open"
-            }
-            self.assertEqual(a_open_after, a_open_before)
-            self.assertTrue(b_resolved)
-            self.assertTrue(any("empty_except" in k for k in b_open_after))
-
-            pots_after = state_after["potentials"]["python"]
-            for det, expected in complete_before.items():
-                rec = pots_after[det]
-                self.assertEqual((rec["value"], rec["scope"], rec["complete"]), expected)
-
-            # 0 changed files exits 0 cleanly without modifying state.
-            state_snapshot = state_path.read_text(encoding="utf-8")
-            zero = self._run_cli(
-                repo, "scan", "--lang", "python", "--profile", "objective",
-                "--no-badge", "--changed-since", "HEAD",
-            )
-            self.assertEqual(zero.returncode, 0, zero.stderr)
-            self.assertIn("No supported source files changed since HEAD", zero.stdout)
-            self.assertEqual(state_path.read_text(encoding="utf-8"), state_snapshot)
-
-            # Option-injection and invalid refs exit 2.
-            for bad_args in (
-                ("scan", "--changed-since", "--bad-flag"),
-                ("scan", "--changed-since=--evil"),
-                ("scan", "--changed-since", ""),
-                ("scan", "--changed-since", "nonexistent-ref-999"),
-            ):
-                with self.subTest(bad_args=bad_args):
-                    res = self._run_cli(repo, *bad_args)
-                    self.assertEqual(res.returncode, 2, res.stderr)
+            self._assert_zero_changes_and_bad_args(repo, state_path)
 
 
 if __name__ == "__main__":

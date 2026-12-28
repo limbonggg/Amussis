@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping
@@ -38,6 +39,53 @@ def _subjective_unscored_counts(dim_scores: dict[str, Any]) -> tuple[int, int]:
     return total_subj, unscored_subj
 
 
+def _unassessed_dimension_names(dim_scores: dict[str, Any]) -> set[str]:
+    unassessed: set[str] = set()
+    for name, data in dim_scores.items():
+        if not isinstance(data, dict):
+            continue
+        meta = coerce_mapping(
+            coerce_mapping(data.get("detectors")).get("subjective_assessment")
+        )
+        if meta.get("placeholder"):
+            unassessed.add(str(name))
+    return unassessed
+
+
+def _subjective_fraction_percent(breakdown: Mapping[str, Any]) -> int | None:
+    try:
+        return round(float(breakdown.get("subjective_fraction", 0.0) or 0.0) * 100)
+    except (TypeError, ValueError):
+        return None
+
+
+def _effective_weights(breakdown: Mapping[str, Any]) -> dict[str, float]:
+    weights: dict[str, float] = {}
+    for entry in breakdown.get("entries", ()):
+        try:
+            weights[str(entry.get("name"))] = float(
+                entry.get("effective_weight") or 0.0
+            )
+        except (TypeError, ValueError):
+            continue
+    return weights
+
+
+def _breakdown_weights(
+    dim_scores: dict[str, Any],
+) -> tuple[int | None, dict[str, float]]:
+    try:
+        import amussis.state_scoring as scoring_mod
+
+        breakdown = scoring_mod.compute_health_breakdown(dim_scores)
+    except (ImportError, TypeError, ValueError, AttributeError):
+        return None, {}
+    subj_pct = _subjective_fraction_percent(breakdown)
+    if subj_pct is None:
+        return None, {}
+    return subj_pct, _effective_weights(breakdown)
+
+
 def _subjective_score_composition(
     dim_scores: dict[str, Any],
 ) -> tuple[int | None, int, int]:
@@ -57,41 +105,42 @@ def _subjective_score_composition(
     into an assertion that these dimensions are excluded, which is a claim
     about a number nobody managed to read.
     """
-    unassessed: set[str] = set()
-    for name, data in dim_scores.items():
-        if not isinstance(data, dict):
-            continue
-        meta = coerce_mapping(
-            coerce_mapping(data.get("detectors")).get("subjective_assessment")
-        )
-        if meta.get("placeholder"):
-            unassessed.add(str(name))
+    unassessed = _unassessed_dimension_names(dim_scores)
     if not unassessed:
         return 0, 0, 0
 
-    try:
-        import amussis.state_scoring as scoring_mod
-
-        breakdown = scoring_mod.compute_health_breakdown(dim_scores)
-    except (ImportError, TypeError, ValueError, AttributeError):
+    subj_pct, weights = _breakdown_weights(dim_scores)
+    if subj_pct is None:
         return None, 0, 0
-
-    try:
-        subj_pct = round(float(breakdown.get("subjective_fraction", 0.0) or 0.0) * 100)
-    except (TypeError, ValueError):
-        return None, 0, 0
-
-    weights: dict[str, float] = {}
-    for entry in breakdown.get("entries", ()):
-        try:
-            weights[str(entry.get("name"))] = float(
-                entry.get("effective_weight") or 0.0
-            )
-        except (TypeError, ValueError):
-            continue
 
     carrying = sum(1 for name in unassessed if weights.get(name, 0.0) > 0.0)
     return subj_pct, carrying, len(unassessed) - carrying
+
+
+def _unscored_head(total_subj: int, unscored_subj: int) -> str:
+    subject_word = "dimensions" if unscored_subj != 1 else "dimension"
+    verb = "are" if unscored_subj != 1 else "is"
+    if unscored_subj != total_subj:
+        assessed = total_subj - unscored_subj
+        return (
+            f"  ⚠ {unscored_subj} of {total_subj} subjective {subject_word} {verb} "
+            f"unassessed ({assessed} assessed)"
+        )
+    return f"  ⚠ {unscored_subj} subjective {subject_word} {verb} unassessed"
+
+
+def _pool_detail(excluded: int, carrying: int) -> str | None:
+    detail: list[str] = []
+    if excluded:
+        detail.append(f"{excluded} excluded from the subjective pool")
+    if carrying:
+        detail.append(
+            f"{carrying} {'carries' if carrying == 1 else 'carry'} weight and "
+            f"{'counts' if carrying == 1 else 'count'} as 0 in the blend"
+        )
+    if not detail:
+        return None
+    return "; ".join(detail)
 
 
 def _unscored_subjective_message(
@@ -108,35 +157,16 @@ def _unscored_subjective_message(
     printed on the same screen.
     """
     subj_pct, carrying, excluded = _subjective_score_composition(dim_scores)
-    subject_word = "dimensions" if unscored_subj != 1 else "dimension"
-    verb = "are" if unscored_subj != 1 else "is"
-
-    if unscored_subj != total_subj:
-        assessed = total_subj - unscored_subj
-        head = (
-            f"  ⚠ {unscored_subj} of {total_subj} subjective {subject_word} {verb} "
-            f"unassessed ({assessed} assessed)"
-        )
-    else:
-        head = f"  ⚠ {unscored_subj} subjective {subject_word} {verb} unassessed"
+    head = _unscored_head(total_subj, unscored_subj)
 
     if subj_pct is None:
         return f"{head}. Run `amussis review --prepare` to assess."
 
     if excluded == unscored_subj and not carrying:
         msg = f"{head} and excluded from the subjective pool. "
-    elif carrying or excluded:
-        detail: list[str] = []
-        if excluded:
-            detail.append(f"{excluded} excluded from the subjective pool")
-        if carrying:
-            detail.append(
-                f"{carrying} {'carries' if carrying == 1 else 'carry'} weight and "
-                f"{'counts' if carrying == 1 else 'count'} as 0 in the blend"
-            )
-        msg = f"{head}; {'; '.join(detail)}. "
     else:
-        msg = f"{head}. "
+        detail = _pool_detail(excluded, carrying)
+        msg = f"{head}; {detail}. " if detail is not None else f"{head}. "
 
     if subj_pct:
         msg += f"Subjective weight in the score: {subj_pct}%. "

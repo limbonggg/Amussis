@@ -8,14 +8,21 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Protocol, TypeAlias, cast
 
+from amussis.base.coercions import coerce_mapping
 from amussis.base.exception_sets import UsageError
 from amussis.engine.plan_state import ActionStep, Cluster, PlanModel
 
 from .steps import print_step
-from amussis.base.coercions import coerce_mapping
+from .update_flow_helpers import (
+    _resolve_step_flags,
+    _stage_steps,
+    _step_number,
+    _validate_depends_on,
+    _validate_step_flags,
+    _validate_step_numbers,
+)
 
 StepLike: TypeAlias = str | ActionStep
 
@@ -100,24 +107,13 @@ class ClusterUpdateServices:
 
 def build_request(args: argparse.Namespace) -> ClusterUpdateRequest:
     """Convert argparse namespace to typed request payload."""
-    add_step = getattr(args, "add_step", None)
-    update_step = getattr(args, "update_step", None)
-    update_title = getattr(args, "update_title", None)
-    if update_step is not None and update_title is None and add_step is not None:
-        update_title = add_step
-        add_step = None
-
-    if update_title is not None and update_step is None:
-        raise UsageError("--update-title requires --update-step")
-
-    if (
-        getattr(args, "detail", None) is not None
-        or getattr(args, "effort", None) is not None
-        or getattr(args, "issue_refs", None) is not None
-    ) and add_step is None and update_step is None:
-        raise UsageError(
-            "--detail, --effort, and --issue-refs require --add-step or --update-step"
-        )
+    add_step, update_step, update_title = _resolve_step_flags(args)
+    _validate_step_flags(
+        args,
+        add_step=add_step,
+        update_step=update_step,
+        update_title=update_title,
+    )
 
     return ClusterUpdateRequest(
         cluster_name=str(getattr(args, "cluster_name", "")),
@@ -214,45 +210,13 @@ def _validate_update_request(
     (normalized/parsed here so the index range for step mutations is exact),
     or ``None`` when the request keeps the existing step list.
     """
-    if request.depends_on is not None:
-        all_clusters = set(coerce_mapping(plan.get("clusters")).keys())
-        bad = [name for name in request.depends_on if name not in all_clusters]
-        if bad:
-            raise UsageError(f"Unknown cluster(s): {', '.join(bad)}")
-
-    staged: list[ActionStep] | None = None
-    if request.steps_file is not None:
-        path = Path(request.steps_file)
-        if not path.is_file():
-            raise UsageError(f"Steps file not found: {request.steps_file}")
-        try:
-            text = path.read_text()
-            staged = services.parse_steps_file_fn(text)
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
-            raise UsageError(
-                f"failed to load steps file {request.steps_file}: {exc}"
-            ) from exc
-        if not staged and text.strip():
-            raise UsageError(f"No steps parsed from {request.steps_file}")
-        base_count = len(staged)
-    elif request.steps is not None:
-        staged = [services.normalize_step_fn(step) for step in request.steps]
-        base_count = len(staged)
-    else:
-        base_count = len(_as_step_list(cluster.get("action_steps") or []))
+    _validate_depends_on(plan, request.depends_on)
+    staged, base_count = _stage_steps(request, cluster, services)
 
     cap_after_add = base_count + (1 if request.add_step is not None else 0)
     cap_final = cap_after_add - (1 if request.remove_step is not None else 0)
-    for step_number in (request.update_step, request.remove_step):
-        if step_number is not None and not 1 <= step_number <= cap_after_add:
-            raise UsageError(
-                f"Step {step_number} out of range (1-{cap_after_add})."
-            )
-    for step_number in (request.done_step, request.undone_step):
-        if step_number is not None and not 1 <= step_number <= cap_final:
-            raise UsageError(
-                f"Step {step_number} out of range (1-{cap_final})."
-            )
+    _validate_step_numbers((request.update_step, request.remove_step), cap_after_add)
+    _validate_step_numbers((request.done_step, request.undone_step), cap_final)
     return staged
 
 
@@ -356,7 +320,7 @@ def _apply_step_mutations(
             _apply_remove_step(
                 current_steps=current_steps,
                 step_summary_fn=services.step_summary_fn,
-                step_number=request.remove_step or 0,
+                step_number=_step_number(request.remove_step),
                 colorize_fn=services.colorize_fn,
             )
         )
@@ -364,7 +328,7 @@ def _apply_step_mutations(
         ops.append(
             _apply_done_toggle(
                 current_steps=current_steps,
-                step_number=request.done_step or 0,
+                step_number=_step_number(request.done_step),
                 done=True,
                 colorize_fn=services.colorize_fn,
             )
@@ -373,7 +337,7 @@ def _apply_step_mutations(
         ops.append(
             _apply_done_toggle(
                 current_steps=current_steps,
-                step_number=request.undone_step or 0,
+                step_number=_step_number(request.undone_step),
                 done=False,
                 colorize_fn=services.colorize_fn,
             )

@@ -174,40 +174,63 @@ def _explicit_mode_names(opts: ReviewOptions) -> list[str]:
     return explicit_modes
 
 
+def _validate_single_mode_flag(mode_flags: list[bool]) -> None:
+    if sum(1 for enabled in mode_flags if enabled) <= 1:
+        return
+    raise UsageError(
+        "choose one review mode per command "
+        "(--init-key | --trust-dimensions | --untrust-dimensions | "
+        "--merge | --import | --validate-import | --coverage)."
+    )
+
+
+def _validate_operator_attested_conflicts(opts: ReviewOptions) -> None:
+    conflicts = (
+        (
+            opts.manual_override,
+            "--operator-attested cannot be combined with --manual-override.",
+        ),
+        (
+            opts.attested_external,
+            "--operator-attested cannot be combined with --attested-external.",
+        ),
+        (
+            opts.allow_partial,
+            "--operator-attested cannot be combined with --allow-partial; "
+            "operator-attested score imports require fully valid issues payloads.",
+        ),
+    )
+    if not opts.operator_attested:
+        return
+    for conflicting, message in conflicts:
+        if conflicting:
+            raise UsageError(message)
+
+
+def _validate_prepare_mode_conflict(
+    opts: ReviewOptions, mode_flags: list[bool]
+) -> None:
+    if not opts.prepare or not any(mode_flags):
+        return
+    modes = ", ".join(_explicit_mode_names(opts))
+    raise UsageError(
+        f"--prepare cannot be combined with {modes}. --prepare is "
+        "the default review flow spelled out loud, not a step that feeds "
+        "another mode -- run `amussis review` (or `--prepare`) alone to "
+        "prepare, then choose one mode per command."
+    )
+
+
 def _validate_mode_selection(
     opts: ReviewOptions,
     *,
     mode_flags: list[bool],
 ) -> None:
-    if sum(1 for enabled in mode_flags if enabled) > 1:
-        raise UsageError(
-            "choose one review mode per command "
-            "(--init-key | --trust-dimensions | --untrust-dimensions | "
-            "--merge | --import | --validate-import | --coverage)."
-        )
+    _validate_single_mode_flag(mode_flags)
     if opts.force and not opts.init_key:
         raise UsageError("--force is only valid with --init-key.")
-    if opts.operator_attested and opts.manual_override:
-        raise UsageError(
-            "--operator-attested cannot be combined with --manual-override."
-        )
-    if opts.operator_attested and opts.attested_external:
-        raise UsageError(
-            "--operator-attested cannot be combined with --attested-external."
-        )
-    if opts.operator_attested and opts.allow_partial:
-        raise UsageError(
-            "--operator-attested cannot be combined with --allow-partial; "
-            "operator-attested score imports require fully valid issues payloads."
-        )
-    if opts.prepare and any(mode_flags):
-        modes = ", ".join(_explicit_mode_names(opts))
-        raise UsageError(
-            f"--prepare cannot be combined with {modes}. --prepare is "
-            "the default review flow spelled out loud, not a step that feeds "
-            "another mode -- run `amussis review` (or `--prepare`) alone to "
-            "prepare, then choose one mode per command."
-        )
+    _validate_operator_attested_conflicts(opts)
+    _validate_prepare_mode_conflict(opts, mode_flags)
 
 def _is_default_prepare_mode(opts: ReviewOptions, mode_flags: list[bool]) -> bool:
     """True when the command will run the default prepare flow (no explicit mode)."""

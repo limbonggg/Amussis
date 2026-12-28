@@ -37,6 +37,49 @@ def _rollback_move_target(dest_abs: str, source_abs: str, *, target_name: str) -
         warn_best_effort(f"Could not move {target_name} back to {rel(source_abs)}")
 
 
+def _read_replaced_content(
+    filepath: str, replacements: list[tuple[str, str]]
+) -> str:
+    content = Path(filepath).read_text(encoding="utf-8")
+    for old_str, new_str in replacements:
+        content = content.replace(old_str, new_str)
+    return content
+
+
+def _prepare_new_contents(
+    source_abs: str,
+    dest_abs: str,
+    importer_changes: dict[str, list[tuple[str, str]]],
+    self_changes: list[tuple[str, str]],
+) -> dict[str, str]:
+    new_contents: dict[str, str] = {}
+    if self_changes:
+        new_contents[dest_abs] = _read_replaced_content(source_abs, self_changes)
+    for filepath, replacements in importer_changes.items():
+        new_contents[filepath] = _read_replaced_content(filepath, replacements)
+    return new_contents
+
+
+def _write_replaced_file(
+    filepath: str, content: str, written_files: dict[str, str]
+) -> None:
+    written_files[filepath] = Path(filepath).read_text(encoding="utf-8")
+    safe_write_text(filepath, content)
+
+
+def _apply_replacement_writes(
+    new_contents: dict[str, str],
+    dest_abs: str,
+    importer_changes: dict[str, list[tuple[str, str]]],
+    written_files: dict[str, str],
+) -> None:
+    if dest_abs in new_contents:
+        _write_replaced_file(dest_abs, new_contents[dest_abs], written_files)
+    for filepath in importer_changes:
+        if filepath in new_contents:
+            _write_replaced_file(filepath, new_contents[filepath], written_files)
+
+
 def apply_file_move(
     source_abs: str,
     dest_abs: str,
@@ -44,34 +87,17 @@ def apply_file_move(
     self_changes: list[tuple[str, str]],
 ) -> None:
     """Move a file and apply import replacements with rollback on failure."""
-    new_contents: dict[str, str] = {}
-    if self_changes:
-        content = Path(source_abs).read_text(encoding="utf-8")
-        for old_str, new_str in self_changes:
-            content = content.replace(old_str, new_str)
-        new_contents[dest_abs] = content
-
-    for filepath, replacements in importer_changes.items():
-        content = Path(filepath).read_text(encoding="utf-8")
-        for old_str, new_str in replacements:
-            content = content.replace(old_str, new_str)
-        new_contents[filepath] = content
-
+    new_contents = _prepare_new_contents(
+        source_abs, dest_abs, importer_changes, self_changes
+    )
     Path(dest_abs).parent.mkdir(parents=True, exist_ok=True)
     written_files: dict[str, str] = {}
     try:
         _ensure_move_destination_absent(dest_abs)
         shutil.move(source_abs, dest_abs)
-
-        if dest_abs in new_contents:
-            written_files[dest_abs] = Path(dest_abs).read_text(encoding="utf-8")
-            safe_write_text(dest_abs, new_contents[dest_abs])
-
-        for filepath in importer_changes:
-            if filepath in new_contents:
-                written_files[filepath] = Path(filepath).read_text(encoding="utf-8")
-                safe_write_text(filepath, new_contents[filepath])
-
+        _apply_replacement_writes(
+            new_contents, dest_abs, importer_changes, written_files
+        )
     except (OSError, UnicodeDecodeError, shutil.Error) as ex:
         print(colorize(f"\n  Error during move: {ex}", "red"), file=sys.stderr)
         print(colorize("  Rolling back...", "yellow"), file=sys.stderr)

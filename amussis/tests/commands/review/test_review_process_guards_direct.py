@@ -18,6 +18,9 @@ from amussis.intelligence.review.importing.parse import (
 )
 from amussis.intelligence.review.importing.policy import assessment_mode_label
 
+from amussis.tests.review._review_payload_helpers import (
+    blind_assessment_payload,
+)
 from amussis.tests.review.shared_review_fixtures import anchored_blind_packet
 
 
@@ -226,28 +229,12 @@ def test_import_attested_external_accepts_uppercase_packet_sha256(tmp_path, monk
         packet_hash,
         packet_hmac,
     ):
-        payload = {
-            "issues": [],
-            "assessments": {"naming_quality": 100},
-            "dimension_judgment": {
-                "naming_quality": {
-                    "dimension_character": "mixed",
-                    "score_rationale": "evidence based test fixture",
-                }
-            },
-            "dimension_notes": {
-                "naming_quality": {
-                    "issues_preventing_higher_score": "residual generic names in two modules"
-                }
-            },
-            "provenance": {
-                "kind": "blind_review_batch_import",
-                "blind": True,
-                "runner": "claude",
-                "packet_sha256": packet_hash.upper(),
-                "packet_hmac": packet_hmac,
-            },
-        }
+        payload = blind_assessment_payload(
+            None,
+            packet_hash.upper(),
+            packet_hmac,
+            notes="residual generic names in two modules",
+        )
         issues_path = tmp_path / "issues_upper_sha.json"
         issues_path.write_text(json.dumps(payload))
 
@@ -273,27 +260,12 @@ def test_import_attested_external_accepts_claude_blind_provenance(tmp_path, monk
         packet_hash,
         packet_hmac,
     ):
-        payload = {
-            "issues": [],
-            "assessments": {"naming_quality": 100},
-            "dimension_judgment": {
-                "naming_quality": {
-                    "dimension_character": "mixed",
-                    "score_rationale": "evidence based test fixture",
-                }
-            },
-            "dimension_notes": {
-                "naming_quality": {"issues_preventing_higher_score": "residual generic names in two modules"}
-            },
-            "provenance": {
-                "kind": "blind_review_batch_import",
-                "blind": True,
-                "runner": "claude",
-                "packet_path": str(blind_packet),
-                "packet_sha256": packet_hash,
-                "packet_hmac": packet_hmac,
-            },
-        }
+        payload = blind_assessment_payload(
+            blind_packet,
+            packet_hash,
+            packet_hmac,
+            notes="residual generic names in two modules",
+        )
         issues_path = tmp_path / "issues.json"
         issues_path.write_text(json.dumps(payload))
 
@@ -327,24 +299,7 @@ def test_import_attested_external_rejects_empty_attestation(
         packet_hash,
         packet_hmac,
     ):
-        payload = {
-            "issues": [],
-            "assessments": {"naming_quality": 100},
-        "dimension_judgment": {
-            "naming_quality": {
-                "dimension_character": "mixed",
-                "score_rationale": "evidence based test fixture",
-            }
-        },
-            "provenance": {
-                "kind": "blind_review_batch_import",
-                "blind": True,
-                "runner": "claude",
-                "packet_path": str(blind_packet),
-                "packet_sha256": packet_hash,
-                "packet_hmac": packet_hmac,
-            },
-        }
+        payload = blind_assessment_payload(blind_packet, packet_hash, packet_hmac)
         issues_path = tmp_path / "issues.json"
         issues_path.write_text(json.dumps(payload))
 
@@ -374,31 +329,13 @@ def test_import_attested_external_accepts_any_harness_runner(
         packet_hash,
         packet_hmac,
     ):
-        payload = {
-            "issues": [],
-            "assessments": {"naming_quality": 100},
-        "dimension_judgment": {
-            "naming_quality": {
-                "dimension_character": "mixed",
-                "score_rationale": "evidence based test fixture",
-            }
-        },
-            "dimension_notes": {
-                "naming_quality": {
-                    "issues_preventing_higher_score": (
-                        "No naming findings in the fixture evidence set."
-                    )
-                }
-            },
-            "provenance": {
-                "kind": "blind_review_batch_import",
-                "blind": True,
-                "runner": "codex",
-                "packet_path": str(blind_packet),
-                "packet_sha256": packet_hash,
-                "packet_hmac": packet_hmac,
-            },
-        }
+        payload = blind_assessment_payload(
+            blind_packet,
+            packet_hash,
+            packet_hmac,
+            notes="No naming findings in the fixture evidence set.",
+            runner="codex",
+        )
         issues_path = tmp_path / "issues.json"
         issues_path.write_text(json.dumps(payload))
 
@@ -426,8 +363,12 @@ def test_import_external_opencode_provenance_still_defaults_to_issues_only(
         packet_hash,
         packet_hmac,
     ):
-        payload = {
-            "issues": [
+        payload = blind_assessment_payload(
+            blind_packet,
+            packet_hash,
+            packet_hmac,
+            score=95,
+            issues=[
                 {
                     "dimension": "naming_quality",
                     "identifier": "process_data",
@@ -438,16 +379,9 @@ def test_import_external_opencode_provenance_still_defaults_to_issues_only(
                     "confidence": "high",
                 }
             ],
-            "assessments": {"naming_quality": 95},
-            "provenance": {
-                "kind": "blind_review_batch_import",
-                "blind": True,
-                "runner": "opencode",
-                "packet_path": str(blind_packet),
-                "packet_sha256": packet_hash,
-                "packet_hmac": packet_hmac,
-            },
-        }
+            include_judgment=False,
+            runner="opencode",
+        )
         issues_path = tmp_path / "issues.json"
         issues_path.write_text(json.dumps(payload))
 
@@ -491,8 +425,12 @@ def test_import_external_trusted_provenance_still_defaults_to_issues_only(
         packet_hash,
         packet_hmac,
     ):
-        payload = {
-            "issues": [
+        payload = blind_assessment_payload(
+            blind_packet,
+            packet_hash,
+            packet_hmac,
+            score=95,
+            issues=[
                 {
                     "dimension": "naming_quality",
                     "identifier": "process_data",
@@ -503,16 +441,9 @@ def test_import_external_trusted_provenance_still_defaults_to_issues_only(
                     "confidence": "high",
                 }
             ],
-            "assessments": {"naming_quality": 95},
-            "provenance": {
-                "kind": "blind_review_batch_import",
-                "blind": True,
-                "runner": "codex",
-                "packet_path": str(blind_packet),
-                "packet_sha256": packet_hash,
-                "packet_hmac": packet_hmac,
-            },
-        }
+            include_judgment=False,
+            runner="codex",
+        )
         issues_path = tmp_path / "issues.json"
         issues_path.write_text(json.dumps(payload))
 
@@ -559,18 +490,15 @@ def test_import_hash_mismatch_falls_back_to_issues_only(tmp_path, monkeypatch):
     with anchored_blind_packet(tmp_path, monkeypatch) as (blind_packet, _hash, _hmac):
         wrong_hash = "0" * 64
 
-        payload = {
-            "issues": [],
-            "assessments": {"naming_quality": 95},
-            "provenance": {
-                "kind": "blind_review_batch_import",
-                "blind": True,
-                "runner": "codex",
-                "packet_path": str(blind_packet),
-                # no packet_hmac: the sha256 gate must fire before the HMAC gate
-                "packet_sha256": wrong_hash,
-            },
-        }
+        payload = blind_assessment_payload(
+            blind_packet,
+            wrong_hash,
+            "",
+            score=95,
+            include_judgment=False,
+            runner="codex",
+            include_hmac=False,
+        )
         issues_path = tmp_path / "issues.json"
         issues_path.write_text(json.dumps(payload))
 
