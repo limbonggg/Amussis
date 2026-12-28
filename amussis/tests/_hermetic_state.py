@@ -397,6 +397,65 @@ def _dir_fd_base(dir_fd: Any) -> Path | None:
     return None
 
 
+def _guard_int_path(fd: int) -> str | None:
+    if fd < 0:
+        return None
+    resolved_fd = _dir_fd_base(fd)
+    if resolved_fd is None:
+        return None
+    return _guard_target(resolved_fd)
+
+
+def _unresolvable_dir_fd_target(
+    text: str, base: Path | None, dir_fd: Any
+) -> str | None:
+    if base is not None:
+        return None
+    if not isinstance(dir_fd, int) or dir_fd < 0:
+        return None
+    if os.path.isabs(text):
+        return None
+    return f"<unresolvable dir_fd={dir_fd}> {text}"
+
+
+def _absolute_guard_path(text: str, base: Path | None) -> Path | None:
+    try:
+        joined = os.path.join(base, text) if base is not None else text
+        return Path(os.path.abspath(joined))
+    except (OSError, ValueError):
+        return None
+
+
+def _matches_any_state_dir(path: Path, dirs: tuple[Path, ...]) -> bool:
+    return any(path.is_relative_to(state_dir) for state_dir in dirs)
+
+
+def _resolve_guard_path(absolute: Path) -> Path | None:
+    try:
+        return absolute.resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def _guard_text_target(text: str, dir_fd: Any) -> str | None:
+    base = _dir_fd_base(dir_fd)
+    unresolvable = _unresolvable_dir_fd_target(text, base, dir_fd)
+    if unresolvable is not None:
+        return unresolvable
+    absolute = _absolute_guard_path(text, base)
+    if absolute is None:
+        return None
+    state_dirs = _state_dirs()
+    if _matches_any_state_dir(absolute, (*state_dirs, REPO_STATE_DIR_LINK)):
+        return str(absolute)
+    resolved = _resolve_guard_path(absolute)
+    if resolved is None:
+        return None
+    if _matches_any_state_dir(resolved, state_dirs):
+        return str(resolved)
+    return None
+
+
 def _guard_target(path: Any, dir_fd: Any = None) -> str | None:
     """Return the real path when *path* names the real state directory.
 
@@ -412,50 +471,12 @@ def _guard_target(path: Any, dir_fd: Any = None) -> str | None:
     ``resolve()``.
     """
     if isinstance(path, int):
-        # ``os.ftruncate(fd)`` emits ``os.truncate`` with an int first arg and
-        # no path at all.  Waving ints through left any descriptor opened
-        # before the guard armed truncatable for the whole session.  Resolve
-        # the descriptor to its target instead: ``/proc/self/fd/<n>`` on Linux,
-        # ``/dev/fd/<n>`` on the BSDs (the same machinery ``_dir_fd_base``
-        # uses).  An unresolvable fd is *not* flagged here -- a closed or
-        # foreign fd cannot be proven to name real state, and ``os.truncate``
-        # on it fails on its own.  What this closes is the proven-target case:
-        # an fd that demonstrably *is* a real state file.
-        if path < 0:
-            return None
-        resolved_fd = _dir_fd_base(path)
-        if resolved_fd is None:
-            return None
-        return _guard_target(resolved_fd)
+        return _guard_int_path(path)
     try:
         text = os.fsdecode(path)
     except (TypeError, ValueError):
         return None
-    base = _dir_fd_base(dir_fd)
-    if base is None and isinstance(dir_fd, int) and dir_fd >= 0:
-        if not os.path.isabs(text):
-            return f"<unresolvable dir_fd={dir_fd}> {text}"
-    try:
-        absolute = (
-            Path(os.path.abspath(os.path.join(base, text)))
-            if base is not None
-            else Path(os.path.abspath(text))
-        )
-    except (OSError, ValueError):
-        return None
-    state_dirs = _state_dirs()
-    if any(
-        absolute.is_relative_to(state_dir)
-        for state_dir in (*state_dirs, REPO_STATE_DIR_LINK)
-    ):
-        return str(absolute)
-    try:
-        resolved = absolute.resolve()
-    except (OSError, RuntimeError):
-        return None
-    if any(resolved.is_relative_to(state_dir) for state_dir in state_dirs):
-        return str(resolved)
-    return None
+    return _guard_text_target(text, dir_fd)
 
 class StateWriteViolation(BaseException):
     """A test tried to write the developer's real ``.amussis/``.
@@ -492,48 +513,71 @@ def _check(operation: str, path: Any, dir_fd: Any = None) -> None:
         _raise_guard_violation(operation, target)
 
 
+def _optional_arg(args: tuple[Any, ...], index: int) -> Any:
+    return args[index] if len(args) > index else None
+
+
+def _open_is_write(mode: Any, flags: Any) -> bool:
+    if isinstance(mode, str) and any(c in mode for c in "wax+"):
+        return True
+    return isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
+
+
+def _audit_open(event: str, args: tuple[Any, ...]) -> None:
+    _ = event
+    path, mode, flags = args[0], args[1], args[2]
+    if _open_is_write(mode, flags):
+        _check("write", path)
+
+
+def _audit_check_pair(event: str, args: tuple[Any, ...]) -> None:
+    _check(event, args[0], _optional_arg(args, 2))
+    _check(event, args[1], _optional_arg(args, 3))
+
+
+def _audit_symlink(event: str, args: tuple[Any, ...]) -> None:
+    _check(event, args[1], _optional_arg(args, 2))
+
+
+def _audit_mkdir(event: str, args: tuple[Any, ...]) -> None:
+    _check(event, args[0], _optional_arg(args, 2))
+
+
+def _audit_remove(event: str, args: tuple[Any, ...]) -> None:
+    _check(event, args[0], _optional_arg(args, 1))
+
+
+def _audit_truncate(event: str, args: tuple[Any, ...]) -> None:
+    _check(event, args[0])
+
+
+def _audit_spawn(event: str, args: tuple[Any, ...]) -> None:
+    _check_spawned_child(args, via=event)
+
+
+_AUDIT_HANDLERS: dict[str, Any] = {
+    "open": _audit_open,
+    "os.rename": _audit_check_pair,
+    "os.replace": _audit_check_pair,
+    "os.link": _audit_check_pair,
+    "os.symlink": _audit_symlink,
+    "os.mkdir": _audit_mkdir,
+    "os.rmdir": _audit_remove,
+    "os.remove": _audit_remove,
+    "os.unlink": _audit_remove,
+    "os.truncate": _audit_truncate,
+    "subprocess.Popen": _audit_spawn,
+    "os.posix_spawn": _audit_spawn,
+}
+
+
 def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
     if not _GUARD_ACTIVE:
         return
-    if event == "open":
-        path, mode, flags = args[0], args[1], args[2]
-        writing = isinstance(mode, str) and any(c in mode for c in "wax+")
-        if not writing and isinstance(flags, int):
-            writing = bool(flags & _WRITE_FLAGS)
-        if not writing:
-            return
-        _check("write", path)
+    handler = _AUDIT_HANDLERS.get(event)
+    if handler is None:
         return
-    if event in {"os.rename", "os.replace"}:
-        _check(event, args[0], args[2] if len(args) > 2 else None)
-        _check(event, args[1], args[3] if len(args) > 3 else None)
-        return
-    if event == "os.link":
-        # Both ends, mirroring ``os.rename``: checking only the destination
-        # let ``os.link(real/plan.json, tmp/outside.json)`` exfiltrate a
-        # hardlink whose later writes mutate the real inode through a path
-        # outside every state dir -- unaudited by construction.
-        _check(event, args[0], args[2] if len(args) > 2 else None)
-        _check(event, args[1], args[3] if len(args) > 3 else None)
-        return
-    if event == "os.symlink":
-        _check(event, args[1], args[2] if len(args) > 2 else None)
-        return
-    if event == "os.mkdir":
-        _check(event, args[0], args[2] if len(args) > 2 else None)
-        return
-    if event in {"os.rmdir", "os.remove", "os.unlink"}:
-        _check(event, args[0], args[1] if len(args) > 1 else None)
-        return
-    if event == "os.truncate":
-        _check(event, args[0])
-        return
-    if event == "subprocess.Popen":
-        _check_spawned_child(args, via="subprocess.Popen")
-        return
-    if event == "os.posix_spawn":
-        _check_spawned_child(args, via="os.posix_spawn")
-        return
+    handler(event, args)
 
 
 def _child_working_dir(cwd: Any) -> Path | None:
@@ -556,6 +600,115 @@ def _child_working_dir(cwd: Any) -> Path | None:
         return Path(os.path.abspath(text))
     except (OSError, ValueError):
         return None
+
+
+def _decode_optional_text(value: Any) -> str:
+    try:
+        return os.fsdecode(value) if value is not None else ""
+    except (TypeError, ValueError):
+        return ""
+
+
+def _decode_argv_text(argv: Any) -> str:
+    if argv is None:
+        return ""
+    try:
+        if isinstance(argv, (str, bytes, bytearray, os.PathLike)):
+            return os.fsdecode(argv)
+        return " ".join(
+            os.fsdecode(part) if not isinstance(part, str) else part
+            for part in argv
+        )
+    except (TypeError, ValueError):
+        return ""
+
+
+def _derive_exe_from_argv(argv_text: str) -> str:
+    first_token = argv_text.lstrip()
+    if first_token.startswith('"'):
+        closing = first_token.find('"', 1)
+        return first_token[1:closing] if closing > 0 else first_token[1:]
+    if not first_token:
+        return ""
+    return first_token.split(None, 1)[0]
+
+
+def _exe_base_name(exe_text: str) -> str:
+    if not exe_text:
+        return ""
+    return Path(exe_text.replace("\\", "/")).name.lower()
+
+
+def _is_checked_python_child(exe_text: str, argv_text: str) -> bool:
+    exe_base = _exe_base_name(exe_text)
+    if not (exe_base.startswith("python") or "python" in exe_base):
+        return False
+    argv_parts = argv_text.split()
+    if "-m amussis" in argv_text or "amussis" in argv_parts[:3]:
+        return True
+    return "-c" in argv_parts
+
+
+def _explicit_env_map(env: Any) -> dict[str, str]:
+    env_map: dict[str, str] = {}
+    try:
+        if isinstance(env, dict):
+            return {str(k): str(v) for k, v in env.items() if v is not None}
+        for entry in env:
+            text = (
+                entry.decode("utf-8", "surrogateescape")
+                if isinstance(entry, (bytes, bytearray))
+                else str(entry)
+            )
+            if "=" in text:
+                key, _, value = text.partition("=")
+                env_map[key] = value
+    except (TypeError, ValueError):
+        return {}
+    return env_map
+
+
+def _effective_env_map(env: Any) -> tuple[dict[str, str], bool]:
+    if env is None:
+        return dict(os.environ), False
+    return _explicit_env_map(env), True
+
+
+def _spawn_roots(cwd: Any, env_map: dict[str, str]) -> list[Path]:
+    amussis_root = env_map.get("AMUSSIS_ROOT", "")
+    if amussis_root:
+        try:
+            return [Path(os.path.abspath(amussis_root))]
+        except (OSError, ValueError):
+            return []
+    child_cwd = _child_working_dir(cwd)
+    if child_cwd is not None:
+        return [child_cwd]
+    return []
+
+
+def _resolved_in_checkout(root: Path) -> Path | None:
+    try:
+        resolved = root.resolve()
+    except (OSError, RuntimeError):
+        resolved = root
+    if resolved == REPO_ROOT or resolved.is_relative_to(REPO_ROOT):
+        return resolved
+    return None
+
+
+def _unsafe_spawn_reason(resolved: Path, explicit_env: bool) -> str:
+    if explicit_env:
+        how = f"without {SANDBOX_ENV_MARKER} in its explicit environment"
+    else:
+        how = "inherited env=None (implicit inheritance is not attestation)"
+    return (
+        f"spawned Python child rooted in the checkout ({resolved}) "
+        f"{how}; the child has no write guard of its own and would "
+        "resolve state against the developer's real .amussis/. "
+        "Pass env={**os.environ, **child_sandbox_env()} or root "
+        "the child in a tmp_path."
+    )
 
 
 def _spawned_child_is_unsafe(
@@ -584,81 +737,25 @@ def _spawned_child_is_unsafe(
     ``bandit`` and friends) are tool probes, not state writers: they are out
     of scope even in-tree, exactly like ``git``/``cargo``.
     """
-    exe_text = ""
-    try:
-        exe_text = os.fsdecode(executable) if executable is not None else ""
-    except (TypeError, ValueError):
-        exe_text = ""
-    argv_text = ""
-    if argv is not None:
-        try:
-            if isinstance(argv, (str, bytes, bytearray, os.PathLike)):
-                # Windows ``subprocess.Popen`` audits the ``list2cmdline``
-                # *string* (CPython converts list args before the audit
-                # call), while POSIX audits the list. Iterating a string
-                # would join its characters and hide ``-c``/``-m amussis``
-                # from the scope test below, leaving the guard inert.
-                argv_text = os.fsdecode(argv)
-            else:
-                argv_text = " ".join(
-                    os.fsdecode(a) if not isinstance(a, str) else a for a in argv
-                )
-        except (TypeError, ValueError):
-            argv_text = ""
-    if not exe_text and argv_text:
+    exe_text = _decode_optional_text(executable)
+    argv_text = _decode_argv_text(argv)
+    if not exe_text:
         # Windows passes ``executable=None`` for list-form spawns (only
         # POSIX fills it from ``args[0]``); the program name then lives
         # only in the command-line string. Derive it from the first
         # token, which ``list2cmdline`` quotes when it carries spaces.
-        first_token = argv_text.lstrip()
-        if first_token.startswith('"'):
-            closing = first_token.find('"', 1)
-            exe_text = first_token[1:closing] if closing > 0 else first_token[1:]
-        else:
-            exe_text = first_token.split(None, 1)[0] if first_token else ""
-    exe_base = Path(exe_text.replace("\\", "/")).name.lower() if exe_text else ""
-    is_python = exe_base.startswith("python") or "python" in exe_base
-    argv_parts = argv_text.split()
-    launches_amussis = "-m amussis" in argv_text or "amussis" in argv_parts[:3]
-    runs_probe_code = "-c" in argv_parts
-    if not is_python:
+        exe_text = _derive_exe_from_argv(argv_text)
+    if not _is_checked_python_child(exe_text, argv_text):
         # ``python -m amussis`` via a shell still ends in a Python child
-        # whose own spawn event will be checked.
+        # whose own spawn event will be checked; ``python -m mypy`` /
+        # ``pyflakes`` / ``bandit`` and friends never resolve amussis
+        # state and stay out of scope even in-tree.
         return None
-    if not launches_amussis and not runs_probe_code:
-        # ``python -m mypy`` / ``pyflakes`` / ``bandit`` and friends: tool
-        # probes that never resolve amussis state.  In scope only when they
-        # launch amussis itself or run arbitrary probe code.
-        return None
-
-    env_map: dict[str, str] = {}
-    explicit_env = env is not None
-    if env is None:
-        # Implicit inheritance: read the effective values (for root
-        # detection) but never let the inherited marker attest safety.
-        env_map = dict(os.environ)
-    else:
-        try:
-            if isinstance(env, dict):
-                env_map = {
-                    str(k): str(v) for k, v in env.items() if v is not None
-                }
-            else:
-                for entry in env:
-                    text = (
-                        entry.decode("utf-8", "surrogateescape")
-                        if isinstance(entry, (bytes, bytearray))
-                        else str(entry)
-                    )
-                    if "=" in text:
-                        key, _, value = text.partition("=")
-                        env_map[key] = value
-        except (TypeError, ValueError):
-            env_map = {}
-
+    # Implicit inheritance reads the effective values (for root detection)
+    # but never lets the inherited marker attest safety.
+    env_map, explicit_env = _effective_env_map(env)
     if explicit_env and SANDBOX_ENV_MARKER in env_map:
         return None
-
     # Effective root: production derives state from ``AMUSSIS_ROOT`` when it
     # is set, else from the working directory.  Judge that one root, not
     # both -- a child explicitly rooted at a tmp project from an in-tree cwd
@@ -666,56 +763,28 @@ def _spawned_child_is_unsafe(
     # an in-tree ``AMUSSIS_ROOT`` under a tmp cwd is the escape.  Checking
     # ``cwd`` unconditionally would flag the first and miss nothing the
     # second needs.
-    roots: list[Path] = []
-    amussis_root = env_map.get("AMUSSIS_ROOT", "")
-    if amussis_root:
-        try:
-            roots.append(Path(os.path.abspath(amussis_root)))
-        except (OSError, ValueError):
-            pass
-    else:
-        child_cwd = _child_working_dir(cwd)
-        if child_cwd is not None:
-            roots.append(child_cwd)
-    for root in roots:
-        try:
-            resolved = root.resolve()
-        except (OSError, RuntimeError):
-            resolved = root
-        if resolved == REPO_ROOT or resolved.is_relative_to(REPO_ROOT):
-            how = (
-                "inherited env=None (implicit inheritance is not attestation)"
-                if not explicit_env
-                else f"without {SANDBOX_ENV_MARKER} in its explicit environment"
-            )
-            return (
-                f"spawned Python child rooted in the checkout ({resolved}) "
-                f"{how}; the child has no write guard of its own and would "
-                "resolve state against the developer's real .amussis/. "
-                "Pass env={**os.environ, **child_sandbox_env()} or root "
-                "the child in a tmp_path."
-            )
+    for root in _spawn_roots(cwd, env_map):
+        resolved = _resolved_in_checkout(root)
+        if resolved is not None:
+            return _unsafe_spawn_reason(resolved, explicit_env)
     return None
+
+
+def _spawn_arguments(
+    args: tuple[Any, ...], via_is_popen: bool
+) -> tuple[Any, Any, Any, Any]:
+    executable = _optional_arg(args, 0)
+    argv = _optional_arg(args, 1)
+    if via_is_popen:
+        return executable, argv, _optional_arg(args, 2), _optional_arg(args, 3)
+    return executable, argv, None, _optional_arg(args, 2)
 
 
 def _check_spawned_child(args: tuple[Any, ...], *, via: str) -> None:
     """Fail the test when a spawned interpreter would escape the sandbox."""
-    if via == "subprocess.Popen":
-        # (executable, argv, cwd, env, ...)
-        executable = args[0] if len(args) > 0 else None
-        argv = args[1] if len(args) > 1 else None
-        cwd = args[2] if len(args) > 2 else None
-        env = args[3] if len(args) > 3 else None
-    else:
-        # os.posix_spawn(path, argv, env): no cwd is carried -- the child
-        # inherits this process's working directory.  ``env`` here is the
-        # *file-actions/env* position as emitted by CPython; be liberal:
-        # treat an unrecognisable shape as "inherits our env/cwd" and let
-        # the marker check decide.
-        executable = args[0] if len(args) > 0 else None
-        argv = args[1] if len(args) > 1 else None
-        cwd = None
-        env = args[2] if len(args) > 2 else None
+    executable, argv, cwd, env = _spawn_arguments(
+        args, via == "subprocess.Popen"
+    )
     reason = _spawned_child_is_unsafe(executable, argv, cwd, env)
     if reason is not None:
         _raise_guard_violation(via, reason)

@@ -87,7 +87,9 @@ from __future__ import annotations
 
 import ast
 import functools
+import operator
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -174,6 +176,49 @@ def _is_import_module_call(node: ast.expr) -> bool:
     return isinstance(func, ast.Attribute) and func.attr == "import_module"
 
 
+_CONSTANT_COMPARE_OPS: dict[type[ast.cmpop], Callable[..., bool]] = {
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.Is: operator.is_,
+    ast.IsNot: operator.is_not,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+}
+
+
+def _is_not_false_literal(expr: ast.expr) -> bool:
+    return (
+        isinstance(expr, ast.UnaryOp)
+        and isinstance(expr.op, ast.Not)
+        and isinstance(expr.operand, ast.Constant)
+        and not expr.operand.value
+    )
+
+
+def _constant_compare_is_true(left: object, op: ast.cmpop, right: object) -> bool:
+    compare = _CONSTANT_COMPARE_OPS.get(type(op))
+    if compare is None:
+        return False
+    try:
+        return bool(compare(left, right))
+    except TypeError:
+        return False
+
+
+def _compare_always_true(left: ast.expr, op: ast.cmpop, right: ast.expr) -> bool:
+    if (
+        isinstance(left, ast.Name)
+        and isinstance(right, ast.Name)
+        and left.id == right.id
+    ):
+        return isinstance(op, (ast.Eq, ast.Is))
+    if isinstance(left, ast.Constant) and isinstance(right, ast.Constant):
+        return _constant_compare_is_true(left.value, op, right.value)
+    return False
+
+
 def _is_always_true(expr: ast.expr) -> bool:
     """Return whether ``expr`` is true by construction (no folding beyond this).
 
@@ -185,38 +230,28 @@ def _is_always_true(expr: ast.expr) -> bool:
     """
     if isinstance(expr, ast.Constant):
         return bool(expr.value)
-    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
-        operand = expr.operand
-        return isinstance(operand, ast.Constant) and not operand.value
+    if _is_not_false_literal(expr):
+        return True
     if isinstance(expr, ast.Compare) and len(expr.ops) == 1:
-        left, right = expr.left, expr.comparators[0]
-        op = expr.ops[0]
-        if isinstance(left, ast.Name) and isinstance(right, ast.Name) and left.id == right.id:
-            return isinstance(op, (ast.Eq, ast.Is))
-        if isinstance(left, ast.Constant) and isinstance(right, ast.Constant):
-            try:
-                if isinstance(op, ast.Eq):
-                    return bool(left.value == right.value)
-                if isinstance(op, ast.NotEq):
-                    return bool(left.value != right.value)
-                if isinstance(op, ast.Is):
-                    return left.value is right.value
-                if isinstance(op, ast.IsNot):
-                    return left.value is not right.value
-                if isinstance(op, ast.Lt):
-                    return bool(left.value < right.value)  # type: ignore[operator]
-                if isinstance(op, ast.LtE):
-                    return bool(left.value <= right.value)  # type: ignore[operator]
-                if isinstance(op, ast.Gt):
-                    return bool(left.value > right.value)  # type: ignore[operator]
-                if isinstance(op, ast.GtE):
-                    return bool(left.value >= right.value)  # type: ignore[operator]
-            except TypeError:
-                return False
+        return _compare_always_true(expr.left, expr.ops[0], expr.comparators[0])
     return False
 
 _PYTEST_SKIP_MARKS = frozenset({"skip", "skipif"})
 _TRY_STAR = getattr(ast, "TryStar", None)
+
+
+def _record_pytest_import_alias(node: ast.Import, names: set[str]) -> None:
+    for alias in node.names:
+        if alias.name == "pytest":
+            names.add(alias.asname or "pytest")
+
+
+def _record_pytest_mark_alias(node: ast.ImportFrom, names: set[str]) -> None:
+    if node.module != "pytest":
+        return
+    for alias in node.names:
+        if alias.name == "mark":
+            names.add(alias.asname or "mark")
 
 
 def _pytest_aliases(tree: ast.Module) -> set[str]:
@@ -230,14 +265,18 @@ def _pytest_aliases(tree: ast.Module) -> set[str]:
     names = {"pytest"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "pytest":
-                    names.add(alias.asname or "pytest")
-        elif isinstance(node, ast.ImportFrom) and node.module == "pytest":
-            for alias in node.names:
-                if alias.name == "mark":
-                    names.add(alias.asname or "mark")
+            _record_pytest_import_alias(node, names)
+        elif isinstance(node, ast.ImportFrom):
+            _record_pytest_mark_alias(node, names)
     return names
+
+
+def _is_known_pytest_attribute(func: ast.expr, known: set[str]) -> bool:
+    return (
+        isinstance(func, ast.Attribute)
+        and isinstance(func.value, ast.Name)
+        and func.value.id in known
+    )
 
 
 def _pytest_direct_call(node: ast.AST, aliases: set[str] | None = None) -> str | None:
@@ -246,17 +285,13 @@ def _pytest_direct_call(node: ast.AST, aliases: set[str] | None = None) -> str |
         return None
     func = node.func
     known = aliases if aliases is not None else {"pytest"}
-    if (
-        isinstance(func, ast.Attribute)
-        and isinstance(func.value, ast.Name)
-        and func.value.id in known
-    ):
-        # ``mark`` aliases reach ``mark.skip`` through the bare name; an
-        # attribute call on a mark alias is a skip-mark invocation.
-        if func.value.id in known and func.value.id != "pytest" and func.attr in _PYTEST_SKIP_MARKS:
-            return func.attr
-        return func.attr
-    return None
+    if not isinstance(func, ast.Attribute):
+        return None
+    if not _is_known_pytest_attribute(func, known):
+        return None
+    # ``mark`` aliases reach ``mark.skip`` through the bare name; an
+    # attribute call on a mark alias is a skip-mark invocation.
+    return func.attr
 
 
 def _module_level_skip_call(node: ast.AST, aliases: set[str] | None = None) -> str | None:
@@ -275,6 +310,27 @@ def _module_level_skip_call(node: ast.AST, aliases: set[str] | None = None) -> s
     return name if allow else None
 
 
+def _is_literal_pytest_name(value: ast.expr) -> bool:
+    return isinstance(value, ast.Name) and value.id == "pytest"
+
+
+def _is_pytest_mark_alias(value: ast.expr, known: set[str]) -> bool:
+    return (
+        isinstance(value, ast.Name)
+        and value.id in known
+        and not _is_literal_pytest_name(value)
+    )
+
+
+def _is_pytest_mark_attribute(value: ast.expr, known: set[str]) -> bool:
+    return (
+        isinstance(value, ast.Attribute)
+        and value.attr == "mark"
+        and isinstance(value.value, ast.Name)
+        and value.value.id in known
+    )
+
+
 def _pytest_skip_mark(node: ast.AST, aliases: set[str] | None = None) -> str | None:
     """Return ``skip``/``skipif`` for a ``pytest.mark.<name>`` attribute."""
     if not isinstance(node, ast.Attribute) or node.attr not in _PYTEST_SKIP_MARKS:
@@ -285,15 +341,9 @@ def _pytest_skip_mark(node: ast.AST, aliases: set[str] | None = None) -> str | N
     # both the literal submodule name and a possible alias target); resolve
     # positionally: a bare ``<name>.skip`` where <name> was imported from
     # pytest is a mark, a ``pytest.mark.skip`` chain is doubly so.
-    if isinstance(node.value, ast.Name) and node.value.id in known and node.value.id != "pytest":
+    if _is_pytest_mark_alias(node.value, known):
         return node.attr
-    mark = node.value
-    if (
-        isinstance(mark, ast.Attribute)
-        and mark.attr == "mark"
-        and isinstance(mark.value, ast.Name)
-        and mark.value.id in known
-    ):
+    if _is_pytest_mark_attribute(node.value, known):
         return node.attr
     return None
 
@@ -323,6 +373,120 @@ def _same_scope_bodies(node: ast.AST) -> list[list[ast.stmt]]:
     return []
 
 
+def _is_globals_expr(node: ast.expr) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id == "globals"
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "globals"
+    )
+
+
+def _is_globals_pytestmark_write(target: ast.expr) -> bool:
+    """True for ``globals()["pytestmark"] = ...`` (subscript into globals())."""
+    if not isinstance(target, ast.Subscript):
+        return False
+    key = target.slice
+    if not (isinstance(key, ast.Constant) and key.value == "pytestmark"):
+        return False
+    return _is_globals_expr(target.value)
+
+
+def _inspect_skip_value(
+    value: ast.expr,
+    *,
+    pytestmark: bool,
+    aliases: set[str],
+    reasons: list[str],
+) -> None:
+    for node in ast.walk(value):
+        name = _module_level_skip_call(node, aliases)
+        if name is not None:
+            reasons.append(f"line {_node_lineno(node)}: module-level pytest.{name}()")
+        if pytestmark:
+            mark = _pytest_skip_mark(node, aliases)
+            if mark is not None:
+                reasons.append(
+                    f"line {_node_lineno(node)}: pytestmark = pytest.mark.{mark}"
+                )
+
+
+def _is_globals_update_func(func: ast.expr) -> bool:
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == "update"
+        and isinstance(func.value, ast.Call)
+        and isinstance(func.value.func, ast.Name)
+        and func.value.func.id == "globals"
+    )
+
+
+def _globals_update_call(stmt: ast.stmt) -> ast.Call | None:
+    if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
+        return None
+    call = stmt.value
+    if not _is_globals_update_func(call.func):
+        return None
+    return call
+
+
+def _scan_globals_update(
+    stmt: ast.stmt, *, aliases: set[str], reasons: list[str]
+) -> None:
+    call = _globals_update_call(stmt)
+    if call is None:
+        return
+    for keyword in call.keywords:
+        if keyword.arg == "pytestmark":
+            _inspect_skip_value(
+                keyword.value, pytestmark=True, aliases=aliases, reasons=reasons
+            )
+
+
+def _assignment_targets(item: ast.Assign | ast.AnnAssign) -> list[ast.expr]:
+    if isinstance(item, ast.Assign):
+        return list(item.targets)
+    return [item.target]
+
+
+def _is_pytestmark_assignment(targets: list[ast.expr]) -> bool:
+    named = any(
+        isinstance(target, ast.Name) and target.id == "pytestmark"
+        for target in targets
+    )
+    return named or any(_is_globals_pytestmark_write(target) for target in targets)
+
+
+def _scan_skip_item(
+    item: ast.stmt, *, aliases: set[str], reasons: list[str]
+) -> None:
+    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return
+    if isinstance(item, (ast.Assign, ast.AnnAssign)) and item.value is not None:
+        targets = _assignment_targets(item)
+        _inspect_skip_value(
+            item.value,
+            pytestmark=_is_pytestmark_assignment(targets),
+            aliases=aliases,
+            reasons=reasons,
+        )
+    elif isinstance(item, ast.Expr):
+        _inspect_skip_value(
+            item.value, pytestmark=False, aliases=aliases, reasons=reasons
+        )
+        _scan_globals_update(item, aliases=aliases, reasons=reasons)
+
+
+def _scan_skip_body(
+    body: list[ast.stmt], *, aliases: set[str], reasons: list[str]
+) -> None:
+    for item in body:
+        _scan_skip_item(item, aliases=aliases, reasons=reasons)
+        for nested in _same_scope_bodies(item):
+            _scan_skip_body(nested, aliases=aliases, reasons=reasons)
+
+
 def _module_entry_skip_reasons(tree: ast.Module) -> list[str]:
     """Return module-scope skip constructs, one line-prefixed reason each.
 
@@ -338,100 +502,94 @@ def _module_entry_skip_reasons(tree: ast.Module) -> list[str]:
     aliases = _pytest_aliases(tree)
 
     def inspect_value(value: ast.expr, *, pytestmark: bool) -> None:
-        for node in ast.walk(value):
-            name = _module_level_skip_call(node, aliases)
-            if name is not None:
-                reasons.append(f"line {node.lineno}: module-level pytest.{name}()")
-            if pytestmark:
-                mark = _pytest_skip_mark(node, aliases)
-                if mark is not None:
-                    reasons.append(f"line {node.lineno}: pytestmark = pytest.mark.{mark}")
+        _inspect_skip_value(
+            value, pytestmark=pytestmark, aliases=aliases, reasons=reasons
+        )
 
     def is_globals_pytestmark_write(target: ast.expr) -> bool:
         """True for ``globals()["pytestmark"] = ...`` (subscript into globals())."""
-        if not isinstance(target, ast.Subscript):
-            return False
-        key = target.slice
-        if not (isinstance(key, ast.Constant) and key.value == "pytestmark"):
-            return False
-        container = target.value
-        if isinstance(container, ast.Name):
-            return container.id == "globals"
-        return (
-            isinstance(container, ast.Call)
-            and isinstance(container.func, ast.Name)
-            and container.func.id == "globals"
-        )
+        return _is_globals_pytestmark_write(target)
 
     def scan_globals_update(stmt: ast.stmt) -> None:
         """Flag ``globals().update(pytestmark=...)`` / dict-literal writes."""
-        if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
-            return
-        call = stmt.value
-        func = call.func
-        if not (
-            isinstance(func, ast.Attribute)
-            and func.attr == "update"
-            and isinstance(func.value, ast.Call)
-            and isinstance(func.value.func, ast.Name)
-            and func.value.func.id == "globals"
-        ):
-            return
-        for keyword in call.keywords:
-            if keyword.arg == "pytestmark":
-                inspect_value(keyword.value, pytestmark=True)
+        _scan_globals_update(stmt, aliases=aliases, reasons=reasons)
 
     def scan_body(body: list[ast.stmt]) -> None:
-        for item in body:
-            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            if isinstance(item, (ast.Assign, ast.AnnAssign)) and item.value is not None:
-                targets = item.targets if isinstance(item, ast.Assign) else [item.target]
-                is_pytestmark = any(
-                    isinstance(target, ast.Name) and target.id == "pytestmark"
-                    for target in targets
-                ) or any(is_globals_pytestmark_write(t) for t in targets)
-                inspect_value(item.value, pytestmark=is_pytestmark)
-            elif isinstance(item, ast.Expr):
-                inspect_value(item.value, pytestmark=False)
-                scan_globals_update(item)
-            for nested in _same_scope_bodies(item):
-                scan_body(nested)
+        _scan_skip_body(body, aliases=aliases, reasons=reasons)
 
     scan_body(tree.body)
     return reasons
 
 
-def _tautology_reasons(body: ast.AST) -> list[str]:
-    """Return the unfalsifiable import assertions found in one test function."""
+def _assignment_name_targets(node: ast.AST) -> list[ast.Name]:
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, ast.AnnAssign):
+        targets = [node.target]
+    else:
+        return []
+    return [target for target in targets if isinstance(target, ast.Name)]
+
+
+def _is_none_constant(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
+def _import_not_none_name(
+    test: ast.expr, imported_names: set[str]
+) -> str | None:
+    if not isinstance(test, ast.Compare):
+        return None
+    if len(test.ops) != 1 or not isinstance(test.ops[0], ast.IsNot):
+        return None
+    if not _is_none_constant(test.comparators[0]):
+        return None
+    left = test.left
+    if not isinstance(left, ast.Name) or left.id not in imported_names:
+        return None
+    return left.id
+
+
+def _module_name_endswith_reason(test: ast.expr) -> str | None:
+    if not isinstance(test, ast.Call) or not isinstance(test.func, ast.Attribute):
+        return None
+    if test.func.attr != "endswith":
+        return None
+    value = test.func.value
+    if not isinstance(value, ast.Attribute) or value.attr != "__name__":
+        return None
+    return "assert <module>.__name__.endswith(...)"
+
+
+def _imported_module_names(body: ast.AST) -> set[str]:
     imported_names: set[str] = set()
     for node in ast.walk(body):
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
-            if _is_import_module_call(node.value):
-                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                for target in targets:
-                    if isinstance(target, ast.Name):
-                        imported_names.add(target.id)
+        if (
+            isinstance(node, (ast.Assign, ast.AnnAssign))
+            and node.value is not None
+            and _is_import_module_call(node.value)
+        ):
+            imported_names.update(
+                target.id for target in _assignment_name_targets(node)
+            )
+    return imported_names
 
+
+def _tautology_reasons(body: ast.AST) -> list[str]:
+    """Return the unfalsifiable import assertions found in one test function."""
+    imported_names = _imported_module_names(body)
     reasons: list[str] = []
     for node in ast.walk(body):
         if not isinstance(node, ast.Assert):
             continue
         test = node.test
-        if (
-            isinstance(test, ast.Compare)
-            and len(test.ops) == 1
-            and isinstance(test.ops[0], ast.IsNot)
-            and isinstance(test.comparators[0], ast.Constant)
-            and test.comparators[0].value is None
-            and isinstance(test.left, ast.Name)
-            and test.left.id in imported_names
-        ):
-            reasons.append(f"assert {test.left.id} is not None after import_module()")
-        if isinstance(test, ast.Call) and isinstance(test.func, ast.Attribute):
-            if test.func.attr == "endswith" and isinstance(test.func.value, ast.Attribute):
-                if test.func.value.attr == "__name__":
-                    reasons.append("assert <module>.__name__.endswith(...)")
+        import_name = _import_not_none_name(test, imported_names)
+        if import_name is not None:
+            reasons.append(f"assert {import_name} is not None after import_module()")
+            continue
+        endswith_reason = _module_name_endswith_reason(test)
+        if endswith_reason is not None:
+            reasons.append(endswith_reason)
     return reasons
 
 
@@ -504,7 +662,7 @@ def _uncollectable_reason(
     return None
 
 
-def _iter_test_functions(path: Path, *, tree: ast.Module | None = None):
+def _iter_test_functions(tree: ast.Module):
     """Yield ``(qualname, node, uncollectable_reason)`` for test-prefixed functions.
 
     Every function whose name starts with ``test`` is yielded, whether or not
@@ -514,10 +672,8 @@ def _iter_test_functions(path: Path, *, tree: ast.Module | None = None):
     The traversal follows ``else``/``except``/``case``/``finally`` branches,
     not just happy-path bodies: a test hidden in one of those branches is
     just as uncollectable, and a walker blind to them leaves vacuous tests
-    invisible to every rule above.  ``tree`` lets the caller share one parse
-    with ``_module_entry_skip_reasons``.
+    invisible to every rule above.  ``tree`` is the caller's shared parse.
     """
-    tree = tree if tree is not None else ast.parse(path.read_text(encoding="utf-8"))
     classmap = {
         node.name: node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)
     }
@@ -633,6 +789,14 @@ def _module_dotted(path: Path, root: Path) -> str:
     return ".".join(parts)
 
 
+def _package_parts_for_import(importing_path: Path, root: Path) -> list[str]:
+    importing = _module_dotted(importing_path, root)
+    parts = importing.split(".") if importing else []
+    if importing_path.name == "__init__.py":
+        return parts
+    return parts[:-1]
+
+
 def _resolve_import_module(
     importing_path: Path, root: Path, module: str | None, level: int
 ) -> str:
@@ -644,20 +808,147 @@ def _resolve_import_module(
     base = (module or "").strip(".")
     if level <= 0:
         return base
-    importing = _module_dotted(importing_path, root)
-    parts = importing.split(".") if importing else []
-    if importing_path.name == "__init__.py":
-        package = parts
-    else:
-        package = parts[:-1]
+    package = _package_parts_for_import(importing_path, root)
     keep = len(package) - (level - 1)
     if keep <= 0:
-        head = ""
-    else:
-        head = ".".join(package[:keep])
+        return base
+    head = ".".join(package[:keep])
     if head and base:
         return f"{head}.{base}"
     return head or base
+
+
+def _record_submodule_import(
+    alias: ast.alias,
+    importing_path: Path,
+    root: Path,
+    level: int,
+    bindings: dict[str, str],
+) -> bool:
+    if level <= 0:
+        return False
+    bindings[alias.asname or alias.name] = _resolve_import_module(
+        importing_path, root, alias.name, level
+    )
+    return True
+
+
+def _record_import_from_alias(
+    alias: ast.alias,
+    node: ast.ImportFrom,
+    *,
+    resolved: str,
+    importing_path: Path,
+    root: Path,
+    bindings: dict[str, str],
+    modules: set[str],
+) -> None:
+    if alias.name == "*":
+        if resolved:
+            modules.add(resolved)
+        return
+    binding = alias.asname or alias.name
+    if node.module is None and node.level:
+        _record_submodule_import(
+            alias, importing_path, root, node.level, bindings
+        )
+        return
+    if not resolved:
+        return
+    bindings[binding] = resolved
+    if alias.name.startswith(("Test", "test")):
+        modules.add(resolved)
+
+
+def _record_import_from_node(
+    node: ast.ImportFrom,
+    importing_path: Path,
+    root: Path,
+    bindings: dict[str, str],
+    modules: set[str],
+) -> None:
+    resolved = _resolve_import_module(importing_path, root, node.module, node.level)
+    for alias in node.names:
+        _record_import_from_alias(
+            alias,
+            node,
+            resolved=resolved,
+            importing_path=importing_path,
+            root=root,
+            bindings=bindings,
+            modules=modules,
+        )
+
+
+def _record_import_node(node: ast.Import, bindings: dict[str, str]) -> None:
+    for alias in node.names:
+        if alias.asname:
+            bindings[alias.asname] = alias.name
+        # ``import pkg.cases`` without alias binds ``pkg`` only.
+
+
+def _globals_getattr_base(value: ast.expr) -> str | None:
+    if not isinstance(value, ast.Call):
+        return None
+    func = value.func
+    if not isinstance(func, ast.Name) or func.id != "getattr":
+        return None
+    if not value.args:
+        return None
+    first = value.args[0]
+    if not isinstance(first, ast.Name):
+        return None
+    return first.id
+
+
+def _record_globals_getattr_reexport(
+    node: ast.Assign, bindings: dict[str, str], modules: set[str]
+) -> None:
+    if not any(_is_globals_write(target) for target in node.targets):
+        return
+    base = _globals_getattr_base(node.value)
+    if base is None:
+        return
+    target = bindings.get(base)
+    if target:
+        modules.add(target)
+
+
+def _is_globals_call(node: ast.expr) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "globals"
+        and not node.args
+        and not node.keywords
+    )
+
+
+def _is_case_wrapper_export(func: ast.expr, bindings: dict[str, str]) -> bool:
+    if not isinstance(func, ast.Name) or func.id != "export_cases":
+        return False
+    helper = bindings.get(func.id) or ""
+    return helper.split(".")[-1] == "_case_wrapper"
+
+
+def _export_cases_target(args: list[ast.expr]) -> ast.Name | None:
+    if len(args) < 2 or not _is_globals_call(args[0]):
+        return None
+    cases_arg = args[1]
+    return cases_arg if isinstance(cases_arg, ast.Name) else None
+
+
+def _record_export_cases_reexport(
+    node: ast.Call, bindings: dict[str, str], modules: set[str]
+) -> None:
+    if not _is_case_wrapper_export(node.func, bindings):
+        return
+    cases_arg = _export_cases_target(node.args)
+    if cases_arg is None:
+        return
+    target = bindings.get(cases_arg.id)
+    if target:
+        modules.add(target)
 
 
 def _reexported_modules(
@@ -679,45 +970,17 @@ def _reexported_modules(
     modules: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
-            resolved = _resolve_import_module(importing_path, root, node.module, node.level)
-            for alias in node.names:
-                if alias.name == "*":
-                    if resolved:
-                        modules.add(resolved)
-                    continue
-                if node.module is None and node.level:
-                    # ``from . import cases``: the alias *is* the submodule.
-                    sub = _resolve_import_module(
-                        importing_path, root, alias.name, node.level
-                    )
-                    bindings[alias.asname or alias.name] = sub
-                else:
-                    if resolved:
-                        bindings[alias.asname or alias.name] = resolved
-                    if alias.name.startswith(("Test", "test")) and resolved:
-                        modules.add(resolved)
+            _record_import_from_node(
+                node, importing_path, root, bindings, modules
+            )
         elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.asname:
-                    bindings[alias.asname] = alias.name
-                # ``import pkg.cases`` without alias binds ``pkg`` only.
+            _record_import_node(node, bindings)
 
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign):
-            continue
-        if not any(_is_globals_write(target) for target in node.targets):
-            continue
-        value = node.value
-        if (
-            isinstance(value, ast.Call)
-            and isinstance(value.func, ast.Name)
-            and value.func.id == "getattr"
-            and value.args
-            and isinstance(value.args[0], ast.Name)
-        ):
-            target = bindings.get(value.args[0].id)
-            if target:
-                modules.add(target)
+        if isinstance(node, ast.Assign):
+            _record_globals_getattr_reexport(node, bindings, modules)
+        elif isinstance(node, ast.Call):
+            _record_export_cases_reexport(node, bindings, modules)
     return modules
 
 
@@ -738,27 +1001,22 @@ def _defines_tests(tree: ast.Module) -> int:
     return count
 
 
-def _orphaned_test_modules(
-    root: Path, trees: dict[Path, ast.Module] | None = None
-) -> dict[str, int]:
-    """Modules that define tests but that pytest will never import.
+def _parse_orphan_trees(root: Path) -> dict[Path, ast.Module]:
+    trees: dict[Path, ast.Module] = {}
+    for path in _iter_modules(root):
+        try:
+            trees[path] = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            continue
+    return trees
 
-    ``trees`` lets ``_scan_cached`` share the parse it already performed; on
-    its own this parses the scan roots and skips unreadable modules.
-    Reachability is keyed by dotted module path: two ``helpers_cases.py``
-    files in different packages are different modules, and a wrapper
-    re-exporting one must not vouch for the other.
-    """
-    if trees is None:
-        trees = {}
-        for path in _iter_modules(root):
-            try:
-                trees[path] = ast.parse(path.read_text(encoding="utf-8"))
-            except (OSError, SyntaxError, UnicodeDecodeError):
-                continue
 
-    dotted = {path: _module_dotted(path, root) for path in trees}
-    known = set(dotted.values())
+def _reachable_module_names(
+    trees: dict[Path, ast.Module],
+    root: Path,
+    dotted: dict[Path, str],
+    known: set[str],
+) -> set[str]:
     reachable: set[str] = {
         dotted[path] for path in trees if path.name.startswith("test_")
     }
@@ -772,7 +1030,25 @@ def _orphaned_test_modules(
         discovered -= reachable
         reachable |= discovered
         frontier = discovered
+    return reachable
 
+
+def _orphaned_test_modules(
+    root: Path, trees: dict[Path, ast.Module] | None = None
+) -> dict[str, int]:
+    """Modules that define tests but that pytest will never import.
+
+    ``trees`` lets ``_scan_cached`` share the parse it already performed; on
+    its own this parses the scan roots and skips unreadable modules.
+    Reachability is keyed by dotted module path: two ``helpers_cases.py``
+    files in different packages are different modules, and a wrapper
+    re-exporting one must not vouch for the other.
+    """
+    if trees is None:
+        trees = _parse_orphan_trees(root)
+    dotted = {path: _module_dotted(path, root) for path in trees}
+    known = set(dotted.values())
+    reachable = _reachable_module_names(trees, root, dotted, known)
     orphaned: dict[str, int] = {}
     for path, tree in trees.items():
         if path.name.startswith("test_") or dotted[path] in reachable:
@@ -829,6 +1105,25 @@ _UNITTEST_CONTEXT_MANAGER_ASSERTS = {
 _UNITTEST_CONTEXT_MANAGER_ONLY = frozenset({"assertLogs", "assertNoLogs"})
 
 
+def _assignment_pairs(
+    node: ast.AST,
+) -> list[tuple[ast.Name, ast.expr | None]]:
+    if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+        return []
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    return [
+        (target, node.value) for target in targets if isinstance(target, ast.Name)
+    ]
+
+
+def _literal_sequence_length(value: ast.expr | None) -> int | None:
+    if not isinstance(value, (ast.Tuple, ast.List)):
+        return None
+    if any(isinstance(elt, ast.Starred) for elt in value.elts):
+        return None
+    return len(value.elts)
+
+
 def _local_tuple_lengths(
     func: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> dict[str, int]:
@@ -842,19 +1137,8 @@ def _local_tuple_lengths(
     """
     lengths: dict[str, int | None] = {}
     for node in _own_nodes(func):
-        assignments: list[tuple[ast.Name, ast.expr | None]] = []
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    assignments.append((target, node.value))
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            assignments.append((node.target, node.value))
-        for target, value in assignments:
-            length: int | None = None
-            if isinstance(value, (ast.Tuple, ast.List)) and not any(
-                isinstance(elt, ast.Starred) for elt in value.elts
-            ):
-                length = len(value.elts)
+        for target, value in _assignment_pairs(node):
+            length = _literal_sequence_length(value)
             if target.id in lengths:
                 lengths[target.id] = None
             else:
@@ -864,6 +1148,30 @@ def _local_tuple_lengths(
         for name, length in lengths.items()
         if length is not None
     }
+
+
+def _starred_arg_length(arg: ast.Starred, known: dict[str, int]) -> int | None:
+    value = arg.value
+    if not isinstance(value, ast.Name) or value.id not in known:
+        return None
+    return known[value.id]
+
+
+def _supplied_args_exceed(
+    node: ast.Call, expected_args: int, known: dict[str, int]
+) -> bool:
+    supplied = 0
+    for arg in node.args:
+        if isinstance(arg, ast.Starred):
+            length = _starred_arg_length(arg, known)
+            if length is None:
+                return True
+            supplied += length
+        else:
+            supplied += 1
+        if supplied > expected_args:
+            return True
+    return False
 
 
 def _bare_call_asserts(
@@ -889,17 +1197,47 @@ def _bare_call_asserts(
     expected_args = _UNITTEST_CONTEXT_MANAGER_ASSERTS.get(name or "")
     if expected_args is None:
         return True
-    known = local_tuple_lengths or {}
-    supplied = 0
-    for arg in node.args:
-        if isinstance(arg, ast.Starred):
-            value = arg.value
-            if not isinstance(value, ast.Name) or value.id not in known:
-                return True
-            supplied += known[value.id]
-        else:
-            supplied += 1
-        if supplied > expected_args:
+    return _supplied_args_exceed(node, expected_args, local_tuple_lengths or {})
+
+
+def _is_assert_call(
+    node: ast.Call,
+    by_name: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
+    local_tuple_lengths: dict[str, int],
+) -> bool:
+    name = _call_name(node)
+    if name == "fail":
+        return True
+    if name is None or not name.startswith("assert"):
+        return False
+    if not isinstance(node.func, ast.Attribute):
+        return False
+    if name in by_name:
+        return False
+    return _bare_call_asserts(node, local_tuple_lengths)
+
+
+def _is_assert_context_expr(
+    expr: ast.expr,
+    by_name: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
+) -> bool:
+    name = _call_name(expr)
+    if name is None or not name.startswith("assert"):
+        return False
+    if not isinstance(expr, ast.Call) or not isinstance(expr.func, ast.Attribute):
+        return False
+    return name not in by_name
+
+
+def _with_context_asserts(
+    node: ast.With | ast.AsyncWith,
+    by_name: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
+) -> bool:
+    for item in node.items:
+        expr = item.context_expr
+        if _call_name(expr) in {"raises", "warns"}:
+            return True
+        if _is_assert_context_expr(expr, by_name):
             return True
     return False
 
@@ -924,33 +1262,28 @@ def _asserts_directly(
     for node in _own_nodes(func):
         if isinstance(node, ast.Assert):
             return True
-        if isinstance(node, ast.Call):
-            name = _call_name(node)
-            if name == "fail":
-                return True
-            if (
-                name is not None
-                and name.startswith("assert")
-                and isinstance(node.func, ast.Attribute)
-                and name not in by_name
-                and _bare_call_asserts(node, local_tuple_lengths)
-            ):
-                return True
-        if isinstance(node, (ast.With, ast.AsyncWith)):
-            for item in node.items:
-                expr = item.context_expr
-                name = _call_name(expr)
-                if name in {"raises", "warns"}:
-                    return True
-                if (
-                    name is not None
-                    and name.startswith("assert")
-                    and isinstance(expr, ast.Call)
-                    and isinstance(expr.func, ast.Attribute)
-                    and name not in by_name
-                ):
-                    return True
+        if isinstance(node, ast.Call) and _is_assert_call(
+            node, by_name, local_tuple_lengths
+        ):
+            return True
+        if isinstance(node, (ast.With, ast.AsyncWith)) and _with_context_asserts(
+            node, by_name
+        ):
+            return True
     return False
+
+
+def _call_target_helpers(
+    node: ast.AST,
+    by_name: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    if not isinstance(node, ast.Call):
+        return []
+    name = _call_name(node)
+    if name is None:
+        return []
+    return [helper for helper in by_name.get(name, ()) if helper is not func]
 
 
 def _asserts_transitively(
@@ -965,59 +1298,87 @@ def _asserts_transitively(
     if _asserts_directly(func, by_name):
         return True
     for node in _own_nodes(func):
-        if not isinstance(node, ast.Call):
-            continue
-        name = _call_name(node)
-        if name is None:
-            continue
-        for helper in by_name.get(name, ()):
-            if helper is func:
-                continue
+        for helper in _call_target_helpers(node, by_name, func):
             if _asserts_transitively(helper, by_name, seen):
                 return True
     return False
+
+
+def _own_import_module_names(
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> set[str]:
+    imported_names: set[str] = set()
+    for node in _own_nodes(func):
+        if (
+            isinstance(node, (ast.Assign, ast.AnnAssign))
+            and node.value is not None
+            and _is_import_module_call(node.value)
+        ):
+            imported_names.update(
+                target.id for target in _assignment_name_targets(node)
+            )
+    return imported_names
+
+
+def _self_call_method(node: ast.Call) -> str | None:
+    func_node = node.func
+    if not isinstance(func_node, ast.Attribute):
+        return None
+    if not isinstance(func_node.value, ast.Name) or func_node.value.id != "self":
+        return None
+    return func_node.attr
+
+
+def _assert_true_vacuity_reason(
+    node: ast.Call, arg: ast.expr
+) -> str | None:
+    if _is_callable_call(arg):
+        return f"line {node.lineno}: self.assertTrue(callable(...))"
+    if isinstance(arg, ast.Constant) and bool(arg.value):
+        return f"line {node.lineno}: self.assertTrue({ast.unparse(arg)})"
+    return None
+
+
+def _assert_is_not_none_vacuity_reason(
+    node: ast.Call, arg: ast.expr, imported_names: set[str]
+) -> str | None:
+    if isinstance(arg, ast.Name):
+        if arg.id in imported_names:
+            return (
+                f"line {node.lineno}: self.assertIsNotNone({arg.id}) "
+                "after import_module()"
+            )
+        return None
+    if isinstance(arg, ast.Constant) and arg.value is not None:
+        return f"line {node.lineno}: self.assertIsNotNone(constant)"
+    return None
+
+
+def _unittest_vacuity_for_call(
+    node: ast.Call, imported_names: set[str]
+) -> str | None:
+    method = _self_call_method(node)
+    if method == "assertTrue" and node.args:
+        return _assert_true_vacuity_reason(node, node.args[0])
+    if method == "assertIsNotNone" and node.args:
+        return _assert_is_not_none_vacuity_reason(
+            node, node.args[0], imported_names
+        )
+    return None
 
 
 def _unittest_vacuity_reasons(
     func: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> list[str]:
     """Rule 9: vacuous ``self.assert*`` spellings in one function body."""
+    imported_names = _own_import_module_names(func)
     reasons: list[str] = []
-    imported_names: set[str] = set()
-    for node in _own_nodes(func):
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and getattr(node, "value", None) is not None:
-            if _is_import_module_call(node.value):  # type: ignore[arg-type]
-                targets = node.targets if isinstance(node, ast.Assign) else [node.target]  # type: ignore[attr-defined]
-                for target in targets:
-                    if isinstance(target, ast.Name):
-                        imported_names.add(target.id)
     for node in _own_nodes(func):
         if not isinstance(node, ast.Call):
             continue
-        func_node = node.func
-        if not (
-            isinstance(func_node, ast.Attribute)
-            and isinstance(func_node.value, ast.Name)
-            and func_node.value.id == "self"
-        ):
-            continue
-        method = func_node.attr
-        if method == "assertTrue" and node.args:
-            arg = node.args[0]
-            if _is_callable_call(arg):
-                reasons.append(f"line {node.lineno}: self.assertTrue(callable(...))")
-            elif isinstance(arg, ast.Constant) and bool(arg.value):
-                reasons.append(f"line {node.lineno}: self.assertTrue({ast.unparse(arg)})")
-        elif method == "assertIsNotNone" and node.args:
-            arg = node.args[0]
-            if isinstance(arg, ast.Name) and arg.id in imported_names:
-                reasons.append(
-                    f"line {node.lineno}: self.assertIsNotNone({arg.id}) after import_module()"
-                )
-            elif isinstance(arg, ast.Name) and arg.id == "self":
-                pass
-            elif isinstance(arg, ast.Constant) and arg.value is not None:
-                reasons.append(f"line {node.lineno}: self.assertIsNotNone(constant)")
+        reason = _unittest_vacuity_for_call(node, imported_names)
+        if reason is not None:
+            reasons.append(reason)
     return reasons
 
 
@@ -1054,6 +1415,164 @@ def scan(root: Path = REPO_ROOT) -> ScanResult:
     )
 
 
+def _parse_scan_modules(
+    paths: list[Path], root: Path, scan_failures: dict[str, str]
+) -> dict[Path, ast.Module]:
+    trees: dict[Path, ast.Module] = {}
+    for path in paths:
+        try:
+            trees[path] = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError) as exc:
+            # Fail closed, naming the file: a module this interpreter cannot
+            # parse (e.g. 3.12+ syntax under CI's 3.11) would otherwise crash
+            # the whole gate with a scanner traceback instead of a finding.
+            scan_failures[path.relative_to(root).as_posix()] = (
+                f"{type(exc).__name__}: {exc}"
+            )
+    return trees
+
+
+def _callable_assert_lines(
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> list[str]:
+    asserts: list[ast.Assert] = [
+        node for node in _own_nodes(func) if isinstance(node, ast.Assert)
+    ]
+    return [
+        f"line {node.lineno}: {ast.unparse(node.test)}"
+        for node in asserts
+        if _is_callable_assert(node)
+    ]
+
+
+def _scan_function_rules(
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+    fn_id: str,
+    callable_asserts: dict[str, list[str]],
+    tautologies: dict[str, list[str]],
+    constants: dict[str, list[str]],
+) -> None:
+    per_assert = _callable_assert_lines(func)
+    if per_assert:
+        callable_asserts.setdefault(fn_id, []).extend(sorted(per_assert))
+    reasons = _tautology_reasons(func)
+    if reasons:
+        tautologies.setdefault(fn_id, []).extend(reasons)
+    constant_reasons = _constant_assert_reasons(func)
+    if constant_reasons:
+        constants.setdefault(fn_id, []).extend(constant_reasons)
+    vacuity = _unittest_vacuity_reasons(func)
+    if vacuity:
+        constants.setdefault(fn_id, []).extend(vacuity)
+
+
+def _scan_module_functions(
+    all_funcs: list[ast.FunctionDef | ast.AsyncFunctionDef],
+    module: str,
+    tree: ast.Module,
+    callable_asserts: dict[str, list[str]],
+    tautologies: dict[str, list[str]],
+    constants: dict[str, list[str]],
+) -> None:
+    # Rules 2-4/9 are per-assertion: scan *every* function in the module,
+    # not a reachability subset.  A hop-limited expansion (the earlier
+    # 2-3 hop ``_reachable_functions``) still lets a deeper helper hide
+    # ``assert callable(x)`` from the gate; the assignment is "scan all
+    # module functions".  Census at widening: zero additional violations
+    # tree-wide (the one live helper violation had been fixed), so the
+    # wider scan costs nothing today and cannot silently regain a hole.
+    # Reachability is retained only for the rule-8 excuse
+    # (``_has_no_assertion``), where call precision matters.
+    for func in all_funcs:
+        fn_id = f"{module}.{_qualname_for(tree, func)}"
+        _scan_function_rules(
+            func, fn_id, callable_asserts, tautologies, constants
+        )
+
+
+def _callable_only_assertion_count(
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> int | None:
+    asserts: list[ast.Assert] = [
+        node for node in ast.walk(func) if isinstance(node, ast.Assert)
+    ]
+    if asserts and all(_is_callable_assert(node) for node in asserts):
+        return len(asserts)
+    return None
+
+
+def _scan_test_row(
+    qualname: str,
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+    uncollectable_reason: str | None,
+    *,
+    module: str,
+    all_funcs: list[ast.FunctionDef | ast.AsyncFunctionDef],
+    uncollectable: dict[str, str],
+    callable_only: dict[str, int],
+    no_assertion: dict[str, str],
+) -> None:
+    test_id = f"{module}.{qualname}"
+    if uncollectable_reason is not None:
+        uncollectable[test_id] = uncollectable_reason
+    callable_only_count = _callable_only_assertion_count(func)
+    if callable_only_count is not None:
+        callable_only[test_id] = callable_only_count
+    verdict = _has_no_assertion(func, all_funcs)
+    if verdict is not None:
+        no_assertion[test_id] = verdict
+
+
+def _scan_module_tests(
+    test_rows: list[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, str | None]],
+    module: str,
+    all_funcs: list[ast.FunctionDef | ast.AsyncFunctionDef],
+    uncollectable: dict[str, str],
+    callable_only: dict[str, int],
+    no_assertion: dict[str, str],
+) -> None:
+    for qualname, func, uncollectable_reason in test_rows:
+        _scan_test_row(
+            qualname,
+            func,
+            uncollectable_reason,
+            module=module,
+            all_funcs=all_funcs,
+            uncollectable=uncollectable,
+            callable_only=callable_only,
+            no_assertion=no_assertion,
+        )
+
+
+def _scan_module_tree(
+    tree: ast.Module,
+    module: str,
+    *,
+    callable_only: dict[str, int],
+    tautologies: dict[str, list[str]],
+    constants: dict[str, list[str]],
+    uncollectable: dict[str, str],
+    callable_asserts: dict[str, list[str]],
+    module_entry_skips: dict[str, list[str]],
+    no_assertion: dict[str, str],
+) -> None:
+    entry_skips = _module_entry_skip_reasons(tree)
+    if entry_skips:
+        module_entry_skips[module] = entry_skips
+    all_funcs: list[ast.FunctionDef | ast.AsyncFunctionDef] = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    test_rows = list(_iter_test_functions(tree))
+    _scan_module_functions(
+        all_funcs, module, tree, callable_asserts, tautologies, constants
+    )
+    _scan_module_tests(
+        test_rows, module, all_funcs, uncollectable, callable_only, no_assertion
+    )
+
+
 @functools.lru_cache(maxsize=8)
 def _scan_cached(root: Path) -> ScanResult:
     callable_only: dict[str, int] = {}
@@ -1064,7 +1583,6 @@ def _scan_cached(root: Path) -> ScanResult:
     module_entry_skips: dict[str, list[str]] = {}
     no_assertion: dict[str, str] = {}
     scan_failures: dict[str, str] = {}
-    trees: dict[Path, ast.Module] = {}
     paths = list(_iter_modules(root))
     if root == REPO_ROOT:
         assert len(paths) >= MIN_SCANNED_MODULES, (
@@ -1072,70 +1590,20 @@ def _scan_cached(root: Path) -> ScanResult:
             "its scan roots or exclusions no longer match the suite, so every "
             "rule below would pass without scanning anything"
         )
-    for path in paths:
+    trees = _parse_scan_modules(paths, root, scan_failures)
+    for path, tree in trees.items():
         module = path.relative_to(root).as_posix().removesuffix(".py").replace("/", ".")
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError) as exc:
-            # Fail closed, naming the file: a module this interpreter cannot
-            # parse (e.g. 3.12+ syntax under CI's 3.11) would otherwise crash
-            # the whole gate with a scanner traceback instead of a finding.
-            scan_failures[path.relative_to(root).as_posix()] = (
-                f"{type(exc).__name__}: {exc}"
-            )
-            continue
-        trees[path] = tree
-        entry_skips = _module_entry_skip_reasons(tree)
-        if entry_skips:
-            module_entry_skips[module] = entry_skips
-        all_funcs: list[ast.FunctionDef | ast.AsyncFunctionDef] = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        ]
-        test_rows = list(_iter_test_functions(path, tree=tree))
-        # Rules 2-4/9 are per-assertion: scan *every* function in the module,
-        # not a reachability subset.  A hop-limited expansion (the earlier
-        # 2-3 hop ``_reachable_functions``) still lets a deeper helper hide
-        # ``assert callable(x)`` from the gate; the assignment is "scan all
-        # module functions".  Census at widening: zero additional violations
-        # tree-wide (the one live helper violation had been fixed), so the
-        # wider scan costs nothing today and cannot silently regain a hole.
-        # Reachability is retained only for the rule-8 excuse
-        # (``_has_no_assertion``), where call precision matters.
-        for fn in all_funcs:
-            fn_id = f"{module}.{_qualname_for(tree, fn)}"
-            asserts = [
-                node
-                for node in _own_nodes(fn)
-                if isinstance(node, ast.Assert)
-            ]
-            per_assert = [
-                f"line {node.lineno}: {ast.unparse(node.test)}"
-                for node in asserts
-                if _is_callable_assert(node)  # type: ignore[arg-type]
-            ]
-            if per_assert:
-                callable_asserts.setdefault(fn_id, []).extend(sorted(per_assert))
-            reasons = _tautology_reasons(fn)
-            if reasons:
-                tautologies.setdefault(fn_id, []).extend(reasons)
-            constant_reasons = _constant_assert_reasons(fn)
-            if constant_reasons:
-                constants.setdefault(fn_id, []).extend(constant_reasons)
-            vacuity = _unittest_vacuity_reasons(fn)
-            if vacuity:
-                constants.setdefault(fn_id, []).extend(vacuity)
-        for qualname, func, uncollectable_reason in test_rows:
-            test_id = f"{module}.{qualname}"
-            if uncollectable_reason is not None:
-                uncollectable[test_id] = uncollectable_reason
-            asserts = [node for node in ast.walk(func) if isinstance(node, ast.Assert)]
-            if asserts and all(_is_callable_assert(node) for node in asserts):
-                callable_only[test_id] = len(asserts)
-            verdict = _has_no_assertion(func, all_funcs)
-            if verdict is not None:
-                no_assertion[test_id] = verdict
+        _scan_module_tree(
+            tree,
+            module,
+            callable_only=callable_only,
+            tautologies=tautologies,
+            constants=constants,
+            uncollectable=uncollectable,
+            callable_asserts=callable_asserts,
+            module_entry_skips=module_entry_skips,
+            no_assertion=no_assertion,
+        )
     return ScanResult(
         callable_only,
         tautologies,
@@ -1149,6 +1617,57 @@ def _scan_cached(root: Path) -> ScanResult:
     )
 
 
+def _consider_qualname(
+    item: ast.FunctionDef | ast.AsyncFunctionDef,
+    prefix: str,
+    target: ast.FunctionDef | ast.AsyncFunctionDef,
+    best: tuple[int, str],
+    end_lineno_fn: Callable[[ast.AST], int],
+) -> tuple[int, str]:
+    if item is not target:
+        return best
+    qual = f"{prefix}{item.name}"
+    span = end_lineno_fn(item) - item.lineno
+    if span < best[0]:
+        return (span, qual)
+    return best
+
+
+def _walk_qualname_nodes(
+    body: list[ast.stmt],
+    prefix: str,
+    target: ast.FunctionDef | ast.AsyncFunctionDef,
+    best: tuple[int, str],
+    end_lineno_fn: Callable[[ast.AST], int],
+) -> tuple[int, str]:
+    for item in body:
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            best = _consider_qualname(
+                item, prefix, target, best, end_lineno_fn
+            )
+            best = _walk_qualname_nodes(
+                item.body,
+                f"{prefix}{item.name}.",
+                target,
+                best,
+                end_lineno_fn,
+            )
+        elif isinstance(item, ast.ClassDef):
+            best = _walk_qualname_nodes(
+                item.body,
+                f"{prefix}{item.name}.",
+                target,
+                best,
+                end_lineno_fn,
+            )
+    return best
+
+
+def _node_lineno(node: ast.AST) -> int:
+    lineno = getattr(node, "lineno", 0)
+    return lineno if isinstance(lineno, int) else 0
+
+
 def _qualname_for(
     tree: ast.Module, target: ast.FunctionDef | ast.AsyncFunctionDef
 ) -> str:
@@ -1157,21 +1676,14 @@ def _qualname_for(
 
     def walk(body: list[ast.stmt], prefix: str) -> None:
         nonlocal best
-        for item in body:
-            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if item is target:
-                    qual = f"{prefix}{item.name}"
-                    span = end_lineno(item) - item.lineno
-                    if span < best[0]:
-                        best = (span, qual)
-                walk(item.body, f"{prefix}{item.name}.")
-            elif isinstance(item, ast.ClassDef):
-                walk(item.body, f"{prefix}{item.name}.")
+        best = _walk_qualname_nodes(
+            body, prefix, target, best, end_lineno
+        )
 
     def end_lineno(node: ast.AST) -> int:
         return max(
-            (getattr(child, "lineno", node.lineno) for child in ast.walk(node)),  # type: ignore[attr-defined]
-            default=node.lineno,  # type: ignore[attr-defined]
+            (_node_lineno(child) for child in ast.walk(node)),
+            default=_node_lineno(node),
         )
 
     walk(tree.body, "")
@@ -1972,6 +2484,33 @@ def test_the_gate_records_an_unparseable_module_instead_of_crashing(
 
     assert set(result.scan_failures or {}) == {"test_probe_broken.py"}
     assert "SyntaxError" in (result.scan_failures or {})["test_probe_broken.py"]
+
+
+def test_the_gate_accepts_the_shared_case_wrapper_reexport(tmp_path: Path) -> None:
+    """The shared ``export_cases(globals(), cases)`` wrapper is a real re-export."""
+    (tmp_path / "_case_wrapper.py").write_text(
+        "def export_cases(namespace, cases):\n"
+        "    for name in dir(cases):\n"
+        "        if name.startswith(('Test', 'test_')):\n"
+        "            namespace[name] = getattr(cases, name)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "helpers_cases.py").write_text(
+        "class TestHelper:\n"
+        "    def test_it(self):\n"
+        "        assert sorted([2, 1]) == [1, 2]\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_wrapper.py").write_text(
+        "from ._case_wrapper import export_cases\n"
+        "from . import helpers_cases as _cases\n"
+        "export_cases(globals(), _cases)\n",
+        encoding="utf-8",
+    )
+
+    result = scan(tmp_path)
+
+    assert result.orphaned == {}
 
 
 def test_the_gate_keys_orphan_reachability_by_dotted_path(tmp_path: Path) -> None:
