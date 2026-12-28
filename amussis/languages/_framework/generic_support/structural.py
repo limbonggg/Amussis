@@ -11,6 +11,7 @@ from amussis.base.optional_deps import TREESITTER_EXTRAS_HINT
 from amussis.languages._framework.base.types import DetectorPhase
 
 if TYPE_CHECKING:
+    from amussis.engine.detectors.base import ComplexitySignal
     from amussis.languages._framework.base.types import LangRuntimeContract
     from amussis.languages._framework.treesitter import TreeSitterLangSpec
     from amussis.state_io import Issue
@@ -21,11 +22,66 @@ logger = logging.getLogger(__name__)
 _GOD_CLASS_GRAMMAR_UNAVAILABLE_REASON = "grammar_unavailable_god_class_extraction"
 
 
-def _make_structural_phase(
-    treesitter_spec: TreeSitterLangSpec | None = None,
-) -> DetectorPhase:
-    """Create a structural analysis phase for generic plugins."""
-    from amussis.base.output.terminal import log
+def _treesitter_complexity_signals(
+    treesitter_spec: TreeSitterLangSpec,
+) -> list[ComplexitySignal]:
+    from amussis.engine.detectors.base import ComplexitySignal
+    from amussis.languages._framework.treesitter import is_available
+
+    if not is_available():
+        return []
+    from amussis.languages._framework.treesitter.analysis.complexity_function_metrics import (
+        make_cyclomatic_complexity_compute,
+        make_long_functions_compute,
+        make_max_params_compute,
+    )
+    from amussis.languages._framework.treesitter.analysis.complexity_nesting import (
+        make_callback_depth_compute,
+        make_nesting_depth_compute,
+    )
+
+    return [
+        ComplexitySignal(
+            "nesting_depth",
+            None,
+            weight=3,
+            threshold=4,
+            compute=make_nesting_depth_compute(treesitter_spec),
+        ),
+        ComplexitySignal(
+            "long_functions",
+            None,
+            weight=3,
+            threshold=80,
+            compute=make_long_functions_compute(treesitter_spec),
+        ),
+        ComplexitySignal(
+            "cyclomatic_complexity",
+            None,
+            weight=2,
+            threshold=15,
+            compute=make_cyclomatic_complexity_compute(treesitter_spec),
+        ),
+        ComplexitySignal(
+            "many_params",
+            None,
+            weight=2,
+            threshold=7,
+            compute=make_max_params_compute(treesitter_spec),
+        ),
+        ComplexitySignal(
+            "callback_depth",
+            None,
+            weight=2,
+            threshold=3,
+            compute=make_callback_depth_compute(treesitter_spec),
+        ),
+    ]
+
+
+def _structural_signals(
+    treesitter_spec: TreeSitterLangSpec | None,
+) -> list[ComplexitySignal]:
     from amussis.engine.detectors.base import ComplexitySignal
 
     signals = [
@@ -36,67 +92,18 @@ def _make_structural_phase(
             threshold=0,
         ),
     ]
-
     if treesitter_spec is not None:
-        from amussis.languages._framework.treesitter import is_available
+        signals.extend(_treesitter_complexity_signals(treesitter_spec))
+    return signals
 
-        if is_available():
-            from amussis.languages._framework.treesitter.analysis.complexity_function_metrics import (
-                make_cyclomatic_complexity_compute,
-                make_long_functions_compute,
-                make_max_params_compute,
-            )
-            from amussis.languages._framework.treesitter.analysis.complexity_nesting import (
-                make_callback_depth_compute,
-                make_nesting_depth_compute,
-            )
 
-            signals.append(
-                ComplexitySignal(
-                    "nesting_depth",
-                    None,
-                    weight=3,
-                    threshold=4,
-                    compute=make_nesting_depth_compute(treesitter_spec),
-                )
-            )
-            signals.append(
-                ComplexitySignal(
-                    "long_functions",
-                    None,
-                    weight=3,
-                    threshold=80,
-                    compute=make_long_functions_compute(treesitter_spec),
-                )
-            )
-            signals.append(
-                ComplexitySignal(
-                    "cyclomatic_complexity",
-                    None,
-                    weight=2,
-                    threshold=15,
-                    compute=make_cyclomatic_complexity_compute(treesitter_spec),
-                )
-            )
-            signals.append(
-                ComplexitySignal(
-                    "many_params",
-                    None,
-                    weight=2,
-                    threshold=7,
-                    compute=make_max_params_compute(treesitter_spec),
-                )
-            )
-            signals.append(
-                ComplexitySignal(
-                    "callback_depth",
-                    None,
-                    weight=2,
-                    threshold=3,
-                    compute=make_callback_depth_compute(treesitter_spec),
-                )
-            )
+def _make_structural_phase(
+    treesitter_spec: TreeSitterLangSpec | None = None,
+) -> DetectorPhase:
+    """Create a structural analysis phase for generic plugins."""
+    from amussis.base.output.terminal import log
 
+    signals = _structural_signals(treesitter_spec)
     god_rules = god_rules_for(treesitter_spec)
 
     def run(
@@ -148,6 +155,60 @@ def make_god_extractor(treesitter_spec, file_finder, lang):
     return extractor
 
 
+def _attach_class_methods(classes: list, functions: list) -> None:
+    from collections import defaultdict
+
+    by_file = defaultdict(list)
+    for function in functions:
+        by_file[function.file].append(function)
+    for cls in classes:
+        cls_end = cls.line + cls.loc
+        for function in by_file.get(cls.file, []):
+            if cls.line <= function.line <= cls_end:
+                cls.methods.append(function)
+
+
+def _record_god_class_grammar_unavailable(
+    error: GrammarUnavailable, lang: LangRuntimeContract | None
+) -> None:
+    if lang is None:
+        return
+    from amussis.languages._framework.base.shared_phases_helpers import (
+        _record_detector_coverage,
+    )
+    from amussis.languages._framework.base.shared_phases_structural import (
+        STRUCTURAL_COVERAGE_DETECTOR,
+    )
+    from amussis.languages._framework.base.types import DetectorCoverageStatus
+
+    grammar = str(error.grammar)
+    cause = f" ({error.cause})" if error.cause is not None else ""
+    record = DetectorCoverageStatus(
+        detector=STRUCTURAL_COVERAGE_DETECTOR,
+        status="reduced",
+        confidence=0.0,
+        summary=(
+            f"Structural analysis: god-class extraction did not run for "
+            f"the '{grammar}' grammar{cause}."
+        ),
+        impact=(
+            "god-class findings are missing for this scan, so an absence "
+            "of god classes is not evidence that the codebase has none."
+        ),
+        remediation=(
+            f"Install a tree-sitter build that ships the {grammar} grammar "
+            f"({TREESITTER_EXTRAS_HINT}) and rerun scan."
+        ),
+        reason=_GOD_CLASS_GRAMMAR_UNAVAILABLE_REASON,
+    )
+    _record_detector_coverage(lang, record)
+    logger.warning(
+        "tree-sitter class extraction skipped for %s: %s",
+        grammar,
+        error.cause,
+    )
+
+
 def _extract_ts_classes(path, treesitter_spec, file_finder, lang=None):
     """Extract classes with methods populated via tree-sitter.
 
@@ -161,8 +222,6 @@ def _extract_ts_classes(path, treesitter_spec, file_finder, lang=None):
     wrong answer.
     """
     try:
-        from collections import defaultdict
-
         from amussis.languages._framework.treesitter.analysis.extractors import (
             ts_extract_classes,
             ts_extract_functions,
@@ -174,55 +233,13 @@ def _extract_ts_classes(path, treesitter_spec, file_finder, lang=None):
             return classes
 
         functions = ts_extract_functions(path, treesitter_spec, file_list)
-        by_file = defaultdict(list)
-        for function in functions:
-            by_file[function.file].append(function)
-        for cls in classes:
-            cls_end = cls.line + cls.loc
-            for function in by_file.get(cls.file, []):
-                if cls.line <= function.line <= cls_end:
-                    cls.methods.append(function)
-
+        _attach_class_methods(classes, functions)
         return classes
     except ImportError as exc:
         logger.debug("tree-sitter class extraction unavailable: %s", exc)
         return []
     except GrammarUnavailable as error:
-        if lang is not None:
-            from amussis.languages._framework.base.shared_phases_helpers import (
-                _record_detector_coverage,
-            )
-            from amussis.languages._framework.base.shared_phases_structural import (
-                STRUCTURAL_COVERAGE_DETECTOR,
-            )
-            from amussis.languages._framework.base.types import DetectorCoverageStatus
-
-            grammar = str(error.grammar)
-            cause = f" ({error.cause})" if error.cause is not None else ""
-            record = DetectorCoverageStatus(
-                detector=STRUCTURAL_COVERAGE_DETECTOR,
-                status="reduced",
-                confidence=0.0,
-                summary=(
-                    f"Structural analysis: god-class extraction did not run for "
-                    f"the '{grammar}' grammar{cause}."
-                ),
-                impact=(
-                    "god-class findings are missing for this scan, so an absence "
-                    "of god classes is not evidence that the codebase has none."
-                ),
-                remediation=(
-                    f"Install a tree-sitter build that ships the {grammar} grammar "
-                    f"({TREESITTER_EXTRAS_HINT}) and rerun scan."
-                ),
-                reason=_GOD_CLASS_GRAMMAR_UNAVAILABLE_REASON,
-            )
-            _record_detector_coverage(lang, record)
-            logger.warning(
-                "tree-sitter class extraction skipped for %s: %s",
-                grammar,
-                error.cause,
-            )
+        _record_god_class_grammar_unavailable(error, lang)
         return []
 
 

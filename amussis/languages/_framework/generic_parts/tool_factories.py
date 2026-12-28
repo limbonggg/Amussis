@@ -126,6 +126,43 @@ def _record_tool_failure_coverage(
     )
 
 
+def _resolve_phase_run_path(
+    cwd_fn: Callable[[Path, Any], Path] | None, path: Path, lang: Any
+) -> Path:
+    return cwd_fn(path, lang).resolve() if cwd_fn is not None else path
+
+
+def _tool_potential(result: ToolRunResult) -> int:
+    meta = result.meta if isinstance(result.meta, dict) else {}
+    meta_potential = meta.get("potential")
+    return meta_potential if isinstance(meta_potential, int) else 0
+
+
+def _empty_tool_metrics(smell_id: str, potential: int) -> dict[str, int]:
+    return {smell_id: potential} if potential > 0 else {}
+
+
+def _tool_phase_issues(
+    entries: list[dict[str, Any]],
+    smell_id: str,
+    *,
+    tier: int,
+    confidence: str,
+) -> list[Issue]:
+    return [
+        make_issue(
+            smell_id,
+            entry["file"],
+            tool_entry_name(entry, smell_id),
+            tier=tier,
+            confidence=str(entry.get("confidence") or confidence),
+            summary=str(entry.get("summary") or entry["message"]),
+            detail=_entry_issue_detail(entry),
+        )
+        for entry in entries
+    ]
+
+
 def make_tool_phase(
     label: str,
     cmd: str,
@@ -151,7 +188,7 @@ def make_tool_phase(
     )
 
     def run(path: Path, lang: Any) -> tuple[list[Issue], dict[str, int]]:
-        run_path = cwd_fn(path, lang).resolve() if cwd_fn is not None else path
+        run_path = _resolve_phase_run_path(cwd_fn, path, lang)
         run_result = run_tool_result(cmd, run_path, parser, capabilities=capabilities)
         if run_result.status == "error":
             _record_tool_failure_coverage(
@@ -166,27 +203,12 @@ def make_tool_phase(
             run_path,
             getattr(lang, "exclusions", ()) or (),
         )
-        meta = run_result.meta if isinstance(run_result.meta, dict) else {}
-        meta_potential = meta.get("potential")
-        potential = meta_potential if isinstance(meta_potential, int) else 0
-
-        if run_result.status == "empty":
-            return [], ({smell_id: potential} if potential > 0 else {})
-
-        if not entries:
-            return [], ({smell_id: potential} if potential > 0 else {})
-        issues = [
-            make_issue(
-                smell_id,
-                entry["file"],
-                tool_entry_name(entry, smell_id),
-                tier=tier,
-                confidence=str(entry.get("confidence") or confidence),
-                summary=str(entry.get("summary") or entry["message"]),
-                detail=_entry_issue_detail(entry),
-            )
-            for entry in entries
-        ]
+        potential = _tool_potential(run_result)
+        if run_result.status == "empty" or not entries:
+            return [], _empty_tool_metrics(smell_id, potential)
+        issues = _tool_phase_issues(
+            entries, smell_id, tier=tier, confidence=confidence
+        )
         return issues, {smell_id: potential if potential > 0 else len(entries)}
 
     return DetectorPhase(

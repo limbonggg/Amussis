@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
+from typing import NamedTuple, cast
 
 from . import state
 from ..base.types import LangConfig
@@ -202,19 +202,25 @@ def _specific_candidates(
     }
 
 
+class _CandidateScore(NamedTuple):
+    lang_name: str
+    source_count: int
+
+
 def _should_replace_winner(
-    lang_name: str,
-    count: int,
-    winner: str | None,
-    winner_count: int,
+    candidate: _CandidateScore,
+    winner: _CandidateScore | None,
     specific: set[str],
 ) -> bool:
     """Apply source-count ordering with the source-dependent tie-break."""
-    if count > winner_count:
+    winner_count = winner.source_count if winner is not None else 0
+    if candidate.source_count > winner_count:
         return True
-    if count != winner_count:
+    if candidate.source_count != winner_count:
         return False
-    return lang_name in specific and (winner is None or winner not in specific)
+    return candidate.lang_name in specific and (
+        winner is None or winner.lang_name not in specific
+    )
 
 
 def _dominant_candidate(
@@ -223,15 +229,15 @@ def _dominant_candidate(
     specific: set[str],
 ) -> str | None:
     """Pick the candidate with the most sources, ties broken by specificity."""
-    winner: str | None = None
-    winner_count = 0
+    winner: _CandidateScore | None = None
     for lang_name in sorted(candidates):
         count = file_counts[lang_name]
         if count <= 0:
             continue
-        if _should_replace_winner(lang_name, count, winner, winner_count, specific):
-            winner, winner_count = lang_name, count
-    return winner
+        candidate = _CandidateScore(lang_name, count)
+        if _should_replace_winner(candidate, winner, specific):
+            winner = candidate
+    return winner.lang_name if winner is not None else None
 
 
 def _multi_candidate_language(
@@ -279,6 +285,34 @@ def _detect_marker_exists(project_root: Path, marker: str) -> bool:
         return any(project_root.glob(marker_text))
     return False
 
+def _has_user_plugin_context(project_root: Path) -> bool:
+    return user_plugins_present() or user_plugins_present(project_root)
+
+
+def _has_source_dependent_marker(project_root: Path) -> bool:
+    return any(
+        _detect_marker_exists(project_root, marker)
+        for marker in _SOURCE_DEPENDENT_MARKERS
+    )
+
+
+def _static_matching_languages(project_root: Path) -> list[str]:
+    return [
+        lang_name
+        for lang_name, markers in LANG_MARKERS.items()
+        if any(
+            _detect_marker_exists(project_root, marker) for marker in markers
+        )
+    ]
+
+
+def _static_language_usable(lang_name: str, project_root: Path) -> bool:
+    if not load_single_plugin(lang_name):
+        return False
+    cfg = state.get(lang_name)
+    return cfg is not None and _file_count(cfg, project_root) > 0
+
+
 def _static_marker_match(project_root: Path) -> str | None:
     """Return the single language whose static markers match *project_root*.
 
@@ -290,29 +324,15 @@ def _static_marker_match(project_root: Path) -> str | None:
     active or scanned root.  Every one of those falls through to the
     plugin-loaded path.
     """
-    if user_plugins_present() or user_plugins_present(project_root):
+    if _has_user_plugin_context(project_root):
         return None
-    if any(
-        _detect_marker_exists(project_root, marker)
-        for marker in _SOURCE_DEPENDENT_MARKERS
-    ):
+    if _has_source_dependent_marker(project_root):
         return None
-
-    matches = [
-        lang_name
-        for lang_name, markers in LANG_MARKERS.items()
-        if any(
-            _detect_marker_exists(project_root, marker) for marker in markers
-        )
-    ]
+    matches = _static_matching_languages(project_root)
     if len(matches) != 1:
         return None
-
     lang_name = matches[0]
-    if not load_single_plugin(lang_name):
-        return None
-    cfg = state.get(lang_name)
-    if cfg is None or _file_count(cfg, project_root) == 0:
+    if not _static_language_usable(lang_name, project_root):
         return None
     return lang_name
 

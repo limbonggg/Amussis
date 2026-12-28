@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-import os
-import subprocess  # nosec B404
-import sys
 import tracemalloc
-from pathlib import Path
 
 from amussis.intelligence.review.context_holistic.budget import scan as scan_mod
-from amussis.tests._hermetic_state import child_sandbox_env
+from amussis.tests._process_probes import run_probe_script
 
 _FILES = 600
 _PEAK_CEILING_BYTES = 4 * 1024 * 1024
-_REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
 def _synthetic_corpus(count: int) -> dict[str, str]:
@@ -59,14 +54,7 @@ def test_abstractions_scan_peak_memory_does_not_scale_with_corpus() -> None:
         "test_context_holistic_budget_scan_memory import _measure_scan_peak\n"
         "print(_measure_scan_peak())\n"
     )
-    completed = subprocess.run(  # nosec B603
-        [sys.executable, "-c", script],
-        env={**os.environ, **child_sandbox_env()},
-        capture_output=True,
-        text=True,
-        check=True,
-        cwd=_REPO_ROOT,
-    )
+    completed = run_probe_script(script)
     peak = int(completed.stdout.strip())
     assert peak < _PEAK_CEILING_BYTES, (
         f"abstraction scan peaked at {peak} bytes for {_FILES} files"

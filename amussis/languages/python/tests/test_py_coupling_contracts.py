@@ -1,17 +1,9 @@
 """Tests for implicit mixin self-contract coupling detection."""
 
-from pathlib import Path
-
 from amussis.languages.python.detectors.coupling_contracts import (
     detect_implicit_mixin_contracts,
 )
-
-
-def _write(tmp_path: Path, rel: str, content: str) -> Path:
-    path = tmp_path / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content)
-    return path
+from amussis.tests.lang.common._source_writer import write_source as _write
 
 
 def test_detects_implicit_mixin_contract_dependencies(tmp_path):

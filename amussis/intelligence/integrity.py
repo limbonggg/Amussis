@@ -45,6 +45,14 @@ def is_subjective_review_open(issue: dict) -> bool:
     return issue.get("status") == "open" and is_assessment_request(issue)
 
 
+def _has_holistic_id_marker(candidate_id: str) -> bool:
+    return "::holistic_unreviewed" in candidate_id or "::holistic_stale" in candidate_id
+
+
+def _has_holistic_review_summary(summary: str) -> bool:
+    return "holistic" in summary and "review" in summary
+
+
 def is_holistic_subjective_issue(issue: dict, *, issue_id: str = "") -> bool:
     """Best-effort check for holistic subjective-review coverage issues.
 
@@ -52,21 +60,18 @@ def is_holistic_subjective_issue(issue: dict, *, issue_id: str = "") -> bool:
     holistic markers (backward compat) and the new dimension-level format.
     """
     candidate_id = str(issue.get("id") or issue_id or "")
-    if "::holistic_unreviewed" in candidate_id or "::holistic_stale" in candidate_id:
+    if _has_holistic_id_marker(candidate_id):
         return True
 
     summary = str(issue.get("summary", "") or "").lower()
-    if "holistic" in summary and "review" in summary:
+    if _has_holistic_review_summary(summary):
         return True
 
     detail = coerce_mapping(issue.get("detail"))
     if detail.get("holistic"):
         return True
 
-    if is_assessment_request(issue) and detail.get("dimension"):
-        return True
-
-    return False
+    return bool(is_assessment_request(issue) and detail.get("dimension"))
 
 
 def subjective_review_open_breakdown(
@@ -93,6 +98,26 @@ def subjective_review_open_breakdown(
     return total, reason_counts, dimension_counts
 
 
+def _resolved_strict_value(data: dict) -> float:
+    strict_value = coerce_number(data.get("strict"))
+    if strict_value is not None:
+        return strict_value
+    score_value = coerce_number(data.get("score"))
+    return 100.0 if score_value is None else score_value
+
+
+def _subjective_dimension_unassessed(data: dict) -> bool:
+    detectors = coerce_mapping(data.get("detectors"))
+    if "subjective_assessment" not in detectors:
+        return False
+    assessment_meta = coerce_mapping(detectors.get("subjective_assessment"))
+    if assessment_meta.get("placeholder"):
+        return True
+    strict_value = _resolved_strict_value(data)
+    issues = coerce_number(data.get("failing"), default=0.0)
+    return strict_value <= 0.0 and issues == 0
+
+
 def unassessed_subjective_dimensions(dim_scores: dict | None) -> list[str]:
     """Return subjective dimension display names that are still 0% placeholders."""
     if not dim_scores:
@@ -100,21 +125,7 @@ def unassessed_subjective_dimensions(dim_scores: dict | None) -> list[str]:
 
     unassessed: list[str] = []
     for name, info in dim_scores.items():
-        data = coerce_mapping(info)
-        detectors = coerce_mapping(data.get("detectors"))
-        if "subjective_assessment" not in detectors:
-            continue
-        assessment_meta = coerce_mapping(detectors.get("subjective_assessment"))
-        if assessment_meta.get("placeholder"):
+        if _subjective_dimension_unassessed(coerce_mapping(info)):
             unassessed.append(name)
-            continue
-        strict_value = coerce_number(data.get("strict"))
-        if strict_value is None:
-            score_value = coerce_number(data.get("score"))
-            strict_value = 100.0 if score_value is None else score_value
-        issues = coerce_number(data.get("failing"), default=0.0)
-        if strict_value <= 0.0 and issues == 0:
-            unassessed.append(name)
-
     unassessed.sort()
     return unassessed

@@ -18,51 +18,20 @@ from pathlib import Path
 
 import amussis.app.commands.scan.reporting.summary as summary_mod
 from amussis.base.rounding import display_score
-import amussis.engine._state.merge as merge_mod
-from amussis.engine.contracts.issues import make_issue
-from amussis.state import MergeScanOptions, empty_state
-
-SCAN_ONE_POTENTIALS = {"unused": 20, "cycles": 20, "dupes": 10}
-SCAN_TWO_POTENTIALS = {"unused": 20, "cycles": 12, "dupes": 10}
+from amussis.state import empty_state
+from amussis.tests._score_attribution_fixtures import (
+    SCAN_ONE_POTENTIALS,
+    SCAN_TWO_POTENTIALS,
+    issue as _issue,
+    merge_scan as _merge,
+    scan_one as _scan_one,
+    scan_two as _scan_two,
+)
 
 ATTEST = (
     "I understand this is not the intended workflow and I am intentionally "
     "skipping queue completion"
 )
-
-
-def _issue(detector: str, file: str, name: str) -> dict:
-    return make_issue(
-        detector,
-        file,
-        name,
-        tier=3,
-        confidence="medium",
-        summary="synthetic finding",
-    )
-
-
-def _scan_one() -> list[dict]:
-    return (
-        [_issue("unused", "a.py", f"n{index}") for index in range(2)]
-        + [_issue("unused", "b.py", f"n{index}") for index in range(2)]
-        + [_issue("cycles", "billing/x.py", f"n{index}") for index in range(3)]
-    )
-
-
-def _scan_two() -> list[dict]:
-    return [_issue("unused", "b.py", f"n{index}") for index in range(2)] + [
-        _issue("dupes", "dup.py", "n0")
-    ]
-
-
-def _merge(state: dict, issues: list[dict], **overrides) -> dict:
-    options = {
-        "lang": "python",
-        "potentials": dict(SCAN_ONE_POTENTIALS),
-    }
-    options.update(overrides)
-    return merge_mod.merge_scan(state, issues, MergeScanOptions(**options))
 
 
 def _two_scan_fixture() -> dict:

@@ -111,17 +111,9 @@ def _project(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
     return root, child_tmp, project_log, root / "tsconfig.amussis.json"
 
 
-def test_typescript_scan_and_detect_do_not_write_inside_the_project_tree(
-    tmp_path: Path,
+def _scan_reports_unused_issues(
+    tmp_path: Path, root: Path, env_extra: dict[str, str]
 ) -> None:
-    root, child_tmp, project_log, sentinel = _project(tmp_path)
-    sentinel_before = sentinel.read_text(encoding="utf-8")
-    checksum_before = tree_checksum(root, include_dir_mtime=True)
-    env_extra = {
-        "TMPDIR": str(child_tmp),
-        "TS_PROJECT_LOG": str(project_log),
-    }
-
     scan = run_child_python(
         tmp_path,
         root,
@@ -138,9 +130,6 @@ def test_typescript_scan_and_detect_do_not_write_inside_the_project_tree(
         env_extra=env_extra,
     )
     assert scan.returncode == 0, scan.stdout + scan.stderr
-    assert sentinel.read_text(encoding="utf-8") == sentinel_before
-    assert tree_checksum(root, include_dir_mtime=True) == checksum_before
-
     state = load_state(state_file(root))
     unused_issues = [
         issue
@@ -152,6 +141,10 @@ def test_typescript_scan_and_detect_do_not_write_inside_the_project_tree(
         "lib/lib.ts",
     }
 
+
+def _detect_reports_unused_entries(
+    tmp_path: Path, root: Path, env_extra: dict[str, str]
+) -> None:
     detect = run_child_python(
         tmp_path,
         root,
@@ -172,9 +165,11 @@ def test_typescript_scan_and_detect_do_not_write_inside_the_project_tree(
         "src/app.ts",
         "lib/lib.ts",
     }
-    assert sentinel.read_text(encoding="utf-8") == sentinel_before
-    assert tree_checksum(root, include_dir_mtime=True) == checksum_before
 
+
+def _assert_wrappers_stay_in_child_tmp(
+    root: Path, child_tmp: Path, project_log: Path
+) -> None:
     logged: list[Path] = []
     if project_log.exists():
         logged = [
@@ -192,3 +187,25 @@ def test_typescript_scan_and_detect_do_not_write_inside_the_project_tree(
         assert resolved.is_relative_to(child_root)
         assert not resolved.exists()
     assert any(path.name == "tsconfig.lib.json" for path in logged)
+
+
+def test_typescript_scan_and_detect_do_not_write_inside_the_project_tree(
+    tmp_path: Path,
+) -> None:
+    root, child_tmp, project_log, sentinel = _project(tmp_path)
+    sentinel_before = sentinel.read_text(encoding="utf-8")
+    checksum_before = tree_checksum(root, include_dir_mtime=True)
+    env_extra = {
+        "TMPDIR": str(child_tmp),
+        "TS_PROJECT_LOG": str(project_log),
+    }
+
+    _scan_reports_unused_issues(tmp_path, root, env_extra)
+    assert sentinel.read_text(encoding="utf-8") == sentinel_before
+    assert tree_checksum(root, include_dir_mtime=True) == checksum_before
+
+    _detect_reports_unused_entries(tmp_path, root, env_extra)
+    assert sentinel.read_text(encoding="utf-8") == sentinel_before
+    assert tree_checksum(root, include_dir_mtime=True) == checksum_before
+
+    _assert_wrappers_stay_in_child_tmp(root, child_tmp, project_log)

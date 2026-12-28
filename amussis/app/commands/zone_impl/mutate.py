@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from amussis.app.commands.helpers.attestation import (
@@ -11,8 +13,6 @@ from amussis.app.commands.helpers.attestation import (
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state_persistence import save_config_or_exit
-from amussis.base import config as config_mod
-from amussis.base.config import ConfigView
 from amussis.base.config.zone_scope import (
     ZoneOverrideConflictError,
     ZoneOverrideNotFoundError,
@@ -23,19 +23,22 @@ from amussis.base.config.zone_scope import (
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError, EXIT_USAGE, UsageError
-from amussis.base.output.terminal import colorize
 from amussis.engine.contracts.zones import FINDING_REMOVING_ZONE_VALUES
 
 from .common import (
     _VALID_ZONE_VALUES,
     _global_zone_value,
-    _invalid_global_sentence,
     _is_valid_zone_value,
     _open_issue_count,
     _operator_zone_view,
     _resolve_zone_target,
-    _warn_scores_may_be_stale,
     _zone_target_candidates,
+)
+from .mutation_rendering import (
+    _print_zone_adopt_result,
+    _print_zone_clear_result,
+    _print_zone_set_summary,
+    _report_missing_project_override,
 )
 from .operator_write import (
     _clear_global_override,
@@ -46,6 +49,92 @@ from .operator_write import (
     _require_zone_attestation,
     _zone_attestation,
 )
+
+
+@dataclass(frozen=True)
+class _ZoneAttestationEntry:
+    command: str
+    subject: str
+    attestation: str | None
+    affected: int
+
+
+def _record_zone_attestation(runtime, entry: _ZoneAttestationEntry) -> None:
+    if entry.attestation is None:
+        return
+    record_attested_lever(
+        runtime.state_path,
+        command=entry.command,
+        subject=entry.subject,
+        attestation=entry.attestation,
+        affected=entry.affected,
+    )
+
+
+def _project_override_key(candidates, view):
+    return next((key for _, key in candidates if key in view.project), None)
+
+
+def _adoptable_global_zone(filepath: str, key: str, view) -> str:
+    zone_value = _global_zone_value(view, key)
+    if zone_value is None:
+        raise UsageError(
+            f"No global override found for {key} to adopt. Only a global "
+            "(all-project) entry can be adopted; `amussis zone set` writes a "
+            "project entry."
+        )
+    if not _is_valid_zone_value(zone_value):
+        raise UsageError(
+            f"The global entry for {key} is '{zone_value}', which is not a "
+            "valid zone; scans and `zone show` ignore it. No override was "
+            f"moved or recorded. Remove it with "
+            f"`amussis zone clear --global {filepath}`."
+        )
+    if key in view.project:
+        raise UsageError(
+            f"This project already has a zone override for {key} "
+            f"('{view.project[key]}'); run `amussis zone clear {filepath}` "
+            "first, then adopt."
+        )
+    return zone_value
+
+
+def _apply_adopt_transform(
+    raw: Any,
+    *,
+    root: Path,
+    key: str,
+    filepath: str,
+    attestation: str | None,
+    defer_marker: bool,
+    config: dict,
+    adopted: list[str | None],
+) -> dict:
+    before = read_zone_overrides(raw, project_root=root)
+    actual = _global_zone_value(before, key)
+    adopted[0] = actual
+    if actual is not None and not _is_valid_zone_value(actual):
+        raise UsageError(
+            f"Could not adopt {key}: the global entry changed to "
+            f"'{actual}', which is not a valid zone; scans and "
+            "`zone show` ignore it. No override was moved. Remove it with "
+            f"`amussis zone clear --global {filepath}`."
+        )
+    actual_gated = actual is not None and actual in FINDING_REMOVING_ZONE_VALUES
+    if actual_gated and attestation is None:
+        show_attestation_requirement("Zone")
+        raise UsageError(
+            f"Could not adopt {key}: the global override changed to "
+            f"'{actual}' while this command was running, and adopting it "
+            "removes findings. No override was moved or recorded; rerun "
+            "with a valid --attest so the adoption is attested and "
+            "audited."
+        )
+    document = adopt_zone_override(raw, key, project_root=root)
+    if defer_marker:
+        config["needs_rescan"] = True
+        save_config_or_exit(config)
+    return document
 
 
 def zone_set(args: argparse.Namespace):
@@ -81,14 +170,9 @@ def zone_set(args: argparse.Namespace):
     previous_project = view.project.get(key)
 
     affected = _open_issue_count(runtime.state, key, resolved)
-    if attestation is not None:
-        record_attested_lever(
-            runtime.state_path,
-            command="zone set",
-            subject=key,
-            attestation=attestation,
-            affected=affected,
-        )
+    _record_zone_attestation(
+        runtime, _ZoneAttestationEntry("zone set", key, attestation, affected)
+    )
 
     config["needs_rescan"] = True
     save_config_or_exit(config)
@@ -96,48 +180,16 @@ def zone_set(args: argparse.Namespace):
         lambda raw: write_zone_override(raw, key, zone_value, project_root=root)
     )
 
-    print(f"  Set {key} → {zone_value} in this project")
-    print(colorize(f"  Project: {project_key}", "dim"))
-    if shadow_zone is not None:
-        if _is_valid_zone_value(shadow_zone):
-            print(
-                colorize(
-                    f"  Shadows the global override '{shadow_zone}' (applies "
-                    "to every project); remove it for all projects with "
-                    "`amussis zone clear --global <file>`.",
-                    "yellow",
-                )
-            )
-        else:
-            print(
-                colorize(
-                    f"  {_invalid_global_sentence(key, shadow_zone, filepath)}",
-                    "yellow",
-                )
-            )
-    if previous_project is not None and previous_project != zone_value:
-        print(
-            colorize(
-                f"  Replaced this project's previous override "
-                f"'{previous_project}'.",
-                "dim",
-            )
-        )
-    print(
-        colorize(
-            f"  Recorded in the operator config: {config_mod.operator_config_path()}"
-            " -- this project only.",
-            "dim",
-        )
+    _print_zone_set_summary(
+        key=key,
+        zone_value=zone_value,
+        project_key=project_key,
+        shadow_zone=shadow_zone,
+        previous_project=previous_project,
+        affected=affected,
+        config=config,
+        filepath=filepath,
     )
-    print(
-        colorize(
-            f"  {affected} open issue(s) on that file are re-zoned on the next "
-            "scan; their records stay in the state until then.",
-            "dim",
-        )
-    )
-    _warn_scores_may_be_stale(ConfigView.from_mapping(config))
 
 
 def zone_clear(args: argparse.Namespace):
@@ -161,58 +213,9 @@ def zone_clear(args: argparse.Namespace):
         _clear_global_override(filepath, config, candidates, view)
         return
 
-    override_key = next((key for _, key in candidates if key in view.project), None)
+    override_key = _project_override_key(candidates, view)
     if override_key is None:
-        existing = next((c for c, _ in candidates if c.exists()), None)
-        if existing is None:
-            raise UsageError(
-                f"No zone override for {filepath} in this project, and no such "
-                "file in the project."
-            )
-        if not existing.is_file():
-            raise UsageError(
-                f"Zone overrides apply to single files; {filepath} is a "
-                "directory."
-            )
-        global_key = next(
-            (
-                key
-                for _, key in candidates
-                if key in view.global_ or key in view.legacy
-            ),
-            None,
-        )
-        print(
-            colorize(
-                f"  No override found in this project for {candidates[0][1]}",
-                "yellow",
-            )
-        )
-        if global_key is not None:
-            global_zone = _global_zone_value(view, global_key)
-            if global_zone is not None and _is_valid_zone_value(global_zone):
-                print(
-                    colorize(
-                        f"  A global override '{global_zone}' applies to every "
-                        "project. Remove it everywhere with: "
-                        f"amussis zone clear --global {filepath}",
-                        "yellow",
-                    )
-                )
-                print(
-                    colorize(
-                        f"  To keep it only here instead: "
-                        f"amussis zone adopt {filepath}",
-                        "dim",
-                    )
-                )
-            elif global_zone is not None:
-                print(
-                    colorize(
-                        f"  {_invalid_global_sentence(global_key, global_zone, filepath)}",
-                        "yellow",
-                    )
-                )
+        _report_missing_project_override(filepath, candidates, view)
         return
 
     _require_operator_scope_target()
@@ -222,38 +225,13 @@ def zone_clear(args: argparse.Namespace):
     removal = _remove_zone_override(
         override_key, global_scope=False, project_root=root
     )
-
-    print(f"  Cleared override for {override_key} in this project")
-    print(colorize(f"  Project: {canonical_project_key(project_root=root)}", "dim"))
-    if removal.remaining_global is not None:
-        if _is_valid_zone_value(removal.remaining_global):
-            print(
-                colorize(
-                    f"  Global override '{removal.remaining_global}' remains "
-                    "and applies to every project again.",
-                    "yellow",
-                )
-            )
-        else:
-            print(
-                colorize(
-                    "  "
-                    + _invalid_global_sentence(
-                        override_key, removal.remaining_global, filepath
-                    ),
-                    "yellow",
-                )
-            )
-    else:
-        print(colorize("  The file is classified again on the next scan.", "dim"))
-    print(
-        colorize(
-            f"  Removed from the operator config: "
-            f"{config_mod.operator_config_path()}",
-            "dim",
-        )
+    _print_zone_clear_result(
+        override_key=override_key,
+        filepath=filepath,
+        root=root,
+        removal=removal,
+        config=config,
     )
-    _warn_scores_may_be_stale(ConfigView.from_mapping(config))
 
 
 def zone_adopt(args: argparse.Namespace):
@@ -274,27 +252,7 @@ def zone_adopt(args: argparse.Namespace):
     view = _operator_zone_view()
     _refuse_malformed_zone_overrides(view)
 
-    zone_value = _global_zone_value(view, key)
-    if zone_value is None:
-        raise UsageError(
-            f"No global override found for {key} to adopt. Only a global "
-            "(all-project) entry can be adopted; `amussis zone set` writes a "
-            "project entry."
-        )
-    if not _is_valid_zone_value(zone_value):
-        raise UsageError(
-            f"The global entry for {key} is '{zone_value}', which is not a "
-            "valid zone; scans and `zone show` ignore it. No override was "
-            f"moved or recorded. Remove it with "
-            f"`amussis zone clear --global {filepath}`."
-        )
-    if key in view.project:
-        raise UsageError(
-            f"This project already has a zone override for {key} "
-            f"('{view.project[key]}'); run `amussis zone clear {filepath}` "
-            "first, then adopt."
-        )
-
+    zone_value = _adoptable_global_zone(filepath, key, view)
     preflight_gated = zone_value in FINDING_REMOVING_ZONE_VALUES
     attestation = _zone_attestation(
         args,
@@ -306,15 +264,9 @@ def zone_adopt(args: argparse.Namespace):
     root = get_project_root()
     project_key = canonical_project_key(project_root=root)
     affected = _open_issue_count(runtime.state, key, resolved)
-
-    if attestation is not None:
-        record_attested_lever(
-            runtime.state_path,
-            command="zone adopt",
-            subject=key,
-            attestation=attestation,
-            affected=affected,
-        )
+    _record_zone_attestation(
+        runtime, _ZoneAttestationEntry("zone adopt", key, attestation, affected)
+    )
     defer_marker = not preflight_gated and attestation is None
     if not defer_marker:
         config["needs_rescan"] = True
@@ -323,31 +275,16 @@ def zone_adopt(args: argparse.Namespace):
     adopted: list[str | None] = [None]
 
     def _transform(raw: Any) -> dict:
-        before = read_zone_overrides(raw, project_root=root)
-        actual = _global_zone_value(before, key)
-        adopted[0] = actual
-        if actual is not None and not _is_valid_zone_value(actual):
-            raise UsageError(
-                f"Could not adopt {key}: the global entry changed to "
-                f"'{actual}', which is not a valid zone; scans and "
-                "`zone show` ignore it. No override was moved. Remove it with "
-                f"`amussis zone clear --global {filepath}`."
-            )
-        actual_gated = actual is not None and actual in FINDING_REMOVING_ZONE_VALUES
-        if actual_gated and attestation is None:
-            show_attestation_requirement("Zone")
-            raise UsageError(
-                f"Could not adopt {key}: the global override changed to "
-                f"'{actual}' while this command was running, and adopting it "
-                "removes findings. No override was moved or recorded; rerun "
-                "with a valid --attest so the adoption is attested and "
-                "audited."
-            )
-        document = adopt_zone_override(raw, key, project_root=root)
-        if defer_marker:
-            config["needs_rescan"] = True
-            save_config_or_exit(config)
-        return document
+        return _apply_adopt_transform(
+            raw,
+            root=root,
+            key=key,
+            filepath=filepath,
+            attestation=attestation,
+            defer_marker=defer_marker,
+            config=config,
+            adopted=adopted,
+        )
 
     try:
         _mutate_zone_overrides(_transform)
@@ -362,31 +299,11 @@ def zone_adopt(args: argparse.Namespace):
             "operator config changed while this command was running. Rerun it."
         ) from exc
 
-    print(
-        f"  Adopted global override for {key} → {adopted[0] or zone_value} "
-        "into this project"
+    _print_zone_adopt_result(
+        key=key,
+        adopted=adopted[0],
+        zone_value=zone_value,
+        project_key=project_key,
+        affected=affected,
+        config=config,
     )
-    print(colorize(f"  Project: {project_key}", "dim"))
-    print(
-        colorize(
-            "  Other projects stop inheriting this override: it now applies "
-            "only here; they classify the file by rules unless they have "
-            "their own override.",
-            "yellow",
-        )
-    )
-    print(
-        colorize(
-            f"  Recorded in the operator config: "
-            f"{config_mod.operator_config_path()}",
-            "dim",
-        )
-    )
-    print(
-        colorize(
-            f"  {affected} open issue(s) on that file are re-zoned on the next "
-            "scan; their records stay in the state until then.",
-            "dim",
-        )
-    )
-    _warn_scores_may_be_stale(ConfigView.from_mapping(config))

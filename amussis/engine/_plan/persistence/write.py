@@ -68,6 +68,68 @@ def _refuse_forward_incompatible_plan(
     )
 
 
+def _report_plan_write_failure(plan_path: Path, error: OSError) -> None:
+    logger.error("Failed to write plan to %s: %s", plan_path, error)
+    print(f"  Warning: Could not save plan: {error}", file=sys.stderr)
+
+
+def _prepare_plan_state(
+    plan: PlanModel | dict, plan_path: Path
+) -> tuple[dict[str, Any], bool]:
+    from amussis.engine.plan_state import rewrite_plan_refs
+    from amussis.engine.state_api import (
+        empty_state,
+        has_sibling_state_files,
+        load_state,
+        state_document_exists,
+        v4_rename_for,
+    )
+
+    legacy = plan_path.parent / "plan.json"
+    rename = (
+        v4_rename_for(plan_path)
+        if plan_path.exists() or legacy.exists()
+        else None
+    )
+    has_siblings = has_sibling_state_files(plan_path)
+    state = empty_state()
+    # Never gate this on plan_path.exists(): with the SQLite backend the JSON
+    # document is only a mirror. The state door's existence check knows about
+    # the active db; loading only when there is something to load also avoids
+    # consolidating a per-language sibling away as a side effect of a plan-only
+    # save. A standalone legacy plan file is not a state document.
+    if not _is_legacy_plan_file(plan_path) and state_document_exists(plan_path):
+        state = load_state(plan_path)
+    if rename is not None:
+        rewrite_plan_refs(plan, rename)
+    security_rename = _security_plan_rename(state)
+    if security_rename is not None:
+        rewrite_plan_refs(plan, security_rename)
+    state["plan"] = cast(PlanModel, plan)
+    return state, has_siblings
+
+
+def _store_plan_state(
+    state: dict[str, Any],
+    plan_path: Path,
+    *,
+    rotate_backup: bool,
+    stats_fresh: bool,
+) -> None:
+    from amussis.engine.state_api import save_state
+
+    try:
+        save_state(
+            state,
+            plan_path,
+            rotate_backup=rotate_backup,
+            stats_fresh=stats_fresh,
+        )
+    except OSError as ex:
+        _report_plan_write_failure(plan_path, ex)
+        raise
+
+
 def save_plan(
     plan: PlanModel | dict,
     path: Path | None = None,
@@ -92,64 +154,26 @@ def save_plan(
     plan["updated"] = utc_now()
     validate_plan(plan)
 
-    from amussis.engine.plan_state import rewrite_plan_refs
-    from amussis.engine.state_api import (
-        drain_pending_rotations,
-        empty_state,
-        load_state,
-        pending_rotation_mark,
-        save_state,
-        state_document_exists,
-        v4_rename_for,
-    )
-
     try:
         with plan_lock(plan_path):
-            rotation_mark = pending_rotation_mark()
-            legacy = plan_path.parent / "plan.json"
-            rename = (
-                v4_rename_for(plan_path)
-                if plan_path.exists() or legacy.exists()
-                else None
+            from amussis.engine.state_api import (
+                drain_pending_rotations,
+                pending_rotation_mark,
             )
-            from amussis.engine.state_api import has_sibling_state_files
 
-            has_siblings = has_sibling_state_files(plan_path)
-            state = empty_state()
-            # Never gate this on plan_path.exists(): with the SQLite backend
-            # the JSON document is only a mirror. The state door's existence
-            # check knows about the active db; loading only when there is
-            # something to load also avoids consolidating a per-language
-            # sibling away as a side effect of a plan-only save. A standalone
-            # legacy plan file is not a state document.
-            if not _is_legacy_plan_file(plan_path) and state_document_exists(
-                plan_path
-            ):
-                state = load_state(plan_path)
-            if rename is not None:
-                rewrite_plan_refs(plan, rename)
-            security_rename = _security_plan_rename(state)
-            if security_rename is not None:
-                rewrite_plan_refs(plan, security_rename)
-            state["plan"] = cast(PlanModel, plan)
-
-            try:
-                save_state(
-                    state,
-                    plan_path,
-                    rotate_backup=rotate_backup,
-                    stats_fresh=not has_siblings,
-                )
-            except OSError as ex:
-                logger.error("Failed to write plan to %s: %s", plan_path, ex)
-                print(f"  Warning: Could not save plan: {ex}", file=sys.stderr)
-                raise
+            rotation_mark = pending_rotation_mark()
+            state, has_siblings = _prepare_plan_state(plan, plan_path)
+            _store_plan_state(
+                state,
+                plan_path,
+                rotate_backup=rotate_backup,
+                stats_fresh=not has_siblings,
+            )
             drain_pending_rotations(rotation_mark)
     except CommandError as ex:
         cause = ex.__cause__
         if isinstance(cause, OSError):
-            logger.error("Failed to write plan to %s: %s", plan_path, cause)
-            print(f"  Warning: Could not save plan: {cause}", file=sys.stderr)
+            _report_plan_write_failure(plan_path, cause)
             raise cause from ex
         raise
 

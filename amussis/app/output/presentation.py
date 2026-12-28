@@ -14,6 +14,11 @@ from amussis.state_scoring import (
     MECHANICAL_WEIGHT_FRACTION, SUBJECTIVE_WEIGHT_FRACTION,
 )
 from amussis.state_io import StateModel, work_items_of
+from amussis.app.output.presentation_helpers import (
+    _print_weighted_drags,
+    _score_breakdown_entries,
+    _score_breakdown_fractions,
+)
 
 
 class _StateMod(Protocol):
@@ -363,14 +368,11 @@ def show_score_model_breakdown(
         return
 
     breakdown = scoring_mod.compute_health_breakdown(dim_scores)
-    mech_frac = float(breakdown.get("mechanical_fraction", 1.0) or 0.0)
-    subj_frac = float(breakdown.get("subjective_fraction", 0.0) or 0.0)
+    mech_frac, subj_frac = _score_breakdown_fractions(breakdown)
     mech_avg = coerce_number(breakdown.get("mechanical_avg"))
     subj_avg_raw = breakdown.get("subjective_avg")
     subj_avg = float(subj_avg_raw) if isinstance(subj_avg_raw, int | float) else None
-    entries = [
-        entry for entry in breakdown.get("entries", []) if isinstance(entry, dict)
-    ]
+    entries = _score_breakdown_entries(breakdown)
     if not entries:
         return
 
@@ -383,20 +385,7 @@ def show_score_model_breakdown(
     )
     drags = _sorted_weighted_drags(entries)
     if drags:
-        print(colorize_fn("    Biggest weighted drags:", "dim"))
-        for entry in drags[:5]:
-            name = str(entry.get("name", "unknown"))
-            score = display_score(float(entry.get("score", 0.0) or 0.0))
-            drag = float(entry.get("overall_drag", 0.0) or 0.0)
-            pool = str(entry.get("pool", "unknown"))
-            pool_share = float(entry.get("pool_share", 0.0) or 0.0) * 100
-            print(
-                colorize_fn(
-                    f"      - {safe_display(name, limit=0)}: -{drag:.2f} pts "
-                    f"(score {score:.1f}%, {pool_share:.1f}% of {pool} pool)",
-                    "dim",
-                )
-            )
+        _print_weighted_drags(drags, colorize_fn)
     print()
 
 

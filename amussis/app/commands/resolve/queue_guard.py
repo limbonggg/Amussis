@@ -58,6 +58,19 @@ def _resolve_target_ids(
     return resolved_ids
 
 
+def _cluster_has_open_member(cluster_id: str, clusters: dict, issues: dict) -> bool:
+    if cluster_id not in clusters:
+        return False
+    return any(
+        issues.get(member_id, {}).get("status") == Status.OPEN
+        for member_id in coerce_sequence(clusters[cluster_id].get("issue_ids"))
+    )
+
+
+def _issue_is_open(issue_id: str, issues: dict) -> bool:
+    return issue_id in issues and issues[issue_id].get("status") == Status.OPEN
+
+
 def _filter_open_or_cluster_targets(
     resolved_ids: set[str],
     *,
@@ -67,14 +80,8 @@ def _filter_open_or_cluster_targets(
     return {
         issue_id
         for issue_id in resolved_ids
-        if (
-            issue_id in clusters
-            and any(
-                issues.get(member_id, {}).get("status") == Status.OPEN
-                for member_id in coerce_sequence(clusters[issue_id].get("issue_ids"))
-            )
-        )
-        or (issue_id in issues and issues[issue_id].get("status") == Status.OPEN)
+        if _cluster_has_open_member(issue_id, clusters, issues)
+        or _issue_is_open(issue_id, issues)
     }
 
 
@@ -98,6 +105,60 @@ def _front_planned_issue_ids(
     return set(front)
 
 
+def _min_planned_position(
+    item_ids: set[str], positions: dict[str, int]
+) -> int | None:
+    planned_positions = [
+        positions[issue_id] for issue_id in item_ids if issue_id in positions
+    ]
+    if not planned_positions:
+        return None
+    return min(planned_positions)
+
+
+def _visible_queue_rows(
+    items: list[dict],
+    positions: dict[str, int],
+    target_ids: set[str],
+) -> tuple[dict[str, int], list[tuple[int, int]]]:
+    target_render_positions: dict[str, int] = {}
+    visible_rows: list[tuple[int, int]] = []
+    for item_position, item in enumerate(items):
+        _, item_ids = _front_item_ids(item)
+        target_here = target_ids.intersection(item_ids)
+        if target_here:
+            for target_id in target_here:
+                target_render_positions.setdefault(target_id, item_position)
+            continue
+        planned_position = _min_planned_position(item_ids, positions)
+        if planned_position is not None:
+            visible_rows.append((item_position, planned_position))
+    return target_render_positions, visible_rows
+
+
+def _has_visible_before(visible_positions: list[int], position: int) -> bool:
+    for visible_position in visible_positions:
+        if visible_position < position:
+            return True
+    return False
+
+
+def _is_blocked_target(
+    target_id: str,
+    target_render_positions: dict[str, int],
+    positions: dict[str, int],
+    visible_render_positions: list[int],
+    visible_queue_positions: list[int],
+) -> bool:
+    target_render_position = target_render_positions.get(target_id)
+    if target_render_position is not None:
+        return _has_visible_before(visible_render_positions, target_render_position)
+    queue_position = positions.get(target_id)
+    if queue_position is None:
+        return False
+    return _has_visible_before(visible_queue_positions, queue_position)
+
+
 def _visible_planned_predecessor_targets(
     items: list[dict],
     *,
@@ -114,35 +175,19 @@ def _visible_planned_predecessor_targets(
     positions = {
         issue_id: position for position, issue_id in enumerate(queue_order)
     }
-    visible_rows: list[tuple[int, int]] = []
-    target_render_positions: dict[str, int] = {}
-    for item_position, item in enumerate(items):
-        _, item_ids = _front_item_ids(item)
-        target_here = target_ids.intersection(item_ids)
-        if target_here:
-            for target_id in target_here:
-                target_render_positions.setdefault(target_id, item_position)
-            continue
-        planned_positions = [
-            positions[issue_id] for issue_id in item_ids if issue_id in positions
-        ]
-        if planned_positions:
-            visible_rows.append((item_position, min(planned_positions)))
-
+    target_render_positions, visible_rows = _visible_queue_rows(
+        items, positions, target_ids
+    )
+    visible_render_positions = [row[0] for row in visible_rows]
+    visible_queue_positions = [row[1] for row in visible_rows]
     blocked: set[str] = set()
     for target_id in target_ids:
-        target_render_position = target_render_positions.get(target_id)
-        if target_render_position is not None:
-            if any(
-                visible_position < target_render_position
-                for visible_position, _ in visible_rows
-            ):
-                blocked.add(target_id)
-            continue
-        queue_position = positions.get(target_id)
-        if queue_position is not None and any(
-            visible_queue_position < queue_position
-            for _, visible_queue_position in visible_rows
+        if _is_blocked_target(
+            target_id,
+            target_render_positions,
+            positions,
+            visible_render_positions,
+            visible_queue_positions,
         ):
             blocked.add(target_id)
     return blocked
@@ -179,21 +224,9 @@ def _print_queue_order_violation(front_id: str, out_of_order: set[str]) -> None:
     print(colorize("    amussis next                                  # see what's next\n", "dim"))
 
 
-def _check_queue_order_guard(
-    state: dict,
-    patterns: list[str],
-    status: str,
-    *,
-    plan_access: ResolvePlanAccess | None = None,
-) -> bool:
-    """Warn and block if resolving items not at the front of the plan queue.
-
-    The planned-front shortcut ignores only unplanned synthetic rows: a
-    visible row backed by ``queue_order`` still gates a target behind it,
-    including a served workflow action. Stale and unserved entries do not gate.
-    """
-    if status != Status.FIXED:
-        return False
+def _load_guard_plan(
+    plan_access: ResolvePlanAccess | None,
+) -> tuple[dict, list[str]] | None:
     resolved_plan_access = plan_access or load_resolve_plan_access()
     plan = resolved_plan_access.usable_plan(
         behavior="Queue-order enforcement is disabled until plan loading succeeds.",
@@ -202,11 +235,14 @@ def _check_queue_order_guard(
         _logger.debug(
             "queue order guard skipped because no usable living plan is available",
         )
-        return False
+        return None
     queue_order = coerce_sequence(plan.get("queue_order"))
     if not queue_order:
-        return False
+        return None
+    return plan, queue_order
 
+
+def _queue_guard_items(state: dict, plan: dict) -> list[dict]:
     ctx = queue_context(
         state, plan=plan, config=ConfigView.from_mapping(load_config())
     )
@@ -222,43 +258,72 @@ def _check_queue_order_guard(
     items = result["items"]
     if not plan.get("active_cluster"):
         items = collapse_clusters(items, plan)
-    if not items:
-        return False
+    return items
 
+
+def _state_issues(state: dict) -> dict:
+    return work_items_of(state) or coerce_mapping(state.get("issues"))
+
+
+def _resolved_guard_targets(
+    state: dict, patterns: list[str], plan: dict
+) -> tuple[set[str], dict, dict]:
     clusters = coerce_mapping(plan.get("clusters"))
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    issues = _state_issues(state)
     resolved_ids = _resolve_target_ids(state, patterns, clusters, plan)
     resolved_ids = _filter_open_or_cluster_targets(
         resolved_ids,
         clusters=clusters,
         issues=issues,
     )
-    if not resolved_ids:
-        return False
+    return resolved_ids, clusters, issues
 
+
+def _planned_visible_predecessors(
+    resolved_ids: set[str],
+    *,
+    items: list[dict],
+    queue_order: list[str],
+    issues: dict,
+) -> set[str] | None:
     resolved_issue_ids = {issue_id for issue_id in resolved_ids if issue_id in issues}
-    planned_visible_predecessors: set[str] = set()
-    if resolved_issue_ids:
-        planned_visible_predecessors = _visible_planned_predecessor_targets(
-            items,
-            queue_order=queue_order,
-            target_ids=resolved_ids,
-        )
-        planned_front_ids = _front_planned_issue_ids(
-            queue_order,
-            issues=issues,
-            depth=max(len(resolved_issue_ids), 1),
-        )
-        if resolved_issue_ids <= planned_front_ids and not planned_visible_predecessors:
-            return False
+    if not resolved_issue_ids:
+        return set()
+    planned_visible_predecessors = _visible_planned_predecessor_targets(
+        items,
+        queue_order=queue_order,
+        target_ids=resolved_ids,
+    )
+    planned_front_ids = _front_planned_issue_ids(
+        queue_order,
+        issues=issues,
+        depth=max(len(resolved_issue_ids), 1),
+    )
+    if resolved_issue_ids <= planned_front_ids and not planned_visible_predecessors:
+        return None
+    return planned_visible_predecessors
 
+
+def _front_item_and_ids(
+    items: list[dict], resolved_ids: set[str]
+) -> tuple[str, set[str]]:
     prefix_depth = max(len(resolved_ids), 1)
     front_ids: set[str] = set()
     front_id = items[0]["id"]
     for item in items[:prefix_depth]:
         _, item_ids = _front_item_ids(item)
         front_ids.update(item_ids)
+    return front_id, front_ids
 
+
+def _out_of_order_ids(
+    resolved_ids: set[str],
+    planned_visible_predecessors: set[str],
+    *,
+    clusters: dict,
+    issues: dict,
+    front_ids: set[str],
+) -> set[str]:
     out_of_order = resolved_ids - front_ids
     out_of_order.update(planned_visible_predecessors)
     _prune_front_covered_clusters(
@@ -267,14 +332,65 @@ def _check_queue_order_guard(
         issues=issues,
         front_ids=front_ids,
     )
+    return out_of_order
+
+
+def _focused_cluster_ids(plan: dict, clusters: dict) -> set[str]:
     # Focus is an explicit operator scoping decision: with an active cluster,
     # its members may resolve in any order. The guard's discipline — plan
     # order across the queue — is unchanged for everything unfocused.
     active = plan.get("active_cluster")
-    if active and active in clusters:
-        focused_ids = set(coerce_sequence(clusters[active].get("issue_ids")))
-        focused_ids.add(active)
-        out_of_order -= focused_ids
+    if not (active and active in clusters):
+        return set()
+    focused_ids = set(coerce_sequence(clusters[active].get("issue_ids")))
+    focused_ids.add(active)
+    return focused_ids
+
+
+def _check_queue_order_guard(
+    state: dict,
+    patterns: list[str],
+    status: str,
+    *,
+    plan_access: ResolvePlanAccess | None = None,
+) -> bool:
+    """Warn and block if resolving items not at the front of the plan queue.
+
+    The planned-front shortcut ignores only unplanned synthetic rows: a
+    visible row backed by ``queue_order`` still gates a target behind it,
+    including a served workflow action. Stale and unserved entries do not gate.
+    """
+    if status != Status.FIXED:
+        return False
+    loaded = _load_guard_plan(plan_access)
+    if loaded is None:
+        return False
+    plan, queue_order = loaded
+    items = _queue_guard_items(state, plan)
+    if not items:
+        return False
+    resolved_ids, clusters, issues = _resolved_guard_targets(
+        state, patterns, plan
+    )
+    if not resolved_ids:
+        return False
+    planned_visible_predecessors = _planned_visible_predecessors(
+        resolved_ids,
+        items=items,
+        queue_order=queue_order,
+        issues=issues,
+    )
+    if planned_visible_predecessors is None:
+        return False
+    front_id, front_ids = _front_item_and_ids(items, resolved_ids)
+    out_of_order = _out_of_order_ids(
+        resolved_ids,
+        planned_visible_predecessors,
+        clusters=clusters,
+        issues=issues,
+        front_ids=front_ids,
+    )
+    out_of_order -= _focused_cluster_ids(plan, clusters)
     if not out_of_order:
         return False
 

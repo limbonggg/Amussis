@@ -7,13 +7,8 @@ Upgraded from generic_lang to full class-based plugin.
 from __future__ import annotations
 
 from amussis.base.discovery.paths import get_area
-from amussis.languages._framework.base.phase_builders import (
-    detector_phase_security,
-    detector_phase_signature,
-    detector_phase_test_coverage,
-    shared_subjective_duplicates_tail,
-)
-from amussis.languages._framework.base.types import DetectorPhase, LangConfig
+from amussis.languages._framework.base.plugin_phases import build_full_plugin_phases
+from amussis.languages._framework.base.types import LangConfig
 from amussis.languages._framework.generic_support.core import make_tool_phase
 from amussis.languages._framework.registry.registration import register_full_plugin
 from amussis.languages._framework.registry.state import register_lang_hooks
@@ -52,35 +47,28 @@ class GoConfig(LangConfig):
             build_dep_graph=build_go_dep_graph,
             entry_patterns=GO_ENTRY_PATTERNS,
             barrel_names=set(),
-            phases=[
-                DetectorPhase(
-                    "Structural analysis",
-                    phase_structural,
-                    detector_ids=("structural", "flat_dirs", "satd"),
-                ),
-                DetectorPhase(
-                    "Coupling + cycles + orphaned",
-                    phase_coupling,
-                    detector_ids=("single_use", "cycles", "orphaned"),
-                ),
-                make_tool_phase(
-                    "golangci-lint",
-                    "golangci-lint run --output.json.path stdout --show-stats=false",
-                    "golangci",
-                    "golangci_lint",
-                    tier=2,
-                    capabilities=("reads_project_config", "executes_project_build"),
-                ),
-                make_tool_phase(
-                    "go vet", "go vet ./...", "gnu", "vet_error", tier=3,
-                    capabilities=("reads_project_config", "executes_project_build"),
-                ),
-                *all_treesitter_phases("go"),
-                detector_phase_signature(),
-                detector_phase_test_coverage(),
-                detector_phase_security(),
-                *shared_subjective_duplicates_tail(),
-            ],
+            phases=build_full_plugin_phases(
+                phase_structural,
+                phase_coupling,
+                middle_phases=[
+                    make_tool_phase(
+                        "golangci-lint",
+                        "golangci-lint run --output.json.path stdout --show-stats=false",
+                        "golangci",
+                        "golangci_lint",
+                        tier=2,
+                        capabilities=(
+                            "reads_project_config",
+                            "executes_project_build",
+                        ),
+                    ),
+                    make_tool_phase(
+                        "go vet", "go vet ./...", "gnu", "vet_error", tier=3,
+                        capabilities=("reads_project_config", "executes_project_build"),
+                    ),
+                    *all_treesitter_phases("go"),
+                ],
+            ),
             fixers={},
             get_area=get_area,
             detect_commands=get_detect_commands(),

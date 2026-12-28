@@ -40,6 +40,7 @@ from amussis.base.config.trust import (
     trusted_plugin_pins,
     untrust_plugin_path,
 )
+from amussis.base.exception_sets import CommandError
 from amussis.languages._framework.registry import discovery as discovery_mod
 
 
@@ -1329,13 +1330,8 @@ class TestOperatorConfigWriteFailure:
             operator_file_mod.write_operator_config(target, "{}")
 
         assert len(opened) == 1
-        try:
+        with pytest.raises(OSError):
             os.fstat(opened[0])
-        except OSError:
-            pass
-        else:
-            os.close(opened[0])
-            pytest.fail("fdopen failure leaked the raw file descriptor")
         assert list(target.parent.iterdir()) == []
 
 
@@ -1371,15 +1367,16 @@ class TestConcurrentOperatorSaves:
             payload = {**base, key: value}
             try:
                 start.wait()
-            except threading.BrokenBarrierError:
-                pass
+            except threading.BrokenBarrierError as exc:
+                failures.append(f"{key}: start barrier broken: {exc!r}")
+                return
             for _attempt in range(4):
                 try:
                     save_operator_config(payload, operator_file)
                     return
                 except OSError:
                     continue
-                except Exception as exc:
+                except CommandError as exc:
                     failures.append(f"{key}: {exc!r}")
                     return
             failures.append(f"{key}: not converged after retries")

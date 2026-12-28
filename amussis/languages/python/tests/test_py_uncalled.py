@@ -6,26 +6,12 @@ from pathlib import Path
 
 from amussis.languages.python.detectors.deps import build_dep_graph
 from amussis.languages.python.detectors.uncalled import detect_uncalled_functions
-
-
-def _graph_entry(*, imports: set[str] | None = None) -> dict:
-    return {
-        "imports": imports or set(),
-        "importers": set(),
-        "importer_count": 0,
-        "import_count": 0,
-    }
-
-
-def _write(path: Path, content: str) -> str:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content)
-    return str(path)
+from amussis.languages.python.tests._detector_helpers import graph_entry, write_source
 
 
 def test_detects_uncalled_private_function(tmp_path: Path):
     """A _private function with zero callers should be detected."""
-    f = _write(
+    f = write_source(
         tmp_path / "module.py",
         """\
 def public():
@@ -38,7 +24,7 @@ def _dead_function():
     return x + y + z
 """,
     )
-    graph = {f: _graph_entry()}
+    graph = {f: graph_entry()}
     entries, total = detect_uncalled_functions(tmp_path, graph)
 
     assert len(entries) == 1
@@ -48,7 +34,7 @@ def _dead_function():
 
 def test_called_within_same_file_not_detected(tmp_path: Path):
     """A _private function called within the same file should NOT be detected."""
-    f = _write(
+    f = write_source(
         tmp_path / "module.py",
         """\
 def _helper():
@@ -61,7 +47,7 @@ def main():
     return _helper()
 """,
     )
-    graph = {f: _graph_entry()}
+    graph = {f: graph_entry()}
     entries, _ = detect_uncalled_functions(tmp_path, graph)
 
     assert entries == []
@@ -69,7 +55,7 @@ def main():
 
 def test_imported_by_another_file_not_detected(tmp_path: Path):
     """A _private function imported by another file should NOT be detected."""
-    target = _write(
+    target = write_source(
         tmp_path / "helpers.py",
         """\
 def _useful_helper():
@@ -79,7 +65,7 @@ def _useful_helper():
     return x + y + z
 """,
     )
-    consumer = _write(
+    consumer = write_source(
         tmp_path / "service.py",
         """\
 from helpers import _useful_helper
@@ -89,8 +75,8 @@ def run():
 """,
     )
     graph = {
-        target: _graph_entry(),
-        consumer: _graph_entry(imports={target}),
+        target: graph_entry(),
+        consumer: graph_entry(imports={target}),
     }
     entries, _ = detect_uncalled_functions(tmp_path, graph)
 
@@ -99,7 +85,7 @@ def run():
 
 def test_attribute_reference_not_detected(tmp_path: Path):
     """A _private function referenced via module._private_func should NOT be detected."""
-    target = _write(
+    target = write_source(
         tmp_path / "helpers.py",
         """\
 def _internal_impl():
@@ -109,7 +95,7 @@ def _internal_impl():
     return x + y + z
 """,
     )
-    consumer = _write(
+    consumer = write_source(
         tmp_path / "service.py",
         """\
 import helpers
@@ -119,8 +105,8 @@ def run():
 """,
     )
     graph = {
-        target: _graph_entry(),
-        consumer: _graph_entry(imports={target}),
+        target: graph_entry(),
+        consumer: graph_entry(imports={target}),
     }
     entries, _ = detect_uncalled_functions(tmp_path, graph)
 
@@ -129,7 +115,7 @@ def run():
 
 def test_dunder_not_detected(tmp_path: Path):
     """__dunder__ methods should NOT be detected even with zero callers."""
-    f = _write(
+    f = write_source(
         tmp_path / "module.py",
         """\
 def __custom_dunder__():
@@ -139,7 +125,7 @@ def __custom_dunder__():
     return x + y + z
 """,
     )
-    graph = {f: _graph_entry()}
+    graph = {f: graph_entry()}
     entries, _ = detect_uncalled_functions(tmp_path, graph)
 
     assert entries == []
@@ -147,7 +133,7 @@ def __custom_dunder__():
 
 def test_public_function_not_detected(tmp_path: Path):
     """Public functions (no underscore prefix) should NOT be detected — out of scope for MVP."""
-    f = _write(
+    f = write_source(
         tmp_path / "module.py",
         """\
 def orphan_public():
@@ -157,7 +143,7 @@ def orphan_public():
     return x + y + z
 """,
     )
-    graph = {f: _graph_entry()}
+    graph = {f: graph_entry()}
     entries, _ = detect_uncalled_functions(tmp_path, graph)
 
     assert entries == []
@@ -165,7 +151,7 @@ def orphan_public():
 
 def test_decorated_function_not_detected(tmp_path: Path):
     """Decorated functions should NOT be detected (could be registered via framework)."""
-    f = _write(
+    f = write_source(
         tmp_path / "module.py",
         """\
 import pytest
@@ -178,7 +164,7 @@ def _helper():
     return x + y + z
 """,
     )
-    graph = {f: _graph_entry()}
+    graph = {f: graph_entry()}
     entries, _ = detect_uncalled_functions(tmp_path, graph)
 
     assert entries == []
@@ -186,7 +172,7 @@ def _helper():
 
 def test_test_file_skipped(tmp_path: Path):
     """Functions in test files should NOT be detected."""
-    f = _write(
+    f = write_source(
         tmp_path / "tests" / "test_module.py",
         """\
 def _test_helper():
@@ -196,7 +182,7 @@ def _test_helper():
     return x + y + z
 """,
     )
-    graph = {f: _graph_entry()}
+    graph = {f: graph_entry()}
     entries, _ = detect_uncalled_functions(tmp_path, graph)
 
     assert entries == []
@@ -204,7 +190,7 @@ def _test_helper():
 
 def test_entry_point_file_skipped(tmp_path: Path):
     """Functions in entry-point files (cli.py, __main__.py, etc.) should NOT be detected."""
-    f = _write(
+    f = write_source(
         tmp_path / "cli.py",
         """\
 def _setup():
@@ -214,7 +200,7 @@ def _setup():
     return x + y + z
 """,
     )
-    graph = {f: _graph_entry()}
+    graph = {f: graph_entry()}
     entries, _ = detect_uncalled_functions(tmp_path, graph)
 
     assert entries == []
@@ -222,14 +208,14 @@ def _setup():
 
 def test_trivial_function_not_detected(tmp_path: Path):
     """Functions with body <= 3 lines should NOT be detected (too trivial to flag)."""
-    f = _write(
+    f = write_source(
         tmp_path / "module.py",
         """\
 def _tiny():
     return 42
 """,
     )
-    graph = {f: _graph_entry()}
+    graph = {f: graph_entry()}
     entries, _ = detect_uncalled_functions(tmp_path, graph)
 
     assert entries == []
@@ -237,7 +223,7 @@ def _tiny():
 
 def test_method_inside_class_not_detected(tmp_path: Path):
     """Methods inside classes should NOT be detected (top-level only)."""
-    f = _write(
+    f = write_source(
         tmp_path / "module.py",
         """\
 class MyClass:
@@ -248,7 +234,7 @@ class MyClass:
         return x + y + z
 """,
     )
-    graph = {f: _graph_entry()}
+    graph = {f: graph_entry()}
     entries, _ = detect_uncalled_functions(tmp_path, graph)
 
     assert entries == []
@@ -256,7 +242,7 @@ class MyClass:
 
 def test_multiple_files_cross_reference(tmp_path: Path):
     """A dead _private in file A should be detected even when file B has its own _privates."""
-    file_a = _write(
+    file_a = write_source(
         tmp_path / "a.py",
         """\
 def _dead_in_a():
@@ -266,7 +252,7 @@ def _dead_in_a():
     return x + y + z
 """,
     )
-    file_b = _write(
+    file_b = write_source(
         tmp_path / "b.py",
         """\
 def _alive_in_b():
@@ -280,8 +266,8 @@ def caller():
 """,
     )
     graph = {
-        file_a: _graph_entry(),
-        file_b: _graph_entry(),
+        file_a: graph_entry(),
+        file_b: graph_entry(),
     }
     entries, _ = detect_uncalled_functions(tmp_path, graph)
 
@@ -291,7 +277,7 @@ def caller():
 
 def test_reexported_via_alias_not_detected(tmp_path: Path):
     """A _private function re-exported via `from mod import _foo as foo` should NOT be detected."""
-    impl = _write(
+    impl = write_source(
         tmp_path / "internal.py",
         """\
 def _real_implementation():
@@ -301,15 +287,15 @@ def _real_implementation():
     return x + y + z
 """,
     )
-    barrel = _write(
+    barrel = write_source(
         tmp_path / "__init__.py",
         """\
 from internal import _real_implementation as real_implementation
 """,
     )
     graph = {
-        impl: _graph_entry(),
-        barrel: _graph_entry(imports={impl}),
+        impl: graph_entry(),
+        barrel: graph_entry(imports={impl}),
     }
     entries, _ = detect_uncalled_functions(tmp_path, graph)
 
@@ -342,16 +328,16 @@ def test_denominator_counts_all_files_checked_not_candidates(tmp_path: Path):
     can collapse the denominator — the detector then degrades scoring
     integrity instead of reporting a clean rate.
     """
-    dead = _write(
+    dead = write_source(
         tmp_path / "module.py",
         "def _dead():\n    x = 1\n    y = 2\n    return x + y\n",
     )
-    clean = _write(
+    clean = write_source(
         tmp_path / "clean.py",
         "def used():\n    return 2\n",
     )
-    empty = _write(tmp_path / "empty_mod.py", "x = 3\n")
-    graph = {dead: _graph_entry(), clean: _graph_entry(), empty: _graph_entry()}
+    empty = write_source(tmp_path / "empty_mod.py", "x = 3\n")
+    graph = {dead: graph_entry(), clean: graph_entry(), empty: graph_entry()}
     entries, total = detect_uncalled_functions(tmp_path, graph)
 
     assert total == 3

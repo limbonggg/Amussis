@@ -99,6 +99,41 @@ def _validate_fixed_note(args: argparse.Namespace) -> bool:
     return bool(isinstance(note, str) and note.strip())
 
 
+def _locked_plan_for_guard(locked_plan_access) -> dict | None:
+    if isinstance(locked_plan_access.plan, dict) and not locked_plan_access.degraded:
+        return locked_plan_access.plan
+    return None
+
+
+def _run_queue_order_guard(state: dict, args: argparse.Namespace, locked_plan_access) -> None:
+    if getattr(args, "force_resolve", False):
+        return
+    if _check_queue_order_guard(
+        state,
+        args.patterns,
+        args.status,
+        plan_access=locked_plan_access,
+    ):
+        raise PlanGateBlockedError(
+            "Queue order guard refused the resolve; clear the queue head first."
+        )
+
+
+def _run_triage_guard(
+    state: dict, args: argparse.Namespace, locked_plan_access
+) -> None:
+    if args.status != Status.FIXED:
+        return
+    require_triage_current_or_exit(
+        state=state,
+        plan=_locked_plan_for_guard(locked_plan_access),
+        patterns=args.patterns,
+        bypass=bool(getattr(args, "force_resolve", False)),
+        attest=getattr(args, "attest", "") or "",
+        note=getattr(args, "note", "") or "",
+    )
+
+
 def _run_guards(
     state: dict,
     args: argparse.Namespace,
@@ -121,31 +156,9 @@ def _run_guards(
         _refuse_protected_targets(
             state, args, plan_access=locked_plan_access, protected_ids=protected_ids
         )
-    if not getattr(args, "force_resolve", False):
-        if _check_queue_order_guard(
-            state,
-            args.patterns,
-            args.status,
-            plan_access=locked_plan_access,
-        ):
-            raise PlanGateBlockedError(
-                "Queue order guard refused the resolve; clear the queue head first."
-            )
-
+    _run_queue_order_guard(state, args, locked_plan_access)
     if args.status == Status.FIXED:
-        require_triage_current_or_exit(
-            state=state,
-            plan=(
-                locked_plan_access.plan
-                if isinstance(locked_plan_access.plan, dict)
-                and not locked_plan_access.degraded
-                else None
-            ),
-            patterns=args.patterns,
-            bypass=bool(getattr(args, "force_resolve", False)),
-            attest=getattr(args, "attest", "") or "",
-            note=getattr(args, "note", "") or "",
-        )
+        _run_triage_guard(state, args, locked_plan_access)
 
 
 class _ResolveOutcome(NamedTuple):
@@ -232,13 +245,7 @@ def _refuse_protected_targets(
         )
 
 
-def cmd_resolve(args: argparse.Namespace) -> None:
-    """Resolve issue(s) matching one or more patterns.
-
-    ``plan resolve`` attaches ``args.plan_save_transaction`` when its
-    synthetic half already saved the plan in this invocation; the living-plan
-    save then joins that transaction instead of rotating ``.bak`` again.
-    """
+def _validate_resolve_request(args: argparse.Namespace) -> str | None:
     _validate_verdict_inputs(args)
     attestation = getattr(args, "attest", None)
     _validate_resolve_inputs(args, attestation)
@@ -247,9 +254,22 @@ def cmd_resolve(args: argparse.Namespace) -> None:
             "--status fixed requires --note describing the fix.",
             exit_code=EXIT_USAGE,
         )
+    return attestation
 
-    state_file = state_path(args)
-    plan_access = load_resolve_plan_access()
+
+def _rotate_resolve_backup(save_transaction, state_file: str) -> bool:
+    return not (
+        save_transaction is not None and save_transaction.rotated_at(state_file)
+    )
+
+
+def _execute_resolve_state(
+    args: argparse.Namespace,
+    attestation: str | None,
+    *,
+    state_file: str,
+    plan_access,
+) -> _ResolveOutcome:
     save_transaction = getattr(args, "plan_save_transaction", None)
     outcome = mutate_state_or_exit(
         lambda state: _apply_resolve(
@@ -259,45 +279,55 @@ def cmd_resolve(args: argparse.Namespace) -> None:
             plan_access=plan_access,
         ),
         state_file,
-        rotate_backup=not (
-            save_transaction is not None
-            and save_transaction.rotated_at(state_file)
-        ),
+        rotate_backup=_rotate_resolve_backup(save_transaction, state_file),
     )
     if not outcome.all_resolved:
         raise UsageError(no_match_message(args))
+    return outcome
 
-    state = outcome.state
-    prev = outcome.prev
-    prev_subjective_scores = outcome.prev_subjective_scores
-    all_resolved = outcome.all_resolved
 
-    plan, cluster_ctx = update_living_plan_after_resolve(
-        args=args,
-        all_resolved=all_resolved,
-        attestation=attestation,
-        state=state,
-        state_file=state_file,
-        save_transaction=getattr(args, "plan_save_transaction", None),
-    )
-    mid_cluster = (
-        cluster_ctx.cluster_name is not None and not cluster_ctx.cluster_completed
-    )
-
+def _count_reattributed(
+    state: dict, all_resolved: list[str], status: str
+) -> int:
     work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
-    reattributed_count = (
-        sum(
-            1
-            for issue_id in all_resolved
-            if (
-                coerce_mapping(work_items.get(issue_id, {}).get("resolution_attestation"))
-                .get("previous_status")
-                == Status.AUTO_RESOLVED
-            )
+    if status != Status.FIXED:
+        return 0
+    return sum(
+        1
+        for issue_id in all_resolved
+        if (
+            coerce_mapping(work_items.get(issue_id, {}).get("resolution_attestation"))
+            .get("previous_status")
+            == Status.AUTO_RESOLVED
         )
-        if args.status == Status.FIXED
-        else 0
     )
+
+
+def _resolve_lang_name(args: argparse.Namespace) -> str | None:
+    lang = resolve_lang(args)
+    return lang.name if lang else None
+
+
+def _mid_cluster_context(cluster_ctx) -> bool:
+    return cluster_ctx.cluster_name is not None and not cluster_ctx.cluster_completed
+
+
+def _print_narrative_milestone(narrative: dict) -> None:
+    if narrative.get("milestone"):
+        print(colorize(f"  → {narrative['milestone']}", "green"))
+
+
+def _emit_resolve_summary(
+    args: argparse.Namespace,
+    *,
+    state: dict,
+    prev,
+    plan: dict,
+    mid_cluster: bool,
+    all_resolved: list[str],
+    prev_subjective_scores: dict[str, float],
+) -> None:
+    reattributed_count = _count_reattributed(state, all_resolved, args.status)
     _print_resolve_summary(
         status=args.status,
         all_resolved=all_resolved,
@@ -313,15 +343,25 @@ def cmd_resolve(args: argparse.Namespace) -> None:
         prev_subjective_scores=prev_subjective_scores,
     )
 
-    lang = resolve_lang(args)
-    lang_name = lang.name if lang else None
+
+def _emit_resolve_completion(
+    args: argparse.Namespace,
+    *,
+    state: dict,
+    prev,
+    plan: dict,
+    cluster_ctx,
+    mid_cluster: bool,
+    all_resolved: list[str],
+    attestation: str | None,
+) -> None:
     narrative = narrative_mod.compute_narrative(
         state,
-        context=narrative_mod.NarrativeContext(lang=lang_name, command="resolve"),
+        context=narrative_mod.NarrativeContext(
+            lang=_resolve_lang_name(args), command="resolve"
+        ),
     )
-    if narrative.get("milestone"):
-        print(colorize(f"  → {narrative['milestone']}", "green"))
-
+    _print_narrative_milestone(narrative)
     next_command = _print_next_command(state, plan)
     _write_resolve_query_entry(
         ResolveQueryContext(
@@ -344,6 +384,50 @@ def cmd_resolve(args: argparse.Namespace) -> None:
         next_command=next_command,
         mid_cluster=mid_cluster,
         cluster_ctx=cluster_ctx,
+    )
+
+
+def cmd_resolve(args: argparse.Namespace) -> None:
+    """Resolve issue(s) matching one or more patterns.
+
+    ``plan resolve`` attaches ``args.plan_save_transaction`` when its
+    synthetic half already saved the plan in this invocation; the living-plan
+    save then joins that transaction instead of rotating ``.bak`` again.
+    """
+    attestation = _validate_resolve_request(args)
+    state_file = state_path(args)
+    plan_access = load_resolve_plan_access()
+    outcome = _execute_resolve_state(
+        args, attestation, state_file=state_file, plan_access=plan_access
+    )
+    state = outcome.state
+    plan, cluster_ctx = update_living_plan_after_resolve(
+        args=args,
+        all_resolved=outcome.all_resolved,
+        attestation=attestation,
+        state=state,
+        state_file=state_file,
+        save_transaction=getattr(args, "plan_save_transaction", None),
+    )
+    mid_cluster = _mid_cluster_context(cluster_ctx)
+    _emit_resolve_summary(
+        args,
+        state=state,
+        prev=outcome.prev,
+        plan=plan,
+        mid_cluster=mid_cluster,
+        all_resolved=outcome.all_resolved,
+        prev_subjective_scores=outcome.prev_subjective_scores,
+    )
+    _emit_resolve_completion(
+        args,
+        state=state,
+        prev=outcome.prev,
+        plan=plan,
+        cluster_ctx=cluster_ctx,
+        mid_cluster=mid_cluster,
+        all_resolved=outcome.all_resolved,
+        attestation=attestation,
     )
 
 

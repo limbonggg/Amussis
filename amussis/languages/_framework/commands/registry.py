@@ -10,29 +10,95 @@ result set.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.output.terminal import colorize, print_table
-from amussis.engine.detectors.dupes import detect_duplicates
+from amussis.engine.detectors.dupes import DuplicateEntry, detect_duplicates
 from amussis.engine.detectors.graph import detect_cycles
 from amussis.engine.detectors.orphaned import (
     OrphanedDetectionOptions,
     detect_orphaned_files,
+)
+from amussis.languages._framework.commands._shared import (
+    emit_json_envelope,
+    set_module,
 )
 
 if TYPE_CHECKING:
     import argparse
 
 
-def _set_module(fn: Callable[..., Any], module_name: str | None) -> Callable[..., Any]:
-    """Set ``fn.__module__`` from an explicit module name."""
-    if module_name is not None:
-        fn.__module__ = module_name
-    return fn
+def _print_orphaned_table(
+    entries: list[dict],
+    *,
+    table_widths: list[int],
+    top: int,
+    show_remaining: bool,
+) -> None:
+    total_loc = sum(entry["loc"] for entry in entries)
+    print(colorize(f"\nOrphaned files: {len(entries)} files, {total_loc} LOC\n", "bold"))
+    rows = [[rel(entry["file"]), str(entry["loc"])] for entry in entries[:top]]
+    print_table(["File", "LOC"], rows, table_widths)
+    if show_remaining and len(entries) > top:
+        print(f"\n  ... and {len(entries) - top} more")
+
+
+def _dupe_pair_labels(entry: DuplicateEntry) -> tuple[str, str]:
+    fn_a, fn_b = entry["fn_a"], entry["fn_b"]
+    return (
+        f"{fn_a['name']} ({rel(fn_a['file'])}:{fn_a['line']})",
+        f"{fn_b['name']} ({rel(fn_b['file'])}:{fn_b['line']})",
+    )
+
+
+def _exact_dupe_rows(entries: list[DuplicateEntry], top: int) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for entry in entries[:top]:
+        label_a, label_b = _dupe_pair_labels(entry)
+        rows.append([label_a, label_b, str(entry["fn_a"]["loc"])])
+    return rows
+
+
+def _scored_dupe_rows(
+    entries: list[DuplicateEntry], top: int, *, include_kind: bool
+) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for entry in entries[:top]:
+        label_a, label_b = _dupe_pair_labels(entry)
+        row = [label_a, label_b, f"{entry['similarity']:.0%}"]
+        if include_kind:
+            row.append(entry["kind"])
+        rows.append(row)
+    return rows
+
+
+def _print_grouped_dupes(
+    entries: list[DuplicateEntry], args: argparse.Namespace, top: int
+) -> None:
+    exact = [entry for entry in entries if entry["kind"] == "exact"]
+    near = [entry for entry in entries if entry["kind"] == "near-duplicate"]
+    if exact:
+        print(colorize(f"\nExact duplicates: {len(exact)} pairs\n", "bold"))
+        print_table(
+            ["Function A", "Function B", "LOC"],
+            _exact_dupe_rows(exact, top),
+            [50, 50, 5],
+        )
+    if near:
+        print(
+            colorize(
+                f"\nNear-duplicates (>={getattr(args, 'threshold', 0.8):.0%} similar): {len(near)} pairs\n",
+                "bold",
+            )
+        )
+        print_table(
+            ["Function A", "Function B", "Sim"],
+            _scored_dupe_rows(near, top, include_kind=False),
+            [50, 50, 5],
+        )
 
 
 def build_standard_detect_registry(
@@ -53,6 +119,30 @@ def build_standard_detect_registry(
         "large": cmd_large,
         "complexity": cmd_complexity,
     }
+
+
+def standard_detect_commands(
+    cmd_deps: Callable[[argparse.Namespace], None],
+    cmd_cycles: Callable[[argparse.Namespace], None],
+    cmd_orphaned: Callable[[argparse.Namespace], None],
+    cmd_dupes: Callable[[argparse.Namespace], None],
+    cmd_large: Callable[[argparse.Namespace], None],
+    cmd_complexity: Callable[[argparse.Namespace], None],
+) -> dict[str, Callable[[argparse.Namespace], None]]:
+    """Build the standard detect registry from a plugin's six commands.
+
+    Positional order is the shared mapping: deps, cycles, orphaned, dupes,
+    large, complexity. Plugins shipping exactly the standard set return this
+    from ``get_detect_commands`` without repeating the keyword wiring.
+    """
+    return build_standard_detect_registry(
+        cmd_deps=cmd_deps,
+        cmd_cycles=cmd_cycles,
+        cmd_orphaned=cmd_orphaned,
+        cmd_dupes=cmd_dupes,
+        cmd_large=cmd_large,
+        cmd_complexity=cmd_complexity,
+    )
 
 
 def compose_detect_registry(
@@ -120,8 +210,7 @@ def make_cmd_deps(
         ]
         rows.sort(key=lambda row: (-row["import_count"], row["file"]))
 
-        if getattr(args, "json", False):
-            print(json.dumps({"count": len(rows), "entries": rows}, indent=2))
+        if emit_json_envelope(args, rows):
             return
 
         if not rows:
@@ -145,7 +234,7 @@ def make_cmd_deps(
             [56, 8, 9, 45],
         )
 
-    return _set_module(cmd_deps, module_name)
+    return set_module(cmd_deps, module_name)
 
 
 def make_cmd_cycles(
@@ -162,8 +251,7 @@ def make_cmd_cycles(
         graph = build_dep_graph_fn(Path(args.path))
         entries, _ = detect_cycles(graph)
 
-        if getattr(args, "json", False):
-            print(json.dumps({"count": len(entries), "entries": entries}, indent=2))
+        if emit_json_envelope(args, entries):
             return
 
         if not entries:
@@ -178,7 +266,7 @@ def make_cmd_cycles(
         ]
         print_table(["Length", "Files"], rows, [8, 95])
 
-    return _set_module(cmd_cycles, module_name)
+    return set_module(cmd_cycles, module_name)
 
 
 def make_cmd_orphaned(
@@ -211,34 +299,28 @@ def make_cmd_orphaned(
             ),
         )
 
-        if getattr(args, "json", False):
-            print(
-                json.dumps(
-                    {
-                        "count": len(entries),
-                        "entries": [
-                            {"file": rel(entry["file"]), "loc": entry["loc"]}
-                            for entry in entries
-                        ],
-                    },
-                    indent=2,
-                )
-            )
+        if emit_json_envelope(
+            args,
+            entries,
+            map_entry=lambda entry: {
+                "file": rel(entry["file"]),
+                "loc": entry["loc"],
+            },
+        ):
             return
 
         if not entries:
             print(colorize("\nNo orphaned files found.", "green"))
             return
 
-        total_loc = sum(entry["loc"] for entry in entries)
-        print(colorize(f"\nOrphaned files: {len(entries)} files, {total_loc} LOC\n", "bold"))
-        top = getattr(args, "top", 20)
-        rows = [[rel(entry["file"]), str(entry["loc"])] for entry in entries[:top]]
-        print_table(["File", "LOC"], rows, table_widths)
-        if show_remaining and len(entries) > top:
-            print(f"\n  ... and {len(entries) - top} more")
+        _print_orphaned_table(
+            entries,
+            table_widths=table_widths,
+            top=getattr(args, "top", 20),
+            show_remaining=show_remaining,
+        )
 
-    return _set_module(cmd_orphaned, module_name)
+    return set_module(cmd_orphaned, module_name)
 
 
 def make_cmd_dupes(
@@ -256,8 +338,7 @@ def make_cmd_dupes(
             threshold=getattr(args, "threshold", None) or 0.8,
         )
 
-        if getattr(args, "json", False):
-            print(json.dumps({"count": len(entries), "entries": entries}, indent=2))
+        if emit_json_envelope(args, entries):
             return
 
         if not entries:
@@ -266,56 +347,17 @@ def make_cmd_dupes(
 
         top = getattr(args, "top", 20)
         if group_near_duplicates:
-            exact = [entry for entry in entries if entry["kind"] == "exact"]
-            near = [entry for entry in entries if entry["kind"] == "near-duplicate"]
-            if exact:
-                print(colorize(f"\nExact duplicates: {len(exact)} pairs\n", "bold"))
-                rows = []
-                for entry in exact[:top]:
-                    fn_a, fn_b = entry["fn_a"], entry["fn_b"]
-                    rows.append(
-                        [
-                            f"{fn_a['name']} ({rel(fn_a['file'])}:{fn_a['line']})",
-                            f"{fn_b['name']} ({rel(fn_b['file'])}:{fn_b['line']})",
-                            str(fn_a["loc"]),
-                        ]
-                    )
-                print_table(["Function A", "Function B", "LOC"], rows, [50, 50, 5])
-            if near:
-                print(
-                    colorize(
-                        f"\nNear-duplicates (>={getattr(args, 'threshold', 0.8):.0%} similar): {len(near)} pairs\n",
-                        "bold",
-                    )
-                )
-                rows = []
-                for entry in near[:top]:
-                    fn_a, fn_b = entry["fn_a"], entry["fn_b"]
-                    rows.append(
-                        [
-                            f"{fn_a['name']} ({rel(fn_a['file'])}:{fn_a['line']})",
-                            f"{fn_b['name']} ({rel(fn_b['file'])}:{fn_b['line']})",
-                            f"{entry['similarity']:.0%}",
-                        ]
-                    )
-                print_table(["Function A", "Function B", "Sim"], rows, [50, 50, 5])
+            _print_grouped_dupes(entries, args, top)
             return
 
         print(colorize(f"\nDuplicate functions: {len(entries)} pairs\n", "bold"))
-        rows = []
-        for entry in entries[:top]:
-            fn_a, fn_b = entry["fn_a"], entry["fn_b"]
-            rows.append(
-                [
-                    f"{fn_a['name']} ({rel(fn_a['file'])}:{fn_a['line']})",
-                    f"{fn_b['name']} ({rel(fn_b['file'])}:{fn_b['line']})",
-                    f"{entry['similarity']:.0%}",
-                    entry["kind"],
-                ]
-            )
-        print_table(["Function A", "Function B", "Sim", "Kind"], rows, [40, 40, 5, 14])
+        print_table(
+            ["Function A", "Function B", "Sim", "Kind"],
+            _scored_dupe_rows(entries, top, include_kind=True),
+            [40, 40, 5, 14],
+        )
 
-    return _set_module(cmd_dupes, module_name)
+    return set_module(cmd_dupes, module_name)
 
 
 __all__ = [
@@ -326,4 +368,5 @@ __all__ = [
     "make_cmd_deps",
     "make_cmd_dupes",
     "make_cmd_orphaned",
+    "standard_detect_commands",
 ]

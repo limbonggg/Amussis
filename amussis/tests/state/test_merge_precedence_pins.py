@@ -14,16 +14,15 @@ from amussis.engine._state.merge_issues import apply_semantic_corrections, verif
 from amussis.engine._state.resolution import resolve_issue_ids, resolve_issues
 from amussis.engine._state.schema import empty_state
 from amussis.state import MergeScanOptions, merge_scan
+from amussis.tests.state._merge_helpers import (
+    add_issue as _add,
+    config_zone_map,
+    live_config_zone_map,
+    merge_python,
+)
 from amussis.tests.state.test_state import _make_raw_issue
 
 NOW = "2026-03-14T00:00:00+00:00"
-
-
-def _add(state, issue_id, detector, *, file="src/a.py", lang="python", status="open", **extra):
-    issue = _make_raw_issue(issue_id, detector=detector, file=file, lang=lang, status=status)
-    issue.update(extra)
-    state["work_items"][issue["id"]] = issue
-    return issue
 
 
 # --- Attested FIXED must not downgrade a verified auto_resolved record ---
@@ -747,24 +746,18 @@ def test_suppressed_record_stays_suppressed_on_confirmed_absence():
 
 def test_suppressed_record_stays_suppressed_on_zone_policy(tmp_path):
     """Kills: zone_policy branch clearing suppression on a suppressed record."""
-    from amussis.engine.contracts.zones import FileZoneMap
-
-    (tmp_path / "live.py").write_text("x = 1\n", encoding="utf-8")
-    zone_map = FileZoneMap(["live.py"], [], overrides={"live.py": "config"})
+    zone_map = live_config_zone_map(tmp_path)
     state = empty_state()
     _add(
         state, "smells::live.py::x", "smells", file="live.py",
         suppressed=True, suppressed_at=NOW, suppression_pattern="live.py",
     )
 
-    diff = merge_scan(
-        state, [],
-        MergeScanOptions(
-            lang="python",
-            potentials={"smells": 1},
-            project_root=str(tmp_path),
-            zone_map=zone_map,
-        ),
+    diff = merge_python(
+        state,
+        potentials={"smells": 1},
+        project_root=tmp_path,
+        zone_map=zone_map,
     )
 
     record = state["work_items"]["smells::live.py::x"]
@@ -899,10 +892,7 @@ def test_stranded_stays_while_still_excluded(tmp_path):
 def test_stranded_zone_policy_flips_kind_without_counting(tmp_path):
     """Kills: zone arm demanding detector confirmation or counting the flip
     as newly resolved -- operator policy reclassifies in place."""
-    from amussis.engine.contracts.zones import FileZoneMap
-
-    (tmp_path / "live.py").write_text("x = 1\n", encoding="utf-8")
-    zone_map = FileZoneMap(["live.py"], [], overrides={"live.py": "config"})
+    zone_map = live_config_zone_map(tmp_path)
     existing = _stranded(file="live.py")
 
     resolved, _, _, changed = _verify_stranded(
@@ -919,10 +909,7 @@ def test_stranded_zone_policy_flips_kind_without_counting(tmp_path):
 
 def test_stranded_zone_policy_blocked_when_suppressed(tmp_path):
     """Kills: zone flip clearing a suppression it must respect."""
-    from amussis.engine.contracts.zones import FileZoneMap
-
-    (tmp_path / "live.py").write_text("x = 1\n", encoding="utf-8")
-    zone_map = FileZoneMap(["live.py"], [], overrides={"live.py": "config"})
+    zone_map = live_config_zone_map(tmp_path)
     existing = _stranded(
         file="live.py", suppressed=True, suppressed_at=NOW, suppression_pattern="live.py"
     )
@@ -939,10 +926,7 @@ def test_stranded_zone_policy_blocked_when_suppressed(tmp_path):
 
 def test_stranded_zone_policy_blocked_while_still_excluded(tmp_path):
     """Kills: zone flip on a file the current scan still excludes."""
-    from amussis.engine.contracts.zones import FileZoneMap
-
-    (tmp_path / "live.py").write_text("x = 1\n", encoding="utf-8")
-    zone_map = FileZoneMap(["live.py"], [], overrides={"live.py": "config"})
+    zone_map = live_config_zone_map(tmp_path)
     existing = _stranded(file="live.py")
 
     resolved, _, _, _ = _verify_stranded(
@@ -960,9 +944,7 @@ def test_stranded_zone_policy_blocked_while_still_excluded(tmp_path):
 def test_stranded_deletion_outranks_zone_policy(tmp_path):
     """Kills: zone arm running before the deletion probe -- a gone file
     resolves as file_deleted even when zone policy would also skip it."""
-    from amussis.engine.contracts.zones import FileZoneMap
-
-    zone_map = FileZoneMap(["gone.py"], [], overrides={"gone.py": "config"})
+    zone_map = config_zone_map("gone.py")
     existing = _stranded(detector="dupes", file="gone.py")
 
     resolved, _, _, _ = _verify_stranded(

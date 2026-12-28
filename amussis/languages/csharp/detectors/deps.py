@@ -9,7 +9,7 @@ import os
 import subprocess  # nosec B404
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.base.process_runner import run_bounded
@@ -52,54 +52,104 @@ def _resolve_env_int(name: str, default: int, *, min_value: int = 1) -> int:
     return max(min_value, parsed)
 
 
+def _graph_path(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value
+
+
+def _edge_limit_detail(max_edges: int) -> str:
+    return f"{ROSLYN_EDGE_LIMIT_PREFIX} ({_ROSLYN_MAX_EDGES_ENV}={max_edges})"
+
+
+class _EdgeBudget(NamedTuple):
+    """Maximum edge count and the count already added before this file."""
+
+    max_edges: int
+    edge_count: int
+
+
+def _add_import_edges(
+    imports: list,
+    source_resolved: str,
+    edge_map: dict[str, set[str]],
+    budget: _EdgeBudget,
+) -> tuple[int, str | None]:
+    added = 0
+    for target in imports:
+        target_path = _graph_path(target)
+        if target_path is None:
+            continue
+        edge_map[source_resolved].add(_safe_resolve_graph_path(target_path))
+        added += 1
+        if budget.edge_count + added > budget.max_edges:
+            return added, _edge_limit_detail(budget.max_edges)
+    return added, None
+
+
+def _parse_file_edges(
+    files: list, edge_map: dict[str, set[str]], max_edges: int
+) -> str | None:
+    edge_count = 0
+    for entry in files:
+        if not isinstance(entry, dict):
+            continue
+        source = _graph_path(entry.get("file"))
+        if source is None:
+            continue
+        source_resolved = _safe_resolve_graph_path(source)
+        edge_map[source_resolved]
+        imports = entry.get("imports", [])
+        if not isinstance(imports, list):
+            imports = []
+        added, failure = _add_import_edges(
+            imports, source_resolved, edge_map, _EdgeBudget(max_edges, edge_count)
+        )
+        edge_count += added
+        if failure is not None:
+            return failure
+    return None
+
+
+def _parse_edge_entries(
+    edges: list, edge_map: dict[str, set[str]], max_edges: int
+) -> str | None:
+    edge_count = 0
+    for edge in edges:
+        if not isinstance(edge, dict):
+            continue
+        source = _graph_path(edge.get("source") or edge.get("from"))
+        target = _graph_path(edge.get("target") or edge.get("to"))
+        if source is None or target is None:
+            continue
+        edge_map[_safe_resolve_graph_path(source)].add(
+            _safe_resolve_graph_path(target)
+        )
+        edge_count += 1
+        if edge_count > max_edges:
+            return _edge_limit_detail(max_edges)
+    return None
+
+
 def _parse_roslyn_graph_payload(
     payload: dict,
 ) -> tuple[dict[str, dict] | None, str | None]:
     """Parse Roslyn JSON payload into the shared graph format."""
     edge_map: dict[str, set[str]] = defaultdict(set)
     max_edges = _resolve_env_int(_ROSLYN_MAX_EDGES_ENV, _DEFAULT_ROSLYN_MAX_EDGES)
-    edge_limit = f"{ROSLYN_EDGE_LIMIT_PREFIX} ({_ROSLYN_MAX_EDGES_ENV}="
-    edge_count = 0
 
     files = payload.get("files")
     if isinstance(files, list):
-        for entry in files:
-            if not isinstance(entry, dict):
-                continue
-            source = entry.get("file")
-            if not isinstance(source, str) or not source.strip():
-                continue
-            source_resolved = _safe_resolve_graph_path(source)
-            edge_map[source_resolved]
-            imports = entry.get("imports", [])
-            if not isinstance(imports, list):
-                imports = []
-            for target in imports:
-                if not isinstance(target, str) or not target.strip():
-                    continue
-                edge_map[source_resolved].add(_safe_resolve_graph_path(target))
-                edge_count += 1
-                if edge_count > max_edges:
-                    return None, f"{edge_limit}{max_edges})"
+        failure = _parse_file_edges(files, edge_map, max_edges)
+        if failure is not None:
+            return None, failure
         return _build_graph_from_edge_map(edge_map), None
 
     edges = payload.get("edges")
     if isinstance(edges, list):
-        for edge in edges:
-            if not isinstance(edge, dict):
-                continue
-            source = edge.get("source") or edge.get("from")
-            target = edge.get("target") or edge.get("to")
-            if not isinstance(source, str) or not source.strip():
-                continue
-            if not isinstance(target, str) or not target.strip():
-                continue
-            edge_map[_safe_resolve_graph_path(source)].add(
-                _safe_resolve_graph_path(target)
-            )
-            edge_count += 1
-            if edge_count > max_edges:
-                return None, f"{edge_limit}{max_edges})"
+        failure = _parse_edge_entries(edges, edge_map, max_edges)
+        if failure is not None:
+            return None, failure
         return _build_graph_from_edge_map(edge_map), None
 
     return None, None

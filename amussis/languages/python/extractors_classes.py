@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from amussis.base.discovery.source import find_py_files
@@ -36,6 +37,44 @@ def extract_py_classes(path: Path) -> list[ClassInfo]:
     return results
 
 
+def _non_mixin_bases(bases: str) -> list[str]:
+    base_list = (
+        [base.strip() for base in bases.split(",") if base.strip()] if bases else []
+    )
+    return [
+        base
+        for base in base_list
+        if not base.endswith("Mixin") and base not in ("object", "ABC")
+    ]
+
+
+@dataclass(frozen=True)
+class _ClassBlock:
+    filepath: str
+    lines: list[str]
+    start: int
+    end: int
+    name: str
+    bases: str
+
+
+def _build_class_info(block: _ClassBlock) -> ClassInfo:
+    return ClassInfo(
+        name=block.name,
+        file=block.filepath,
+        line=block.start + 1,
+        loc=block.end - block.start,
+        methods=_extract_methods(block.lines, block.start + 1, block.end),
+        attributes=_extract_init_attributes(
+            block.lines,
+            block.start,
+            block.end,
+            dataclass_decorated=_has_dataclass_decorator(block.lines, block.start),
+        ),
+        base_classes=_non_mixin_bases(block.bases),
+    )
+
+
 def _extract_classes_from_file(filepath: str, lines: list[str]) -> list[ClassInfo]:
     """Extract ClassInfo objects from a single Python file."""
     results = []
@@ -48,44 +87,21 @@ def _extract_classes_from_file(filepath: str, lines: list[str]) -> list[ClassInf
             index += 1
             continue
 
-        class_name = match.group(1)
-        bases = match.group(2) or ""
-        class_start = index
         class_indent = len(lines[index]) - len(lines[index].lstrip())
         class_end = find_block_end(lines, index + 1, class_indent)
-        class_loc = class_end - class_start
-
-        if class_loc < 50:
-            index = class_end
-            continue
-
-        methods = _extract_methods(lines, class_start + 1, class_end)
-        attributes = _extract_init_attributes(
-            lines,
-            class_start,
-            class_end,
-            dataclass_decorated=_has_dataclass_decorator(lines, class_start),
-        )
-        base_list = (
-            [base.strip() for base in bases.split(",") if base.strip()] if bases else []
-        )
-        non_mixin_bases = [
-            base
-            for base in base_list
-            if not base.endswith("Mixin") and base not in ("object", "ABC")
-        ]
-
-        results.append(
-            ClassInfo(
-                name=class_name,
-                file=filepath,
-                line=class_start + 1,
-                loc=class_loc,
-                methods=methods,
-                attributes=attributes,
-                base_classes=non_mixin_bases,
+        if class_end - index >= 50:
+            results.append(
+                _build_class_info(
+                    _ClassBlock(
+                        filepath=filepath,
+                        lines=lines,
+                        start=index,
+                        end=class_end,
+                        name=match.group(1),
+                        bases=match.group(2) or "",
+                    )
+                )
             )
-        )
         index = class_end
 
     return results
@@ -121,6 +137,46 @@ def _extract_methods(lines: list[str], start: int, end: int) -> list[FunctionInf
     return methods
 
 
+def _init_self_attributes(
+    lines: list[str], class_start: int, class_end: int
+) -> set[str]:
+    attrs: set[str] = set()
+    in_init = False
+    init_indent = 0
+    for idx in range(class_start, class_end):
+        line = lines[idx]
+        if re.match(r"def\s+__init__\s*\(", line.strip()):
+            in_init = True
+            init_indent = len(line) - len(line.lstrip())
+            continue
+        if not in_init:
+            continue
+        if line.strip() and len(line) - len(line.lstrip()) <= init_indent:
+            in_init = False
+            continue
+        for attr_match in re.finditer(r"self\.(\w+)\s*=", line):
+            attrs.add(attr_match.group(1))
+    return attrs
+
+
+def _dataclass_field_names(
+    lines: list[str], class_start: int, class_end: int, class_indent: int
+) -> set[str]:
+    attrs: set[str] = set()
+    class_field_re = re.compile(r"^\s*(\w+)\s*:\s*[^=].*$")
+    for idx in range(class_start + 1, class_end):
+        line = lines[idx]
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "@", "def ", "async def ")):
+            continue
+        if len(line) - len(line.lstrip()) != class_indent + 4:
+            continue
+        match = class_field_re.match(stripped)
+        if match:
+            attrs.add(match.group(1))
+    return attrs
+
+
 def _extract_init_attributes(
     lines: list[str],
     class_start: int,
@@ -129,47 +185,10 @@ def _extract_init_attributes(
     dataclass_decorated: bool = False,
 ) -> list[str]:
     """Extract self.x = ... attribute names from __init__."""
-    attrs = set()
-    in_init = False
-    init_indent = 0
-    class_indent = len(lines[class_start]) - len(lines[class_start].lstrip())
-    class_field_re = re.compile(r"^\s*(\w+)\s*:\s*[^=].*$")
-
-    for idx in range(class_start, class_end):
-        stripped = lines[idx].strip()
-        if re.match(r"def\s+__init__\s*\(", stripped):
-            in_init = True
-            init_indent = len(lines[idx]) - len(lines[idx].lstrip())
-            continue
-        if in_init:
-            if (
-                lines[idx].strip()
-                and len(lines[idx]) - len(lines[idx].lstrip()) <= init_indent
-            ):
-                in_init = False
-                continue
-            for attr_match in re.finditer(r"self\.(\w+)\s*=", lines[idx]):
-                attrs.add(attr_match.group(1))
-
+    attrs = _init_self_attributes(lines, class_start, class_end)
     if dataclass_decorated:
-        for idx in range(class_start + 1, class_end):
-            line = lines[idx]
-            stripped = line.strip()
-            if (
-                not stripped
-                or stripped.startswith("#")
-                or stripped.startswith("@")
-                or stripped.startswith("def ")
-                or stripped.startswith("async def ")
-            ):
-                continue
-            indent = len(line) - len(line.lstrip())
-            if indent != class_indent + 4:
-                continue
-            match = class_field_re.match(stripped)
-            if match:
-                attrs.add(match.group(1))
-
+        class_indent = len(lines[class_start]) - len(lines[class_start].lstrip())
+        attrs |= _dataclass_field_names(lines, class_start, class_end, class_indent)
     return sorted(attrs)
 
 

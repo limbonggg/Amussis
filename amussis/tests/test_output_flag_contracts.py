@@ -9,12 +9,12 @@ command; the guard must reach every command that declares the flag.
 from __future__ import annotations
 
 import argparse
-import sys
 
 import pytest
 
 from amussis import cli
 from amussis.base.exception_sets import EXIT_USAGE
+from amussis.tests._cli_harness import invoke_cli
 
 # Parser path -> the argv that exercises the command's own ``--output`` flag.
 # ``plan`` copies the flag onto its document subcommands (trailing spelling);
@@ -62,19 +62,6 @@ def _parsers_with_output(
     return found
 
 
-def _run_cli(monkeypatch, root, capsys, argv: list[str]) -> tuple[int, str, str]:
-    monkeypatch.chdir(root)
-    monkeypatch.setattr(sys, "argv", ["amussis", *argv])
-    try:
-        cli.main()
-    except SystemExit as exc:
-        code = int(exc.code or 0)
-    else:
-        code = 0
-    captured = capsys.readouterr()
-    return code, captured.out, captured.err
-
-
 def test_inventory_covers_every_output_flag():
     """A new ``--output`` flag cannot be added without a contract test."""
     assert _parsers_with_output(cli.create_parser()) == set(OUTPUT_INVOCATIONS)
@@ -88,7 +75,9 @@ def test_inventory_covers_every_output_flag():
 def test_empty_output_is_a_usage_error(
     tmp_path, monkeypatch, capsys, parser_path, argv
 ):
-    code, out, err = _run_cli(monkeypatch, tmp_path, capsys, argv)
+    code, out, err = invoke_cli(
+        monkeypatch, capsys, tmp_path, argv, pin_root=False
+    )
 
     assert code == EXIT_USAGE
     assert out == ""
@@ -101,8 +90,12 @@ def test_plan_leading_output_spelling_refuses_empty_value(
     tmp_path, monkeypatch, capsys
 ):
     """``plan --output "" queue`` is the same bad input as the trailing form."""
-    code, out, err = _run_cli(
-        monkeypatch, tmp_path, capsys, ["plan", "--output", "", "queue"]
+    code, out, err = invoke_cli(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        ["plan", "--output", "", "queue"],
+        pin_root=False,
     )
 
     assert code == EXIT_USAGE

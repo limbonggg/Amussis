@@ -5,16 +5,12 @@ Originally contributed by tinker495 (KyuSeok Jung) in PR #128.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from amussis.base.output.terminal import log
-from amussis.engine.contracts.issues import Issue
 from amussis.engine.detectors.base import ComplexitySignal
 from amussis.languages._framework.base.shared_phases import (
-    run_coupling_phase,
-    run_structural_phase,
+    make_structural_coupling_phase_pair,
 )
-from amussis.languages._framework.base.types import LangRuntimeContract
+from amussis.languages.go.detectors.deps import build_dep_graph
 
 GO_COMPLEXITY_SIGNALS = [
     ComplexitySignal(
@@ -62,23 +58,8 @@ GO_COMPLEXITY_SIGNALS = [
 ]
 
 
-def phase_structural(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
-    """Run structural detectors (large/complexity/flat directories)."""
-    return run_structural_phase(
-        path,
-        lang,
-        complexity_signals=GO_COMPLEXITY_SIGNALS,
-        log_fn=log,
-    )
-
-
-def phase_coupling(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
-    """Run coupling-oriented detectors against the Go import graph."""
-    from amussis.languages.go.detectors.deps import build_dep_graph
-
-    return run_coupling_phase(
-        path,
-        lang,
-        build_dep_graph_fn=build_dep_graph,
-        log_fn=log,
-    )
+phase_structural, phase_coupling = make_structural_coupling_phase_pair(
+    complexity_signals=GO_COMPLEXITY_SIGNALS,
+    build_dep_graph_fn=build_dep_graph,
+    log_fn=log,
+)

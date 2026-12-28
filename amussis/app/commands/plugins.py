@@ -47,10 +47,7 @@ def cmd_plugins(args: argparse.Namespace) -> None:
         _plugins_list(args)
 
 
-def _plugins_list(args: argparse.Namespace) -> None:
-    """Show the trust model, pinned plugins, and this project's decision."""
-    del args
-    print(colorize("\n  Plugin trust\n", "bold"))
+def _print_global_trust() -> None:
     if trust_all_enabled():
         print(
             colorize(
@@ -59,52 +56,56 @@ def _plugins_list(args: argparse.Namespace) -> None:
                 "yellow",
             )
         )
-    else:
-        print("  global: not set (only plugins pinned below may load)")
+        return
+    print("  global: not set (only plugins pinned below may load)")
 
-    pins = describe_trusted_plugins()
-    if pins:
-        print("\n  approved plugins (path pinned by sha256):")
-        for entry in pins:
-            label = {"ok": "ok", "changed": "CHANGED", "missing": "missing"}[
-                entry["status"]
-            ]
-            colour = "green" if entry["status"] == "ok" else "yellow"
-            print(f"    {colorize(label, colour)} {entry['path']}")
-            if entry["status"] != "ok":
-                print(
-                    colorize(
-                        f"      pinned {entry['pinned'] or '(none)'} "
-                        f"now {entry['actual'] or '(unreadable)'}",
-                        "dim",
-                    )
-                )
-    else:
+
+def _print_approved_plugins(pins: list[dict[str, str]]) -> None:
+    if not pins:
         print("\n  approved plugins: (none)")
+        return
+    print("\n  approved plugins (path pinned by sha256):")
+    for entry in pins:
+        label = {"ok": "ok", "changed": "CHANGED", "missing": "missing"}[
+            entry["status"]
+        ]
+        colour = "green" if entry["status"] == "ok" else "yellow"
+        print(f"    {colorize(label, colour)} {entry['path']}")
+        if entry["status"] != "ok":
+            print(
+                colorize(
+                    f"      pinned {entry['pinned'] or '(none)'} "
+                    f"now {entry['actual'] or '(unreadable)'}",
+                    "dim",
+                )
+            )
 
-    project_plugins = Path(get_project_root()) / ".amussis" / "plugins"
+
+def _print_project_plugins(project_plugins: Path) -> None:
     print(f"\n  current project plugins: {project_plugins}")
     if not project_plugins.is_dir():
         print(colorize("    (directory does not exist)", "dim"))
-    else:
-        candidates = sorted(project_plugins.glob("*.py"))
-        if not candidates:
-            print(colorize("    (no .py files)", "dim"))
-        for candidate in candidates:
-            decision = plugin_trust_decision(candidate)
-            if decision.allowed:
-                print(
-                    colorize(
-                        f"    would load ({decision.reason}) {candidate.name}", "green"
-                    )
+        return
+    candidates = sorted(project_plugins.glob("*.py"))
+    if not candidates:
+        print(colorize("    (no .py files)", "dim"))
+    for candidate in candidates:
+        decision = plugin_trust_decision(candidate)
+        if decision.allowed:
+            print(
+                colorize(
+                    f"    would load ({decision.reason}) {candidate.name}", "green"
                 )
-            else:
-                print(
-                    colorize(
-                        f"    would skip ({decision.reason}) {candidate.name}", "yellow"
-                    )
+            )
+        else:
+            print(
+                colorize(
+                    f"    would skip ({decision.reason}) {candidate.name}", "yellow"
                 )
+            )
 
+
+def _print_entrypoint_plugins() -> None:
     print("\n  installed entry-point plugins (read-only discovery):")
     ep_groups = (
         ("detectors", DETECTOR_ENTRYPOINT_GROUP),
@@ -128,6 +129,16 @@ def _plugins_list(args: argparse.Namespace) -> None:
     if not found_any_ep:
         print(colorize("    (none installed)", "dim"))
 
+
+def _plugins_list(args: argparse.Namespace) -> None:
+    """Show the trust model, pinned plugins, and this project's decision."""
+    del args
+    print(colorize("\n  Plugin trust\n", "bold"))
+    _print_global_trust()
+    _print_approved_plugins(describe_trusted_plugins())
+    project_plugins = Path(get_project_root()) / ".amussis" / "plugins"
+    _print_project_plugins(project_plugins)
+    _print_entrypoint_plugins()
     print(f"\n  operator config: {operator_config_path()}")
     print()
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from amussis.base.config import ConfigView
 from amussis.base.discovery.paths import get_project_root
@@ -146,6 +146,39 @@ def _lang_config_markers(*, read_only: bool = False) -> tuple[str, ...]:
     return tuple(sorted(markers))
 
 
+def _resolve_candidate_root(raw_path: Any, project_root_path: Path) -> Path | None:
+    candidate = Path(raw_path)
+    if not candidate.is_absolute():
+        candidate = project_root_path / candidate
+    candidate = candidate.resolve()
+    if not candidate.exists():
+        return None
+    return candidate if candidate.is_dir() else candidate.parent
+
+
+def _probe_roots(
+    candidate_root: Path, project_root_path: Path
+) -> tuple[Path, ...]:
+    probe_roots = (candidate_root, *candidate_root.parents)
+    if not candidate_root.is_relative_to(project_root_path):
+        return probe_roots
+    project_root_index = probe_roots.index(project_root_path)
+    return probe_roots[: project_root_index + 1]
+
+
+def _find_marker_root(
+    probe_roots: tuple[Path, ...],
+    project_root_path: Path,
+    markers: tuple[str, ...],
+) -> Path | None:
+    for probe_root in probe_roots:
+        if any((probe_root / marker).exists() for marker in markers):
+            return probe_root
+        if probe_root == project_root_path or (probe_root / ".git").exists():
+            break
+    return None
+
+
 def resolve_detection_root(
     args: object,
     *,
@@ -166,26 +199,13 @@ def resolve_detection_root(
         return project_root_path
 
     markers = marker_provider()
-
-    candidate = Path(raw_path)
-    if not candidate.is_absolute():
-        candidate = project_root_path / candidate
-    candidate = candidate.resolve()
-    if not candidate.exists():
+    candidate_root = _resolve_candidate_root(raw_path, project_root_path)
+    if candidate_root is None:
         return project_root_path
-    candidate_root = candidate if candidate.is_dir() else candidate.parent
 
-    probe_roots = (candidate_root, *candidate_root.parents)
-    if candidate_root.is_relative_to(project_root_path):
-        project_root_index = probe_roots.index(project_root_path)
-        probe_roots = probe_roots[: project_root_index + 1]
-
-    for probe_root in probe_roots:
-        if any((probe_root / marker).exists() for marker in markers):
-            return probe_root
-        if probe_root == project_root_path or (probe_root / ".git").exists():
-            break
-    return candidate_root
+    probe_roots = _probe_roots(candidate_root, project_root_path)
+    marker_root = _find_marker_root(probe_roots, project_root_path, markers)
+    return marker_root if marker_root is not None else candidate_root
 
 
 def auto_detect_lang_name(

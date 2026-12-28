@@ -14,6 +14,28 @@ from amussis.state_ops import is_assessment_request
 from amussis.state_io import work_items_of
 
 
+def _is_structural_issue(issue: dict) -> bool:
+    return (
+        issue["tier"] in (3, 4)
+        and issue["status"] in (Status.OPEN, Status.WONTFIX)
+        and not is_assessment_request(issue)
+    )
+
+
+def _issues_by_area(structural: list[dict]) -> dict[str, list]:
+    areas: dict[str, list] = defaultdict(list)
+    for issue in structural:
+        area = get_area(str(issue.get("file", "")))
+        if area == "(unknown)":
+            # Fileless persisted work has no directory to decompose, and the
+            # workflow below cannot target the placeholder.  Rendering that row
+            # sent agents to create a task doc for a directory that does not
+            # exist; it carries no usable structural signal.
+            continue
+        areas[area].append(issue)
+    return areas
+
+
 def collect_structural_areas(
     state: dict,
 ) -> list[tuple[str, list]] | None:
@@ -30,26 +52,11 @@ def collect_structural_areas(
     issues = path_scoped_issues(
         (work_items_of(state) or coerce_mapping(state.get("issues"))), scan_path_of(state)
     )
-    structural = [
-        issue
-        for issue in issues.values()
-        if issue["tier"] in (3, 4)
-        and issue["status"] in (Status.OPEN, Status.WONTFIX)
-        and not is_assessment_request(issue)
-    ]
+    structural = [issue for issue in issues.values() if _is_structural_issue(issue)]
     if len(structural) < 5:
         return None
 
-    areas: dict[str, list] = defaultdict(list)
-    for issue in structural:
-        area = get_area(str(issue.get("file", "")))
-        if area == "(unknown)":
-            # Fileless persisted work has no directory to decompose, and the
-            # workflow below cannot target the placeholder.  Rendering that row
-            # sent agents to create a task doc for a directory that does not
-            # exist; it carries no usable structural signal.
-            continue
-        areas[area].append(issue)
+    areas = _issues_by_area(structural)
     if len(areas) < 2:
         return None
 

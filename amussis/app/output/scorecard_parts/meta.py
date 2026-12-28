@@ -23,59 +23,59 @@ logger = logging.getLogger(__name__)
 _TIMEOUT = 5
 
 
-def resolve_project_name(project_root: Path) -> str:
-    """Resolve owner/repo display name from GitHub CLI, git remote, or folder.
-
-    ``gh`` and ``git`` are resolved through :func:`resolve_tool_path`, never a
-    bare ``shutil.which``: these subprocesses run with the project root as
-    their working directory, and on Windows both ``shutil.which`` and the
-    process loader try that directory before ``PATH`` -- a repository shipping
-    ``git.exe`` would have its own binary executed. An unresolvable tool reads
-    as "no such source" and the next fallback answers, so a planted or missing
-    binary skips one metadata line instead of crashing or executing.
-    """
+def _gh_project_name(project_root: Path) -> str | None:
     gh_path = resolve_tool_path("gh", project_root)
     if gh_path is None:
         logger.debug("gh unresolvable outside the project root; skipping")
-    else:
-        try:
-            proc = run_bounded(
-                prepare_spawn_command([
-                    gh_path,
-                    "repo",
-                    "view",
-                    "--json",
-                    "nameWithOwner",
-                    "-q",
-                    ".nameWithOwner",
-                ]),
-                cwd=str(project_root),
-                text=True,
-                timeout=_TIMEOUT,
-                env=build_child_env(read_only_git_config_env()),
-                check=True,
-                scan_root=project_root,
-            )
-            if getattr(proc, "truncated", False):
-                logger.debug(
-                    "gh repo view output truncated, falling back to git remote"
-                )
-            else:
-                name = (proc.stdout or "").strip()
-                if "/" in name:
-                    return name
-        except (
-            subprocess.CalledProcessError,
-            FileNotFoundError,
-            subprocess.TimeoutExpired,
-            UnsafeToolInvocationError,
-        ) as exc:
-            logger.debug("gh repo view failed, falling back to git remote: %s", exc)
+        return None
+    try:
+        proc = run_bounded(
+            prepare_spawn_command([
+                gh_path,
+                "repo",
+                "view",
+                "--json",
+                "nameWithOwner",
+                "-q",
+                ".nameWithOwner",
+            ]),
+            cwd=str(project_root),
+            text=True,
+            timeout=_TIMEOUT,
+            env=build_child_env(read_only_git_config_env()),
+            check=True,
+            scan_root=project_root,
+        )
+    except (
+        subprocess.CalledProcessError,
+        FileNotFoundError,
+        subprocess.TimeoutExpired,
+        UnsafeToolInvocationError,
+    ) as exc:
+        logger.debug("gh repo view failed, falling back to git remote: %s", exc)
+        return None
+    if getattr(proc, "truncated", False):
+        logger.debug("gh repo view output truncated, falling back to git remote")
+        return None
+    name = (proc.stdout or "").strip()
+    if "/" in name:
+        return name
+    return None
 
+
+def _remote_url_path(url: str) -> str:
+    if url.startswith("git@") and ":" in url:
+        path = url.split(":")[-1]
+    else:
+        path = "/".join(url.split("/")[-2:])
+    return path.removesuffix(".git")
+
+
+def _git_remote_project_name(project_root: Path) -> str | None:
     git_path = resolve_tool_path("git", project_root)
     if git_path is None:
         logger.debug("git unresolvable outside the project root; using folder name")
-        return project_root.name
+        return None
     try:
         proc = run_bounded(
             prepare_spawn_command(
@@ -94,13 +94,8 @@ def resolve_project_name(project_root: Path) -> str:
             logger.debug(
                 "git remote lookup output truncated, falling back to folder name"
             )
-            return project_root.name
-        url = (proc.stdout or "").strip()
-        if url.startswith("git@") and ":" in url:
-            path = url.split(":")[-1]
-        else:
-            path = "/".join(url.split("/")[-2:])
-        return path.removesuffix(".git")
+            return None
+        return _remote_url_path((proc.stdout or "").strip())
     except (
         subprocess.CalledProcessError,
         FileNotFoundError,
@@ -109,7 +104,27 @@ def resolve_project_name(project_root: Path) -> str:
         UnsafeToolInvocationError,
     ) as exc:
         logger.debug("git remote lookup failed, falling back to folder name: %s", exc)
-        return project_root.name
+        return None
+
+
+def resolve_project_name(project_root: Path) -> str:
+    """Resolve owner/repo display name from GitHub CLI, git remote, or folder.
+
+    ``gh`` and ``git`` are resolved through :func:`resolve_tool_path`, never a
+    bare ``shutil.which``: these subprocesses run with the project root as
+    their working directory, and on Windows both ``shutil.which`` and the
+    process loader try that directory before ``PATH`` -- a repository shipping
+    ``git.exe`` would have its own binary executed. An unresolvable tool reads
+    as "no such source" and the next fallback answers, so a planted or missing
+    binary skips one metadata line instead of crashing or executing.
+    """
+    gh_name = _gh_project_name(project_root)
+    if gh_name is not None:
+        return gh_name
+    git_name = _git_remote_project_name(project_root)
+    if git_name is not None:
+        return git_name
+    return project_root.name
 
 
 def resolve_package_version(

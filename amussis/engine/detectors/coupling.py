@@ -8,6 +8,7 @@ constitute "shared" vs "tools") are provided by the caller.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,6 +78,60 @@ def _strip_prefix(value: str, prefix: str, *, root_norm: str) -> str:
     return value
 
 
+def _violating_entry(
+    filepath: str,
+    target: str,
+    *,
+    shared_prefix_norm: str,
+    tools_prefix_norm: str,
+    root_norm: str,
+) -> tuple[dict | None, bool]:
+    """Return a shared→tools violation entry and whether the edge is eligible."""
+    target_norm = _norm_path(target)
+    if _matches_prefix(target_norm, tools_prefix_norm, root_norm=root_norm):
+        remainder = _strip_prefix(target_norm, tools_prefix_norm, root_norm=root_norm)
+        tool = remainder.split("/")[0] if "/" in remainder else remainder
+        return (
+            {
+                "file": filepath,
+                "target": rel(target),
+                "tool": tool,
+                "direction": "shared→tools",
+            },
+            True,
+        )
+    if _matches_prefix(target_norm, shared_prefix_norm, root_norm=root_norm):
+        return None, True
+    return None, False
+
+
+def _collect_file_violations(
+    filepath: str,
+    imports: Iterable[str],
+    *,
+    shared_prefix_norm: str,
+    tools_prefix_norm: str,
+    root_norm: str,
+) -> tuple[list[dict], int, int]:
+    entries: list[dict] = []
+    violating = 0
+    eligible = 0
+    for target in imports:
+        violation, is_eligible = _violating_entry(
+            filepath,
+            target,
+            shared_prefix_norm=shared_prefix_norm,
+            tools_prefix_norm=tools_prefix_norm,
+            root_norm=root_norm,
+        )
+        if violation is not None:
+            entries.append(violation)
+            violating += 1
+        if is_eligible:
+            eligible += 1
+    return entries, violating, eligible
+
+
 def detect_coupling_violations(
     path: Path, graph: dict, shared_prefix: str, tools_prefix: str
 ) -> tuple[list[dict], CouplingEdgeCounts]:
@@ -92,31 +147,77 @@ def detect_coupling_violations(
         filepath_norm = _norm_path(filepath)
         if not _matches_prefix(filepath_norm, shared_prefix_norm, root_norm=root_norm):
             continue
-        for target in entry["imports"]:
-            target_norm = _norm_path(target)
-            if _matches_prefix(target_norm, tools_prefix_norm, root_norm=root_norm):
-                violating_edges += 1
-                eligible_edges += 1
-                remainder = _strip_prefix(
-                    target_norm, tools_prefix_norm, root_norm=root_norm
-                )
-                tool = remainder.split("/")[0] if "/" in remainder else remainder
-                entries.append(
-                    {
-                        "file": filepath,
-                        "target": rel(target),
-                        "tool": tool,
-                        "direction": "shared→tools",
-                    }
-                )
-            elif _matches_prefix(target_norm, shared_prefix_norm, root_norm=root_norm):
-                eligible_edges += 1
+        file_entries, violating, eligible = _collect_file_violations(
+            filepath,
+            entry["imports"],
+            shared_prefix_norm=shared_prefix_norm,
+            tools_prefix_norm=tools_prefix_norm,
+            root_norm=root_norm,
+        )
+        entries.extend(file_entries)
+        violating_edges += violating
+        eligible_edges += eligible
     return sorted(
         entries, key=lambda e: (e["file"], e["target"], e["tool"])
     ), CouplingEdgeCounts(
         violating_edges=violating_edges,
         eligible_edges=eligible_edges,
     )
+
+
+def _importer_tool_analysis(
+    importers: Iterable[str],
+    tools_prefix_norm: str,
+    root_norm: str,
+) -> tuple[set[str], bool]:
+    tool_areas: set[str] = set()
+    has_non_tool_importer = False
+    for imp in importers:
+        imp_norm = _norm_path(imp)
+        if _matches_prefix(imp_norm, tools_prefix_norm, root_norm=root_norm):
+            remainder = _strip_prefix(imp_norm, tools_prefix_norm, root_norm=root_norm)
+            tool_areas.add(remainder.split("/")[0])
+        else:
+            has_non_tool_importer = True
+    return tool_areas, has_non_tool_importer
+
+
+def _candidate_loc(filepath: str, path: Path) -> int | None:
+    try:
+        resolved = resolve_scan_file(filepath, scan_root=path)
+        if not resolved.exists():
+            raise FileNotFoundError(resolved)
+        return count_lines(resolved)
+    except (OSError, UnicodeDecodeError) as exc:
+        log_best_effort_failure(
+            logger,
+            f"read coupling detector candidate {filepath}",
+            exc,
+        )
+        return None
+
+
+def _skip_boundary_candidate(
+    filepath: str,
+    entry: dict,
+    *,
+    filepath_norm: str,
+    ui_prefix_norm: str,
+    root_norm: str,
+    skip_basenames: set[str] | None,
+) -> bool:
+    if skip_basenames and Path(filepath).name in skip_basenames:
+        return True
+    if _matches_prefix(filepath_norm, ui_prefix_norm, root_norm=root_norm):
+        return True
+    return entry["importer_count"] == 0
+
+
+def _tools_prefix_display(tools_prefix_norm: str) -> str:
+    prefix_display = tools_prefix_norm.rstrip("/")
+    if Path(prefix_display).is_absolute():
+        prefix_display = rel(prefix_display)
+    return _norm_path(prefix_display)
 
 
 def detect_boundary_candidates(
@@ -131,61 +232,41 @@ def detect_boundary_candidates(
     tools_prefix_norm = _norm_prefix(tools_prefix, name="tools_prefix")
     root_norm = _norm_root(path)
     ui_prefix_norm = shared_prefix_norm + "components/ui/"
-    prefix_display = tools_prefix_norm.rstrip("/")
-    tools_prefix_display = _norm_path(
-        rel(prefix_display) if Path(prefix_display).is_absolute() else prefix_display
-    )
+    tools_prefix_display = _tools_prefix_display(tools_prefix_norm)
 
     total_shared = 0
     entries = []
-    skip_basenames = skip_basenames or set()
     for filepath, entry in graph.items():
         filepath_norm = _norm_path(filepath)
         if not _matches_prefix(filepath_norm, shared_prefix_norm, root_norm=root_norm):
             continue
         total_shared += 1
-        basename = Path(filepath).name
-        if basename in skip_basenames:
-            continue
-        if _matches_prefix(filepath_norm, ui_prefix_norm, root_norm=root_norm):
-            continue
-        if entry["importer_count"] == 0:
+        if _skip_boundary_candidate(
+            filepath,
+            entry,
+            filepath_norm=filepath_norm,
+            ui_prefix_norm=ui_prefix_norm,
+            root_norm=root_norm,
+            skip_basenames=skip_basenames,
+        ):
             continue
 
-        tool_areas = set()
-        has_non_tool_importer = False
-        for imp in entry["importers"]:
-            imp_norm = _norm_path(imp)
-            if _matches_prefix(imp_norm, tools_prefix_norm, root_norm=root_norm):
-                remainder = _strip_prefix(
-                    imp_norm, tools_prefix_norm, root_norm=root_norm
-                )
-                tool = remainder.split("/")[0]
-                tool_areas.add(tool)
-            else:
-                has_non_tool_importer = True
-
-        if len(tool_areas) == 1 and not has_non_tool_importer:
-            try:
-                resolved = resolve_scan_file(filepath, scan_root=path)
-                if not resolved.exists():
-                    raise FileNotFoundError(resolved)
-                loc = count_lines(resolved)
-            except (OSError, UnicodeDecodeError) as exc:
-                log_best_effort_failure(
-                    logger,
-                    f"read coupling detector candidate {filepath}",
-                    exc,
-                )
-                continue
-            entries.append(
-                {
-                    "file": filepath,
-                    "sole_tool": f"{tools_prefix_display}/{next(iter(tool_areas))}",
-                    "importer_count": entry["importer_count"],
-                    "loc": loc,
-                }
-            )
+        tool_areas, has_non_tool_importer = _importer_tool_analysis(
+            entry["importers"], tools_prefix_norm, root_norm
+        )
+        if len(tool_areas) != 1 or has_non_tool_importer:
+            continue
+        loc = _candidate_loc(filepath, path)
+        if loc is None:
+            continue
+        entries.append(
+            {
+                "file": filepath,
+                "sole_tool": f"{tools_prefix_display}/{next(iter(tool_areas))}",
+                "importer_count": entry["importer_count"],
+                "loc": loc,
+            }
+        )
 
     return sorted(entries, key=lambda e: (-e["loc"], e["file"])), total_shared
 

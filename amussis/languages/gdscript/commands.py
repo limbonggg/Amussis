@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-import argparse
-
 from amussis.languages._framework.commands.base import (
     make_cmd_complexity,
     make_cmd_large,
 )
 from amussis.languages._framework.commands.registry import (
-    build_standard_detect_registry,
     make_cmd_cycles,
     make_cmd_deps,
     make_cmd_dupes,
     make_cmd_orphaned,
+    standard_detect_commands,
 )
 from amussis.languages.gdscript.detectors.deps import build_dep_graph
 from amussis.languages.gdscript.extractors import (
@@ -22,56 +20,39 @@ from amussis.languages.gdscript.extractors import (
 )
 from amussis.languages.gdscript.phases import GDSCRIPT_COMPLEXITY_SIGNALS
 
-_cmd_large_impl = make_cmd_large(find_gdscript_files, default_threshold=500)
-_cmd_complexity_impl = make_cmd_complexity(
-    find_gdscript_files, GDSCRIPT_COMPLEXITY_SIGNALS, default_threshold=16
+cmd_large = make_cmd_large(
+    find_gdscript_files,
+    default_threshold=500,
+    module_name=__name__,
 )
-_cmd_deps_impl = make_cmd_deps(
+cmd_complexity = make_cmd_complexity(
+    find_gdscript_files,
+    GDSCRIPT_COMPLEXITY_SIGNALS,
+    default_threshold=16,
+    module_name=__name__,
+)
+cmd_deps = make_cmd_deps(
     build_dep_graph_fn=build_dep_graph,
     empty_message="No GDScript dependencies detected.",
     import_count_label="Refs",
     top_imports_label="Top refs",
+    module_name=__name__,
 )
-_cmd_cycles_impl = make_cmd_cycles(build_dep_graph_fn=build_dep_graph)
-_cmd_orphaned_impl = make_cmd_orphaned(
+cmd_cycles = make_cmd_cycles(build_dep_graph_fn=build_dep_graph, module_name=__name__)
+cmd_orphaned = make_cmd_orphaned(
     build_dep_graph_fn=build_dep_graph,
     extensions=[".gd"],
     extra_entry_patterns=["/main.gd", "/autoload/", "/addons/", "/tests/", "/test/"],
     extra_barrel_names=set(),
+    module_name=__name__,
 )
-_cmd_dupes_impl = make_cmd_dupes(extract_functions_fn=extract_functions)
-
-
-def cmd_large(args: argparse.Namespace) -> None:
-    _cmd_large_impl(args)
-
-
-def cmd_complexity(args: argparse.Namespace) -> None:
-    _cmd_complexity_impl(args)
-
-
-def cmd_deps(args: argparse.Namespace) -> None:
-    _cmd_deps_impl(args)
-
-
-def cmd_cycles(args: argparse.Namespace) -> None:
-    _cmd_cycles_impl(args)
-
-
-def cmd_orphaned(args: argparse.Namespace) -> None:
-    _cmd_orphaned_impl(args)
-
-
-def cmd_dupes(args: argparse.Namespace) -> None:
-    _cmd_dupes_impl(args)
+cmd_dupes = make_cmd_dupes(
+    extract_functions_fn=extract_functions,
+    module_name=__name__,
+)
 
 
 def get_detect_commands():
-    return build_standard_detect_registry(
-        cmd_deps=cmd_deps,
-        cmd_cycles=cmd_cycles,
-        cmd_orphaned=cmd_orphaned,
-        cmd_dupes=cmd_dupes,
-        cmd_large=cmd_large,
-        cmd_complexity=cmd_complexity,
+    return standard_detect_commands(
+        cmd_deps, cmd_cycles, cmd_orphaned, cmd_dupes, cmd_large, cmd_complexity
     )

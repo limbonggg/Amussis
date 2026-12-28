@@ -138,43 +138,20 @@ def test_a_scan_reports_an_unusable_plan_lock_as_exit_one(
     failure happens with the state write already committed; the only honest
     outcome left is a non-zero exit that says which file to remove.
     """
-    import sys
-
-    import amussis.cli as cli_mod
-
-    project = tmp_path / "project"
-    state_dir = project / ".amussis"
-    state_dir.mkdir(parents=True)
-    (project / "app.py").write_text("def f():\n    return 1\n", encoding="utf-8")
-    state_path = state_dir / "state.json"
-    save_plan(empty_plan(), state_path)
-    lock_path = state_dir / "state.json.lock"
-    lock_path.unlink(missing_ok=True)
-    lock_path.mkdir()
-
-    monkeypatch.chdir(project)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "amussis",
-            "scan",
-            "--path",
-            ".",
-            "--state",
-            str(state_path),
-            "--no-badge",
-        ],
+    from amussis.tests._state_lock_helpers import (
+        prepare_unusable_lock_project,
+        run_scan_with_unusable_lock,
     )
 
-    with pytest.raises(SystemExit) as excinfo:
-        cli_mod.main()
-
-    assert excinfo.value.code == EXIT_FAILURE
-    captured = capsys.readouterr()
-    transcript = captured.out + captured.err
-    assert "Could not open the state lock" in transcript, transcript
-    assert str(lock_path) in transcript, transcript
-    assert "Traceback" not in transcript, transcript
-    assert "IsADirectoryError" not in transcript, transcript
+    project, state_path, _lock_path = prepare_unusable_lock_project(
+        tmp_path, lambda path: save_plan(empty_plan(), path)
+    )
+    transcript, lock_path = run_scan_with_unusable_lock(
+        monkeypatch,
+        capsys,
+        project=project,
+        state_path=state_path,
+    )
+    assert str(lock_path) in transcript
+    assert "Traceback" not in transcript
 

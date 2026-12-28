@@ -8,6 +8,7 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.discovery.paths import get_project_root
@@ -23,6 +24,7 @@ from amussis.engine.detectors.coverage_reports import FileCoverageMetrics
 from amussis.engine.contracts.zones import (
     ZONE_POLICIES,
     FileZoneMap,
+    Zone,
     should_skip_issue,
 )
 from amussis.engine.planning.helpers import is_subjective_phase
@@ -64,6 +66,29 @@ def _phase_failure_detail(exc: BaseException) -> str:
     name = type(exc).__name__
     return f"{name}: {message}" if message else name
 
+def _fallback_phase_failure(
+    detector_key: object, payload: object
+) -> tuple[str, DetectorCoverageRecord] | None:
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("reason") != PHASE_FAILURE_REASON:
+        return None
+    record = dict(payload)
+    detector = str(record.get("detector", "") or "").strip() or str(
+        detector_key
+    ).strip()
+    record["detector"] = detector
+    record = cast(DetectorCoverageRecord, record)
+    return _phase_failure_group_key(record, detector), record
+
+
+def _phase_failure_group_key(
+    record: DetectorCoverageRecord, detector: str
+) -> str:
+    summary = str(record.get("summary", "") or "").strip()
+    return summary or detector
+
+
 def phase_failures(lang: LangRun | None) -> list[DetectorCoverageRecord]:
     """Return one human failure record per crashed detector phase.
 
@@ -87,17 +112,9 @@ def phase_failures(lang: LangRun | None) -> list[DetectorCoverageRecord]:
 
     grouped: dict[str, DetectorCoverageRecord] = {}
     for detector_key, payload in coverage.items():
-        if not isinstance(payload, dict):
-            continue
-        if payload.get("reason") != PHASE_FAILURE_REASON:
-            continue
-        record = dict(payload)
-        detector = str(record.get("detector", "") or "").strip() or str(
-            detector_key
-        ).strip()
-        record["detector"] = detector
-        summary = str(record.get("summary", "") or "").strip()
-        grouped.setdefault(summary or detector, record)
+        failure = _fallback_phase_failure(detector_key, payload)
+        if failure is not None:
+            grouped.setdefault(*failure)
     return list(grouped.values())
 
 
@@ -259,86 +276,117 @@ def _merge_phase_outcome(
     issues.extend(phase_issues)
 
 
+_PhaseOutcome = tuple[list[Issue], dict[str, int], Exception | None]
+_PhaseFuture = tuple[int, DetectorPhase, concurrent.futures.Future[_PhaseOutcome]]
+
+
+def _run_wave_sequential(
+    path: Path, lang: LangRun, wave: list[tuple[int, DetectorPhase]], total: int,
+    issues: list[Issue], all_potentials: dict[str, int],
+) -> None:
+    for idx, phase in wave:
+        _stderr(f"  [{idx}/{total}] {phase.label}...")
+        outcome = _execute_phase_isolated(path, lang, phase)
+        _merge_phase_outcome(lang, idx, total, phase, outcome, issues, all_potentials)
+
+
+def _announce_wave(wave: list[tuple[int, DetectorPhase]], total: int) -> None:
+    for idx, phase in wave:
+        _stderr(f"  [{idx}/{total}] {phase.label}...")
+
+
+def _submit_wave(
+    pool: concurrent.futures.ThreadPoolExecutor, path: Path, lang: LangRun,
+    wave: list[tuple[int, DetectorPhase]], futures: list[_PhaseFuture],
+) -> None:
+    for idx, phase in wave:
+        ctx = contextvars.copy_context()
+        fut = pool.submit(ctx.run, _execute_phase_isolated, path, lang, phase)
+        futures.append((idx, phase, fut))
+
+
+def _collect_wave(
+    lang: LangRun, total: int, futures: list[_PhaseFuture],
+    issues: list[Issue], all_potentials: dict[str, int],
+) -> None:
+    # Collect and merge strictly in deterministic phase-index order.
+    for idx, phase, fut in futures:
+        outcome = fut.result()
+        _merge_phase_outcome(lang, idx, total, phase, outcome, issues, all_potentials)
+
+
+def _abort_pool(
+    pool: concurrent.futures.ThreadPoolExecutor, futures: list[_PhaseFuture],
+) -> None:
+    token = current_process_cancel_token()
+    if token is not None:
+        token.cancel()
+    for _, _, pending in futures:
+        pending.cancel()
+    pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _run_wave_parallel(
+    path: Path, lang: LangRun, wave: list[tuple[int, DetectorPhase]], total: int,
+    workers: int, issues: list[Issue], all_potentials: dict[str, int],
+) -> None:
+    max_workers = min(workers, len(wave))
+    _announce_wave(wave, total)
+    futures: list[_PhaseFuture] = []
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
+    try:
+        _submit_wave(pool, path, lang, wave, futures)
+        _collect_wave(lang, total, futures, issues, all_potentials)
+    except BaseException:
+        _abort_pool(pool, futures)
+        raise
+    else:
+        pool.shutdown(wait=True)
+
+
 def _run_phases(
     path: Path, lang: LangRun, phases: list[DetectorPhase]
 ) -> tuple[list[Issue], dict[str, int]]:
     issues: list[Issue] = []
     all_potentials: dict[str, int] = {}
-
     total = len(phases)
     workers = _resolve_scan_workers()
     waves = _partition_phase_waves(phases)
-
     for wave in waves:
         if workers <= 1 or len(wave) <= 1:
-            for idx, phase in wave:
-                _stderr(f"  [{idx}/{total}] {phase.label}...")
-                outcome = _execute_phase_isolated(path, lang, phase)
-                _merge_phase_outcome(
-                    lang, idx, total, phase, outcome, issues, all_potentials
-                )
+            _run_wave_sequential(path, lang, wave, total, issues, all_potentials)
             continue
-
-        max_workers = min(workers, len(wave))
-        for idx, phase in wave:
-            _stderr(f"  [{idx}/{total}] {phase.label}...")
-        futures: list[
-            tuple[
-                int,
-                DetectorPhase,
-                concurrent.futures.Future[
-                    tuple[list[Issue], dict[str, int], Exception | None]
-                ],
-            ]
-        ] = []
-        pool = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
-        try:
-            for idx, phase in wave:
-                ctx = contextvars.copy_context()
-                fut = pool.submit(ctx.run, _execute_phase_isolated, path, lang, phase)
-                futures.append((idx, phase, fut))
-            # Collect and merge strictly in deterministic phase-index order.
-            for idx, phase, fut in futures:
-                outcome = fut.result()
-                _merge_phase_outcome(
-                    lang, idx, total, phase, outcome, issues, all_potentials
-                )
-        except BaseException:
-            token = current_process_cancel_token()
-            if token is not None:
-                token.cancel()
-            for _, _, pending in futures:
-                pending.cancel()
-            pool.shutdown(wait=False, cancel_futures=True)
-            raise
-        else:
-            pool.shutdown(wait=True)
-
+        _run_wave_parallel(path, lang, wave, total, workers, issues, all_potentials)
     return issues, all_potentials
+
+
+def _issue_zone(
+    zone_map: FileZoneMap, file_path: str, detector: object
+) -> Zone:
+    if detector == "flat_dirs":
+        return zone_map.get_directory(file_path)
+    return zone_map.get(file_path)
+
+
+def _apply_issue_zone(issue: Issue, lang: LangRun) -> None:
+    if lang.zone_map is None:
+        return
+    file_path = issue.get("file", "")
+    detector = issue.get("detector")
+    zone = _issue_zone(lang.zone_map, file_path, detector)
+    issue["zone"] = zone.value
+    policy = ZONE_POLICIES.get(zone)
+    if policy and detector in policy.downgrade_detectors:
+        issue["confidence"] = "low"
 
 
 def _stamp_issue_context(issues: list[Issue], lang: LangRun) -> None:
     if not issues:
         return
 
-    zone_policies = None
-    if lang.zone_map is not None:
-        zone_policies = ZONE_POLICIES
-
     for issue in issues:
         issue["lang"] = lang.name
-        if lang.zone_map is None:
-            continue
-
-        file_path = issue.get("file", "")
-        if issue.get("detector") == "flat_dirs":
-            zone = lang.zone_map.get_directory(file_path)
-        else:
-            zone = lang.zone_map.get(file_path)
-        issue["zone"] = zone.value
-        policy = zone_policies.get(zone) if zone_policies else None
-        if policy and issue.get("detector") in policy.downgrade_detectors:
-            issue["confidence"] = "low"
+        _apply_issue_zone(issue, lang)
 
 
 def _filter_zone_skipped_issues(issues: list[Issue], lang: LangRun) -> list[Issue]:

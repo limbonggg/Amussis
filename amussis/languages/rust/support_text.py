@@ -69,6 +69,14 @@ def iter_mod_declarations(content: str) -> list[str]:
     return [name for name, _ in iter_mod_targets(content)]
 
 
+def _consume_mod_attr_line(line: str, attrs: list[str]) -> tuple[list[str], str]:
+    inline_attrs = _ATTR_RE.findall(line)
+    if not inline_attrs:
+        return [], ""
+    attrs.extend(inline_attrs)
+    return attrs, _ATTR_RE.sub("", line).strip()
+
+
 def iter_mod_targets(
     content: str, *, stripped: str | None = None
 ) -> list[tuple[str, str | None]]:
@@ -88,14 +96,8 @@ def iter_mod_targets(
             continue
 
         if line.startswith("#["):
-            inline_attrs = _ATTR_RE.findall(line)
-            if inline_attrs:
-                attrs.extend(inline_attrs)
-                line = _ATTR_RE.sub("", line).strip()
-                if not line:
-                    continue
-            else:
-                attrs = []
+            attrs, line = _consume_mod_attr_line(line, attrs)
+            if not line:
                 continue
 
         match = _MOD_LINE_RE.match(line)
@@ -154,6 +156,38 @@ def _iter_use_specs_with_pattern(
     return specs
 
 
+def _normalized_single_use_spec(spec: str) -> list[str]:
+    normalized = _normalize_use_spec(spec)
+    return [normalized] if normalized else []
+
+
+def _expand_leaf_use_spec(spec: str) -> list[str]:
+    leaf = re.split(r"\s+as\s+", spec, maxsplit=1)[0].strip()
+    if not leaf:
+        return []
+    return _normalized_single_use_spec(leaf)
+
+
+def _combine_use_part(prefix: str, part: str, suffix: str) -> str:
+    combined = part if not prefix else f"{prefix}::{part}"
+    if suffix:
+        combined = f"{combined}{suffix}"
+    return combined
+
+
+def _expand_braced_use_spec(
+    spec: str, open_index: int, close_index: int
+) -> list[str]:
+    prefix = spec[:open_index].rstrip(":")
+    suffix = spec[close_index + 1 :].strip()
+    inner = spec[open_index + 1 : close_index]
+    expanded: list[str] = []
+    for part in _split_top_level(inner):
+        combined = _combine_use_part(prefix, part, suffix)
+        expanded.extend(_expand_use_tree(combined))
+    return expanded
+
+
 def _expand_use_tree(spec: str) -> list[str]:
     spec = spec.strip()
     if not spec:
@@ -163,38 +197,28 @@ def _expand_use_tree(spec: str) -> list[str]:
     # `as` split must run inside the brace recursion, not before it: splitting
     # the whole spec first truncates `foo::{bar` and loses every later item.
     open_index = spec.find("{")
-    if open_index == -1:
-        spec = re.split(r"\s+as\s+", spec, maxsplit=1)[0].strip()
-        if not spec:
-            return []
-        normalized = _normalize_use_spec(spec)
-        return [normalized] if normalized else []
-
-    close_index = _find_matching_brace(spec, open_index)
-    if close_index is None:
-        normalized = _normalize_use_spec(spec)
-        return [normalized] if normalized else []
-
-    prefix = spec[:open_index].rstrip(":")
-    suffix = spec[close_index + 1 :].strip()
-    inner = spec[open_index + 1 : close_index]
-    expanded: list[str] = []
-    for part in _split_top_level(inner):
-        combined = part if not prefix else f"{prefix}::{part}"
-        if suffix:
-            combined = f"{combined}{suffix}"
-        expanded.extend(_expand_use_tree(combined))
-    return expanded
+    if open_index != -1:
+        close_index = _find_matching_brace(spec, open_index)
+        if close_index is not None:
+            return _expand_braced_use_spec(spec, open_index, close_index)
+        return _normalized_single_use_spec(spec)
+    return _expand_leaf_use_spec(spec)
 
 
-def _split_top_level(text: str, delimiter: str = ",") -> list[str]:
+def _split_top_level(
+    text: str,
+    delimiter: str = ",",
+    *,
+    openers: str = "{([",
+    closers: str = "})]",
+) -> list[str]:
     parts: list[str] = []
     current: list[str] = []
     depth = 0
     for char in text:
-        if char in "{([":
+        if char in openers:
             depth += 1
-        elif char in "})]":
+        elif char in closers:
             depth = max(0, depth - 1)
         if char == delimiter and depth == 0:
             part = "".join(current).strip()

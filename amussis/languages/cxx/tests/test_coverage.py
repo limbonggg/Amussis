@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import amussis.languages.cxx.test_coverage as cxx_cov
+from amussis.base.discovery.file_paths import safe_write_text
 from amussis.engine.detectors.test_coverage.detector import detect_test_coverage
 from amussis.engine.contracts.zones import FileZoneMap, Zone, ZoneRule
 
@@ -27,8 +28,7 @@ def _make_zone_map(file_list: list[str]) -> FileZoneMap:
 
 def _write(tmp_path: Path, rel_path: str, content: str) -> str:
     target = tmp_path / rel_path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    safe_write_text(target, content)
     return str(target)
 
 
@@ -218,8 +218,8 @@ def test_detect_test_coverage_uses_cmake_test_sources_for_direct_mapping(tmp_pat
 
     zone_map = _make_zone_map([prod, test_file])
     graph = {
-        prod: {"imports": set(), "importer_count": 0},
-        test_file: {"imports": set(), "importer_count": 0},
+        path: {"imports": set(), "importer_count": 0}
+        for path in (prod, test_file)
     }
 
     entries, potential = detect_test_coverage(graph, zone_map, "cxx")

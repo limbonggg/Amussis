@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import sys
-from collections.abc import Callable
 from typing import cast
 from amussis.base.output.terminal import colorize, safe_block, safe_display
 from amussis.base.output.agent_guidance import print_agent_guidance
@@ -50,158 +47,218 @@ from amussis.engine.plan_triage import active_triage_issue_scope, triage_scoped_
 from amussis.engine.plan_triage import record_confirm_existing_completion
 from .rendering import _print_complete_summary
 from amussis.base.coercions import coerce_mapping
+from .completion_helpers import (
+    _capture_stdout_verbatim,
+    _print_completion_coverage_warning,
+    _print_completion_jump_back_guidance,
+    _run_refusing_gate,
+    _run_refusing_lookup,
+)
 
 
-class _TtyMirror(io.StringIO):
-    """A capture buffer that reports the real stdout's TTY status.
-
-    ``colorize`` resolves ``sys.stdout`` at call time and gates on
-    ``isatty()``. A plain in-memory buffer is not a TTY, so every captured
-    print would render without colour and the replay would silently drop the
-    escapes a terminal user would have seen. Mirroring the real stdout keeps
-    the captured text byte-identical to what the callee prints on its own.
-    """
-
-    def __init__(self, tty: bool, encoding: str) -> None:
-        super().__init__()
-        self._tty = tty
-        self._encoding = encoding
-
-    def isatty(self) -> bool:
-        return self._tty
-
-    @property
-    def encoding(self) -> str:
-        return self._encoding
-    @encoding.setter
-    def encoding(self, value: str) -> None:
-        self._encoding = value
-
-
-def _capture_stdout_verbatim(
-    fn: Callable[..., object], *args: object, **kwargs: object
-) -> tuple[object, str]:
-    """Run ``fn`` with stdout captured verbatim, escape sequences included.
-
-    Returns ``(result, captured_text)``. The text keeps the colour and the
-    indentation the callee produced, so a caller that replays it on stdout
-    reproduces exactly what the callee would have printed. A caller that puts
-    it on an exception must run it through :func:`safe_block` first: refusals
-    are plain text by contract, and a log file must not collect terminal
-    control sequences.
-
-    The replay stays verbatim because the only thing it can carry is what the
-    captured code printed: when stdout is a live terminal ``_TtyMirror``
-    reports True and ``colorize`` emits its escape pairs into the capture, and
-    on a redirected stdout it reports False and the capture holds plain text,
-    where :func:`safe_block` would have been a no-op. Mirroring itself bounds
-    nothing -- a CSI sequence inside an untrusted *fragment* would ride the
-    replay untouched. So the hardening lives one level down, where fragments
-    are composed: every printer under this capture wraps its repo-derived
-    names in ``safe_display(..., limit=0)``, the same rule the engine decision
-    cores follow, and what is left on stdout is only ``colorize``'s own pairs.
-    A new printer that prints a raw name breaks that rule, not the replay.
-
-    This is deliberately not :func:`captured_stdout`: that helper strips the
-    captured text, which is right for an exception payload but destroys the
-    replay of a gate's success-path output. The gate cannot be run twice to
-    recover the two renderings — the auto-confirm gates persist the plan.
-
-    A stream that cannot answer ``isatty()`` is treated as not-a-TTY, which is
-    the safe direction: no escapes are emitted into the capture, so the replay
-    stays plain rather than crashing the gate it wraps.
-    """
-    try:
-        tty = sys.stdout.isatty()
-    except Exception:
-        tty = False
-    buffer = _TtyMirror(tty, getattr(sys.stdout, "encoding", None) or "utf-8")
-    with contextlib.redirect_stdout(buffer):
-        result = fn(*args, **kwargs)
-    return result, buffer.getvalue()
-
-
-def _print_completion_coverage_warning(*, organized: int, total: int) -> None:
-    """Print the benign partial-coverage notice at completion time.
-
-    Only the ``organized < total`` case lives here, and it is a notice rather
-    than a refusal — completion proceeds, so it stays on stdout at exit 0.
-    The zero-coverage case used to print from this function and then ``return``
-    one line later; it is a refusal and now raises at the call site, so the
-    text reaches stderr instead of being read as progress by an agent driver.
-    """
-    if total <= 0 or organized >= total:
-        return
-    remaining = total - organized
-    print(
-        colorize(
-            f"  Warning: {remaining}/{total} issues are not yet in any cluster.",
-            "yellow",
-        )
+def _handle_no_triage_queue(
+    plan: dict,
+    meta: dict,
+    stages: dict,
+    *,
+    nothing_message: str,
+    refusal_prefix: str,
+) -> bool:
+    """Print the no-op notice or refuse when triage never started."""
+    if has_triage_in_queue(plan):
+        return False
+    if meta.get("last_triage") or stages:
+        print(colorize(nothing_message, "yellow"))
+        return True
+    raise refuse_blocked(
+        f"{refusal_prefix} triage has not started. "
+        "Run: amussis plan triage --stage strategize --report \"...\""
     )
 
 
-def _run_refusing_gate(
-    gate: Callable[[], object],
-    refuse: Callable[[str], Exception],
-    fallback: str,
-) -> object:
-    """Run a guidance-emitting gate and turn its refusal into a non-zero exit.
-
-    The completion gates print their guidance and return a falsy value. A
-    refusal on stdout with exit 0 is read as success by whatever drives
-    ``plan triage``, so the captured text goes onto the exception instead:
-    stderr, non-zero, one machine-readable outcome. The exception carries the
-    :func:`safe_block` copy, so the whole control-sequence class is gone — not
-    just the CSI forms — while the guidance keeps its line breaks.
-
-    A gate that PASSES can still print — the auto-confirm line, the
-    new-issues recap — so benign output is replayed rather than swallowed,
-    and it is replayed verbatim so its colour and indentation survive.
-    """
-    result, captured = _capture_stdout_verbatim(gate)
-    if not result:
-        raise refuse(safe_block(captured).strip() or fallback)
-    if captured.strip():
-        sys.stdout.write(captured)
-    return result
+def _raise_readiness_refusal(
+    readiness: CompletionReadiness,
+    *,
+    plan: dict,
+    state: dict,
+    services: TriageServices,
+    captured: str,
+) -> None:
+    if readiness.stage_gate_failed:
+        raise refuse_blocked(readiness.message)
+    _record_incomplete_recovery(
+        plan=plan,
+        state=state,
+        services=services,
+        reason="completion validation failed",
+    )
+    raise refuse_blocked(
+        refusal_from_lines(safe_block(captured).splitlines())
+        or readiness.message
+        or "Cannot complete: triage validation failed."
+    )
 
 
-def _run_refusing_lookup(
-    fn: Callable[..., object],
-    refuse: Callable[[str], Exception],
-    fallback: str,
-    *args: object,
-    **kwargs: object,
-) -> object:
-    """Run a helper that signals refusal by returning ``None``.
-
-    Same contract as :func:`_run_refusing_gate` for the validators that hand
-    back a resolved value instead of a boolean — ``--strategy`` resolution, the
-    attestation prompt. Their guidance is printed by the decision core, so it
-    is captured onto the exception; a helper that succeeds while printing a
-    recap keeps that recap on stdout.
-    """
-    result, captured = _capture_stdout_verbatim(fn, *args, **kwargs)
-    if result is None:
-        raise refuse(
-            refusal_from_lines(safe_block(captured).splitlines()) or fallback
+def _capture_completion_readiness(
+    plan: dict,
+    state: dict,
+    services: TriageServices,
+) -> CompletionReadiness:
+    readiness_obj, captured = _capture_stdout_verbatim(
+        evaluate_completion_readiness,
+        plan,
+        state,
+        require_confirmed_stages=True,
+    )
+    readiness = cast(CompletionReadiness, readiness_obj)
+    if not readiness.ok:
+        _raise_readiness_refusal(
+            readiness,
+            plan=plan,
+            state=state,
+            services=services,
+            captured=captured,
         )
     if captured.strip():
         sys.stdout.write(captured)
-    return result
+    return readiness
 
 
-def _print_completion_jump_back_guidance() -> None:
-    """Print the post-summary guidance for revisiting earlier triage stages."""
-    print()
-    print(
-        colorize(
-            "  To revise an earlier stage: amussis plan triage --stage <observe|reflect|organize|enrich|sense-check>",
-            "dim",
+def _ensure_completion_coverage(readiness: CompletionReadiness) -> None:
+    organized = readiness.organized
+    total = readiness.total
+    if total > 0 and organized == 0:
+        raise refuse_blocked(
+            f"Cannot complete: no issues have been organized into clusters. "
+            f"{total} issues are waiting."
+        )
+    _print_completion_coverage_warning(organized=organized, total=total)
+
+
+def _resolve_completion_strategy_or_refuse(
+    strategy: str | None,
+    meta: dict,
+) -> str:
+    resolved = str(
+        _run_refusing_lookup(
+            _resolve_completion_strategy,
+            refuse_usage,
+            "Cannot complete: --strategy is required.",
+            strategy,
+            meta=meta,
         )
     )
-    print(colorize("  Pass --report to update, or omit to keep existing analysis.", "dim"))
+    _run_refusing_gate(
+        lambda: _completion_strategy_valid(resolved),
+        refuse_usage,
+        "Cannot complete: --strategy is required.",
+    )
+    return resolved
+
+
+def _require_complete_stage_gates(
+    *,
+    plan: dict,
+    meta: dict,
+    stages: dict,
+    state: dict,
+    attestation: str | None,
+    services: TriageServices,
+) -> None:
+    _run_refusing_gate(
+        lambda: _require_organize_stage_for_complete(plan=plan, meta=meta, stages=stages),
+        refuse_blocked,
+        "Cannot complete: the organize stage prerequisites are not met.",
+    )
+    _run_refusing_gate(
+        lambda: _auto_confirm_stage_for_complete(
+            plan=plan, stages=stages, stage="organize",
+            attestation=attestation, save_plan_fn=services.save_plan,
+        ),
+        refuse_blocked,
+        "Cannot complete: the organize stage could not be confirmed.",
+    )
+    underspec = underspecified_steps(triage_scoped_plan(plan, state))
+    _run_refusing_gate(
+        lambda: _require_enrich_stage_for_complete(
+            plan=plan, meta=meta, stages=stages, underspec=underspec,
+        ),
+        refuse_blocked,
+        "Cannot complete: the enrich stage prerequisites are not met.",
+    )
+    _run_refusing_gate(
+        lambda: _auto_confirm_enrich_for_complete(
+            plan=plan, stages=stages, attestation=attestation,
+            save_plan_fn=services.save_plan, underspec=underspec,
+        ),
+        refuse_blocked,
+        "Cannot complete: the enrich stage could not be confirmed.",
+    )
+    _run_refusing_gate(
+        lambda: _require_sense_check_stage_for_complete(plan=plan, meta=meta, stages=stages),
+        refuse_blocked,
+        "Cannot complete: the sense-check stage prerequisites are not met.",
+    )
+    _run_refusing_gate(
+        lambda: _auto_confirm_stage_for_complete(
+            plan=plan, stages=stages, stage="sense-check",
+            attestation=attestation, save_plan_fn=services.save_plan,
+        ),
+        refuse_blocked,
+        "Cannot complete: the sense-check stage could not be confirmed.",
+    )
+
+
+def _require_confirm_existing_clusters(plan: dict) -> list[str]:
+    clusters_with_issues = manual_clusters_with_issues(plan)
+    if not clusters_with_issues:
+        raise refuse_blocked(
+            "Cannot confirm existing: no clusters with issues exist. "
+            "Use the full organize flow instead."
+        )
+    return clusters_with_issues
+
+
+def _finish_confirm_existing(
+    args: argparse.Namespace,
+    *,
+    plan: dict,
+    meta: dict,
+    services: TriageServices,
+    note_text: str,
+    strategy: str,
+    confirmed_text: str,
+    issue_count: int,
+) -> None:
+    plan["epic_triage_meta"] = meta
+    stages = coerce_mapping(meta.get("triage_stages"))
+    meta["triage_stages"] = stages
+    record_confirm_existing_completion(
+        stages=stages,
+        note=note_text,
+        issue_count=issue_count,
+        confirmed_text=confirmed_text,
+    )
+    services.append_log_entry(
+        plan,
+        "triage_confirm_existing",
+        actor="user",
+        detail={"confirmed_text": confirmed_text},
+    )
+    apply_completion(
+        args,
+        plan,
+        strategy,
+        services=services,
+        completion_mode="confirm_existing",
+        completion_note=note_text,
+    )
+    print(
+        colorize(
+            "  Confirmed existing plan — reused the current enriched cluster plan.",
+            "green",
+        )
+    )
 
 
 def _record_incomplete_recovery(
@@ -324,14 +381,14 @@ def _cmd_triage_complete(
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     stages = coerce_mapping(meta.get("triage_stages"))
 
-    if not has_triage_in_queue(plan):
-        if meta.get("last_triage") or stages:
-            print(colorize("  No planning stages in the queue — nothing to complete.", "yellow"))
-            return
-        raise refuse_blocked(
-            "Cannot complete: triage has not started. "
-            "Run: amussis plan triage --stage strategize --report \"...\""
-        )
+    if _handle_no_triage_queue(
+        plan,
+        meta,
+        stages,
+        nothing_message="  No planning stages in the queue — nothing to complete.",
+        refusal_prefix="Cannot complete:",
+    ):
+        return
 
     state = resolved_services.command_runtime(args).state
     triage_scope = active_triage_issue_scope(plan, state)
@@ -341,99 +398,17 @@ def _cmd_triage_complete(
         else triage_scope
     )
 
-    _run_refusing_gate(
-        lambda: _require_organize_stage_for_complete(plan=plan, meta=meta, stages=stages),
-        refuse_blocked,
-        "Cannot complete: the organize stage prerequisites are not met.",
+    _require_complete_stage_gates(
+        plan=plan,
+        meta=meta,
+        stages=stages,
+        state=state,
+        attestation=attestation,
+        services=resolved_services,
     )
-    _run_refusing_gate(
-        lambda: _auto_confirm_stage_for_complete(
-            plan=plan, stages=stages, stage="organize",
-            attestation=attestation, save_plan_fn=resolved_services.save_plan,
-        ),
-        refuse_blocked,
-        "Cannot complete: the organize stage could not be confirmed.",
-    )
-
-    underspec = underspecified_steps(triage_scoped_plan(plan, state))
-    _run_refusing_gate(
-        lambda: _require_enrich_stage_for_complete(
-            plan=plan, meta=meta, stages=stages, underspec=underspec,
-        ),
-        refuse_blocked,
-        "Cannot complete: the enrich stage prerequisites are not met.",
-    )
-    _run_refusing_gate(
-        lambda: _auto_confirm_enrich_for_complete(
-            plan=plan, stages=stages, attestation=attestation,
-            save_plan_fn=resolved_services.save_plan, underspec=underspec,
-        ),
-        refuse_blocked,
-        "Cannot complete: the enrich stage could not be confirmed.",
-    )
-
-    _run_refusing_gate(
-        lambda: _require_sense_check_stage_for_complete(plan=plan, meta=meta, stages=stages),
-        refuse_blocked,
-        "Cannot complete: the sense-check stage prerequisites are not met.",
-    )
-    _run_refusing_gate(
-        lambda: _auto_confirm_stage_for_complete(
-            plan=plan, stages=stages, stage="sense-check",
-            attestation=attestation, save_plan_fn=resolved_services.save_plan,
-        ),
-        refuse_blocked,
-        "Cannot complete: the sense-check stage could not be confirmed.",
-    )
-
-    readiness_obj, captured = _capture_stdout_verbatim(
-        evaluate_completion_readiness,
-        plan,
-        state,
-        require_confirmed_stages=True,
-    )
-    readiness = cast(CompletionReadiness, readiness_obj)
-    if not readiness.ok:
-        if readiness.stage_gate_failed:
-            raise refuse_blocked(readiness.message)
-        _record_incomplete_recovery(
-            plan=plan,
-            state=state,
-            services=resolved_services,
-            reason="completion validation failed",
-        )
-        raise refuse_blocked(
-            refusal_from_lines(safe_block(captured).splitlines())
-            or readiness.message
-            or "Cannot complete: triage validation failed."
-        )
-
-    if captured.strip():
-        sys.stdout.write(captured)
-
-    organized = readiness.organized
-    total = readiness.total
-    if total > 0 and organized == 0:
-        raise refuse_blocked(
-            f"Cannot complete: no issues have been organized into clusters. "
-            f"{total} issues are waiting."
-        )
-    _print_completion_coverage_warning(organized=organized, total=total)
-
-    strategy = str(
-        _run_refusing_lookup(
-            _resolve_completion_strategy,
-            refuse_usage,
-            "Cannot complete: --strategy is required.",
-            strategy,
-            meta=meta,
-        )
-    )
-    _run_refusing_gate(
-        lambda: _completion_strategy_valid(strategy),
-        refuse_usage,
-        "Cannot complete: --strategy is required.",
-    )
+    readiness = _capture_completion_readiness(plan, state, resolved_services)
+    _ensure_completion_coverage(readiness)
+    strategy = _resolve_completion_strategy_or_refuse(strategy, meta)
 
     _print_complete_summary(plan, stages)
 
@@ -474,14 +449,14 @@ def _cmd_confirm_existing(
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     stages = coerce_mapping(meta.get("triage_stages"))
 
-    if not has_triage_in_queue(plan):
-        if meta.get("last_triage") or stages:
-            print(colorize("  No planning stages in the queue — nothing to confirm.", "yellow"))
-            return
-        raise refuse_blocked(
-            "Cannot confirm existing: triage has not started. "
-            "Run: amussis plan triage --stage strategize --report \"...\""
-        )
+    if _handle_no_triage_queue(
+        plan,
+        meta,
+        stages,
+        nothing_message="  No planning stages in the queue — nothing to confirm.",
+        refusal_prefix="Cannot confirm existing:",
+    ):
+        return
 
     _run_refusing_gate(
         lambda: _require_prior_strategy_for_confirm(meta),
@@ -497,13 +472,7 @@ def _cmd_confirm_existing(
     )
     state = resolved_services.command_runtime(args).state
 
-    clusters_with_issues = manual_clusters_with_issues(plan)
-    if not clusters_with_issues:
-        raise refuse_blocked(
-            "Cannot confirm existing: no clusters with issues exist. "
-            "Use the full organize flow instead."
-        )
-
+    clusters_with_issues = _require_confirm_existing_clusters(plan)
     note_text, strategy, confirmed_text = _resolve_confirm_existing_inputs(
         note=note,
         strategy=strategy,
@@ -514,37 +483,15 @@ def _cmd_confirm_existing(
         si=si,
         has_only_additions=has_only_additions,
     )
-
-    plan["epic_triage_meta"] = meta
-    stages = coerce_mapping(meta.get("triage_stages"))
-    meta["triage_stages"] = stages
-    record_confirm_existing_completion(
-        stages=stages,
-        note=note_text,
-        issue_count=len(clusters_with_issues),
-        confirmed_text=confirmed_text,
-    )
-
-    resolved_services.append_log_entry(
-        plan,
-        "triage_confirm_existing",
-        actor="user",
-        detail={"confirmed_text": confirmed_text},
-    )
-
-    apply_completion(
+    _finish_confirm_existing(
         args,
-        plan,
-        strategy,
+        plan=plan,
+        meta=meta,
         services=resolved_services,
-        completion_mode="confirm_existing",
-        completion_note=note_text,
-    )
-    print(
-        colorize(
-            "  Confirmed existing plan — reused the current enriched cluster plan.",
-            "green",
-        )
+        note_text=note_text,
+        strategy=strategy,
+        confirmed_text=confirmed_text,
+        issue_count=len(clusters_with_issues),
     )
 
 

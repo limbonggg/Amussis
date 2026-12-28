@@ -425,6 +425,25 @@ def test_zero_match_still_repairs_a_corrupt_record(
     assert protection_state(load_plan(project.plan_file)).corrupt is False
 
 
+def _assert_protection_record_readable(plan: dict) -> None:
+    record = protection_state(plan)
+    assert record.corrupt is False
+    meta = plan["epic_triage_meta"]
+    if PROTECTED_REVIEW_ISSUE_IDS_KEY not in meta:
+        assert record.ids == frozenset()
+        return
+    stored = meta[PROTECTED_REVIEW_ISSUE_IDS_KEY]
+    assert isinstance(stored, list)
+    assert all(
+        isinstance(issue_id, str) and issue_id.strip()
+        for issue_id in stored
+    )
+    assert stored == sorted(set(stored)), (
+        "the writer must deduplicate and keep a stable order"
+    )
+    assert set(stored) == set(record.ids)
+
+
 @pytest.mark.parametrize(
     "seed_meta",
     [
@@ -472,22 +491,7 @@ def test_any_protect_unprotect_sequence_keeps_the_record_readable(
             plan = _fresh_plan()
             for command, patterns in sequence:
                 _apply(plan, command, patterns)
-                record = protection_state(plan)
-                assert record.corrupt is False
-                meta = plan["epic_triage_meta"]
-                if PROTECTED_REVIEW_ISSUE_IDS_KEY not in meta:
-                    assert record.ids == frozenset()
-                    continue
-                stored = meta[PROTECTED_REVIEW_ISSUE_IDS_KEY]
-                assert isinstance(stored, list)
-                assert all(
-                    isinstance(issue_id, str) and issue_id.strip()
-                    for issue_id in stored
-                )
-                assert stored == sorted(set(stored)), (
-                    "the writer must deduplicate and keep a stable order"
-                )
-                assert set(stored) == set(record.ids)
+                _assert_protection_record_readable(plan)
 
 
 def test_parser_and_dispatcher_register_both_subcommands() -> None:

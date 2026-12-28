@@ -92,7 +92,7 @@ def peek_scan_deferred(runtime: Any) -> bool:
     try:
         with plan_lock(plan_path):
             plan = load_plan(plan_path)
-    except Exception:
+    except (*PLAN_LOAD_EXCEPTIONS, CommandError):
         logger.debug(
             "Scan boundary peek failed; treating this scan as deferred",
             exc_info=True,
@@ -159,6 +159,26 @@ def _append_scan_complete_progression(runtime: Any, plan: Any, outcome: Any) -> 
 _LEGACY_STAMP_KEYS = ("last_measurement_scan", "measure_only_scans_since_baseline")
 
 
+def _runtime_scan_key(runtime: Any) -> str:
+    lang_name = getattr(getattr(runtime, "lang", None), "name", None)
+    if isinstance(lang_name, str) and lang_name.strip():
+        return lang_name.strip().lower()
+    return ""
+
+
+def _single_stamp_entry(
+    entries: dict[str, dict[str, Any]],
+) -> tuple[str, dict[str, Any]] | None:
+    if len(entries) != 1:
+        return None
+    only_key, only_entry = next(iter(entries.items()))
+    # The unknown bucket is never a scanned-lang proxy: the writer
+    # resolves its own lang independently and mints that entry.
+    if only_key == "unknown":
+        return None
+    return only_key, only_entry
+
+
 def _resolve_stamp_target(
     runtime: Any, state: Any
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]], str, dict[str, Any]] | None:
@@ -166,23 +186,13 @@ def _resolve_stamp_target(
     if not isinstance(metadata, dict):
         return None
     entries = scan_metadata_by_lang(state)
-    lang_name = getattr(getattr(runtime, "lang", None), "name", None)
-    raw_key = (
-        lang_name.strip().lower()
-        if isinstance(lang_name, str) and lang_name.strip()
-        else None
-    )
-    key = raw_key or ""
+    key = _runtime_scan_key(runtime)
     entry = entries.get(key) if key else None
     if entry is None:
-        if len(entries) != 1:
+        resolved = _single_stamp_entry(entries)
+        if resolved is None:
             return None
-        only_key, only_entry = next(iter(entries.items()))
-        # The unknown bucket is never a scanned-lang proxy: the writer
-        # resolves its own lang independently and mints that entry.
-        if only_key == "unknown":
-            return None
-        key, entry = only_key, only_entry
+        key, entry = resolved
     return metadata, entries, key, entry
 
 

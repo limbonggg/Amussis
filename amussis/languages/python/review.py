@@ -68,6 +68,43 @@ def module_patterns(content: str) -> list[str]:
     return out
 
 
+def _is_all_target(target: ast.expr) -> bool:
+    return isinstance(target, ast.Name) and target.id == "__all__"
+
+
+def _has_nonempty_literal(value: ast.expr | None) -> bool:
+    return isinstance(value, (ast.List, ast.Tuple)) and bool(value.elts)
+
+
+def _is_declared_all_assign(node: ast.stmt) -> bool:
+    if isinstance(node, ast.Assign):
+        has_all = any(_is_all_target(target) for target in node.targets)
+        return has_all and _has_nonempty_literal(node.value)
+    if isinstance(node, ast.AnnAssign):
+        return _is_all_target(node.target) and _has_nonempty_literal(node.value)
+    return False
+
+
+def _collect_file_surface(
+    tree: ast.Module,
+    public_functions: set[str],
+    public_classes: set[str],
+) -> bool:
+    defines_public = False
+    for node in tree.body:
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef)
+        ) and not node.name.startswith("_"):
+            public_functions.add(node.name)
+            defines_public = True
+        elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+            public_classes.add(node.name)
+            defines_public = True
+        elif _is_declared_all_assign(node):
+            defines_public = True
+    return defines_public
+
+
 def api_surface(file_contents: dict[str, str]) -> dict[str, list[str]]:
     """Summarize public top-level Python API across scanned files."""
     public_functions: set[str] = set()
@@ -79,31 +116,7 @@ def api_surface(file_contents: dict[str, str]) -> dict[str, list[str]]:
             tree = parse_python_ast(content, filename=filepath)
         except SyntaxError:
             continue
-        defines_public = False
-        for node in tree.body:
-            if isinstance(
-                node, (ast.FunctionDef, ast.AsyncFunctionDef)
-            ) and not node.name.startswith("_"):
-                public_functions.add(node.name)
-                defines_public = True
-            elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
-                public_classes.add(node.name)
-                defines_public = True
-            elif isinstance(node, ast.Assign) and any(
-                isinstance(target, ast.Name) and target.id == "__all__"
-                for target in node.targets
-            ):
-                if isinstance(node.value, (ast.List, ast.Tuple)) and node.value.elts:
-                    defines_public = True
-            elif (
-                isinstance(node, ast.AnnAssign)
-                and isinstance(node.target, ast.Name)
-                and node.target.id == "__all__"
-                and isinstance(node.value, (ast.List, ast.Tuple))
-                and node.value.elts
-            ):
-                defines_public = True
-        if defines_public:
+        if _collect_file_surface(tree, public_functions, public_classes):
             definition_files.append(rel_to_project(filepath))
 
     surface: dict[str, list[str]] = {}

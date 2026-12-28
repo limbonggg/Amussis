@@ -7,6 +7,7 @@ in the runner.
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import signal
@@ -15,12 +16,15 @@ import threading
 import time
 from typing import Any
 
+from amussis.base.log_fallbacks import log_best_effort_failure
 from amussis.base.process_result import (
     _capped_stream_value,
     _close_stream,
     _sigterm_exit,
     _universal_newlines,
 )
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "_cap_communicated_outputs",
@@ -50,8 +54,8 @@ def _restore_sigterm_handler(prev_sigterm: Any) -> None:
     try:
         if prev_sigterm is not None:
             signal.signal(signal.SIGTERM, prev_sigterm)
-    except (OSError, ValueError):
-        pass
+    except (OSError, ValueError) as exc:
+        log_best_effort_failure(logger, "restore the SIGTERM handler", exc)
 
 
 def _close_streams(out_stream: Any, err_stream: Any, in_stream: Any) -> None:

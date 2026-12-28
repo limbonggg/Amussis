@@ -42,6 +42,19 @@ class FileTextReadResult:
         return self.error_kind is None
 
 
+def _read_text_outcome(target: str) -> tuple[FileTextReadResult, int]:
+    try:
+        st = os.stat(target)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, "refusing non-regular file", str(target))
+        if st.st_size > _MAX_READ_BYTES:
+            raise OSError(errno.EFBIG, "exceeds the text-read budget", str(target))
+        content = Path(target).read_text(errors="replace")
+        return FileTextReadResult(content=content, error_kind=None), max(1, st.st_size)
+    except OSError as exc:
+        return FileTextReadResult(content=None, error_kind=exc.__class__.__name__), 1
+
+
 class FileTextCache:
     """Optional read-through file-text cache used by scan/review passes.
 
@@ -167,22 +180,7 @@ class FileTextCache:
 
         target = self._resolve(filepath, root)
 
-        try:
-            st = os.stat(target)
-            if not stat.S_ISREG(st.st_mode):
-                raise OSError(errno.EINVAL, "refusing non-regular file", str(target))
-            if st.st_size > _MAX_READ_BYTES:
-                raise OSError(errno.EFBIG, "exceeds the text-read budget", str(target))
-            result = FileTextReadResult(
-                content=Path(target).read_text(
-                    errors="replace"
-                ),
-                error_kind=None,
-            )
-            size = max(1, st.st_size)
-        except OSError as exc:
-            result = FileTextReadResult(content=None, error_kind=exc.__class__.__name__)
-            size = 1
+        result, size = _read_text_outcome(target)
         with self._lock:
             self._local.last_result = (filepath, result)
             if self._enabled:

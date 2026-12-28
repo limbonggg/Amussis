@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from pathlib import Path
 
@@ -17,7 +16,9 @@ from amussis.languages.csharp._parse_helpers import (
     find_expression_end as _find_expression_end,
 )
 from amussis.languages._framework.base.parse_helpers import (
+    body_digest,
     find_matching_brace as _find_matching_brace,
+    make_function_info,
 )
 from amussis.languages.csharp.extractors_classes import CSharpExtractorDeps
 from amussis.languages.csharp.extractors_classes import (
@@ -101,6 +102,51 @@ def normalize_csharp_body(body: str) -> str:
     return "\n".join(out)
 
 
+def _extract_csharp_body(
+    content: str, match: re.Match[str], body_kind: str
+) -> tuple[str, int] | None:
+    start = match.start()
+    if body_kind == "{":
+        end = _find_matching_brace(content, match.end() - 1)
+    else:
+        end = _find_expression_end(content, match.end())
+    if end is None:
+        return None
+    end_line = content.count("\n", 0, end) + 1
+    return content[start : end + 1], end_line
+
+
+def _csharp_function_info(
+    filepath: str, content: str, match: re.Match[str]
+) -> FunctionInfo | None:
+    name = match.group(1)
+    if name in _METHOD_KEYWORDS:
+        return None
+    params = _extract_csharp_params(match.group(2))
+    body_kind = match.group(3)
+    start = match.start()
+    start_line = content.count("\n", 0, start) + 1
+    extracted = _extract_csharp_body(content, match, body_kind)
+    if extracted is None:
+        return None
+    body, end_line = extracted
+
+    normalized = normalize_csharp_body(body)
+    min_normalized_lines = 1 if body_kind == "=>" else 3
+    if len(normalized.splitlines()) < min_normalized_lines:
+        return None
+    return make_function_info(
+        name=name,
+        file=filepath,
+        start_line=start_line,
+        end_line=end_line,
+        body=body,
+        normalized=normalized,
+        body_hash=body_digest(normalized, size=None),
+        params=params,
+    )
+
+
 def extract_csharp_functions(filepath: str) -> list[FunctionInfo]:
     """Extract C# methods as FunctionInfo objects."""
     content = _read_file(filepath)
@@ -108,51 +154,10 @@ def extract_csharp_functions(filepath: str) -> list[FunctionInfo]:
         return []
 
     functions: list[FunctionInfo] = []
-    for m in _METHOD_DECL_RE.finditer(content):
-        name = m.group(1)
-        if name in _METHOD_KEYWORDS:
-            continue
-        params = _extract_csharp_params(m.group(2))
-        body_kind = m.group(3)
-        start = m.start()
-        start_line = content.count("\n", 0, start) + 1
-
-        if body_kind == "{":
-            open_pos = m.end() - 1
-            end = _find_matching_brace(content, open_pos)
-            if end is None:
-                continue
-            end_line = content.count("\n", 0, end) + 1
-            body = content[start : end + 1]
-        else:
-            end = _find_expression_end(content, m.end())
-            if end is None:
-                continue
-            end_line = content.count("\n", 0, end) + 1
-            body = content[start : end + 1]
-
-        normalized = normalize_csharp_body(body)
-        min_normalized_lines = 1 if body_kind == "=>" else 3
-        if len(normalized.splitlines()) < min_normalized_lines:
-            continue
-        loc = max(1, end_line - start_line + 1)
-        functions.append(
-            FunctionInfo(
-                name=name,
-                file=filepath,
-                line=start_line,
-                end_line=end_line,
-                loc=loc,
-                body=body,
-                normalized=normalized,
-                body_hash=hashlib.md5(
-                    normalized.encode(),
-                    usedforsecurity=False,
-                ).hexdigest(),
-                params=params,
-            )
-        )
-
+    for match in _METHOD_DECL_RE.finditer(content):
+        info = _csharp_function_info(filepath, content, match)
+        if info is not None:
+            functions.append(info)
     return functions
 
 

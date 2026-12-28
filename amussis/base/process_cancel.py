@@ -118,7 +118,9 @@ class ProcessCancelToken:
     def _invoke(callback: Callable[[], None]) -> None:
         try:
             callback()
-        except Exception:
+        except (OSError, RuntimeError):
+            # A callback's OS/runtime failure must not block the remaining
+            # cancellation fan-out; programmer errors propagate.
             logger.debug("process cancel callback failed", exc_info=True)
 
 

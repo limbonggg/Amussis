@@ -35,31 +35,54 @@ def work_items_of(state: Mapping[str, Any]) -> dict[str, WorkItem]:
     return cast(dict[str, WorkItem], items) if isinstance(items, dict) else {}
 
 
+def _scan_metadata_source(
+    state: Mapping[str, Any],
+    metadata: Mapping[str, Any] | None,
+) -> Mapping[str, Any]:
+    if isinstance(metadata, Mapping):
+        return metadata
+    fallback = state.get("scan_metadata")
+    return fallback if isinstance(fallback, Mapping) else {}
+
+
+def _entry_has_scan_evidence(entry: object) -> bool:
+    if not isinstance(entry, Mapping):
+        return False
+    return bool(entry.get("last_scan") or entry.get("last_deferred_scan"))
+
+
+def _metadata_has_scan_marker(metadata_dict: Mapping[str, Any]) -> bool:
+    if (
+        metadata_dict.get("last_deferred_scan")
+        or metadata_dict.get("last_measurement_scan")
+    ):
+        return True
+    for key, entry in metadata_dict.items():
+        if key in SCAN_METADATA_RESERVED_KEYS:
+            continue
+        if _entry_has_scan_evidence(entry):
+            return True
+    return False
+
+
+def _coerced_source(metadata_dict: Mapping[str, Any]) -> str:
+    raw_source = metadata_dict.get("source")
+    return raw_source if isinstance(raw_source, str) else ""
+
+
 def _coerce_scan_source(
     state: Mapping[str, Any],
     metadata: Mapping[str, Any] | None = None,
 ) -> str:
-    raw_metadata = metadata if isinstance(metadata, Mapping) else state.get("scan_metadata")
-    metadata_dict = raw_metadata if isinstance(raw_metadata, Mapping) else {}
-    raw_source = metadata_dict.get("source")
-    source = raw_source if isinstance(raw_source, str) else ""
+    metadata_dict = _scan_metadata_source(state, metadata)
+    source = _coerced_source(metadata_dict)
     # A deferred (mid-queue) scan freezes its language's ``last_scan`` at the
     # previous boundary scan; on a first-ever deferred scan there is no
     # boundary timestamp at all, and only its own marker proves a scan ran.
     # Without it the state reads as empty and plan reconstruction discards it.
     # The top-level ``last_scan``/``last_deferred_scan`` reads are the legacy
     # v4 spellings, seen only on documents no loader has normalized yet.
-    if (
-        state.get("last_scan")
-        or metadata_dict.get("last_deferred_scan")
-        or metadata_dict.get("last_measurement_scan")
-        or any(
-            isinstance(entry, Mapping)
-            and (entry.get("last_scan") or entry.get("last_deferred_scan"))
-            for key, entry in metadata_dict.items()
-            if key not in SCAN_METADATA_RESERVED_KEYS
-        )
-    ):
+    if state.get("last_scan") or _metadata_has_scan_marker(metadata_dict):
         return "scan"
     if source == "plan_reconstruction":
         return source
@@ -119,6 +142,19 @@ def lang_scan_metadata(state: Mapping[str, Any], lang: str | None) -> dict[str, 
     return scan_metadata_by_lang(state).get(key, {}) if key else {}
 
 
+def _string_scan_path(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _latest_scan_entry(
+    entries: Mapping[str, Mapping[str, Any]],
+) -> tuple[str, Mapping[str, Any]]:
+    return max(
+        entries.items(),
+        key=lambda item: str(item[1].get("last_scan") or ""),
+    )
+
+
 def scan_path_of(
     state: Mapping[str, Any], lang: str | None = None
 ) -> str | None:
@@ -131,24 +167,42 @@ def scan_path_of(
     reads as ``None``.
     """
     entries = scan_metadata_by_lang(state)
-    lang = lang.strip().lower() if isinstance(lang, str) else None
-    if lang and lang in entries:
-        value = entries[lang].get("scan_path")
-        return value if isinstance(value, str) else None
+    key = _lang_key(lang)
+    if key and key in entries:
+        return _string_scan_path(entries[key].get("scan_path"))
     raw = state.get("scan_path")
     if isinstance(raw, str):
         return raw
     if not entries:
         return None
     if len(entries) == 1:
-        value = next(iter(entries.values())).get("scan_path")
-        return value if isinstance(value, str) else None
-    latest = max(
-        entries.items(),
-        key=lambda item: str(item[1].get("last_scan") or ""),
-    )
-    value = latest[1].get("scan_path")
-    return value if isinstance(value, str) else None
+        return _string_scan_path(next(iter(entries.values())).get("scan_path"))
+    latest = _latest_scan_entry(entries)
+    return _string_scan_path(latest[1].get("scan_path"))
+
+
+def _nonnegative_int(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return max(0, value)
+    return None
+
+
+def _scan_count_value(value: object) -> int | None:
+    nonnegative = _nonnegative_int(value)
+    if nonnegative is not None:
+        return nonnegative
+    number = coerce_number(value)
+    if number is None:
+        return None
+    return max(0, int(number))
+
+
+def _legacy_scan_count_total(state: Mapping[str, Any]) -> int | None:
+    version = state.get("version")
+    if isinstance(version, int) and not isinstance(version, bool):
+        if version >= 5:
+            return None
+    return _scan_count_value(state.get("scan_count"))
 
 
 def scan_count_total(state: Mapping[str, Any]) -> int | None:
@@ -160,24 +214,13 @@ def scan_count_total(state: Mapping[str, Any]) -> int | None:
     """
     entries = scan_metadata_by_lang(state)
     if not entries:
-        version = state.get("version")
-        if not isinstance(version, int) or version < 5:
-            raw = state.get("scan_count")
-            if isinstance(raw, int) and not isinstance(raw, bool):
-                return max(0, raw)
-            number = coerce_number(raw)
-            return max(0, int(number)) if number is not None else None
-        return None
+        return _legacy_scan_count_total(state)
     total = 0
     for entry in entries.values():
-        value = entry.get("scan_count")
-        if isinstance(value, int) and not isinstance(value, bool):
-            total += max(0, value)
-            continue
-        number = coerce_number(value)
-        if number is None:
+        count = _scan_count_value(entry.get("scan_count"))
+        if count is None:
             return None
-        total += max(0, int(number))
+        total += count
     return total
 
 
@@ -211,6 +254,21 @@ def scan_count_for_lang(state: Mapping[str, Any], lang: str | None = None) -> in
     return max((_entry_count(entry) for entry in entries.values()), default=0)
 
 
+def _nonempty_str(value: object) -> str | None:
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
+def _latest_last_scan(entries: Mapping[str, Mapping[str, Any]]) -> str:
+    stamps: list[str] = []
+    for entry in entries.values():
+        value = entry.get("last_scan")
+        if isinstance(value, str) and value:
+            stamps.append(value)
+    return max(stamps, default="")
+
+
 def last_scan_for_lang(state: Mapping[str, Any], lang: str | None = None) -> str:
     """Resolve a boundary-scan timestamp: *lang*'s entry, else project latest.
 
@@ -218,20 +276,15 @@ def last_scan_for_lang(state: Mapping[str, Any], lang: str | None = None) -> str
     loader has normalized yet, then to the newest entry timestamp.
     """
     entries = scan_metadata_by_lang(state)
-    lang = _lang_key(lang) or None
-    if lang and lang in entries:
-        value = entries[lang].get("last_scan")
-        if isinstance(value, str) and value:
+    key = _lang_key(lang)
+    if key and key in entries:
+        value = _nonempty_str(entries[key].get("last_scan"))
+        if value is not None:
             return value
-    top = state.get("last_scan")
-    if isinstance(top, str) and top:
+    top = _nonempty_str(state.get("last_scan"))
+    if top is not None:
         return top
-    stamps = [
-        value
-        for entry in entries.values()
-        if isinstance((value := entry.get("last_scan")), str) and value
-    ]
-    return max(stamps, default="")
+    return _latest_last_scan(entries)
 
 
 _SCAN_PROFILES = frozenset({"objective", "full", "ci"})
@@ -243,6 +296,24 @@ def _entry_scan_profile(entry: Mapping[str, Any]) -> str | None:
         if isinstance(value, str) and value.strip().lower() in _SCAN_PROFILES:
             return value.strip().lower()
     return None
+
+
+def _latest_scan_metadata_entry(
+    entries: Mapping[str, Mapping[str, Any]],
+) -> Mapping[str, Any] | None:
+    latest_stamp = max(
+        str(entry.get("last_scan") or "") for entry in entries.values()
+    )
+    if not latest_stamp:
+        return None
+    latest = [
+        entry
+        for entry in entries.values()
+        if str(entry.get("last_scan") or "") == latest_stamp
+    ]
+    if len(latest) != 1:
+        return None
+    return latest[0]
 
 
 def scan_profile_of(state: Mapping[str, Any], lang: str | None = None) -> str | None:
@@ -263,19 +334,10 @@ def scan_profile_of(state: Mapping[str, Any], lang: str | None = None) -> str | 
         return _entry_scan_profile(entries[key])
     if len(entries) == 1:
         return _entry_scan_profile(next(iter(entries.values())))
-    latest_stamp = max(
-        str(entry.get("last_scan") or "") for entry in entries.values()
-    )
-    if not latest_stamp:
+    latest = _latest_scan_metadata_entry(entries)
+    if latest is None:
         return None
-    latest = [
-        entry
-        for entry in entries.values()
-        if str(entry.get("last_scan") or "") == latest_stamp
-    ]
-    if len(latest) != 1:
-        return None
-    return _entry_scan_profile(latest[0])
+    return _entry_scan_profile(latest)
 
 
 def subjective_synthesis_suppressed(

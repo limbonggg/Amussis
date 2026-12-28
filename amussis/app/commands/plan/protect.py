@@ -233,35 +233,43 @@ def _planned_change(
         ignored=ignored,
     )
 
-def _report(action: str, change: _ProtectionChange) -> None:
-    """Print what changed in ``plan skip``'s voice: count, then ids."""
-    if change.repaired:
-        print(
-            colorize(
-                "  Re-established the protection record — it was unreadable "
-                f"({change.detail}).",
-                "yellow",
-            )
+def _report_repair(change: _ProtectionChange) -> None:
+    if not change.repaired:
+        return
+    print(
+        colorize(
+            "  Re-established the protection record — it was unreadable "
+            f"({change.detail}).",
+            "yellow",
         )
-        if change.dropped:
-            entries = "entry" if change.dropped == 1 else "entries"
-            print(
-                colorize(
-                    f"  Dropped {change.dropped} unreadable {entries} that could "
-                    "not be represented; every readable id was kept.",
-                    "dim",
-                )
-            )
-    if change.ignored:
-        prefixes = " and ".join(REVIEW_PROTECTION_PREFIXES)
-        print(
-            colorize(
-                f"  Ignored {len(change.ignored)} non-review item(s) — only "
-                f"{prefixes} ids can be {_PAST[action]}: "
-                f"{', '.join(change.ignored)}.",
-                "yellow",
-            )
+    )
+    if not change.dropped:
+        return
+    entries = "entry" if change.dropped == 1 else "entries"
+    print(
+        colorize(
+            f"  Dropped {change.dropped} unreadable {entries} that could "
+            "not be represented; every readable id was kept.",
+            "dim",
         )
+    )
+
+
+def _report_ignored(action: str, change: _ProtectionChange) -> None:
+    if not change.ignored:
+        return
+    prefixes = " and ".join(REVIEW_PROTECTION_PREFIXES)
+    print(
+        colorize(
+            f"  Ignored {len(change.ignored)} non-review item(s) — only "
+            f"{prefixes} ids can be {_PAST[action]}: "
+            f"{', '.join(change.ignored)}.",
+            "yellow",
+        )
+    )
+
+
+def _report_outcome(action: str, change: _ProtectionChange) -> None:
     if change.changed:
         print(
             colorize(
@@ -270,17 +278,26 @@ def _report(action: str, change: _ProtectionChange) -> None:
                 "green",
             )
         )
-    elif change.unchanged:
+        return
+    if change.unchanged:
         label = "Already protected" if action == _PROTECT else "Not protected"
         print(
             colorize(
                 f"  {label}: {', '.join(change.unchanged)} (no change).", "dim"
             )
         )
-    elif change.ignored:
+        return
+    if change.ignored:
         print(colorize(f"  Nothing was {_PAST[action]}.", "yellow"))
-    else:
-        print(colorize("  No matching issues found.", "yellow"))
+        return
+    print(colorize("  No matching issues found.", "yellow"))
+
+
+def _report(action: str, change: _ProtectionChange) -> None:
+    """Print what changed in ``plan skip``'s voice: count, then ids."""
+    _report_repair(change)
+    _report_ignored(action, change)
+    _report_outcome(action, change)
 
 def _with_repair(record: _Record, change: _ProtectionChange) -> _ProtectionChange:
     """Attach the repair facts the write that just happened has to report."""
@@ -316,29 +333,45 @@ def _apply_unprotect(
     append_log_entry(plan, _UNPROTECT, issue_ids=change.changed, actor="user")
     return _with_repair(record, change)
 
-def _run_protection(
-    args: argparse.Namespace, *, action: str, mutate: _Mutator
-) -> None:
-    runtime = command_runtime(args)
-    require_issue_inventory(runtime.state)
-
+def _patterns_from_args(args: argparse.Namespace) -> list[str]:
     patterns = [pattern for pattern in getattr(args, "patterns", []) if pattern]
     if not patterns:
         raise UsageError("No patterns given.")
+    return patterns
 
-    state_file = runtime.state_path
-    plan_file = plan_path_for_state(state_file) if state_file is not None else None
 
-    plan = load_plan(plan_file)
+def _preview_change(
+    state: StateModel,
+    plan: PlanModel,
+    patterns: list[str],
+    action: str,
+) -> tuple[_ProtectionChange, bool]:
     record = _read_record(plan)
-    preview = _planned_change(runtime.state, plan, patterns, record.ids, action=action)
+    preview = _planned_change(state, plan, patterns, record.ids, action=action)
     repair_due = bool(record.corrupt or record.needs_write)
     matched = bool(preview.changed or preview.unchanged or preview.ignored)
     if not (matched or repair_due):
         raise UsageError(
             "No matching issues found for pattern(s): " + ", ".join(patterns)
         )
-    if not (preview.changed or repair_due):
+    return preview, bool(preview.changed or repair_due)
+
+
+def _run_protection(
+    args: argparse.Namespace, *, action: str, mutate: _Mutator
+) -> None:
+    runtime = command_runtime(args)
+    require_issue_inventory(runtime.state)
+
+    patterns = _patterns_from_args(args)
+    state_file = runtime.state_path
+    plan_file = plan_path_for_state(state_file) if state_file is not None else None
+
+    plan = load_plan(plan_file)
+    preview, needs_transaction = _preview_change(
+        runtime.state, plan, patterns, action
+    )
+    if not needs_transaction:
         _report(action, preview)
         return
 

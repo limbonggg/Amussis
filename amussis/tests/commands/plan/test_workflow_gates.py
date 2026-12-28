@@ -31,6 +31,7 @@ from amussis.engine._plan.schema.constants import (
 )
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine.plan_state import load_plan, save_plan
+from amussis.tests.commands.plan._plan_args import plan_args
 
 
 def _resolve_expecting_refusal(args: argparse.Namespace) -> None:
@@ -84,19 +85,7 @@ def _state_with_scan_count(count: int = 5) -> dict:
 
 
 def _args(**overrides) -> argparse.Namespace:
-    defaults = {
-        "patterns": [WORKFLOW_SCORE_CHECKPOINT_ID],
-        "attest": None,
-        "note": None,
-        "confirm": False,
-        "force_resolve": False,
-        "state": None,
-        "lang": None,
-        "path": None,
-        "exclude": None,
-    }
-    defaults.update(overrides)
-    return argparse.Namespace(**defaults)
+    return plan_args(default_patterns=[WORKFLOW_SCORE_CHECKPOINT_ID], **overrides)
 
 
 def _scan_gate_args(**overrides) -> argparse.Namespace:

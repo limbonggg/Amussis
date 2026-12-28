@@ -23,51 +23,64 @@ def _subjective_threshold_for_state(
     return target_strict_for_state(state)
 
 
+def _is_subjective_queue_item(item: dict) -> bool:
+    return item.get("kind") == "subjective_dimension" or (
+        item.get("kind") == "issue" and item.get("detector") == "subjective_review"
+    )
+
+
+def _queue_item_lines(item: dict) -> list[str]:
+    if _is_subjective_queue_item(item):
+        lines = [
+            f"- [ ] [subjective] {item.get('summary', '')}",
+            f"      `{item.get('id', '')}`",
+        ]
+        if item.get("primary_command"):
+            lines.append(f"      action: `{item['primary_command']}`")
+        return lines
+
+    conf_badge = f"[{item.get('confidence', 'medium')}]"
+    return [
+        f"- [ ] {conf_badge} {item.get('summary', '')}",
+        f"      `{item.get('id', '')}`",
+    ]
+
+
+def _format_file_section(filepath: str, file_items: list) -> list[str]:
+    display_path = "Codebase-wide" if filepath == "." else filepath
+    lines = [f"### `{display_path}` ({len(file_items)} issues)", ""]
+    for item in file_items:
+        lines.extend(_queue_item_lines(item))
+    lines.append("")
+    return lines
+
+
 def format_queue_item_sections(
     open_items: list[dict],
     *,
     include_header: bool = True,
 ) -> list[str]:
     """Render per-file sections from an already-built queue item list."""
+    if not open_items:
+        return []
+
     by_file: dict[str, list] = defaultdict(list)
     for item in open_items:
         by_file[item.get("file", ".")].append(item)
 
     lines: list[str] = []
-    total_count = len(open_items)
-    if not open_items:
-        return lines
-
     if include_header:
         lines.extend(
             [
                 "---",
-                f"## Open Items ({total_count})",
+                f"## Open Items ({len(open_items)})",
                 "",
             ]
         )
 
     sorted_files = sorted(by_file.items(), key=lambda item: (-len(item[1]), item[0]))
     for filepath, file_items in sorted_files:
-        display_path = "Codebase-wide" if filepath == "." else filepath
-        lines.append(f"### `{display_path}` ({len(file_items)} issues)")
-        lines.append("")
-        for item in file_items:
-            if item.get("kind") == "subjective_dimension" or (
-                item.get("kind") == "issue"
-                and item.get("detector") == "subjective_review"
-            ):
-                lines.append(f"- [ ] [subjective] {item.get('summary', '')}")
-                lines.append(f"      `{item.get('id', '')}`")
-                if item.get("primary_command"):
-                    lines.append(f"      action: `{item['primary_command']}`")
-                continue
-
-            conf_badge = f"[{item.get('confidence', 'medium')}]"
-            lines.append(f"- [ ] {conf_badge} {item.get('summary', '')}")
-            lines.append(f"      `{item.get('id', '')}`")
-        lines.append("")
-
+        lines.extend(_format_file_section(filepath, file_items))
     return lines
 
 

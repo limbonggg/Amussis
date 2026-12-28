@@ -97,17 +97,10 @@ def _command_from_line(line: str) -> str:
     return line[idx:]
 
 
-def _cluster_emitted_commands(
-    monkeypatch, capsys, cluster_name: str
+def _cluster_action_commands(
+    cluster_name: str, actions: dict[str, str]
 ) -> dict[str, tuple[str, list[str]]]:
-    plan = empty_plan()
-    cluster = create_cluster(plan, cluster_name, description="Cleanup")
-    assert cluster["name"] == cluster_name
-    plan["clusters"][cluster_name]["issue_ids"] = ["smells::src/a.py::x"]
-    plan["clusters"][cluster_name]["action_steps"] = [{"title": "Do work"}]
-
-    actions = render_support_mod.cluster_action_commands(cluster_name)
-    commands: dict[str, tuple[str, list[str]]] = {
+    return {
         "cluster_action.resolve_all": (
             actions["resolve_all"],
             [
@@ -134,6 +127,17 @@ def _cluster_emitted_commands(
         ),
     }
 
+
+def _find_emitted_command(lines: list[str], prefix: str) -> str:
+    return next(c for c in lines if c.startswith(prefix))
+
+
+def _add_cluster_show_commands(
+    monkeypatch,
+    capsys,
+    cluster_name: str,
+    commands: dict[str, tuple[str, list[str]]],
+) -> None:
     monkeypatch.setattr(cluster_ops_display_mod, "colorize", lambda text, _style: text)
     cluster_ops_display_mod._print_cluster_commands(cluster_name)
     out = capsys.readouterr().out
@@ -143,7 +147,7 @@ def _cluster_emitted_commands(
         if "amussis " in line
     ]
     commands["cluster_show.resolve_all"] = (
-        next(c for c in ops_commands if c.startswith("amussis plan resolve ")),
+        _find_emitted_command(ops_commands, "amussis plan resolve "),
         [
             "amussis",
             "plan",
@@ -156,14 +160,21 @@ def _cluster_emitted_commands(
         ],
     )
     commands["cluster_show.drill_in"] = (
-        next(c for c in ops_commands if c.startswith("amussis next ")),
+        _find_emitted_command(ops_commands, "amussis next "),
         ["amussis", "next", "--cluster", cluster_name, "--count", "10"],
     )
     commands["cluster_show.skip"] = (
-        next(c for c in ops_commands if c.startswith("amussis plan skip ")),
+        _find_emitted_command(ops_commands, "amussis plan skip "),
         ["amussis", "plan", "skip", cluster_name],
     )
 
+
+def _add_queue_banner_command(
+    monkeypatch,
+    capsys,
+    cluster_name: str,
+    commands: dict[str, tuple[str, list[str]]],
+) -> None:
     monkeypatch.setattr(queue_render_mod, "colorize", lambda text, _style: text)
     queue_item = {
         "id": f"cluster::{cluster_name}",
@@ -182,6 +193,11 @@ def _cluster_emitted_commands(
         ["amussis", "plan", "queue", "--cluster", cluster_name],
     )
 
+
+def _add_queue_progress_commands(
+    cluster_name: str,
+    commands: dict[str, tuple[str, list[str]]],
+) -> None:
     for source, ephemeral in (
         ("queue_progress.persisted_focus", False),
         ("queue_progress.ephemeral_focus", True),
@@ -205,6 +221,11 @@ def _cluster_emitted_commands(
             ["amussis", "next", "--cluster", cluster_name, "--count", "10"],
         )
 
+
+def _add_plan_order_commands(
+    cluster_name: str,
+    commands: dict[str, tuple[str, list[str]]],
+) -> None:
     action = "amussis autofix unused-imports --dry-run"
     members = [
         {
@@ -259,6 +280,13 @@ def _cluster_emitted_commands(
         ["amussis", "next", "--cluster", cluster_name, "--count", "10"],
     )
 
+
+def _add_organize_commands(
+    monkeypatch,
+    capsys,
+    cluster_name: str,
+    commands: dict[str, tuple[str, list[str]]],
+) -> None:
     monkeypatch.setattr(
         organize_confirmation_mod, "colorize", lambda text, _style: text
     )
@@ -303,6 +331,14 @@ def _cluster_emitted_commands(
         ],
     )
 
+
+def _add_next_drill_commands(
+    monkeypatch,
+    capsys,
+    plan: dict,
+    cluster_name: str,
+    commands: dict[str, tuple[str, list[str]]],
+) -> None:
     monkeypatch.setattr(next_render_mod, "colorize", lambda text, _style: text)
     monkeypatch.setattr(
         next_render_mod, "read_contained_code_snippet", lambda *a, **k: None
@@ -345,6 +381,25 @@ def _cluster_emitted_commands(
             "N",
         ],
     )
+
+
+def _cluster_emitted_commands(
+    monkeypatch, capsys, cluster_name: str
+) -> dict[str, tuple[str, list[str]]]:
+    plan = empty_plan()
+    cluster = create_cluster(plan, cluster_name, description="Cleanup")
+    assert cluster["name"] == cluster_name
+    plan["clusters"][cluster_name]["issue_ids"] = ["smells::src/a.py::x"]
+    plan["clusters"][cluster_name]["action_steps"] = [{"title": "Do work"}]
+
+    actions = render_support_mod.cluster_action_commands(cluster_name)
+    commands = _cluster_action_commands(cluster_name, actions)
+    _add_cluster_show_commands(monkeypatch, capsys, cluster_name, commands)
+    _add_queue_banner_command(monkeypatch, capsys, cluster_name, commands)
+    _add_queue_progress_commands(cluster_name, commands)
+    _add_plan_order_commands(cluster_name, commands)
+    _add_organize_commands(monkeypatch, capsys, cluster_name, commands)
+    _add_next_drill_commands(monkeypatch, capsys, plan, cluster_name, commands)
     return commands
 
 

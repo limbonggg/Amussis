@@ -62,16 +62,30 @@ def _summary_similarity(a: str, b: str) -> float:
     return float(overlap) / float(union) if union else 0.0
 
 _HEX8_RE = re.compile(r"^[0-9a-f]{8}$")
+_NON_HOLISTIC_IDENTIFIER_TAILS = frozenset(
+    {"holistic", "changed", "stale", "unreviewed"}
+)
 
-def _parse_holistic_identifier(issue_id: str) -> str:
+
+def _holistic_identifier_tail(issue_id: str) -> list[str] | None:
     parts = [part for part in str(issue_id).split("::") if part]
     if len(parts) < 5 or parts[0] != "review" or parts[2] != "holistic":
-        return ""
-    tail = parts[4:]
+        return None
+    return parts[4:]
+
+
+def _strip_identifier_hash(tail: list[str]) -> list[str]:
     if len(tail) > 1 and _HEX8_RE.match(tail[-1]):
-        tail = tail[:-1]
-    candidate = "::".join(tail).strip()
-    if not candidate or candidate in {"holistic", "changed", "stale", "unreviewed"}:
+        return tail[:-1]
+    return tail
+
+
+def _parse_holistic_identifier(issue_id: str) -> str:
+    tail = _holistic_identifier_tail(issue_id)
+    if tail is None:
+        return ""
+    candidate = "::".join(_strip_identifier_hash(tail)).strip()
+    if not candidate or candidate in _NON_HOLISTIC_IDENTIFIER_TAILS:
         return ""
     return candidate
 
@@ -101,6 +115,39 @@ def _normalized_target_file(issue: ReviewIssueStatePayload) -> str:
             return raw
     return ""
 
+def _related_files_overlap(
+    left: ReviewIssueStatePayload,
+    right: ReviewIssueStatePayload,
+) -> bool:
+    left_files = _related_files_set(left)
+    right_files = _related_files_set(right)
+    return not left_files or not right_files or bool(left_files & right_files)
+
+
+def _imported_targets_compatible(
+    left: ReviewIssueStatePayload,
+    right: ReviewIssueStatePayload,
+) -> bool:
+    # Two imported confirmed concerns are per-target findings (their
+    # ``concern_file`` is baked into the id/file), so identical summaries
+    # over a shared related file must not merge different targets and
+    # close one unfixed. Ordinary review pairs keep the concept rules below.
+    if not (_is_imported_confirmed_concern(left) and _is_imported_confirmed_concern(right)):
+        return True
+    left_target = _normalized_target_file(left)
+    right_target = _normalized_target_file(right)
+    return bool(left_target) and left_target == right_target
+
+
+def _holistic_identifiers_match(
+    left: ReviewIssueStatePayload,
+    right: ReviewIssueStatePayload,
+) -> bool:
+    left_identifier = _parse_holistic_identifier(left.get("id", ""))
+    right_identifier = _parse_holistic_identifier(right.get("id", ""))
+    return bool(left_identifier) and left_identifier == right_identifier
+
+
 def _same_issue_concept(
     left: ReviewIssueStatePayload,
     right: ReviewIssueStatePayload,
@@ -111,30 +158,27 @@ def _same_issue_concept(
     right_detail = coerce_mapping(right.get("detail"))
     if left_detail.get("dimension") != right_detail.get("dimension"):
         return False
-    # Two imported confirmed concerns are per-target findings (their
-    # ``concern_file`` is baked into the id/file), so identical summaries
-    # over a shared related file must not merge different targets and
-    # close one unfixed. Ordinary review pairs keep the concept rules below.
-    if _is_imported_confirmed_concern(left) and _is_imported_confirmed_concern(right):
-        left_target = _normalized_target_file(left)
-        right_target = _normalized_target_file(right)
-        if not left_target or left_target != right_target:
-            return False
+    if not _imported_targets_compatible(left, right):
+        return False
 
-    left_summary = str(left.get("summary", "")).strip()
-    right_summary = str(right.get("summary", "")).strip()
-    similarity = _summary_similarity(left_summary, right_summary)
-
-    left_files = _related_files_set(left)
-    right_files = _related_files_set(right)
-    files_overlap = not left_files or not right_files or bool(left_files & right_files)
-
-    left_identifier = _parse_holistic_identifier(left.get("id", ""))
-    right_identifier = _parse_holistic_identifier(right.get("id", ""))
-    if left_identifier and right_identifier and left_identifier == right_identifier:
+    similarity = _summary_similarity(
+        str(left.get("summary", "")).strip(),
+        str(right.get("summary", "")).strip(),
+    )
+    files_overlap = _related_files_overlap(left, right)
+    if _holistic_identifiers_match(left, right):
         return similarity >= 0.3 or files_overlap
-
     return similarity >= similarity_threshold and files_overlap
+
+def _unconsumed_issues(
+    items: list[ReviewIssueStatePayload],
+    consumed: set[str],
+):
+    for item in items:
+        item_id = item.get("id", "")
+        if item_id and item_id not in consumed:
+            yield item, item_id
+
 
 def merge_groups(
     open_holistic: list[ReviewIssueStatePayload],
@@ -149,10 +193,7 @@ def merge_groups(
             continue
         group = [candidate]
         consumed.add(candidate_id)
-        for other in open_holistic:
-            other_id = other.get("id", "")
-            if not other_id or other_id in consumed:
-                continue
+        for other, other_id in _unconsumed_issues(open_holistic, consumed):
             if _same_issue_concept(
                 candidate,
                 other,
@@ -200,6 +241,18 @@ def _is_imported_confirmed_concern(issue: ReviewIssueStatePayload) -> bool:
     )
 
 
+def _is_open_holistic_review_candidate(issue: ReviewIssueStatePayload) -> bool:
+    """Whether *issue* is an unsuppressed holistic review row eligible to merge."""
+    if issue.get("suppressed"):
+        return False
+    if not coerce_mapping(issue.get("detail")).get("holistic"):
+        return False
+    return (
+        issue.get("detector") == "review"
+        or _is_imported_confirmed_concern(issue)
+    )
+
+
 def open_holistic_review_issues(
     items: list[ReviewIssueStatePayload],
 ) -> list[ReviewIssueStatePayload]:
@@ -209,14 +262,7 @@ def open_holistic_review_issues(
     # duplicate. This gate feeds both the dry-run preview and the
     # persisted merge, which re-derive groups through this filter.
     return [
-        issue
-        for issue in items
-        if not issue.get("suppressed")
-        and coerce_mapping(issue.get("detail")).get("holistic")
-        and (
-            issue.get("detector") == "review"
-            or _is_imported_confirmed_concern(issue)
-        )
+        issue for issue in items if _is_open_holistic_review_candidate(issue)
     ]
 
 __all__ = [

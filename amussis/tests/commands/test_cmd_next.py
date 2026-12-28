@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -18,23 +17,7 @@ import amussis.engine.plan_state as plan_mod
 import amussis.intelligence.narrative.core as narrative_mod
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.app.commands.next.cmd import _low_subjective_dimensions, cmd_next
-
-
-def _args(**overrides):
-    base = {
-        "count": 1,
-        "scope": None,
-        "status": "open",
-        "group": "item",
-        "format": "terminal",
-        "explain": False,
-        "output": None,
-        "lang": None,
-        "path": ".",
-        "state": None,
-    }
-    base.update(overrides)
-    return SimpleNamespace(**base)
+from amussis.tests.commands._command_fixtures import queue_command_args
 
 
 def _patch_common(monkeypatch, *, state, config=None):
@@ -76,7 +59,7 @@ class TestCmdNextOutput:
         monkeypatch.setattr(next_mod, "build_work_queue", _should_not_run)
 
         with pytest.raises(ScanRequiredError) as excinfo:
-            cmd_next(_args())
+            cmd_next(queue_command_args())
         assert excinfo.value.exit_code == EXIT_BLOCKED
         assert "No scans yet. Run: amussis scan" in excinfo.value.message
         assert capsys.readouterr().out == ""
@@ -91,7 +74,7 @@ class TestCmdNextOutput:
         )
 
         with pytest.raises(UsageError, match="typo"):
-            cmd_next(_args(cluster="typo"))
+            cmd_next(queue_command_args(cluster="typo"))
         assert capsys.readouterr().out == ""
 
     def test_json_refusal_emits_error_document_on_stdout(self, monkeypatch, capsys):
@@ -114,7 +97,7 @@ class TestCmdNextOutput:
         )
 
         with pytest.raises(ScanRequiredError):
-            cmd_next(_args(format="json"))
+            cmd_next(queue_command_args(format="json"))
 
         document = json.loads(capsys.readouterr().out)
         assert document["error"]["code"] == "blocked"
@@ -133,7 +116,7 @@ class TestCmdNextOutput:
         )
 
         with pytest.raises(UsageError, match="typo"):
-            cmd_next(_args(format="json", cluster="typo"))
+            cmd_next(queue_command_args(format="json", cluster="typo"))
 
         document = json.loads(capsys.readouterr().out)
         assert document["error"]["code"] == "usage"
@@ -153,7 +136,7 @@ class TestCmdNextOutput:
 
         for output_format in ("terminal", "md"):
             with pytest.raises(ScanRequiredError):
-                cmd_next(_args(format=output_format))
+                cmd_next(queue_command_args(format=output_format))
             assert capsys.readouterr().out == ""
 
     def test_empty_plan_is_still_passed_into_queue_context(self, monkeypatch, capsys):
@@ -177,7 +160,7 @@ class TestCmdNextOutput:
         monkeypatch.setattr(next_mod, "write_query", lambda _payload: None)
         monkeypatch.setattr(next_mod, "build_work_queue", _build_queue)
 
-        cmd_next(_args())
+        cmd_next(queue_command_args())
         capsys.readouterr()
 
         assert captured["plan"] == {}
@@ -229,7 +212,7 @@ class TestCmdNextOutput:
             },
         )
 
-        cmd_next(_args())
+        cmd_next(queue_command_args())
         out = capsys.readouterr().out
         assert "North star: strict 84/100 → target 85.0 (+1.0 needed)" in out
         assert "Subjective:" in out
@@ -281,7 +264,7 @@ class TestCmdNextOutput:
             },
         )
 
-        cmd_next(_args())
+        cmd_next(queue_command_args())
         out = capsys.readouterr().out
         assert "North star: strict 80/100 → target 85.0 (+5.0 needed)" in out
         assert "Subjective:" in out
@@ -331,7 +314,7 @@ class TestCmdNextOutput:
             },
         )
 
-        cmd_next(_args())
+        cmd_next(queue_command_args())
         out = capsys.readouterr().out
         assert "Subjective:" in out
         assert "unassessed" in out
@@ -382,7 +365,7 @@ class TestCmdNextOutput:
             },
         )
 
-        cmd_next(_args())
+        cmd_next(queue_command_args())
         out = capsys.readouterr().out
         assert "Subjective:" in out
         assert "show subjective" in out
@@ -429,7 +412,7 @@ class TestCmdNextOutput:
             },
         )
 
-        cmd_next(_args())
+        cmd_next(queue_command_args())
         out = capsys.readouterr().out
         assert "North star: strict 96/100 → target 97.0 (+1.0 needed)" in out
         assert "Subjective:" in out
@@ -490,7 +473,7 @@ class TestCmdNextOutput:
             },
         )
 
-        cmd_next(_args())
+        cmd_next(queue_command_args())
         out = capsys.readouterr().out
         assert "were reset to 0.0 this scan" in out
         assert "Anti-gaming safeguard applied" in out
@@ -542,7 +525,7 @@ class TestCmdNextOutput:
             },
         )
 
-        cmd_next(_args(explain=True))
+        cmd_next(queue_command_args(explain=True))
         out = capsys.readouterr().out
         assert "always queued as T4" in out
         assert written[0]["items"][0]["explain"] == {
@@ -593,7 +576,7 @@ class TestCmdNextOutput:
             },
         )
 
-        cmd_next(_args())
+        cmd_next(queue_command_args())
         out = capsys.readouterr().out
         assert "Next item" in out
 
@@ -632,7 +615,7 @@ class TestCmdNextOutput:
             },
         )
 
-        cmd_next(_args())
+        cmd_next(queue_command_args())
         out = capsys.readouterr().out
         assert "scores can go down" in out
 

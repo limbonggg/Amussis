@@ -26,6 +26,7 @@ from amussis.base.exception_sets import (
     TriageValidationError,
     UsageError,
 )
+from amussis.tests.security._cli_main_fakes import install_cli_main_fakes
 
 
 class TestConstants:
@@ -137,42 +138,14 @@ class TestRealRaiseSites:
 
     def test_cli_uses_the_interrupted_exit_code(self, monkeypatch, capsys):
         """Scripts distinguish a Ctrl-C (130) from an ordinary failure (1)."""
-        import argparse
-        import contextlib
-
         import amussis.cli as cli_mod
-
-        class _FakeParser:
-            def parse_args(self, argv=None):
-                return argparse.Namespace(
-                    command="scan",
-                    log_level=None,
-                    trust_plugins=False,
-                    state=None,
-                )
-
-            def print_help(self):  # pragma: no cover - not reached
-                raise AssertionError("help should not be printed")
-
-        @contextlib.contextmanager
-        def _fake_runtime_scope(*_args, **_kwargs):
-            yield argparse.Namespace(project_root=None, plan_file=None)
 
         def _interrupting_handler(_args):
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(cli_mod, "create_parser", lambda: _FakeParser())
-        monkeypatch.setattr(cli_mod, "runtime_scope", _fake_runtime_scope)
-        monkeypatch.setattr(cli_mod, "configure_logging", lambda **_kwargs: None)
-        monkeypatch.setattr(
-            cli_mod, "_refuse_untrusted_state_dir", lambda *_args, **_kwargs: None
+        install_cli_main_fakes(
+            monkeypatch, command="scan", handler=_interrupting_handler
         )
-        monkeypatch.setattr(cli_mod, "_load_shared_runtime", lambda _args: None)
-        monkeypatch.setattr(cli_mod, "_resolve_default_path", lambda _args: None)
-        monkeypatch.setattr(
-            cli_mod, "_warn_if_running_installed_package_from_checkout", lambda: None
-        )
-        monkeypatch.setattr(cli_mod, "_resolve_handler", lambda _name: _interrupting_handler)
 
         with pytest.raises(SystemExit) as exc_info:
             cli_mod.main()

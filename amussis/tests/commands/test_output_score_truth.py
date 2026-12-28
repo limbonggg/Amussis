@@ -14,6 +14,8 @@ match the constants that enforce them.
 
 from __future__ import annotations
 
+import ast
+import inspect
 import re
 
 import pytest
@@ -63,6 +65,41 @@ def _split_for(state: dict) -> str:
         state, scoring_mod=FAKE_SCORING
     )
     return split
+
+
+def _compare_constant_strings(node: ast.Compare) -> set[str]:
+    return {
+        c.value
+        for c in ast.walk(node)
+        if isinstance(c, ast.Constant) and isinstance(c.value, str)
+    }
+
+
+def _accepted_values_from_compare(node: ast.Compare) -> set[str] | None:
+    if "score_trend" not in _compare_constant_strings(node):
+        return None
+    accepted: set[str] | None = None
+    for operand in (node.left, *node.comparators):
+        if isinstance(operand, (ast.Set, ast.Tuple, ast.List)):
+            accepted = {
+                e.value
+                for e in operand.elts
+                if isinstance(e, ast.Constant)
+            }
+    return accepted
+
+
+def _accepted_score_trends() -> set[str]:
+    source = inspect.getsource(strategize._parse_briefing)
+    accepted = None
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Compare):
+            continue
+        values = _accepted_values_from_compare(node)
+        if values is not None:
+            accepted = values
+    assert accepted, "could not derive the accepted set from the validator"
+    return accepted
 
 
 class TestObjectiveOnlyTruthfulness:
@@ -163,30 +200,7 @@ class TestShowRequirements:
         listed = listed.split("\n", 1)[0]
         values = [v.strip() for v in listed.split(",")]
 
-        import ast
-        import inspect
-
-        source = inspect.getsource(strategize._parse_briefing)
-        accepted = None
-        for node in ast.walk(ast.parse(source)):
-            if not isinstance(node, ast.Compare):
-                continue
-            operands = [node.left, *node.comparators]
-            names = {
-                c.value
-                for c in ast.walk(node)
-                if isinstance(c, ast.Constant) and isinstance(c.value, str)
-            }
-            if "score_trend" not in names:
-                continue
-            for operand in operands:
-                if isinstance(operand, (ast.Set, ast.Tuple, ast.List)):
-                    accepted = {
-                        e.value
-                        for e in operand.elts
-                        if isinstance(e, ast.Constant)
-                    }
-        assert accepted, "could not derive the accepted set from the validator"
+        accepted = _accepted_score_trends()
         assert set(values) == accepted
 
     def test_recovering_is_listed(self) -> None:

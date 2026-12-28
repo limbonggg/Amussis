@@ -16,31 +16,14 @@ import pytest
 
 import amussis.app.commands.helpers.guardrails as guardrails_mod
 import amussis.app.commands.show.cmd as show_cmd_mod
-import amussis.state as state_mod
-from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.app.commands.show.cmd import cmd_show
+from amussis.tests.commands.show.test_cmd_show import _patch_show_runtime
 
 BANNER = "STALE TRIAGE BANNER"
 
 
 def _patch_common(monkeypatch, state):
-    monkeypatch.setattr(
-        show_cmd_mod,
-        "command_runtime",
-        lambda _args: CommandRuntime(
-            config={},
-            state=state,
-            state_path="/tmp/fake-state.json",
-        ),
-    )
-    monkeypatch.setattr(
-        state_mod, "resolve_issue_noise_settings", lambda _cfg: (10, 0, None)
-    )
-    monkeypatch.setattr(
-        state_mod, "apply_issue_noise_budget", lambda matches, **_k: (matches, {})
-    )
-    monkeypatch.setattr(show_cmd_mod, "compute_narrative", lambda *a, **k: {})
-    monkeypatch.setattr(show_cmd_mod, "resolve_lang", lambda _args: None)
+    _patch_show_runtime(monkeypatch, state=state)
     monkeypatch.setattr(show_cmd_mod, "check_config_staleness", lambda _config: None)
     monkeypatch.setattr(show_cmd_mod, "write_query", lambda _payload: None)
     monkeypatch.setattr(

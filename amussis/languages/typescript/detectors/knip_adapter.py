@@ -19,28 +19,22 @@ import logging
 import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.exec_resolution import UnsafeToolInvocationError, resolve_tool_path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, run_bounded
-from amussis.base.tool_execution_policy import (
-    TOOL_EXECUTION_REFUSED_KIND,
-    tool_execution_refusal,
-)
+from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 from amussis.languages._framework.generic_parts.tool_runner import (
-    TOOL_OUTPUT_CAP_REMEDY,
     output_truncated_message,
+)
+from amussis.languages.typescript.detectors.knip_adapter_helpers import (
+    knip_coverage,
 )
 
 logger = logging.getLogger(__name__)
-
-_EXPORTS_IMPACT = (
-    "Dead exports are missing from this scan, so an empty exports result does "
-    "not mean the tree's exports are all used."
-)
 
 
 KnipRunState = Literal[
@@ -101,126 +95,7 @@ class KnipRunStatus:
         ``None`` for ``ok`` (a clean result) and ``scan_path_missing`` (no tree);
         every other state means the tree was never read.
         """
-        if self.state in ("ok", "scan_path_missing"):
-            return None
-
-        if self.state == "refused":
-            return DetectorCoverageStatus(
-                detector="exports",
-                status="reduced",
-                confidence=0.6,
-                summary=(
-                    "knip was not run in --untrusted-project mode because its "
-                    "required tool capabilities are not allowed — this tree's "
-                    "dead exports were not checked."
-                ),
-                impact=_EXPORTS_IMPACT,
-                remediation=self.detail,
-                tool=self.tool,
-                reason=TOOL_EXECUTION_REFUSED_KIND,
-            )
-
-        if self.state == "missing_tool":
-            return DetectorCoverageStatus(
-                detector="exports",
-                status="reduced",
-                confidence=0.6,
-                summary=(
-                    "knip is not installed — this tree's dead exports were not checked."
-                ),
-                impact=_EXPORTS_IMPACT,
-                remediation="Install knip: npm install --save-dev knip",
-                tool=self.tool,
-                reason="missing_dependency",
-            )
-
-        if self.state == "missing_npx":
-            return DetectorCoverageStatus(
-                detector="exports",
-                status="reduced",
-                confidence=0.6,
-                summary=(
-                    "`npx` is unavailable, so knip could not be launched and this "
-                    "tree's dead exports were not checked."
-                ),
-                impact=_EXPORTS_IMPACT,
-                remediation="Install Node.js (which provides npx), then rerun the scan.",
-                tool=self.tool,
-                reason="missing_dependency",
-            )
-
-        if self.state == "timeout":
-            return DetectorCoverageStatus(
-                detector="exports",
-                status="reduced",
-                confidence=0.75,
-                summary=(
-                    f"knip timed out — this tree's dead exports were not checked "
-                    f"this scan ({self.detail})."
-                ),
-                impact=_EXPORTS_IMPACT,
-                remediation=(
-                    "Run `npx knip` manually to see why it is slow, then rerun the scan."
-                ),
-                tool=self.tool,
-                reason="timeout",
-            )
-
-        if self.state == "parse_error":
-            detail = f" ({self.detail})" if self.detail else ""
-            return DetectorCoverageStatus(
-                detector="exports",
-                status="reduced",
-                confidence=0.75,
-                summary=(
-                    "knip produced output that could not be parsed — dead exports "
-                    f"may exist and were not reported{detail}."
-                ),
-                impact=_EXPORTS_IMPACT,
-                remediation="Run `npx knip --reporter json` manually and inspect its output.",
-                tool=self.tool,
-                reason="parse_error",
-            )
-
-        if self.state == "empty_output":
-            detail = f" ({self.detail})" if self.detail else ""
-            return DetectorCoverageStatus(
-                detector="exports",
-                status="reduced",
-                confidence=0.75,
-                summary=(
-                    "knip returned no JSON report — this tree's dead exports were "
-                    f"not checked{detail}."
-                ),
-                impact=_EXPORTS_IMPACT,
-                remediation="Run `npx knip --reporter json` manually to see its error output.",
-                tool=self.tool,
-                reason="empty_output",
-            )
-
-        if self.state == "output_truncated":
-            lead = self.detail or "knip output was truncated"
-            summary = f"{lead} — this tree's dead exports were not checked."
-            remediation, reason = TOOL_OUTPUT_CAP_REMEDY, "output_truncated"
-        else:
-            detail = f" ({self.detail})" if self.detail else ""
-            summary = (
-                f"knip failed to execute — dead exports were not checked{detail}."
-            )
-            remediation, reason = (
-                "Run `npx knip` manually, then rerun the scan.",
-                "execution_error",
-            )
-        return DetectorCoverageStatus(
-            detector="exports",
-            status="reduced",
-            confidence=0.75,
-            summary=summary,
-            impact=_EXPORTS_IMPACT,
-            remediation=remediation,
-            tool=self.tool,
-            reason=reason,
-        )
+        return knip_coverage(self.state, self.detail, self.tool)
 
 def _knip_install_root(path: Path) -> Path | None:
     """Nearest dir at/above *path* owning local knip, bounded by project root."""
@@ -255,44 +130,32 @@ def _is_missing_knip_binary(output: str) -> bool:
     )
 
 
-def _run_knip(
-    path: Path, timeout: int = 120
-) -> tuple[dict | None, KnipRunStatus, Path | None]:
-    """Run ``npx --no-install knip --reporter json``; return report, status, cwd.
-
-    ``--no-install`` (never ``--yes``): a scan must not auto-confirm a
-    registry download of unpinned knip code, unattended or otherwise.
-    ``run_root`` is the directory knip ran in — the one that owns
-    ``node_modules``, *not* necessarily the scan path. Knip reports paths
-    relative to it, so parsing needs it. It is ``None`` when knip never started.
-    """
+def _knip_preflight(path: Path) -> KnipRunStatus | tuple[str, Path]:
     npx_path = resolve_tool_path("npx", path)
     if not npx_path:
         logger.debug("knip: npx not found")
-        return (
-            None,
-            KnipRunStatus(
-                "missing_npx",
-                "`npx` was not found on PATH - install Node.js so knip can be launched",
-            ),
-            None,
+        return KnipRunStatus(
+            "missing_npx",
+            "`npx` was not found on PATH - install Node.js so knip can be launched",
         )
     run_root = _knip_install_root(path)
     if run_root is None:
         logger.debug("knip: not installed in node_modules, skipping")
-        return (
-            None,
-            KnipRunStatus(
-                "missing_tool",
-                f"no local knip install was found at or above {path} "
-                "within the project (npm install --save-dev knip)",
-            ),
-            None,
+        return KnipRunStatus(
+            "missing_tool",
+            f"no local knip install was found at or above {path} "
+            "within the project (npm install --save-dev knip)",
         )
     refusal = tool_execution_refusal(KNIP_CAPABILITIES)
     if refusal is not None:
         logger.debug("knip: %s", refusal)
-        return None, KnipRunStatus("refused", refusal), None
+        return KnipRunStatus("refused", refusal)
+    return npx_path, run_root
+
+
+def _execute_knip(
+    npx_path: str, run_root: Path, timeout: int
+) -> tuple[Any | None, KnipRunStatus | None]:
     try:
         # Bounded runner: direct argv (shim wrapping and env scrubbing
         # happen inside), stdin DEVNULL when no input is fed, per-stream
@@ -317,13 +180,13 @@ def _run_knip(
         )
     except FileNotFoundError:
         logger.debug("knip: npx not found")
-        return None, KnipRunStatus("missing_npx", "npx could not be executed"), None
+        return None, KnipRunStatus("missing_npx", "npx could not be executed")
     except subprocess.TimeoutExpired:
         logger.debug("knip: timed out after %ds", timeout)
-        return None, KnipRunStatus("timeout", f"knip timed out after {timeout}s"), None
+        return None, KnipRunStatus("timeout", f"knip timed out after {timeout}s")
     except (UnsafeToolInvocationError, OSError) as exc:
         logger.debug("knip: execution failed: %s", exc)
-        return None, KnipRunStatus("error", str(exc)), None
+        return None, KnipRunStatus("error", str(exc))
 
     # A capped stream is an incomplete report (or incomplete error
     # output): parsing the kept prefix could read a cut JSON document
@@ -334,27 +197,30 @@ def _run_knip(
         detail = output_truncated_message(
             tool="knip", max_output_bytes=LARGE_MAX_OUTPUT_BYTES
         )
-        return None, KnipRunStatus("output_truncated", detail), None
+        return None, KnipRunStatus("output_truncated", detail)
+    return result, None
 
-    stdout = result.stdout.strip()
-    combined_output = f"{getattr(result, 'stdout', '') or ''}\n{getattr(result, 'stderr', '') or ''}"
-    if not stdout:
-        returncode = getattr(result, "returncode", None)
-        if _is_missing_knip_binary(combined_output):
-            return (
-                None,
-                KnipRunStatus(
-                    "missing_tool",
-                    "npx could not run a local knip executable "
-                    f"(exit code {returncode})",
-                ),
-                None,
-            )
-        detail = "knip printed no JSON report"
-        if isinstance(returncode, int) and returncode != 0:
-            detail = f"knip printed no JSON report (exit code {returncode})"
-        return None, KnipRunStatus("empty_output", detail), None
 
+def _missing_knip_run_status(returncode: object) -> KnipRunStatus:
+    return KnipRunStatus(
+        "missing_tool",
+        "npx could not run a local knip executable "
+        f"(exit code {returncode})",
+    )
+
+
+def _empty_stdout_status(
+    combined_output: str, returncode: object
+) -> KnipRunStatus:
+    if _is_missing_knip_binary(combined_output):
+        return _missing_knip_run_status(returncode)
+    detail = "knip printed no JSON report"
+    if isinstance(returncode, int) and returncode != 0:
+        detail = f"knip printed no JSON report (exit code {returncode})"
+    return KnipRunStatus("empty_output", detail)
+
+
+def _parse_knip_json(stdout: str) -> tuple[dict | None, KnipRunStatus | None]:
     try:
         data = json.loads(stdout)
     except json.JSONDecodeError as exc:
@@ -362,7 +228,6 @@ def _run_knip(
         return (
             None,
             KnipRunStatus("parse_error", f"knip output was not valid JSON: {exc}"),
-            None,
         )
     if not isinstance(data, dict):
         return (
@@ -371,32 +236,67 @@ def _run_knip(
                 "parse_error",
                 f"knip report was not a JSON object (got {type(data).__name__})",
             ),
-            None,
         )
+    return data, None
+
+
+def _knip_exit_error_status(returncode: int, stderr: object) -> KnipRunStatus:
+    detail = f"knip exited with code {returncode}"
+    if isinstance(stderr, str):
+        interesting = [
+            line.strip()
+            for line in stderr.splitlines()
+            if line.strip() and not line.strip().startswith("npm notice")
+        ]
+        if interesting:
+            detail = f"{detail}: {' '.join(interesting)[:200]}"
+    return KnipRunStatus("error", detail)
+
+
+def _interpret_knip_result(result: Any) -> tuple[dict | None, KnipRunStatus]:
+    stdout = result.stdout.strip()
+    combined_output = (
+        f"{getattr(result, 'stdout', '') or ''}\n"
+        f"{getattr(result, 'stderr', '') or ''}"
+    )
     returncode = getattr(result, "returncode", None)
+    if not stdout:
+        return None, _empty_stdout_status(combined_output, returncode)
+    data, parse_status = _parse_knip_json(stdout)
+    if data is None:
+        assert parse_status is not None
+        return None, parse_status
     if isinstance(returncode, int) and returncode > 1:
         if _is_missing_knip_binary(combined_output):
-            return (
-                None,
-                KnipRunStatus(
-                    "missing_tool",
-                    f"npx could not run a local knip executable "
-                    f"(exit code {returncode})",
-                ),
-                None,
-            )
-        detail = f"knip exited with code {returncode}"
-        stderr = getattr(result, "stderr", None)
-        if isinstance(stderr, str):
-            interesting = [
-                line.strip()
-                for line in stderr.splitlines()
-                if line.strip() and not line.strip().startswith("npm notice")
-            ]
-            if interesting:
-                detail = f"{detail}: {' '.join(interesting)[:200]}"
-        return None, KnipRunStatus("error", detail), None
-    return data, KnipRunStatus("ok"), run_root
+            return None, _missing_knip_run_status(returncode)
+        return None, _knip_exit_error_status(
+            returncode, getattr(result, "stderr", None)
+        )
+    return data, KnipRunStatus("ok")
+
+
+def _run_knip(
+    path: Path, timeout: int = 120
+) -> tuple[dict | None, KnipRunStatus, Path | None]:
+    """Run ``npx --no-install knip --reporter json``; return report, status, cwd.
+
+    ``--no-install`` (never ``--yes``): a scan must not auto-confirm a
+    registry download of unpinned knip code, unattended or otherwise.
+    ``run_root`` is the directory knip ran in — the one that owns
+    ``node_modules``, *not* necessarily the scan path. Knip reports paths
+    relative to it, so parsing needs it. It is ``None`` when knip never started.
+    """
+    preflight = _knip_preflight(path)
+    if isinstance(preflight, KnipRunStatus):
+        return None, preflight, None
+    npx_path, run_root = preflight
+    result, execution_status = _execute_knip(npx_path, run_root, timeout)
+    if execution_status is not None:
+        return None, execution_status, None
+    data, status = _interpret_knip_result(result)
+    if data is None:
+        return None, status, None
+    return data, status, run_root
 
 
 def _normalize_path(raw: str, *, cwd: Path, scan_path: Path) -> str:
@@ -415,6 +315,15 @@ def _normalize_path(raw: str, *, cwd: Path, scan_path: Path) -> str:
     return rel(str(p))
 
 
+def _missing_scan_path_status(path: Path) -> KnipRunStatus:
+    suggestion = path.parent if path.parent.is_dir() else None
+    if suggestion is None:
+        root = get_project_root()
+        suggestion = root if root.is_dir() and root != path.resolve() else None
+    hint = f"; pass `--path {suggestion}` to check that tree" if suggestion else ""
+    return KnipRunStatus("scan_path_missing", f"{path} is not a directory{hint}")
+
+
 def detect_with_knip_result(path: Path) -> tuple[list[dict] | None, KnipRunStatus]:
     """Run Knip; return ``(entries, status)``.
 
@@ -422,14 +331,7 @@ def detect_with_knip_result(path: Path) -> tuple[list[dict] | None, KnipRunStatu
     ``[]`` when it ran and found nothing. Only the latter is a clean result.
     """
     if not path.is_dir():
-        suggestion = path.parent if path.parent.is_dir() else None
-        if suggestion is None:
-            root = get_project_root()
-            suggestion = root if root.is_dir() and root != path.resolve() else None
-        hint = f"; pass `--path {suggestion}` to check that tree" if suggestion else ""
-        return None, KnipRunStatus(
-            "scan_path_missing", f"{path} is not a directory{hint}"
-        )
+        return None, _missing_scan_path_status(path)
     data, status, run_root = _run_knip(path)
     if data is None:
         return None, status

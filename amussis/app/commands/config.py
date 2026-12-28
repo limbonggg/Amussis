@@ -44,6 +44,12 @@ from amussis.app.commands.config_gates import (  # noqa: F401  (re-exported: one
     _OPERATOR_LEVER_GATES, _PINNED_SET_REFUSALS, _LeverGate,
 )
 from amussis.app.commands.config_helpers import _invalid_tag, _usage_error
+from amussis.app.commands.config_migrate_helpers import (
+    print_migration_changes,
+    print_migration_footer,
+    print_no_project_config,
+    print_nothing_to_migrate,
+)
 
 _SET_REFUSALS: dict[str, str] = {
     "ignore": (
@@ -166,6 +172,35 @@ def _config_show(args: argparse.Namespace):
     print()
 
 
+def _save_project_config(config: dict) -> None:
+    try:
+        save_config(config)
+    except LockTimeoutError:
+        raise
+    except OSError as e:
+        raise CommandError(f"could not save config: {e}") from e
+
+
+def _config_display_value(key: str, value: object) -> object:
+    if isinstance(value, int) and key.endswith("_days") and value == 0:
+        return "never (0)"
+    return value
+
+
+def _set_operator_key(args: argparse.Namespace, key: str, value: str) -> None:
+    gate = _OPERATOR_LEVER_GATES.get(key)
+    if gate is None:
+        raise UsageError(
+            f"cannot set {key!r} via config set: it is operator-scoped and "
+            "carries no write policy yet, so the generic setter refuses it "
+            "rather than moving scope silently. Give it a row in "
+            "app/commands/config.py::_OPERATOR_LEVER_GATES (attestation-"
+            "gated) or a message in _SET_REFUSALS naming its dedicated "
+            "command."
+        )
+    _config_set_lever(args, gate, value)
+
+
 def _config_set(args: argparse.Namespace):
     """Set a config key to a value.
 
@@ -184,17 +219,7 @@ def _config_set(args: argparse.Namespace):
         raise UsageError(refusal)
 
     if key in OPERATOR_SCOPE_KEYS:
-        gate = _OPERATOR_LEVER_GATES.get(key)
-        if gate is None:
-            raise UsageError(
-                f"cannot set {key!r} via config set: it is operator-scoped and "
-                "carries no write policy yet, so the generic setter refuses it "
-                "rather than moving scope silently. Give it a row in "
-                "app/commands/config.py::_OPERATOR_LEVER_GATES (attestation-"
-                "gated) or a message in _SET_REFUSALS naming its dedicated "
-                "command."
-            )
-        _config_set_lever(args, gate, value)
+        _set_operator_key(args, key, value)
         return
 
     config = command_runtime(args).config
@@ -203,15 +228,8 @@ def _config_set(args: argparse.Namespace):
     except (KeyError, ValueError) as e:
         raise _usage_error(e) from e
 
-    try:
-        save_config(config)
-    except LockTimeoutError:
-        raise
-    except OSError as e:
-        raise CommandError(f"could not save config: {e}") from e
-    display = config[key]
-    if isinstance(display, int) and key.endswith("_days") and display == 0:
-        display = "never (0)"
+    _save_project_config(config)
+    display = _config_display_value(key, config[key])
     print(colorize(f"  Set {key} = {display}", "green"))
 
 
@@ -328,6 +346,45 @@ def _config_set_lever(
         print(colorize(f"  {config_warning}", "yellow"))
 
 
+def _mark_rescan_before_unset(args: argparse.Namespace, key: str) -> None:
+    if key != "target_strict_score":
+        return
+    # Mark and persist the stale disclosure before the lever moves:
+    # a failed pop must not leave the pass mark changed with no marker.
+    runtime = command_runtime(args)
+    runtime.config["needs_rescan"] = True
+    save_config_or_exit(runtime.config)
+
+
+def _pop_operator_config_key(key: str) -> None:
+    def _pop(current: dict) -> None:
+        current.pop(key, None)
+
+    try:
+        with translate_operator_config_error():
+            mutate_operator_config(_pop)
+    except LockTimeoutError:
+        raise
+    except OSError as e:
+        raise CommandError(f"could not save operator config: {e}") from e
+
+
+def _unset_operator_scope_key(args: argparse.Namespace, key: str) -> None:
+    operator_config = load_operator_config()
+    if key not in operator_config:
+        print(colorize(f"  {key} is not set in operator scope", "yellow"))
+        return
+    _mark_rescan_before_unset(args, key)
+    _pop_operator_config_key(key)
+    print(
+        colorize(
+            f"  Reset {key} in operator scope (default: "
+            f"{CONFIG_SCHEMA[key].default})",
+            "green",
+        )
+    )
+
+
 def _config_unset(args: argparse.Namespace):
     """Reset a config key to its default."""
     key = args.config_key
@@ -339,35 +396,7 @@ def _config_unset(args: argparse.Namespace):
         )
 
     if key in OPERATOR_SCOPE_KEYS:
-        operator_config = load_operator_config()
-        if key not in operator_config:
-            print(colorize(f"  {key} is not set in operator scope", "yellow"))
-            return
-
-        def _pop(current: dict) -> None:
-            current.pop(key, None)
-
-        if key == "target_strict_score":
-            # Mark and persist the stale disclosure before the lever moves:
-            # a failed pop must not leave the pass mark changed with no marker.
-            runtime = command_runtime(args)
-            runtime.config["needs_rescan"] = True
-            save_config_or_exit(runtime.config)
-
-        try:
-            with translate_operator_config_error():
-                mutate_operator_config(_pop)
-        except LockTimeoutError:
-            raise
-        except OSError as e:
-            raise CommandError(f"could not save operator config: {e}") from e
-        print(
-            colorize(
-                f"  Reset {key} in operator scope (default: "
-                f"{CONFIG_SCHEMA[key].default})",
-                "green",
-            )
-        )
+        _unset_operator_scope_key(args, key)
         return
 
     config = command_runtime(args).config
@@ -376,14 +405,46 @@ def _config_unset(args: argparse.Namespace):
     except KeyError as e:
         raise _usage_error(e) from e
 
+    _save_project_config(config)
+    default = CONFIG_SCHEMA[key].default
+    print(colorize(f"  Reset {key} to default ({default})", "green"))
+
+
+def _print_migration_refused(refused: dict) -> None:
+    if not refused:
+        return
+    print(
+        colorize(
+            "\n  Refused — the repository supplied these, so they stay in the "
+            "project\n  file (ignored there) and nothing was written to operator "
+            "scope:\n",
+            "bold",
+        )
+    )
+    for key, value in sorted(refused.items()):
+        print(f"  {key:<25} refused  ({safe_display(value, limit=0)})")
+        print(
+            colorize(
+                f"{'':27}set it yourself: {MIGRATION_REFUSED_REMEDIES[key]}",
+                "dim",
+            )
+        )
+
+
+def _migration_report(apply_changes: bool) -> dict:
     try:
-        save_config(config)
+        return migrate_operator_scope(prune=apply_changes)
     except LockTimeoutError:
         raise
     except OSError as e:
-        raise CommandError(f"could not save config: {e}") from e
-    default = CONFIG_SCHEMA[key].default
-    print(colorize(f"  Reset {key} to default ({default})", "green"))
+        raise CommandError(f"could not write operator config: {e}") from e
+
+
+def _check_migration_error(report: dict) -> None:
+    if error := report.get("error"):
+        if report.get("stage") == "write":
+            raise UsageError(f"could not write operator config: {error}")
+        raise UsageError(f"could not read project config: {error}")
 
 
 def _config_migrate(args: argparse.Namespace) -> None:
@@ -404,78 +465,19 @@ def _config_migrate(args: argparse.Namespace) -> None:
             "config migrate requires --operator-scope (the only migration that exists)"
         )
     apply_changes = bool(getattr(args, "yes", False))
-    try:
-        report = migrate_operator_scope(prune=apply_changes)
-    except LockTimeoutError:
-        raise
-    except OSError as e:
-        raise CommandError(f"could not write operator config: {e}") from e
-    if error := report.get("error"):
-        if report.get("stage") == "write":
-            raise UsageError(f"could not write operator config: {error}")
-        raise UsageError(f"could not read project config: {error}")
+    report = _migration_report(apply_changes)
+    _check_migration_error(report)
     if not report["project_config_exists"]:
-        print(
-            colorize(
-                f"  No project config at {report['project_config']} — nothing to migrate.",
-                "yellow",
-            )
-        )
+        print_no_project_config(report["project_config"])
         return
 
     migrated: dict = report["migrated"]
     kept: list[str] = report["kept_operator"]
     refused: dict = report.get("refused") or {}
     if not migrated and not kept and not refused:
-        print(colorize("  Nothing to migrate: no operator-scoped keys found.", "green"))
+        print_nothing_to_migrate()
         return
 
-    if migrated or kept:
-        heading = (
-            "\n  Migrating operator-scoped settings\n"
-            if apply_changes
-            else "\n  Operator-scoped settings found (dry run)\n"
-        )
-        print(colorize(heading, "bold"))
-        for key, value in sorted(migrated.items()):
-            print(f"  {key:<25} → operator scope  ({safe_display(value, limit=0)})")
-        for key in sorted(kept):
-            print(
-                colorize(
-                    f"  {key:<25} kept existing operator value (repo value discarded)",
-                    "yellow",
-                )
-            )
-
-    if refused:
-        print(
-            colorize(
-                "\n  Refused — the repository supplied these, so they stay in the "
-                "project\n  file (ignored there) and nothing was written to operator "
-                "scope:\n",
-                "bold",
-            )
-        )
-        for key, value in sorted(refused.items()):
-            print(f"  {key:<25} refused  ({safe_display(value, limit=0)})")
-            print(
-                colorize(
-                    f"{'':27}set it yourself: {MIGRATION_REFUSED_REMEDIES[key]}",
-                    "dim",
-                )
-            )
-
-    print(f"\n  Operator config: {report['operator_config']}")
-    if report["pruned"] and migrated:
-        print(f"  Project config:  {report['project_config']} (keys removed)")
-    else:
-        print(f"  Project config:  {report['project_config']} (no keys removed)")
-    if migrated and not apply_changes:
-        print(
-            colorize(
-                "  Re-run with --yes to move these keys and remove them from the "
-                "project file.",
-                "dim",
-            )
-        )
-    print()
+    print_migration_changes(migrated, kept, apply_changes)
+    _print_migration_refused(refused)
+    print_migration_footer(report, migrated, apply_changes)

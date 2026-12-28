@@ -10,59 +10,14 @@ from pathlib import Path
 
 from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.base.git_churn import collect_file_churn
-
-
-def _git_env() -> dict[str, str]:
-    return {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "Amussis Test",
-        "GIT_AUTHOR_EMAIL": "test@example.invalid",
-        "GIT_COMMITTER_NAME": "Amussis Test",
-        "GIT_COMMITTER_EMAIL": "test@example.invalid",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_SYSTEM": os.devnull,
-    }
-
-
-def _run_git(repo: Path, *args: str, extra_env: dict[str, str] | None = None) -> None:
-    env = _git_env()
-    if extra_env:
-        env.update(extra_env)
-    subprocess.run(
-        ["git", "-C", str(repo), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=30,
-    )
-
-
-def _commit(
-    repo: Path,
-    files: dict[str, str],
-    message: str,
-    *,
-    when: str | None = None,
-) -> None:
-    for relpath, content in files.items():
-        target = repo / relpath
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
-    _run_git(repo, "add", "-A")
-    extra_env = (
-        {"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when} if when else None
-    )
-    _run_git(
-        repo,
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-q",
-        "-m",
-        message,
-        extra_env=extra_env,
-    )
+from amussis.tests._git_test_support import (
+    add_fsmonitor_attack,
+    commit_file,
+    commit_staged,
+    git_env as _git_env,
+    run_git as _run_git,
+    write_repo_file,
+)
 
 
 def _make_churn_repo(root: Path) -> Path:
@@ -70,13 +25,14 @@ def _make_churn_repo(root: Path) -> Path:
     repo = root / "repo"
     repo.mkdir(parents=True)
     _run_git(repo, "init", "-q")
-    _commit(
-        repo,
-        {"src/a.py": "a1\n", "src/b.py": "b1\n", "src/c.py": "c1\n"},
-        "commit 1",
-    )
-    _commit(repo, {"src/a.py": "a2\n", "src/b.py": "b2\n"}, "commit 2")
-    _commit(repo, {"src/a.py": "a3\n"}, "commit 3")
+    write_repo_file(repo, "src/a.py", "a1\n")
+    write_repo_file(repo, "src/b.py", "b1\n")
+    write_repo_file(repo, "src/c.py", "c1\n")
+    commit_staged(repo, "commit 1")
+    write_repo_file(repo, "src/a.py", "a2\n")
+    write_repo_file(repo, "src/b.py", "b2\n")
+    commit_staged(repo, "commit 2")
+    commit_file(repo, "src/a.py", "a3\n", "commit 3")
     return repo
 
 
@@ -108,7 +64,7 @@ def test_collect_file_churn_respects_since_window(tmp_path):
     # (Git's date parser accepts ISO timestamps but not relative phrasing
     # in GIT_AUTHOR_DATE, so format the offset explicitly.)
     when = (datetime.now().astimezone() - timedelta(days=200)).isoformat()
-    _commit(repo, {"src/old.py": "old\n"}, "old", when=when)
+    commit_file(repo, "src/old.py", "old\n", "old", when=when)
 
     assert collect_file_churn(repo, since_days=90) == {}
     assert collect_file_churn(repo, since_days=365) == {"src/old.py": 1}
@@ -150,8 +106,10 @@ def test_collect_file_churn_cached_until_head_moves(tmp_path):
     second = collect_file_churn(repo)
     assert first == second == {"src/a.py": 3, "src/b.py": 2, "src/c.py": 1}
 
-    _commit(repo, {"src/c.py": "c2\n", "src/c.py.bak": "ignored\n"}, "commit 4")
-    _commit(repo, {"src/c.py": "c3\n"}, "commit 5")
+    write_repo_file(repo, "src/c.py", "c2\n")
+    write_repo_file(repo, "src/c.py.bak", "ignored\n")
+    commit_staged(repo, "commit 4")
+    commit_file(repo, "src/c.py", "c3\n", "commit 5")
 
     refreshed = collect_file_churn(repo)
     assert refreshed["src/c.py"] == 3
@@ -163,21 +121,9 @@ def test_collect_file_churn_ignores_repo_fsmonitor_and_hooks_config(
 ):
     """Hostile repo-local executable config must not run, data still returns."""
     repo = _make_churn_repo(tmp_path)
-    fsmonitor_marker = tmp_path / "fsmonitor-ran"
-    hook_marker = tmp_path / "hook-ran"
-    fsmonitor = tmp_path / "fsmonitor.sh"
-    fsmonitor.write_text(
-        f'#!/bin/sh\necho ran >> "{fsmonitor_marker}"\n', encoding="utf-8"
+    fsmonitor_marker, hook_marker = add_fsmonitor_attack(
+        tmp_path, repo, with_hooks=True
     )
-    fsmonitor.chmod(0o755)
-    hooks_dir = tmp_path / "evilhooks"
-    hooks_dir.mkdir()
-    hook = hooks_dir / "post-index-change"
-    hook.write_text(f'#!/bin/sh\necho ran >> "{hook_marker}"\n', encoding="utf-8")
-    hook.chmod(0o755)
-    _run_git(repo, "config", "core.fsmonitor", str(fsmonitor))
-    _run_git(repo, "config", "core.fsmonitorHookVersion", "1")
-    _run_git(repo, "config", "core.hooksPath", str(hooks_dir))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
 

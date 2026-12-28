@@ -34,6 +34,16 @@ def _normalize_file_path(value: object) -> str | None:
     return text
 
 
+def _append_unique_file(
+    out: list[str], seen: set[str], fpath: str | None, max_files: int | None
+) -> bool:
+    if not fpath or fpath in seen:
+        return False
+    seen.add(fpath)
+    out.append(fpath)
+    return max_files is not None and len(out) >= max_files
+
+
 def _collect_unique_files(
     sources: list[list[dict]],
     key: str = "file",
@@ -46,11 +56,8 @@ def _collect_unique_files(
     for src in sources:
         for item in src:
             fpath = _normalize_file_path(item.get(key, ""))
-            if fpath and fpath not in seen:
-                seen.add(fpath)
-                out.append(fpath)
-                if max_files is not None and len(out) >= max_files:
-                    return out
+            if _append_unique_file(out, seen, fpath, max_files):
+                return out
     return out
 
 
@@ -74,6 +81,34 @@ def _collect_files_from_batches(
     return out
 
 
+def _normalized_directory(directory: object) -> str | None:
+    if not isinstance(directory, str) or not directory.strip():
+        return None
+    dir_key = directory.strip()
+    if dir_key in {".", "./"}:
+        return "."
+    return f"{dir_key.rstrip('/')}/"
+
+
+def _profile_filepath(normalized_dir: str, filename: object) -> str | None:
+    if not isinstance(filename, str) or not filename:
+        return None
+    if normalized_dir == ".":
+        return filename
+    return f"{normalized_dir.rstrip('/')}/{filename}"
+
+
+def _append_representative(
+    out: list[str], seen: set[str], filepath: str, max_files: int
+) -> bool:
+    normalized = _normalize_file_path(filepath)
+    if not normalized or normalized in seen:
+        return False
+    seen.add(normalized)
+    out.append(normalized)
+    return len(out) >= max_files
+
+
 def _representative_files_for_directory(
     ctx: HolisticContext,
     directory: str,
@@ -81,14 +116,9 @@ def _representative_files_for_directory(
     max_files: int = 3,
 ) -> list[str]:
     """Map a directory-level signal to representative file paths."""
-    if not isinstance(directory, str) or not directory.strip():
+    normalized_dir = _normalized_directory(directory)
+    if normalized_dir is None:
         return []
-
-    dir_key = directory.strip()
-    if dir_key in {".", "./"}:
-        normalized_dir = "."
-    else:
-        normalized_dir = f"{dir_key.rstrip('/')}/"
 
     profiles = ctx.structure.get("directory_profiles", {})
     profile = profiles.get(normalized_dir)
@@ -98,19 +128,10 @@ def _representative_files_for_directory(
     out: list[str] = []
     seen: set[str] = set()
     for filename in profile.get("files", []):
-        if not isinstance(filename, str) or not filename:
+        filepath = _profile_filepath(normalized_dir, filename)
+        if filepath is None:
             continue
-        filepath = (
-            filename
-            if normalized_dir == "."
-            else f"{normalized_dir.rstrip('/')}/{filename}"
-        )
-        normalized = _normalize_file_path(filepath)
-        if not normalized or normalized in seen:
-            continue
-        seen.add(normalized)
-        out.append(normalized)
-        if len(out) >= max_files:
+        if _append_representative(out, seen, filepath, max_files):
             break
     return out
 

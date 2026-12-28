@@ -37,33 +37,11 @@ from amussis.engine._scoring.state_integration import (
     recompute_stats,
 )
 from amussis.engine._state.schema import empty_state
-
-DETECTOR = "unused"
-DIMENSION = "Code quality"
-
-def _issue(issue_id: str, status: str) -> dict:
-    return {
-        "id": issue_id,
-        "file": "a.py",
-        "tier": 3,
-        "status": status,
-        "detector": DETECTOR,
-        "confidence": "high",
-        "summary": "finding",
-        "zone": "production",
-    }
-
-def _state(*statuses: str, potential: int) -> dict:
-    state = {
-        "work_items": {
-            f"i{index}": _issue(f"i{index}", status)
-            for index, status in enumerate(statuses)
-        },
-        "potentials": {"python": {DETECTOR: potential}},
-        "lang": "python",
-    }
-    recompute_stats(state)
-    return state
+from amussis.tests.scoring._scoring_support import (
+    DETECTOR,
+    DIMENSION,
+    status_state as _state,
+)
 
 def _legacy_payload(state: dict) -> dict:
     """A dimension payload as a pre-``strict_detectors`` writer left it."""

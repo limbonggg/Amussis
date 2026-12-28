@@ -42,29 +42,29 @@ _FUNC_DECL_RE = re.compile(
 )
 
 
+_DELIMITER_KINDS = {
+    "(": (0, 1),
+    ")": (0, -1),
+    "[": (1, 1),
+    "]": (1, -1),
+    "{": (2, 1),
+    "}": (2, -1),
+    "<": (3, 1),
+    ">": (3, -1),
+}
+
+
 def _split_top_level_commas(text: str) -> list[str]:
     """Split on commas that are not nested in (), [], {} or <>."""
     parts: list[str] = []
     current: list[str] = []
-    paren = bracket = brace = angle = 0
+    depths = [0, 0, 0, 0]
     for char in text:
-        if char == "(":
-            paren += 1
-        elif char == ")":
-            paren = max(0, paren - 1)
-        elif char == "[":
-            bracket += 1
-        elif char == "]":
-            bracket = max(0, bracket - 1)
-        elif char == "{":
-            brace += 1
-        elif char == "}":
-            brace = max(0, brace - 1)
-        elif char == "<":
-            angle += 1
-        elif char == ">":
-            angle = max(0, angle - 1)
-        if char == "," and not (paren or bracket or brace or angle):
+        update = _DELIMITER_KINDS.get(char)
+        if update is not None:
+            index, delta = update
+            depths[index] = max(0, depths[index] + delta)
+        if char == "," and not any(depths):
             parts.append("".join(current))
             current = []
             continue
@@ -73,56 +73,72 @@ def _split_top_level_commas(text: str) -> list[str]:
     return parts
 
 
+def _top_level_colon(token: str) -> int:
+    depth = 0
+    for index, char in enumerate(token):
+        if char in "([<{":
+            depth += 1
+        elif char in ")]>}":
+            depth = max(0, depth - 1)
+        elif char == ":" and depth == 0:
+            return index
+    return -1
+
+
+def _normalize_param_token(token: str) -> str:
+    # Parameter name precedes the first top-level colon (`y` in
+    # `y: (i32, i32)`, `f` in `f: fn(i32) -> i32`); depth-aware splitting
+    # above keeps commas inside tuple/fn-pointer/generic types intact.
+    colon = _top_level_colon(token)
+    if colon != -1:
+        token = token[:colon].strip()
+    return token.lstrip("&").removeprefix("mut ").strip()
+
+
+def _is_param_name(token: str) -> bool:
+    return token == "self" or bool(re.fullmatch(r"[A-Za-z_]\w*", token))
+
+
 def _extract_params(raw_params: str) -> list[str]:
     names: list[str] = []
     for chunk in _split_top_level_commas(raw_params):
         token = chunk.strip()
         if not token:
             continue
-        # Parameter name precedes the first top-level colon (`y` in
-        # `y: (i32, i32)`, `f` in `f: fn(i32) -> i32`); depth-aware splitting
-        # above keeps commas inside tuple/fn-pointer/generic types intact.
-        depth = 0
-        colon = -1
-        for index, char in enumerate(token):
-            if char in "([<{":
-                depth += 1
-            elif char in ")]>}":
-                depth = max(0, depth - 1)
-            elif char == ":" and depth == 0:
-                colon = index
-                break
-        if colon != -1:
-            token = token[:colon].strip()
-        token = token.lstrip("&").removeprefix("mut ").strip()
-        if token == "self":
-            names.append(token)
-            continue
-        if re.fullmatch(r"[A-Za-z_]\w*", token):
+        token = _normalize_param_token(token)
+        if _is_param_name(token):
             names.append(token)
     return names
 
 
+def _skip_line_comment(content: str, index: int) -> int:
+    newline = content.find("\n", index)
+    return len(content) if newline == -1 else newline
+
+
+def _skip_block_comment(content: str, index: int) -> int:
+    length = len(content)
+    depth = 1
+    cursor = index + 2
+    while cursor + 1 < length and depth:
+        if content.startswith("/*", cursor):
+            depth += 1
+            cursor += 2
+            continue
+        if content.startswith("*/", cursor):
+            depth -= 1
+            cursor += 2
+            continue
+        cursor += 1
+    return cursor + 1 if depth == 0 else length
+
+
 def _skip_comment(content: str, index: int) -> int | None:
     """Return index past a comment starting at ``index`` (nested blocks ok)."""
-    length = len(content)
     if content.startswith("//", index):
-        newline = content.find("\n", index)
-        return length if newline == -1 else newline
+        return _skip_line_comment(content, index)
     if content.startswith("/*", index):
-        depth = 1
-        cursor = index + 2
-        while cursor + 1 < length and depth:
-            if content.startswith("/*", cursor):
-                depth += 1
-                cursor += 2
-                continue
-            if content.startswith("*/", cursor):
-                depth -= 1
-                cursor += 2
-                continue
-            cursor += 1
-        return cursor + 1 if depth == 0 else length
+        return _skip_block_comment(content, index)
     return None
 
 

@@ -17,15 +17,10 @@ The contract these tests lock in:
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
-from pathlib import Path
 
 from amussis.engine.detectors.graph import detect_cycles
 from amussis.languages._framework.issue_factories import make_cycle_issues
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
+from amussis.tests._process_probes import run_json_under_hash_seeds
 
 TWO_CYCLES = {
     "a1.py": {"a2.py"},
@@ -117,23 +112,7 @@ def test_cycle_order_is_stable_across_hash_seeds() -> None:
             "))",
         ]
     )
-    outputs = []
-    for seed in ("0", "1", "2", "3"):
-        env = dict(os.environ)
-        env["PYTHONHASHSEED"] = seed
-        env["PYTHONPATH"] = str(REPO_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        result = subprocess.run(
-            [sys.executable, "-B", "-c", script],
-            cwd=REPO_ROOT,
-            env=env,
-            text=True,
-            capture_output=True,
-            timeout=60,
-            check=False,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        outputs.append((seed, json.loads(result.stdout)))
+    outputs = run_json_under_hash_seeds(script)
 
     assert len({json.dumps(payload) for _seed, payload in outputs}) == 1, outputs
     assert outputs[0][1] == [["a1.py", "a2.py"], ["b1.py", "b2.py"]]

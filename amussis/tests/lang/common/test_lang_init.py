@@ -13,10 +13,11 @@ from amussis.languages import (
     get_lang,
     register_lang,
 )
-from amussis.languages._framework.base.types import DetectorPhase, LangConfig
+from amussis.languages._framework.base.types import LangConfig
 from amussis.languages._framework.registry.discovery import load_all
 from amussis.languages._framework.registry import registration as registration_mod
 from amussis.languages._framework.registry import state as registry_state
+from amussis.tests.lang.common._config_kwargs import lang_config_kwargs
 
 
 def test_languages_module_does_not_re_export_framework_runtime_modules():
@@ -350,6 +351,10 @@ def test_languages_do_not_expose_legacy_setting_keys():
         assert not hasattr(cfg, "legacy_setting_keys")
 
 
+def _missing_set(values: set[str] | None) -> set[str]:
+    return values or set()
+
+
 def _write_lang_layout(
     root: Path,
     *,
@@ -357,14 +362,13 @@ def _write_lang_layout(
     missing_dirs: set[str] | None = None,
     missing_dir_inits: set[str] | None = None,
 ):
-    missing_files = missing_files or set()
-    missing_dirs = missing_dirs or set()
-    missing_dir_inits = missing_dir_inits or set()
+    missing_files = _missing_set(missing_files)
+    missing_dirs = _missing_set(missing_dirs)
+    missing_dir_inits = _missing_set(missing_dir_inits)
 
     for filename in lang_mod.REQUIRED_FILES:
-        if filename in missing_files:
-            continue
-        (root / filename).write_text("\n")
+        if filename not in missing_files:
+            (root / filename).write_text("\n")
 
     for dirname in lang_mod.REQUIRED_DIRS:
         if dirname in missing_dirs:
@@ -442,20 +446,12 @@ def test_get_lang_rejects_non_snake_case_detect_command_key():
     class BadKeyConfig(LangConfig):
         def __init__(self):
             super().__init__(
-                name="_bad_key",
-                extensions=[".bad"],
-                exclusions=[],
-                default_src=".",
-                build_dep_graph=lambda _p: {},
-                entry_patterns=[],
-                barrel_names=set(),
-                phases=[DetectorPhase("phase", lambda _p, _l: ([], {}))],
-                fixers={},
-                detect_commands={"single-use": lambda _a: None},
-                extract_functions=lambda _p: [],
-                file_finder=lambda _p: [],
-                detect_markers=["bad.toml"],
-                zone_rules=[object()],
+                **lang_config_kwargs(
+                    name="_bad_key",
+                    extensions=[".bad"],
+                    detect_commands={"single-use": lambda _a: None},
+                    detect_markers=["bad.toml"],
+                )
             )
 
     registry_state.register("_bad_key", BadKeyConfig)

@@ -16,6 +16,24 @@ if TYPE_CHECKING:
     from amussis.languages.framework import LangRun
 
 
+def _split_symbol_suffix_match(work_items: dict, prefix: str, symbol: str) -> str:
+    suffix = "::" + symbol
+    for issue_id in work_items:
+        if issue_id.startswith(prefix) and issue_id.endswith(suffix):
+            return issue_id
+    return ""
+
+
+def _bare_symbol_match(work_items: dict, prefix: str, symbol: str) -> str:
+    for issue_id in work_items:
+        if not issue_id.startswith(prefix):
+            continue
+        last = issue_id.rsplit("::", 1)[-1].split("#", 1)[0]
+        if last == symbol:
+            return issue_id
+    return ""
+
+
 def _fixed_record_for(
     work_items: dict, detector: str, result_file: str, symbol: str
 ) -> str:
@@ -34,18 +52,8 @@ def _fixed_record_for(
         return exact
     prefix = f"{detector}::{result_file}::"
     if "::" in symbol:
-        suffix = "::" + symbol
-        for issue_id in work_items:
-            if issue_id.startswith(prefix) and issue_id.endswith(suffix):
-                return issue_id
-        return ""
-    for issue_id in work_items:
-        if not issue_id.startswith(prefix):
-            continue
-        last = issue_id.rsplit("::", 1)[-1].split("#", 1)[0]
-        if last == symbol:
-            return issue_id
-    return ""
+        return _split_symbol_suffix_match(work_items, prefix, symbol)
+    return _bare_symbol_match(work_items, prefix, symbol)
 
 
 def _result_item_count(result: dict) -> int:

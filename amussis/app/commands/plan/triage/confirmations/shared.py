@@ -62,6 +62,56 @@ def ensure_stage_is_confirmable(stages: dict, *, stage: str) -> bool:
     return True
 
 
+def _confirmation_usage_reason(request: StageConfirmationRequest) -> str:
+    reason = "If satisfied, confirm:\n" f"    {request.command_hint}"
+    if request.not_satisfied_hint:
+        reason += f"\n  {request.not_satisfied_hint}"
+    return reason
+
+
+def _validate_confirmation_attestation(
+    request: StageConfirmationRequest, attestation_text: str
+) -> None:
+    result = request.validate_attestation_fn(
+        attestation_text,
+        request.validation_stage,
+        **(request.validation_kwargs or {}),
+    )
+    if not result:
+        return
+    display = (
+        result.display
+        if isinstance(result, Diagnostic)
+        else safe_display(result, limit=0)
+    )
+    raise refuse_usage(display)
+
+
+def _apply_confirmed_stage(
+    *,
+    plan: dict,
+    stages: dict,
+    request: StageConfirmationRequest,
+    services,
+    attestation_text: str,
+) -> None:
+    stage_payload = stages[request.stage]
+    stage_payload["confirmed_at"] = utc_now()
+    stage_payload["confirmed_text"] = attestation_text
+    purge_triage_stage(plan, request.stage)
+
+    detail: dict[str, object] = {"attestation": attestation_text}
+    if request.log_detail:
+        detail.update(request.log_detail)
+    services.append_log_entry(
+        plan,
+        request.log_action,
+        actor="user",
+        detail=detail,
+    )
+    services.save_plan(plan)
+
+
 def finalize_stage_confirmation(
     *,
     plan: dict,
@@ -82,37 +132,18 @@ def finalize_stage_confirmation(
     """
     attestation_text = (request.attestation or "").strip()
     if not attestation_text:
-        reason = "If satisfied, confirm:\n" f"    {request.command_hint}"
-        if request.not_satisfied_hint:
-            reason += f"\n  {request.not_satisfied_hint}"
-        raise refuse_usage(reason)
+        raise refuse_usage(_confirmation_usage_reason(request))
 
-    result = request.validate_attestation_fn(
-        attestation_text,
-        request.validation_stage,
-        **(request.validation_kwargs or {}),
-    )
-    if result:
-        display = result.display if isinstance(result, Diagnostic) else safe_display(result, limit=0)
-        raise refuse_usage(display)
-
+    _validate_confirmation_attestation(request, attestation_text)
     if not isinstance(stages.get(request.stage), dict):
         raise refuse_blocked(f"Cannot confirm: {request.stage} stage not recorded.")
-    stage_payload = stages[request.stage]
-    stage_payload["confirmed_at"] = utc_now()
-    stage_payload["confirmed_text"] = attestation_text
-    purge_triage_stage(plan, request.stage)
-
-    detail: dict[str, object] = {"attestation": attestation_text}
-    if request.log_detail:
-        detail.update(request.log_detail)
-    services.append_log_entry(
-        plan,
-        request.log_action,
-        actor="user",
-        detail=detail,
+    _apply_confirmed_stage(
+        plan=plan,
+        stages=stages,
+        request=request,
+        services=services,
+        attestation_text=attestation_text,
     )
-    services.save_plan(plan)
     label = _STAGE_LABELS.get(request.stage, request.stage.title())
     print(colorize(f'  ✓ {label} confirmed: "{safe_display(attestation_text, limit=0)}"', "green"))
     return True

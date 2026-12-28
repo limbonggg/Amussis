@@ -19,17 +19,19 @@ removable.
 
 from __future__ import annotations
 
-import argparse
 from contextlib import nullcontext
 
 import pytest
 
 import amussis.app.commands.plan.triage.cmd as triage_mod
 import amussis.app.commands.plan.triage.stages.strategize as strategize_mod
-from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.base.exception_sets import TriageValidationError
 from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 from amussis.engine._plan.schema import empty_plan
+from amussis.tests.commands.plan._triage_test_helpers import (
+    patch_triage,
+    runner_fake_args as _fake_args,
+)
 
 REFUSAL_HEADLINE = "--report is required for --stage strategize."
 REFUSAL_REMEDY = "Provide the strategist JSON briefing payload."
@@ -62,53 +64,15 @@ def _queued_plan() -> dict:
     return plan
 
 
-def _fake_args(**overrides) -> argparse.Namespace:
-    defaults = {
-        "lang": None,
-        "path": ".",
-        "confirm": None,
-        "attestation": None,
-        "confirmed": None,
-        "stage": None,
-        "report": None,
-        "complete": False,
-        "confirm_existing": False,
-        "strategy": None,
-        "note": None,
-        "start": False,
-        "dry_run": False,
-        "run_stages": False,
-        "runner": "codex",
-        "report_file": None,
-        "only_stages": None,
-        "stage_prompt": None,
-        "stage_prompt_preview": None,
-    }
-    defaults.update(overrides)
-    return argparse.Namespace(**defaults)
-
-
 def _patch_entry(monkeypatch, plan, state, saved):
     """Route ``plan triage`` through fakes, recording every plan persist."""
-    services = TriageServices(
-        command_runtime=lambda _args: type("Ctx", (), {"state": state, "config": {}})(),
-        load_plan=lambda *a, **kw: plan,
-        save_plan=lambda p, *a, **kw: saved.append(p),
-        collect_triage_input=lambda p, s: type("TI", (), {
-            "review_issues": s.get("issues", {}),
-            "resolved_issues": {},
-            "new_since_last": [],
-            "resolved_since_last": [],
-            "existing_clusters": {},
-        })(),
-        detect_recurring_patterns=lambda _a, _b: {},
-        append_log_entry=lambda *a, **kw: None,
-        extract_issue_citations=lambda text, ids: set(),
-        build_triage_prompt=lambda si: "prompt",
+    patch_triage(
+        monkeypatch,
+        plan,
+        state,
+        save_plan_fn=lambda p, *a, **kw: saved.append(p),
         plan_lock=lambda: nullcontext(),
     )
-    monkeypatch.setattr(triage_mod, "default_triage_services", lambda: services)
-    monkeypatch.setattr(triage_mod, "require_issue_inventory", lambda s: True)
 
 
 class TestStrategizeMissingReportGate:

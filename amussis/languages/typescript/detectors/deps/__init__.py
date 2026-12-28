@@ -6,6 +6,7 @@ import json
 import os
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,28 @@ def _extract_module_specifiers(line: str) -> list[str]:
     return [match.group(1) for match in _IMPORT_SPEC_RE.finditer(line)]
 
 
+def _consume_block_comment_tail(rest: str) -> tuple[str, bool]:
+    """Return text after one block-comment close, or mark the line consumed."""
+    end = rest.find("*/")
+    if end == -1:
+        return "", True
+    return rest[end + 2 :], False
+
+
+def _strip_leading_comments(rest: str) -> tuple[str, bool]:
+    """Strip leading block and line comments; report an unclosed block comment."""
+    while True:
+        stripped = rest.lstrip()
+        if stripped.startswith("//"):
+            return "", False
+        if not stripped.startswith("/*"):
+            return rest, False
+        end = stripped.find("*/", 2)
+        if end == -1:
+            return "", True
+        rest = stripped[end + 2 :]
+
+
 def _code_lines(content: str) -> list[str]:
     """Return source lines with leading // and /* */ comments removed.
 
@@ -77,24 +100,12 @@ def _code_lines(content: str) -> list[str]:
     for line in content.splitlines():
         rest = line
         if in_block:
-            end = rest.find("*/")
-            if end == -1:
+            rest, in_block = _consume_block_comment_tail(rest)
+            if in_block:
                 continue
-            rest = rest[end + 2 :]
-            in_block = False
-        while True:
-            stripped = rest.lstrip()
-            if stripped.startswith("//"):
-                rest = ""
-                break
-            if not stripped.startswith("/*"):
-                break
-            end = stripped.find("*/", 2)
-            if end == -1:
-                in_block = True
-                rest = ""
-                break
-            rest = stripped[end + 2 :]
+        rest, started_block = _strip_leading_comments(rest)
+        if started_block:
+            in_block = True
         if rest:
             lines.append(rest)
     return lines
@@ -121,6 +132,53 @@ def _grep_imports_outside_comments(files: list[str]) -> list[tuple[str, str]]:
     return hits
 
 
+def _record_import_edges(
+    source_resolved: str,
+    filepath: str,
+    content: str,
+    *,
+    tsconfig_root: Path,
+    tsconfig_paths: dict[str, str],
+    graph: dict[str, dict[str, Any]],
+    project_root: Path,
+) -> None:
+    graph[source_resolved]
+    for module_path in _extract_module_specifiers(content):
+        if module_path.startswith(_DENO_EXTERNAL_PREFIXES):
+            graph[source_resolved]["external_imports"].add(module_path)
+            continue
+        _resolve_module(
+            module_path,
+            filepath,
+            tsconfig_paths,
+            tsconfig_root,
+            graph,
+            source_resolved,
+            source_root=project_root,
+        )
+
+
+def _process_import_file(
+    filepath: str,
+    content: str,
+    *,
+    graph: dict[str, dict[str, Any]],
+    config_for_directory: Callable[[Path], tuple[Path, dict[str, str]]],
+    project_root: Path,
+) -> None:
+    source_resolved = resolve_path(filepath)
+    tsconfig_root, tsconfig_paths = config_for_directory(Path(source_resolved).parent)
+    _record_import_edges(
+        source_resolved,
+        filepath,
+        content,
+        tsconfig_root=tsconfig_root,
+        tsconfig_paths=tsconfig_paths,
+        graph=graph,
+        project_root=project_root,
+    )
+
+
 def build_dep_graph(
     path: Path,
     roslyn_cmd: str | None = None,
@@ -142,47 +200,69 @@ def build_dep_graph(
 
     ts_files = find_ts_and_tsx_files(path)
     hits = _grep_imports_outside_comments(ts_files)
-
     for filepath, content in hits:
-        source_resolved = resolve_path(filepath)
-        tsconfig_root, tsconfig_paths = config_for_directory(Path(source_resolved).parent)
-        graph[source_resolved]
-        for module_path in _extract_module_specifiers(content):
-            if module_path.startswith(_DENO_EXTERNAL_PREFIXES):
-                graph[source_resolved]["external_imports"].add(module_path)
-                continue
-            _resolve_module(
-                module_path,
-                filepath,
-                tsconfig_paths,
-                tsconfig_root,
-                graph,
-                source_resolved,
-                source_root=project_root,
-            )
+        _process_import_file(
+            filepath,
+            content,
+            graph=graph,
+            config_for_directory=config_for_directory,
+            project_root=project_root,
+        )
 
     fw_files = find_source_files(path, list(_framework_extensions()))
     if fw_files:
         fw_hits = grep_files(_IMPORT_HINT_RE.pattern, fw_files)
         for filepath, _lineno, content in fw_hits:
-            source_resolved = resolve_path(filepath)
-            tsconfig_root, tsconfig_paths = config_for_directory(Path(source_resolved).parent)
-            graph[source_resolved]
-            for module_path in _extract_module_specifiers(content):
-                if module_path.startswith(_DENO_EXTERNAL_PREFIXES):
-                    graph[source_resolved]["external_imports"].add(module_path)
-                    continue
-                _resolve_module(
-                    module_path,
-                    filepath,
-                    tsconfig_paths,
-                    tsconfig_root,
-                    graph,
-                    source_resolved,
-                    source_root=project_root,
-                )
+            _process_import_file(
+                filepath,
+                content,
+                graph=graph,
+                config_for_directory=config_for_directory,
+                project_root=project_root,
+            )
 
     return finalize_graph(dict(graph))
+
+
+def _emit_file_dependency_info(
+    file_arg: str,
+    graph: dict[str, dict[str, Any]],
+    *,
+    as_json: bool,
+) -> None:
+    coupling = get_coupling_score(file_arg, graph)
+    if as_json:
+        print(json.dumps({"file": rel(file_arg), **coupling}, indent=2))
+        return
+    print(colorize(f"\nDependency info: {rel(file_arg)}\n", "bold"))
+    print(f"  Fan-in (importers):  {coupling['fan_in']}")
+    print(f"  Fan-out (imports):   {coupling['fan_out']}")
+    print(f"  Instability:         {coupling['instability']}")
+    if coupling["importers"]:
+        print(colorize(f"\n  Imported by ({coupling['fan_in']}):", "cyan"))
+        for p in coupling["importers"][:20]:
+            print(f"    {p}")
+    if coupling["imports"]:
+        print(colorize(f"\n  Imports ({coupling['fan_out']}):", "cyan"))
+        for p in coupling["imports"][:20]:
+            print(f"    {p}")
+
+
+def _scored_coupled_files(graph: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    scored: list[dict[str, Any]] = []
+    for filepath, entry in graph.items():
+        total = entry["import_count"] + entry["importer_count"]
+        if total > 5:
+            scored.append(
+                {
+                    "file": filepath,
+                    "fan_in": entry["importer_count"],
+                    "fan_out": entry["import_count"],
+                    "total": total,
+                }
+            )
+    scored.sort(key=lambda x: -x["total"])
+    return scored
 
 
 def cmd_deps(args: Any) -> None:
@@ -197,56 +277,20 @@ def cmd_deps(args: Any) -> None:
     graph = build_dep_graph(Path(args.path))
 
     if hasattr(args, "file") and args.file:
-        coupling = get_coupling_score(args.file, graph)
-        if args.json:
-            print(json.dumps({"file": rel(args.file), **coupling}, indent=2))
-            return
-        print(colorize(f"\nDependency info: {rel(args.file)}\n", "bold"))
-        print(f"  Fan-in (importers):  {coupling['fan_in']}")
-        print(f"  Fan-out (imports):   {coupling['fan_out']}")
-        print(f"  Instability:         {coupling['instability']}")
-        if coupling["importers"]:
-            print(colorize(f"\n  Imported by ({coupling['fan_in']}):", "cyan"))
-            for p in coupling["importers"][:20]:
-                print(f"    {p}")
-        if coupling["imports"]:
-            print(colorize(f"\n  Imports ({coupling['fan_out']}):", "cyan"))
-            for p in coupling["imports"][:20]:
-                print(f"    {p}")
+        _emit_file_dependency_info(args.file, graph, as_json=bool(args.json))
         return
 
-    scored = []
-    for filepath, entry in graph.items():
-        total = entry["import_count"] + entry["importer_count"]
-        if total > 5:
-            scored.append(
-                {
-                    "file": filepath,
-                    "fan_in": entry["importer_count"],
-                    "fan_out": entry["import_count"],
-                    "total": total,
-                }
-            )
-    scored.sort(key=lambda x: -x["total"])
-
+    scored = _scored_coupled_files(graph)
     if args.json:
-        print(
-            json.dumps(
-                {
-                    "count": len(scored),
-                    "entries": [{**s, "file": rel(s["file"])} for s in scored],
-                },
-                indent=2,
-            )
-        )
+        entries = [{**s, "file": rel(s["file"])} for s in scored]
+        print(json.dumps({"count": len(scored), "entries": entries}, indent=2))
         return
 
     print(colorize(f"\nMost coupled files: {len(scored)} with >5 connections\n", "bold"))
-    rows = []
-    for s in scored[: args.top]:
-        rows.append(
-            [rel(s["file"]), str(s["fan_in"]), str(s["fan_out"]), str(s["total"])]
-        )
+    rows = [
+        [rel(s["file"]), str(s["fan_in"]), str(s["fan_out"]), str(s["total"])]
+        for s in scored[: args.top]
+    ]
     print_table(["File", "In", "Out", "Total"], rows, [60, 5, 5, 6])
 
 

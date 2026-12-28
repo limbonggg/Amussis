@@ -21,34 +21,11 @@ from amussis.engine._scoring.results.core import (
     compute_health_score,
     compute_score_impact,
 )
-from amussis.engine._scoring.state_integration import recompute_stats
-
-DETECTOR = "unused"
-DIMENSION = "Code quality"
-
-def _issue(issue_id: str, status: str, *, confidence: str = "high") -> dict:
-    return {
-        "id": issue_id,
-        "file": "a.py",
-        "tier": 3,
-        "status": status,
-        "detector": DETECTOR,
-        "confidence": confidence,
-        "summary": "finding",
-        "zone": "production",
-    }
-
-def _state(*statuses: str, potential: int) -> dict:
-    state = {
-        "work_items": {
-            f"i{index}": _issue(f"i{index}", status)
-            for index, status in enumerate(statuses)
-        },
-        "potentials": {"python": {DETECTOR: potential}},
-        "lang": "python",
-    }
-    recompute_stats(state)
-    return state
+from amussis.tests.scoring._scoring_support import (
+    DETECTOR,
+    DIMENSION,
+    status_state as _state,
+)
 
 def _strict_view(dim_scores: dict) -> dict:
     """Rebuild the view the strict channel scores, detector payload included."""

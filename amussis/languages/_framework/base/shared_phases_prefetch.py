@@ -102,93 +102,117 @@ def _cargo_phases_in(phases: list[object]) -> list[object]:
     ]
 
 
+def _prewarm_cargo_phases(
+    path: Path,
+    lang: LangRuntimeContract,
+    phases: list[object],
+) -> None:
+    cargo_phases = _cargo_phases_in(phases)
+    if not cargo_phases or _has_prefetch_key(lang, _PREFETCH_CARGO_KEY):
+        return
+    labels = tuple(
+        str(getattr(phase, "label", "")).strip().lower() for phase in cargo_phases
+    )
+    _stash_cargo_context(lang, scan_root=path, labels=labels)
+    _submit_with_context(
+        lang,
+        _PREFETCH_CARGO_KEY,
+        _run_cargo_phases_serialized,
+        path,
+        lang,
+        cargo_phases,
+    )
+
+
+def _prewarm_boilerplate_detector(
+    path: Path,
+    lang: LangRuntimeContract,
+    phases: list[object],
+) -> None:
+    if not _has_phase(
+        phases,
+        labels={"boilerplate duplication"},
+        run_names={"phase_boilerplate_duplication"},
+    ) or _has_prefetch_key(lang, _PREFETCH_BOILERPLATE_KEY):
+        return
+    boilerplate_cache = _boilerplate_cache(
+        getattr(lang, "review_cache", None), str(getattr(lang, "name", ""))
+    )
+    detector_files = _resolve_detector_files(path, lang)
+    fingerprint = _boilerplate_fingerprint(
+        scan_root=path, lang=lang, files=detector_files
+    )
+    cached_entries = (
+        _load_cached_boilerplate_entries(boilerplate_cache, fingerprint=fingerprint)
+        if isinstance(boilerplate_cache, dict)
+        else None
+    )
+    _stash_detector_inputs(
+        lang,
+        detector=_PREFETCH_BOILERPLATE_KEY,
+        scan_root=path,
+        zone_map=None,
+        files=detector_files,
+        fingerprint=fingerprint,
+    )
+    if cached_entries is None:
+        _submit_with_context(
+            lang,
+            _PREFETCH_BOILERPLATE_KEY,
+            detect_with_jscpd_result,
+            path,
+        )
+
+
+def _prewarm_security_detector(
+    path: Path,
+    lang: LangRuntimeContract,
+    phases: list[object],
+) -> None:
+    if not _has_phase(
+        phases,
+        labels={"security"},
+        run_names={"phase_security"},
+    ) or _has_prefetch_key(lang, _PREFETCH_SECURITY_KEY):
+        return
+    file_finder = getattr(lang, "file_finder", None)
+    files = file_finder(path) if file_finder else []
+    zone_map = getattr(lang, "zone_map", None)
+    security_cache = _security_cache(
+        getattr(lang, "review_cache", None), str(getattr(lang, "name", ""))
+    )
+    fingerprint = _security_fingerprint(
+        scan_root=path, lang=lang, files=files, zone_map=zone_map
+    )
+    cached_result = (
+        _load_cached_security_result(security_cache, fingerprint=fingerprint)
+        if isinstance(security_cache, dict)
+        else None
+    )
+    _stash_detector_inputs(
+        lang,
+        detector=_PREFETCH_SECURITY_KEY,
+        scan_root=path,
+        zone_map=zone_map,
+        files=files,
+        fingerprint=fingerprint,
+    )
+    if cached_result is None:
+        _submit_with_context(
+            lang,
+            _PREFETCH_SECURITY_KEY,
+            lang.detect_lang_security_detailed,
+            files,
+            zone_map,
+        )
+
+
 def prewarm_review_phase_detectors(
     path: Path,
     lang: LangRuntimeContract,
     phases: list[object],
 ) -> None:
     """Start expensive shared review detectors in background for overlap."""
-    cargo_phases = _cargo_phases_in(phases)
-    if cargo_phases and not _has_prefetch_key(lang, _PREFETCH_CARGO_KEY):
-        labels = tuple(
-            str(getattr(phase, "label", "")).strip().lower()
-            for phase in cargo_phases
-        )
-        _stash_cargo_context(lang, scan_root=path, labels=labels)
-        _submit_with_context(
-            lang,
-            _PREFETCH_CARGO_KEY,
-            _run_cargo_phases_serialized,
-            path,
-            lang,
-            cargo_phases,
-        )
-
-    if _has_phase(
-        phases,
-        labels={"boilerplate duplication"},
-        run_names={"phase_boilerplate_duplication"},
-    ) and not _has_prefetch_key(lang, _PREFETCH_BOILERPLATE_KEY):
-        boilerplate_cache = _boilerplate_cache(
-            getattr(lang, "review_cache", None), str(getattr(lang, "name", ""))
-        )
-        detector_files = _resolve_detector_files(path, lang)
-        fingerprint = _boilerplate_fingerprint(
-            scan_root=path, lang=lang, files=detector_files
-        )
-        cached_entries = (
-            _load_cached_boilerplate_entries(boilerplate_cache, fingerprint=fingerprint)
-            if isinstance(boilerplate_cache, dict)
-            else None
-        )
-        _stash_detector_inputs(
-            lang,
-            detector=_PREFETCH_BOILERPLATE_KEY,
-            scan_root=path,
-            zone_map=None,
-            files=detector_files,
-            fingerprint=fingerprint,
-        )
-        if cached_entries is None:
-            _submit_with_context(
-                lang,
-                _PREFETCH_BOILERPLATE_KEY,
-                detect_with_jscpd_result,
-                path,
-            )
-
-    if _has_phase(
-        phases,
-        labels={"security"},
-        run_names={"phase_security"},
-    ) and not _has_prefetch_key(lang, _PREFETCH_SECURITY_KEY):
-        file_finder = getattr(lang, "file_finder", None)
-        files = file_finder(path) if file_finder else []
-        zone_map = getattr(lang, "zone_map", None)
-        security_cache = _security_cache(
-            getattr(lang, "review_cache", None), str(getattr(lang, "name", ""))
-        )
-        fingerprint = _security_fingerprint(
-            scan_root=path, lang=lang, files=files, zone_map=zone_map
-        )
-        cached_result = (
-            _load_cached_security_result(security_cache, fingerprint=fingerprint)
-            if isinstance(security_cache, dict)
-            else None
-        )
-        _stash_detector_inputs(
-            lang,
-            detector=_PREFETCH_SECURITY_KEY,
-            scan_root=path,
-            zone_map=zone_map,
-            files=files,
-            fingerprint=fingerprint,
-        )
-        if cached_result is None:
-            _submit_with_context(
-                lang,
-                _PREFETCH_SECURITY_KEY,
-                lang.detect_lang_security_detailed,
-                files,
-                zone_map,
-            )
+    _prewarm_cargo_phases(path, lang, phases)
+    _prewarm_boilerplate_detector(path, lang, phases)
+    _prewarm_security_detector(path, lang, phases)

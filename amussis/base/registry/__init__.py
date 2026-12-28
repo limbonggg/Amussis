@@ -181,6 +181,15 @@ _ACTION_LABELS = {
 }
 
 
+def _entry_fixer_names(entry: object) -> list[str] | None:
+    if not isinstance(entry, Mapping):
+        return None
+    fixers = entry.get("fixers")
+    if not isinstance(fixers, list):
+        return None
+    return [fixer for fixer in fixers if isinstance(fixer, str)]
+
+
 def _state_fixers(state: Mapping[str, Any] | None) -> set[str] | None:
     """Return every fixer the scanned language(s) can run, or None if unknown."""
     if not isinstance(state, Mapping):
@@ -191,13 +200,28 @@ def _state_fixers(state: Mapping[str, Any] | None) -> set[str] | None:
     available: set[str] = set()
     known = False
     for entry in capabilities.values():
-        if not isinstance(entry, Mapping):
+        fixers = _entry_fixer_names(entry)
+        if fixers is None:
             continue
-        fixers = entry.get("fixers")
-        if isinstance(fixers, list):
-            known = True
-            available.update(fixer for fixer in fixers if isinstance(fixer, str))
+        known = True
+        available.update(fixers)
     return available if known else None
+
+
+def _dimension_action(dim_name: str) -> tuple[str, set[str]]:
+    best = "manual_fix"
+    best_priority = 99
+    offered_fixers: set[str] = set()
+    for detector_meta in _REGISTRY.detectors.values():
+        if detector_meta.dimension != dim_name:
+            continue
+        priority = _ACTION_PRIORITY.get(detector_meta.action_type, 99)
+        if priority < best_priority:
+            best_priority = priority
+            best = detector_meta.action_type
+        if detector_meta.action_type == "auto_fix":
+            offered_fixers.update(detector_meta.fixers)
+    return best, offered_fixers
 
 
 def dimension_action_type(
@@ -214,18 +238,7 @@ def dimension_action_type(
     project -- while ``next``, which consults the same capabilities, correctly
     says "manual". Passing the state narrows the claim to what can actually run.
     """
-    best = "manual_fix"
-    best_priority = 99
-    offered_fixers: set[str] = set()
-    for detector_meta in _REGISTRY.detectors.values():
-        if detector_meta.dimension != dim_name:
-            continue
-        priority = _ACTION_PRIORITY.get(detector_meta.action_type, 99)
-        if priority < best_priority:
-            best_priority = priority
-            best = detector_meta.action_type
-        if detector_meta.action_type == "auto_fix":
-            offered_fixers.update(detector_meta.fixers)
+    best, offered_fixers = _dimension_action(dim_name)
     if best == "auto_fix" and state is not None:
         available = _state_fixers(state)
         if available is not None and not (offered_fixers & available):

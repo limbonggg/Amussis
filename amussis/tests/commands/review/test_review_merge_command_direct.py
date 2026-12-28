@@ -481,7 +481,57 @@ def test_merge_similarity_one_keeps_distinct_holistic_concepts_apart(
 
 
 _MERGE_TIMESTAMP = "2026-03-10T12:00:00+00:00"
+_ORDERS_IDENTIFIERS = (
+    "ordering_data_coupling",
+    "presentation_data_coupling",
+    "persistence_data_coupling",
+)
+
+
+def _write_orders_fixture(tmp_path: Path) -> None:
+    orders = tmp_path / "src" / "api" / "orders.ts"
+    orders.parent.mkdir(parents=True)
+    orders.write_text("export const updateOrder = () => undefined;\n")
+
+
+def _orders_holistic_payload(identifier: str) -> dict:
+    return {
+        "dimension": "cross_module_architecture",
+        "identifier": identifier,
+        "summary": "Request handlers mutate persistence records directly",
+        "confidence": "high",
+        "suggestion": "Introduce an application service boundary",
+        "related_files": ["src/api/orders.ts", "src/storage/orders.ts"],
+        "evidence": ["src/api/orders.ts writes order records from the request handler"],
+        "reasoning": "The API and storage modules share one persistence operation",
+        "concern_verdict": "confirmed",
+        "concern_type": "design_concern",
+        "concern_file": "src/api/orders.ts",
+    }
+
+
+def _import_orders_holistic(
+    state: dict,
+    tmp_path: Path,
+    identifiers: list[str] | tuple[str, ...],
+) -> dict:
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.intelligence.review.importing.holistic import import_holistic_issues
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        return import_holistic_issues(
+            {
+                "assessments": {},
+                "issues": [_orders_holistic_payload(i) for i in identifiers],
+            },
+            state,
+            "typescript",
+            project_root=tmp_path,
+        )
+
+
 _RESCAN_TIMESTAMP = "2026-03-11T00:00:00+00:00"
+
 
 def _merged_duplicate_fixture() -> tuple[dict, str, str, dict]:
     """Run the real merge application over one true duplicate pair.
@@ -896,41 +946,10 @@ def test_holistic_reimport_keeps_one_representative_across_identical_imports(
     into the primary and resolving the group through its member list keeps
     the pair stable across identical imports.
     """
-    from amussis.base.runtime_state import RuntimeContext, runtime_scope
-    from amussis.intelligence.review.importing.holistic import import_holistic_issues
-
-    orders = tmp_path / "src" / "api" / "orders.ts"
-    orders.parent.mkdir(parents=True)
-    orders.write_text("export const updateOrder = () => undefined;\n")
-
-    def payload(identifier: str) -> dict:
-        return {
-            "dimension": "cross_module_architecture",
-            "identifier": identifier,
-            "summary": "Request handlers mutate persistence records directly",
-            "confidence": "high",
-            "suggestion": "Introduce an application service boundary",
-            "related_files": ["src/api/orders.ts", "src/storage/orders.ts"],
-            "evidence": ["src/api/orders.ts writes order records from the request handler"],
-            "reasoning": "The API and storage modules share one persistence operation",
-            "concern_verdict": "confirmed",
-            "concern_type": "design_concern",
-            "concern_file": "src/api/orders.ts",
-        }
-
+    _write_orders_fixture(tmp_path)
     state = state_mod.empty_state()
-    identifiers = (
-        "ordering_data_coupling",
-        "presentation_data_coupling",
-        "persistence_data_coupling",
-    )
-    with runtime_scope(RuntimeContext(project_root=tmp_path)):
-        import_holistic_issues(
-            {"assessments": {}, "issues": [payload(i) for i in identifiers]},
-            state,
-            "typescript",
-            project_root=tmp_path,
-        )
+    identifiers = _ORDERS_IDENTIFIERS
+    _import_orders_holistic(state, tmp_path, identifiers)
     rows = list(state["work_items"].values())
     assert len(rows) == 3
     merged_pairs = merge_mod._apply_merge_groups(
@@ -942,13 +961,7 @@ def test_holistic_reimport_keeps_one_representative_across_identical_imports(
         duplicate_id.rsplit("::", 1)[-1] for duplicate_id in duplicate_ids
     ]
 
-    with runtime_scope(RuntimeContext(project_root=tmp_path)):
-        diff = import_holistic_issues(
-            {"assessments": {}, "issues": [payload(i) for i in duplicate_identifiers]},
-            state,
-            "typescript",
-            project_root=tmp_path,
-        )
+    diff = _import_orders_holistic(state, tmp_path, duplicate_identifiers)
 
     assert state["work_items"][primary_id]["status"] == "fixed"
     assert diff.get("reopened") == 1
@@ -967,13 +980,7 @@ def test_holistic_reimport_keeps_one_representative_across_identical_imports(
     )
 
     # The next identical import must leave the pair untouched.
-    with runtime_scope(RuntimeContext(project_root=tmp_path)):
-        repeat_diff = import_holistic_issues(
-            {"assessments": {}, "issues": [payload(i) for i in duplicate_identifiers]},
-            state,
-            "typescript",
-            project_root=tmp_path,
-        )
+    repeat_diff = _import_orders_holistic(state, tmp_path, duplicate_identifiers)
 
     assert repeat_diff.get("reopened") == 0
     assert state["work_items"][representative_id]["status"] == "open"
@@ -1046,41 +1053,10 @@ def test_holistic_reimport_of_returning_primary_keeps_one_open_row(
     merge group against the returned primary instead of reopening beside
     it, and the stale cleanup fixes the omitted stand-in.
     """
-    from amussis.base.runtime_state import RuntimeContext, runtime_scope
-    from amussis.intelligence.review.importing.holistic import import_holistic_issues
-
-    orders = tmp_path / "src" / "api" / "orders.ts"
-    orders.parent.mkdir(parents=True)
-    orders.write_text("export const updateOrder = () => undefined;\n")
-
-    def payload(identifier: str) -> dict:
-        return {
-            "dimension": "cross_module_architecture",
-            "identifier": identifier,
-            "summary": "Request handlers mutate persistence records directly",
-            "confidence": "high",
-            "suggestion": "Introduce an application service boundary",
-            "related_files": ["src/api/orders.ts", "src/storage/orders.ts"],
-            "evidence": ["src/api/orders.ts writes order records from the request handler"],
-            "reasoning": "The API and storage modules share one persistence operation",
-            "concern_verdict": "confirmed",
-            "concern_type": "design_concern",
-            "concern_file": "src/api/orders.ts",
-        }
-
+    _write_orders_fixture(tmp_path)
     state = state_mod.empty_state()
-    identifiers = (
-        "ordering_data_coupling",
-        "presentation_data_coupling",
-        "persistence_data_coupling",
-    )
-    with runtime_scope(RuntimeContext(project_root=tmp_path)):
-        import_holistic_issues(
-            {"assessments": {}, "issues": [payload(i) for i in identifiers]},
-            state,
-            "typescript",
-            project_root=tmp_path,
-        )
+    identifiers = _ORDERS_IDENTIFIERS
+    _import_orders_holistic(state, tmp_path, identifiers)
     rows = list(state["work_items"].values())
     assert len(rows) == 3
     merged_pairs = merge_mod._apply_merge_groups(
@@ -1096,35 +1072,21 @@ def test_holistic_reimport_of_returning_primary_keeps_one_open_row(
     returning_id = next(d for d in duplicate_ids if d != standin_id)
     returning_identifier = returning_id.rsplit("::", 1)[-1]
 
-    with runtime_scope(RuntimeContext(project_root=tmp_path)):
-        standin_diff = import_holistic_issues(
-            {
-                "assessments": {},
-                "issues": [payload(d.rsplit("::", 1)[-1]) for d in duplicate_ids],
-            },
-            state,
-            "typescript",
-            project_root=tmp_path,
-        )
+    duplicate_identifiers = [
+        duplicate_id.rsplit("::", 1)[-1] for duplicate_id in duplicate_ids
+    ]
+    standin_diff = _import_orders_holistic(state, tmp_path, duplicate_identifiers)
     assert standin_diff.get("reopened") == 1
     assert state["work_items"][primary_id]["status"] == "fixed"
     assert state["work_items"][standin_id]["status"] == "open"
 
     # The primary returns beside the sibling: only the primary stays open.
     for round_name in ("return", "repeat"):
-        with runtime_scope(RuntimeContext(project_root=tmp_path)):
-            diff = import_holistic_issues(
-                {
-                    "assessments": {},
-                    "issues": [
-                        payload(primary_identifier),
-                        payload(returning_identifier),
-                    ],
-                },
-                state,
-                "typescript",
-                project_root=tmp_path,
-            )
+        diff = _import_orders_holistic(
+            state,
+            tmp_path,
+            [primary_identifier, returning_identifier],
+        )
         # The returning round reopens exactly the primary itself; the
         # repeat is a no-op. The sibling must never join it.
         expected_reopens = 1 if round_name == "return" else 0
@@ -1161,41 +1123,10 @@ def test_holistic_reimport_after_primary_refresh_keeps_one_open_row(
     into the (stale-fixed) primary, and a repeated identical import
     changes nothing.
     """
-    from amussis.base.runtime_state import RuntimeContext, runtime_scope
-    from amussis.intelligence.review.importing.holistic import import_holistic_issues
-
-    orders = tmp_path / "src" / "api" / "orders.ts"
-    orders.parent.mkdir(parents=True)
-    orders.write_text("export const updateOrder = () => undefined;\n")
-
-    def payload(identifier: str) -> dict:
-        return {
-            "dimension": "cross_module_architecture",
-            "identifier": identifier,
-            "summary": "Request handlers mutate persistence records directly",
-            "confidence": "high",
-            "suggestion": "Introduce an application service boundary",
-            "related_files": ["src/api/orders.ts", "src/storage/orders.ts"],
-            "evidence": ["src/api/orders.ts writes order records from the request handler"],
-            "reasoning": "The API and storage modules share one persistence operation",
-            "concern_verdict": "confirmed",
-            "concern_type": "design_concern",
-            "concern_file": "src/api/orders.ts",
-        }
-
+    _write_orders_fixture(tmp_path)
     state = state_mod.empty_state()
-    identifiers = (
-        "ordering_data_coupling",
-        "presentation_data_coupling",
-        "persistence_data_coupling",
-    )
-    with runtime_scope(RuntimeContext(project_root=tmp_path)):
-        import_holistic_issues(
-            {"assessments": {}, "issues": [payload(i) for i in identifiers]},
-            state,
-            "typescript",
-            project_root=tmp_path,
-        )
+    identifiers = _ORDERS_IDENTIFIERS
+    _import_orders_holistic(state, tmp_path, identifiers)
     rows = list(state["work_items"].values())
     assert len(rows) == 3
     merged_pairs = merge_mod._apply_merge_groups(
@@ -1212,24 +1143,9 @@ def test_holistic_reimport_after_primary_refresh_keeps_one_open_row(
 
     # Refresh the primary alone: it is open, so this is a normal update
     # whose detail replaces the merged_from member list wholesale.
-    with runtime_scope(RuntimeContext(project_root=tmp_path)):
-        import_holistic_issues(
-            {"assessments": {}, "issues": [payload(primary_identifier)]},
-            state,
-            "typescript",
-            project_root=tmp_path,
-        )
+    _import_orders_holistic(state, tmp_path, [primary_identifier])
 
-    with runtime_scope(RuntimeContext(project_root=tmp_path)):
-        diff = import_holistic_issues(
-            {
-                "assessments": {},
-                "issues": [payload(i) for i in duplicate_identifiers],
-            },
-            state,
-            "typescript",
-            project_root=tmp_path,
-        )
+    diff = _import_orders_holistic(state, tmp_path, duplicate_identifiers)
 
     assert diff.get("reopened") == 1
     assert state["work_items"][primary_id]["status"] == "fixed"
@@ -1240,16 +1156,7 @@ def test_holistic_reimport_after_primary_refresh_keeps_one_open_row(
         == primary_id
     )
 
-    with runtime_scope(RuntimeContext(project_root=tmp_path)):
-        repeat_diff = import_holistic_issues(
-            {
-                "assessments": {},
-                "issues": [payload(i) for i in duplicate_identifiers],
-            },
-            state,
-            "typescript",
-            project_root=tmp_path,
-        )
+    repeat_diff = _import_orders_holistic(state, tmp_path, duplicate_identifiers)
 
     assert repeat_diff.get("reopened") == 0
     assert state["work_items"][sibling_id]["status"] == "auto_resolved"

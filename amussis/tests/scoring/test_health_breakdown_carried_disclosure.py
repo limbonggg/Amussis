@@ -12,49 +12,10 @@ and the agreement between the two fields of one payload.
 from __future__ import annotations
 
 from amussis.engine._scoring.results.health import compute_health_breakdown
-from amussis.engine._scoring.state_integration import _update_objective_health
-from amussis.engine._state.schema import empty_state
-
-_PRIOR_FILE_HEALTH = {
-    "score": 40.0,
-    "strict": 40.0,
-    "verified_strict_score": 40.0,
-    "checks": 400,
-    "failing": 240,
-    "tier": 1,
-    "detectors": {
-        "structural": {
-            "potential": 400,
-            "pass_rate": 0.4,
-            "failing": 240,
-            "weighted_failures": 240.0,
-        }
-    },
-}
-
-
-def _state_with_carried_file_health() -> dict:
-    state = empty_state()
-    state["potentials"] = {"python": {"unused": 400}}
-    state["dimension_scores"] = {"File health": dict(_PRIOR_FILE_HEALTH)}
-    issues = {
-        "unused_1": {
-            "detector": "unused",
-            "status": "open",
-            "confidence": "high",
-            "file": "a.py",
-            "zone": "production",
-            "tier": 2,
-        }
-    }
-    _update_objective_health(state, issues)
-    return state
-
-
-def _entry(breakdown: dict, name: str) -> dict:
-    matches = [entry for entry in breakdown["entries"] if entry["name"] == name]
-    assert len(matches) == 1, f"{name!r} appears {len(matches)} times in the breakdown"
-    return matches[0]
+from amussis.tests.scoring._scoring_support import (
+    carried_file_health_state as _state_with_carried_file_health,
+    entry as _entry,
+)
 
 
 def test_breakdown_entry_marks_carried_like_dimension_scores():

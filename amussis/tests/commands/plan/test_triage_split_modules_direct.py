@@ -85,7 +85,7 @@ def test_enrich_quality_empty_triage_scope_ignores_historical_clusters(tmp_path:
     assert unscoped.failure("underspecified").total == 1
 
 
-def test_completion_policy_helpers_cover_success_and_fail_paths(monkeypatch, capsys) -> None:
+def test_completion_clusters_validity_and_readiness(monkeypatch) -> None:
     monkeypatch.setattr(
         completion_decisions_mod,
         "scoped_manual_clusters_with_issues",
@@ -100,6 +100,7 @@ def test_completion_policy_helpers_cover_success_and_fail_paths(monkeypatch, cap
     monkeypatch.setattr(completion_decisions_mod, "triage_coverage", lambda _plan, open_review_ids: (1, 1, []))
     monkeypatch.setattr(completion_decisions_mod, "unenriched_clusters", lambda _plan, _state=None: [])
     monkeypatch.setattr(completion_decisions_mod, "unclustered_review_issues", lambda _plan, _state: [])
+
     assert completion_policy_mod._completion_clusters_valid({"clusters": {}}, state={}) is True
     readiness = completion_policy_mod.evaluate_completion_readiness(
         {"clusters": {}},
@@ -109,18 +110,27 @@ def test_completion_policy_helpers_cover_success_and_fail_paths(monkeypatch, cap
     assert readiness.organized == 1
     assert readiness.total == 1
 
+
+def test_completion_strategy_helpers_accept_and_reject(capsys) -> None:
     assert completion_policy_mod._resolve_completion_strategy("keep", meta={}) == "keep"
     assert completion_policy_mod._resolve_completion_strategy(None, meta={}) is None
     assert completion_policy_mod._completion_strategy_valid("same") is True
     assert completion_policy_mod._completion_strategy_valid("do the things") is True
     assert completion_policy_mod._completion_strategy_valid("") is False
 
+    out = capsys.readouterr().out
+    assert "--strategy is required." in out
+
+
+def test_prior_strategy_and_confirm_note_validation() -> None:
     assert completion_policy_mod._require_prior_strategy_for_confirm({"strategy_summary": "ok"}) is True
     assert completion_policy_mod._require_prior_strategy_for_confirm({}) is False
     assert completion_policy_mod._confirm_note_valid("x" * 100) is True
     assert completion_policy_mod._confirm_note_valid("short") is True
     assert completion_policy_mod._confirm_note_valid("  ") is False
 
+
+def test_confirm_strategy_resolution_and_validation() -> None:
     assert (
         completion_policy_mod._resolve_confirm_existing_strategy(
             "same",
@@ -141,6 +151,8 @@ def test_completion_policy_helpers_cover_success_and_fail_paths(monkeypatch, cap
     assert completion_policy_mod._confirm_strategy_valid("short") is True
     assert completion_policy_mod._confirm_strategy_valid("") is False
 
+
+def test_note_citation_checks(monkeypatch) -> None:
     monkeypatch.setattr(
         completion_decisions_mod,
         "extract_issue_citations",
@@ -153,9 +165,6 @@ def test_completion_policy_helpers_cover_success_and_fail_paths(monkeypatch, cap
     assert completion_policy_mod._note_cites_new_issues_or_error("review::a.py::id1", si) is True
     monkeypatch.setattr(completion_decisions_mod, "extract_issue_citations", lambda _note, _ids: set())
     assert completion_policy_mod._note_cites_new_issues_or_error("no citation", si) is False
-
-    out = capsys.readouterr().out
-    assert "--strategy is required." in out
 
 
 @pytest.mark.parametrize(
@@ -455,16 +464,9 @@ def test_confirmation_modules_stage_presence_guards(capsys) -> None:
 
 
 def test_validate_organize_submission_passes_state_to_enrichment_gate(monkeypatch) -> None:
-    import amussis.engine._plan.triage.stages.evidence_parsing as evidence_parsing_mod
-
     captured: dict[str, object] = {}
     state = {"issues": {"review::closed-only": {"status": "closed", "detector": "review"}}}
 
-    monkeypatch.setattr(
-        organize_stage_mod,
-        "triage_open_review_ids_from_state",
-        lambda _plan, _state: set(),
-    )
     monkeypatch.setattr(
         organize_stage_mod, "auto_confirm_reflect_for_organize", lambda **_kwargs: True
     )
@@ -480,41 +482,25 @@ def test_validate_organize_submission_passes_state_to_enrichment_gate(monkeypatc
         return True
 
     monkeypatch.setattr(organize_stage_mod, "_clusters_enriched_or_error", _capture_enriched)
-    monkeypatch.setattr(
-        organize_stage_mod, "_unclustered_review_issues_or_error", lambda _plan, _state: True
-    )
-    monkeypatch.setattr(
-        organize_stage_mod, "_validate_organize_against_ledger_or_error", lambda **_kwargs: True
-    )
-    monkeypatch.setattr(
-        organize_stage_mod, "validate_backlog_promotions_executed", lambda **_kwargs: []
-    )
-    monkeypatch.setattr(
-        organize_stage_mod, "_enforce_cluster_activity_for_organize", lambda **_kwargs: True
-    )
-    monkeypatch.setattr(organize_stage_mod, "_organize_report_or_error", lambda report: report)
-    monkeypatch.setattr(
-        evidence_parsing_mod, "validate_report_references_clusters", lambda _report, _clusters: []
-    )
-
     services = SimpleNamespace(
         collect_triage_input=lambda _plan, _state: {},
         detect_recurring_patterns=lambda *_args, **_kwargs: [],
         save_plan=lambda _plan: None,
     )
+    report = "manual " + "x" * 113
 
     result = organize_stage_mod._validate_organize_submission(
         args=argparse.Namespace(),
         plan={"clusters": {}},
         state=state,
         stages={"observe": {}, "reflect": {}},
-        report="x" * 120,
+        report=report,
         attestation=None,
         is_reuse=False,
         services=services,
     )
 
-    assert result == (["manual"], "x" * 120)
+    assert result == (["manual"], report)
     assert captured["state"] is state
 
 
@@ -706,17 +692,11 @@ def test_confirmation_pipeline_structures_enrich_level_results(monkeypatch) -> N
 def test_confirmation_pipeline_can_skip_stale_issue_ref_warnings(monkeypatch) -> None:
     import amussis.engine._plan.triage.validation.enrich_quality as enrich_quality_mod
 
-    monkeypatch.setattr(enrich_quality_mod, "underspecified_steps", lambda _plan: [])
-    monkeypatch.setattr(enrich_quality_mod, "steps_with_bad_paths", lambda _plan, _root: [])
-    monkeypatch.setattr(enrich_quality_mod, "steps_without_effort", lambda _plan: [])
-    monkeypatch.setattr(enrich_quality_mod, "steps_missing_issue_refs", lambda _plan: [])
-    monkeypatch.setattr(enrich_quality_mod, "steps_with_vague_detail", lambda _plan, _root: [])
     monkeypatch.setattr(
         enrich_quality_mod,
         "steps_referencing_skipped_issues",
         lambda _plan: [("cluster-a", 1, ["review::a.py::id1"])],
     )
-    monkeypatch.setattr("amussis.base.discovery.paths.get_project_root", lambda: Path("."))
 
     report = confirmations_enrich_mod._collect_enrich_level_confirmation_checks(
         {"clusters": {}},

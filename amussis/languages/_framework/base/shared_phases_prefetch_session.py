@@ -11,6 +11,7 @@ from __future__ import annotations
 import concurrent.futures
 import contextvars
 import logging
+import subprocess
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -51,6 +52,13 @@ logger = logging.getLogger(__name__)
 
 _PREFETCH_SESSION_ATTR = "_shared_review_prefetch_session"
 _PREFETCH_LOCK = threading.RLock()
+_PREFETCH_FALLBACK_EXCEPTIONS: tuple[type[Exception], ...] = (
+    OSError,
+    RuntimeError,
+    ValueError,
+    subprocess.SubprocessError,
+    concurrent.futures.CancelledError,
+)
 
 
 def _get_session(lang: object) -> _PrefetchSession | None:
@@ -294,11 +302,19 @@ def _prefetch_context_matches(
 def _resolve_prefetch_future(
     future: concurrent.futures.Future[Any], key: str
 ) -> object:
+    """Return the prefetched value, falling back on expected detector failures.
+
+    Prefetch only overlaps work, so runtime failures from a prefetched
+    detector (I/O, parsing/validation, subprocess, or a discarded future's
+    cancellation) degrade to ``_NO_PREFETCH`` and the phase runs itself.
+    Programmer errors are not swallowed, and active-scan cancellation
+    (``ProcessCancelError``) still aborts.
+    """
     try:
         return future.result()
     except ProcessCancelError:
         raise
-    except Exception:
+    except _PREFETCH_FALLBACK_EXCEPTIONS:
         logger.debug(
             "prefetch %s failed, falling back to synchronous run", key,
             exc_info=True,

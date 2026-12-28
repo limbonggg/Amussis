@@ -5,10 +5,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import amussis.app.commands.plan.triage.stages.rendering as stage_rendering_mod
+from amussis.tests.commands.plan._triage_display_test_support import (
+    patch_display_helpers,
+)
 
 
 def test_print_observe_report_requirement_emits_guidance(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(stage_rendering_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, stage_rendering_mod)
 
     stage_rendering_mod._print_observe_report_requirement()
 
@@ -19,7 +22,7 @@ def test_print_observe_report_requirement_emits_guidance(monkeypatch, capsys) ->
 
 
 def test_print_complete_summary_emits_stage_details(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(stage_rendering_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, stage_rendering_mod)
     monkeypatch.setattr(
         stage_rendering_mod,
         "manual_clusters_with_issues",
@@ -53,8 +56,7 @@ def test_print_complete_summary_emits_stage_details(monkeypatch, capsys) -> None
 
 
 def test_print_new_issues_since_last_lists_ids_and_summaries(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(stage_rendering_mod, "colorize", lambda text, _style: text)
-    monkeypatch.setattr(stage_rendering_mod, "short_issue_id", lambda fid: fid.split("::")[-1])
+    patch_display_helpers(monkeypatch, stage_rendering_mod, shorten_issue_ids=True)
 
     si = SimpleNamespace(
         new_since_last={"review::abc123"},

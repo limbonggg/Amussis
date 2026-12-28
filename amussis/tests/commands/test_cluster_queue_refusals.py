@@ -21,61 +21,17 @@ import amussis.app.commands.next.queue_flow as queue_flow_mod
 import amussis.app.commands.plan.queue_render as queue_render_mod
 from amussis.base.config import ConfigView
 from amussis.base.exception_sets import UsageError
-from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.plan_order import (
     collapse_clusters,
     filter_cluster_focus,
     stamp_positions,
 )
-
-def _issue(issue_id: str, *, detector: str = "smells", status: str = "open") -> dict:
-    file_name = issue_id.split("::")[1] if "::" in issue_id else f"{issue_id}.py"
-    return {
-        "id": issue_id,
-        "detector": detector,
-        "file": f"src/{file_name}",
-        "summary": issue_id,
-        "status": status,
-        "detail": {},
-    }
-
-
-def _args(**overrides) -> argparse.Namespace:
-    base = {
-        "count": 1,
-        "scope": None,
-        "status": "open",
-        "group": "item",
-        "explain": False,
-        "cluster": None,
-        "include_skipped": False,
-        "output": None,
-        "format": "terminal",
-    }
-    base.update(overrides)
-    return argparse.Namespace(**base)
-
-
-def _state(*issues: dict) -> dict:
-    return {
-        "issues": {issue["id"]: issue for issue in issues},
-        "work_items": {issue["id"]: issue for issue in issues},
-        "dimension_scores": {},
-        "scan_path": ".",
-        "potentials": {},
-        "scan_count": 5,
-        "last_scan": "2026-01-01T00:00:00Z",
-    }
-
-
-def _plan(*issues: dict, clusters: dict | None = None) -> dict:
-    plan = empty_plan()
-    plan["queue_order"] = [issue["id"] for issue in issues]
-    plan["plan_start_scores"] = {"strict": 75.0}
-    plan["refresh_state"]["postflight_scan_completed_at_scan_count"] = 5
-    if clusters is not None:
-        plan["clusters"] = clusters
-    return plan
+from amussis.tests.commands._next_queue_helpers import (
+    make_args as _args,
+    make_issue as _issue,
+    make_plan as _plan,
+    make_state as _state,
+)
 
 
 def test_next_unknown_cluster_raises_usage_error() -> None:

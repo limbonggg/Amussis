@@ -122,6 +122,21 @@ def quality_issue_item(
     return None
 
 
+def _pick_better_issue(
+    selected: tuple[int, str, dict] | None,
+    test_file: str,
+    quality_kind: object,
+    issue: dict,
+) -> tuple[int, str, dict]:
+    rank = quality_issue_rank(quality_kind)
+    if selected is None:
+        return rank, test_file, issue
+    prev_rank, prev_file, _ = selected
+    if rank > prev_rank or (rank == prev_rank and test_file < prev_file):
+        return rank, test_file, issue
+    return selected
+
+
 def select_direct_test_quality_issue(
     *,
     prod_file: str,
@@ -148,14 +163,7 @@ def select_direct_test_quality_issue(
             if quality_kind in {"adequate", "thorough"}:
                 has_adequate_direct_test = True
             continue
-
-        rank = quality_issue_rank(quality_kind)
-        if selected is None:
-            selected = (rank, test_file, issue)
-            continue
-        prev_rank, prev_file, _ = selected
-        if rank > prev_rank or (rank == prev_rank and test_file < prev_file):
-            selected = (rank, test_file, issue)
+        selected = _pick_better_issue(selected, test_file, quality_kind, issue)
 
     if has_adequate_direct_test or selected is None:
         return None

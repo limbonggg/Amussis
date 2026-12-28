@@ -750,6 +750,78 @@ def test_exit_3_workflow_gate_refusal(tmp_path: Path) -> None:
     assert "Workflow resolution was blocked" in result.stderr
     assert "triage not complete" in result.stdout
 
+def _suppress_marker_written(config_file: Path) -> bool:
+    if not config_file.exists():
+        return False
+    try:
+        config = json.loads(config_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return bool(config.get("needs_rescan"))
+
+
+def _launch_suppress_process(
+    root: Path, state_file: Path, tmp_path: Path
+) -> subprocess.Popen[str]:
+    return subprocess.Popen(  # noqa: S603 - fixed interpreter, no shell
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "amussis",
+            "suppress",
+            "vendor/**",
+            "--attest",
+            _SUPPRESS_ATTEST,
+            "--state",
+            str(state_file),
+        ],
+        cwd=root,
+        env=_cli_env(root, tmp_path),
+        text=True,
+        encoding="utf-8",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+
+
+def _wait_for_suppress_marker(
+    process: subprocess.Popen[str],
+    config_file: Path,
+    deadline: float,
+) -> None:
+    while True:
+        if process.poll() is not None:
+            stdout, stderr = process.communicate()
+            pytest.fail(
+                "suppress exited before the state lock was contended: "
+                f"rc={process.returncode}\n{stdout}\n{stderr}"
+            )
+        if _suppress_marker_written(config_file):
+            return
+        if time.monotonic() > deadline:
+            pytest.fail("suppress never reached its marker write")
+        time.sleep(0.02)
+
+
+def _send_sigint(process: subprocess.Popen[str]) -> None:
+    try:
+        os.killpg(os.getpgid(process.pid), signal.SIGINT)
+    except ProcessLookupError:
+        pass
+
+
+def _force_kill_if_running(process: subprocess.Popen[str] | None) -> None:
+    if process is None or process.poll() is not None:
+        return
+    try:
+        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.communicate()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signals and flock")
 def test_exit_130_sigint(tmp_path: Path) -> None:
     """SIGINT during a running command exits 130, not 1 or a raw signal death.
@@ -778,59 +850,12 @@ def test_exit_130_sigint(tmp_path: Path) -> None:
     fcntl.flock(lock_fd, fcntl.LOCK_EX)
     process: subprocess.Popen[str] | None = None
     try:
-        process = subprocess.Popen(  # noqa: S603 - fixed interpreter, no shell
-            [
-                sys.executable,
-                "-B",
-                "-m",
-                "amussis",
-                "suppress",
-                "vendor/**",
-                "--attest",
-                _SUPPRESS_ATTEST,
-                "--state",
-                str(state_file),
-            ],
-            cwd=root,
-            env=_cli_env(root, tmp_path),
-            text=True,
-            encoding="utf-8",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-
-        deadline = time.monotonic() + 60
-        while True:
-            if process.poll() is not None:
-                stdout, stderr = process.communicate()
-                pytest.fail(
-                    "suppress exited before the state lock was contended: "
-                    f"rc={process.returncode}\n{stdout}\n{stderr}"
-                )
-            if config_file.exists():
-                try:
-                    config = json.loads(config_file.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    config = {}
-                if config.get("needs_rescan"):
-                    break
-            if time.monotonic() > deadline:
-                pytest.fail("suppress never reached its marker write")
-            time.sleep(0.02)
-
-        try:
-            os.killpg(os.getpgid(process.pid), signal.SIGINT)
-        except ProcessLookupError:
-            pass
+        process = _launch_suppress_process(root, state_file, tmp_path)
+        _wait_for_suppress_marker(process, config_file, time.monotonic() + 60)
+        _send_sigint(process)
         stdout, stderr = process.communicate(timeout=60)
     finally:
-        if process is not None and process.poll() is None:
-            try:
-                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.communicate()
+        _force_kill_if_running(process)
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
         os.close(lock_fd)
 

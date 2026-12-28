@@ -9,8 +9,13 @@ unknown forever.
 
 from __future__ import annotations
 
+import logging
+
+from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.languages._framework.base import phase_registry
 from amussis.languages._framework.registry import state as _registry_state
+
+logger = logging.getLogger(__name__)
 
 _PROBE_ATTEMPTS = 0
 
@@ -38,8 +43,13 @@ def probe_treesitter_extras() -> tuple[bool, str | None] | None:
         _PROBE_ATTEMPTS += 1
         try:
             import amussis.languages._framework.treesitter as _ts  # noqa: F401
-        except Exception:  # pragma: no cover - degraded host; stays unknown
-            pass
+        except (
+            ImportError,
+            OSError,
+            ValueError,
+            RuntimeError,
+        ) as exc:  # pragma: no cover - degraded host; stays unknown
+            log_best_effort_failure(logger, "import treesitter extras probe", exc)
         state = phase_registry.treesitter_extras_state()
     return state
 

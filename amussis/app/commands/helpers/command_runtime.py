@@ -62,6 +62,30 @@ def strip_embedded_state_config(path: Path) -> None:
 _MISSING = object()
 
 
+def _consent_flag_values(
+    args: argparse.Namespace, ambient: Any
+) -> tuple[object, object] | None:
+    if (
+        getattr(args, "_by_language_child", False)
+        and ambient.untrusted_project is not None
+    ):
+        return None
+    untrusted_flag = getattr(args, "untrusted_project", _MISSING)
+    allowed_values = getattr(args, "allow_tool_execution", _MISSING)
+    # Consent is established once, never revoked by a later flagless
+    # namespace (synthetic/internal callers that omit the attributes):
+    # only a namespace that actually carries the attributes (present
+    # even when false/None, as the real parser always sets them) may
+    # re-establish the decision for a fresh top-level scan.
+    if (
+        untrusted_flag is _MISSING
+        and allowed_values is _MISSING
+        and ambient.untrusted_project is not None
+    ):
+        return None
+    return untrusted_flag, allowed_values
+
+
 def apply_tool_consent(
     args: argparse.Namespace,
     *,
@@ -80,24 +104,10 @@ def apply_tool_consent(
     failure taxonomy for the same validation message.
     """
     ambient = current_runtime_context()
-    if (
-        getattr(args, "_by_language_child", False)
-        and ambient.untrusted_project is not None
-    ):
+    flags = _consent_flag_values(args, ambient)
+    if flags is None:
         return
-    untrusted_flag = getattr(args, "untrusted_project", _MISSING)
-    allowed_values = getattr(args, "allow_tool_execution", _MISSING)
-    # Consent is established once, never revoked by a later flagless
-    # namespace (synthetic/internal callers that omit the attributes):
-    # only a namespace that actually carries the attributes (present
-    # even when false/None, as the real parser always sets them) may
-    # re-establish the decision for a fresh top-level scan.
-    if (
-        untrusted_flag is _MISSING
-        and allowed_values is _MISSING
-        and ambient.untrusted_project is not None
-    ):
-        return
+    untrusted_flag, allowed_values = flags
     try:
         apply_operator_tool_consent(
             ambient,

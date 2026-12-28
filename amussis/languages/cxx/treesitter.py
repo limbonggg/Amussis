@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_path
@@ -68,57 +69,139 @@ def _command_path(value: str, directory: Path) -> str:
     return os.path.normcase(str((directory / path).resolve()))
 
 
-def _command_language(command: CompileCommand) -> str:
-    """Interpret input language, not the language-standard warning option."""
-    tokens = command.arguments
+@dataclass
+class _CommandLanguageState:
+    language: str = "none"
+    input_language: str | None = None
+    msvc_global: str | None = None
+    msvc_input: str | None = None
+    default: str = "cpp"
+
+
+def _driver_name(tokens: list[str]) -> str:
     drivers = iter(tokens)
     driver = Path(next(drivers, "").strip('"')).name.lower().removesuffix(".exe")
     while driver in _WRAPPERS:
         driver = Path(next(drivers, "").strip('"')).name.lower().removesuffix(".exe")
-    default = (
-        "cpp"
-        if Path(command.source).suffix != ".c" or _CPP_DRIVER.search(driver)
-        else "c"
-    )
-    language = "none"
-    input_language: str | None = None
-    msvc_global: str | None = None
-    msvc_input: str | None = None
+    return driver
+
+
+def _default_language(command: CompileCommand, driver: str) -> str:
+    if Path(command.source).suffix != ".c" or _CPP_DRIVER.search(driver):
+        return "cpp"
+    return "c"
+
+
+def _apply_x_option(
+    token: str, args: Iterator[str], state: _CommandLanguageState
+) -> bool:
+    if token == "-x":
+        state.language = next(args, "none")
+        return True
+    if token.startswith("-x"):
+        state.language = token[2:]
+        return True
+    return False
+
+
+def _apply_msvc_global(token: str, state: _CommandLanguageState) -> bool:
+    if token not in {"/TC", "-TC", "/TP", "-TP"}:
+        return False
+    state.msvc_global = "c" if token.endswith("C") else "cpp"
+    return True
+
+
+def _apply_msvc_input(
+    token: str,
+    args: Iterator[str],
+    command: CompileCommand,
+    source: str,
+    state: _CommandLanguageState,
+) -> bool:
+    if not token.startswith(("/Tc", "-Tc", "/Tp", "-Tp")):
+        return False
+    target = token[3:] or next(args, "")
+    if target and _command_path(target, command.directory) == source:
+        state.msvc_input = "c" if token[2] == "c" else "cpp"
+    return True
+
+
+def _skip_option_value(
+    token: str, args: Iterator[str]
+) -> bool:
+    if token in _OPTION_VALUES:
+        next(args, None)
+        return True
+    return False
+
+
+def _apply_driver_mode(
+    token: str, command: CompileCommand, state: _CommandLanguageState
+) -> bool:
+    if not token.startswith("--driver-mode="):
+        return False
+    mode = token.partition("=")[2]
+    if mode == "g++":
+        state.default = "cpp"
+    elif mode in {"gcc", "cl", "cpp"}:
+        state.default = "c" if Path(command.source).suffix == ".c" else "cpp"
+    return True
+
+
+def _apply_positional_argument(
+    token: str,
+    command: CompileCommand,
+    source: str,
+    state: _CommandLanguageState,
+) -> None:
+    positional = not token.startswith(("-", "/")) or Path(token).is_absolute()
+    if positional and _command_path(token, command.directory) == source:
+        state.input_language = state.language
+
+
+def _process_command_token(
+    token: str,
+    args: Iterator[str],
+    command: CompileCommand,
+    source: str,
+    state: _CommandLanguageState,
+) -> bool:
+    if token == "--":
+        if any(_command_path(arg, command.directory) == source for arg in args):
+            state.input_language = state.language
+        return False
+    if _apply_x_option(token, args, state):
+        return True
+    if _apply_msvc_global(token, state):
+        return True
+    if _apply_msvc_input(token, args, command, source, state):
+        return True
+    if _skip_option_value(token, args):
+        return True
+    if _apply_driver_mode(token, command, state):
+        return True
+    _apply_positional_argument(token, command, source, state)
+    return True
+
+
+def _command_language(command: CompileCommand) -> str:
+    """Interpret input language, not the language-standard warning option."""
+    tokens = command.arguments
+    driver = _driver_name(tokens)
     source = os.path.normcase(command.source)
+    state = _CommandLanguageState(
+        default=_default_language(command, driver)
+    )
     args = iter(tokens[1:])
     for token in args:
-        if token == "--":
-            if any(_command_path(arg, command.directory) == source for arg in args):
-                input_language = language
+        if not _process_command_token(token, args, command, source, state):
             break
-        if token == "-x":
-            language = next(args, "none")
-        elif token.startswith("-x"):
-            language = token[2:]
-        elif token in {"/TC", "-TC", "/TP", "-TP"}:
-            msvc_global = "c" if token.endswith("C") else "cpp"
-        elif token.startswith(("/Tc", "-Tc", "/Tp", "-Tp")):
-            target = token[3:] or next(args, "")
-            if target and _command_path(target, command.directory) == source:
-                msvc_input = "c" if token[2] == "c" else "cpp"
-        elif token in _OPTION_VALUES:
-            next(args, None)
-        elif token.startswith("--driver-mode="):
-            mode = token.partition("=")[2]
-            if mode == "g++":
-                default = "cpp"
-            elif mode in {"gcc", "cl", "cpp"}:
-                default = "c" if Path(command.source).suffix == ".c" else "cpp"
-        elif not token.startswith(("-", "/")) or Path(token).is_absolute():
-            if _command_path(token, command.directory) == source:
-                input_language = language
-    return (
-        msvc_input
-        or msvc_global
-        or _LANGUAGES.get(
-            input_language if input_language is not None else language, default
-        )
+    selected = (
+        state.input_language
+        if state.input_language is not None
+        else state.language
     )
+    return state.msvc_input or state.msvc_global or _LANGUAGES.get(selected, state.default)
 
 
 def _compilation_specs(path: Path) -> tuple[dict[str, TreeSitterLangSpec], set[str]]:

@@ -107,8 +107,32 @@ def _wait_for(path: Path, timeout: float) -> bool:
     return path.exists()
 
 
+@pytest.fixture
+def silent_resolve_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub resolve's display, plan and narrative side effects."""
+    monkeypatch.setattr(resolve_mod, "_check_queue_order_guard", lambda *_a, **_k: False)
+    monkeypatch.setattr(resolve_mod, "require_triage_current_or_exit", lambda **_k: None)
+    monkeypatch.setattr(
+        resolve_mod,
+        "update_living_plan_after_resolve",
+        lambda **_k: (None, ClusterContext(None, False, 0)),
+    )
+    monkeypatch.setattr(resolve_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
+    monkeypatch.setattr(resolve_mod, "render_commit_guidance", lambda *_a, **_k: None)
+    monkeypatch.setattr(resolve_mod, "_print_subjective_reset_hint", lambda **_k: None)
+    monkeypatch.setattr(resolve_mod, "_print_next_command", lambda *_args, **_kwargs: "")
+    monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
+    monkeypatch.setattr(resolve_mod, "print_fixed_next_user_message", lambda **_k: None)
+    monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
+    monkeypatch.setattr(
+        resolve_mod.narrative_mod,
+        "compute_narrative",
+        lambda *_a, **_k: {"milestone": None},
+    )
+
+
 def test_resolve_commit_preserves_a_concurrent_scan_write(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, silent_resolve_command
 ) -> None:
     state_file = tmp_path / "state.json"
     _seed_state(state_file)
@@ -124,23 +148,6 @@ def test_resolve_commit_preserves_a_concurrent_scan_write(
 
     monkeypatch.setattr(resolve_mod, "_resolve_all_patterns", _signal_then_resolve)
     monkeypatch.setattr(resolve_mod, "state_path", lambda _args: state_file)
-    monkeypatch.setattr(resolve_mod, "_check_queue_order_guard", lambda *_a, **_k: False)
-    monkeypatch.setattr(resolve_mod, "require_triage_current_or_exit", lambda **_k: None)
-    monkeypatch.setattr(
-        resolve_mod, "update_living_plan_after_resolve", lambda **_k: (None, ClusterContext(None, False, 0))
-    )
-    monkeypatch.setattr(resolve_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
-    monkeypatch.setattr(resolve_mod, "render_commit_guidance", lambda *_a, **_k: None)
-    monkeypatch.setattr(resolve_mod, "_print_subjective_reset_hint", lambda **_k: None)
-    monkeypatch.setattr(resolve_mod, "_print_next_command", lambda *_args, **_kwargs: "")
-    monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
-    monkeypatch.setattr(resolve_mod, "print_fixed_next_user_message", lambda **_k: None)
-    monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
-    monkeypatch.setattr(
-        resolve_mod.narrative_mod,
-        "compute_narrative",
-        lambda *_a, **_k: {"milestone": None},
-    )
 
     child = _concurrent_scan(state_file, ready, done)
     try:

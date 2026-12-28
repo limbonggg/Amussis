@@ -39,16 +39,20 @@ def declaration_names(node) -> list[str]:
     return []
 
 
+def _property_declaration_names(node) -> list[str]:
+    names: list[str] = []
+    for child in node.named_children:
+        if child.type == "variable_declaration":
+            names.extend(declaration_names(child))
+        elif child.type == "multi_variable_declaration":
+            for variable in child.named_children:
+                names.extend(declaration_names(variable))
+    return names
+
+
 def top_level_names(node) -> list[str]:
     if node.type == "property_declaration":
-        names = []
-        for child in node.named_children:
-            if child.type == "variable_declaration":
-                names.extend(declaration_names(child))
-            elif child.type == "multi_variable_declaration":
-                for variable in child.named_children:
-                    names.extend(declaration_names(variable))
-        return names
+        return _property_declaration_names(node)
     return declaration_names(node)
 
 
@@ -62,59 +66,93 @@ class KotlinFile:
     shadowed: set[str] = field(default_factory=set)
 
 
+def _named_child(node, type_name: str):
+    for child in node.named_children:
+        if child.type == type_name:
+            return child
+    return None
+
+
+def _record_package_header(facts: KotlinFile, node) -> None:
+    identifier = _named_child(node, "identifier")
+    if identifier is not None:
+        facts.package = qualified_name(identifier)
+
+
+def _import_local_name(path: str, header) -> str:
+    alias = _named_child(header, "import_alias")
+    if alias is None:
+        return path.rsplit(".", 1)[-1]
+    return node_text(alias.named_children[0])
+
+
+def _record_import_header(facts: KotlinFile, header) -> None:
+    identifier = _named_child(header, "identifier")
+    if identifier is None:
+        return
+    path = qualified_name(identifier)
+    if _named_child(header, "wildcard_import") is not None:
+        facts.stars.append(path)
+        return
+    local = _import_local_name(path, header)
+    facts.imports.append((path, local))
+    facts.shadowed.add(local)
+
+
+def _is_private_declaration(node) -> bool:
+    modifiers = _named_child(node, "modifiers")
+    if modifiers is None:
+        return False
+    for child in modifiers.named_children:
+        if node_text(child) == "private":
+            return True
+    return False
+
+
+def _record_top_level_declaration(facts: KotlinFile, node) -> None:
+    if _is_private_declaration(node):
+        return
+    is_type = node.type in _TYPE_DECLARATIONS
+    for name in top_level_names(node):
+        facts.declarations[name] = is_type
+
+
+def _record_user_type_reference(facts: KotlinFile, node) -> None:
+    names = [child for child in node.named_children if child.type == "type_identifier"]
+    if len(names) == 1:
+        facts.references.add(node_text(names[0]))
+
+
+def _record_call_reference(facts: KotlinFile, node) -> None:
+    if not node.named_children:
+        return
+    callee = node.named_children[0]
+    if callee.type == "simple_identifier":
+        facts.references.add(node_text(callee))
+
+
+def _record_references(facts: KotlinFile, top) -> None:
+    for node in walk(top):
+        facts.shadowed.update(declaration_names(node))
+        if node.type == "user_type":
+            _record_user_type_reference(facts, node)
+        elif node.type == "call_expression":
+            _record_call_reference(facts, node)
+
+
 def parse_kotlin_file(root: Any) -> KotlinFile:
     facts = KotlinFile()
     for node in root.named_children:
         if node.type == "package_header":
-            identifier = next(
-                (c for c in node.named_children if c.type == "identifier"), None
-            )
-            if identifier is not None:
-                facts.package = qualified_name(identifier)
+            _record_package_header(facts, node)
         elif node.type == "import_list":
             for header in node.named_children:
-                identifier = next(
-                    (c for c in header.named_children if c.type == "identifier"), None
-                )
-                if identifier is None:
-                    continue
-                path = qualified_name(identifier)
-                if any(c.type == "wildcard_import" for c in header.named_children):
-                    facts.stars.append(path)
-                else:
-                    alias = next(
-                        (c for c in header.named_children if c.type == "import_alias"),
-                        None,
-                    )
-                    local = (
-                        node_text(alias.named_children[0])
-                        if alias
-                        else path.rsplit(".", 1)[-1]
-                    )
-                    facts.imports.append((path, local))
-                    facts.shadowed.add(local)
+                _record_import_header(facts, header)
         else:
-            modifiers = next(
-                (c for c in node.named_children if c.type == "modifiers"), None
-            )
-            private = modifiers is not None and any(
-                node_text(c) == "private" for c in modifiers.named_children
-            )
-            if not private:
-                for name in top_level_names(node):
-                    facts.declarations[name] = node.type in _TYPE_DECLARATIONS
+            _record_top_level_declaration(facts, node)
 
     for top in root.named_children:
         if top.type in {"package_header", "import_list"}:
             continue
-        for node in walk(top):
-            facts.shadowed.update(declaration_names(node))
-            if node.type == "user_type":
-                names = [c for c in node.named_children if c.type == "type_identifier"]
-                if len(names) == 1:
-                    facts.references.add(node_text(names[0]))
-            elif node.type == "call_expression" and node.named_children:
-                callee = node.named_children[0]
-                if callee.type == "simple_identifier":
-                    facts.references.add(node_text(callee))
+        _record_references(facts, top)
     return facts

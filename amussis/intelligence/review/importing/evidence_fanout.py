@@ -23,6 +23,41 @@ def _is_non_negative_int(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _is_absolute_spelling(text: str) -> bool:
+    return (
+        text.startswith("/")
+        or Path(text).is_absolute()
+        or _WINDOWS_DRIVE_PATTERN.match(text) is not None
+    )
+
+
+def _normalize_file_text(value: object) -> tuple[str | None, str | None]:
+    if not isinstance(value, str):
+        return None, "must be a string"
+    text = value.strip().replace("\\", "/")
+    if not text:
+        return None, "is empty"
+    if _is_absolute_spelling(text):
+        return None, "must be relative to the project root"
+    if any(part in {".", ".."} for part in text.split("/")):
+        return None, "must not contain '.' or '..' segments"
+    return text, None
+
+
+def _resolve_contained_path(
+    text: str, project_root: Path
+) -> tuple[Path | None, str | None]:
+    try:
+        resolved = (project_root / text).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None, "could not be resolved"
+    if not resolved.is_relative_to(project_root):
+        return None, "resolves outside the project root"
+    if resolved == project_root:
+        return None, "resolves to the project root itself"
+    return resolved, None
+
+
 def _normalize_file_entry(
     value: object,
     *,
@@ -52,27 +87,12 @@ def _normalize_file_entry(
       ``src/other.py``) silently move the expectation onto whatever the
       reviewer happened to read, fabricating a perfect coverage ratio.
     """
-    if not isinstance(value, str):
-        return None, "must be a string"
-    text = value.strip().replace("\\", "/")
-    if not text:
-        return None, "is empty"
-    if (
-        text.startswith("/")
-        or Path(text).is_absolute()
-        or _WINDOWS_DRIVE_PATTERN.match(text)
-    ):
-        return None, "must be relative to the project root"
-    if any(part in {".", ".."} for part in text.split("/")):
-        return None, "must not contain '.' or '..' segments"
-    try:
-        resolved = (project_root / text).resolve()
-    except (OSError, RuntimeError, ValueError):
-        return None, "could not be resolved"
-    if not resolved.is_relative_to(project_root):
-        return None, "resolves outside the project root"
-    if resolved == project_root:
-        return None, "resolves to the project root itself"
+    text, reason = _normalize_file_text(value)
+    if text is None:
+        return None, reason
+    resolved, reason = _resolve_contained_path(text, project_root)
+    if resolved is None:
+        return None, reason
     if resolve_aliases:
         return resolved.relative_to(project_root).as_posix(), None
     # Dot segments are already refused and absolutes never reach here, so the
@@ -81,58 +101,63 @@ def _normalize_file_entry(
     return PurePosixPath(text).as_posix(), None
 
 
-def _packet_evidence_pairs(batch: dict) -> list[tuple[str, list, object, str, str]]:
-    """(dimension, files, truncated, source label, truncated label) per batch.
-
-    A merged family batch fans out by dimension over
-    ``evidence_by_dimension``; a dimension in ``evidence_error_by_dimension``
-    is absent (unknown), never an empty expectation, and dimensions the
-    packet does not name stay unknown too. A legacy single-dimension batch
-    contributes its lone dimension exactly as before. Multi-dimension
-    batches without the per-dimension shape (the full sweep) give nothing.
-    """
+def _packet_dimensions(batch: dict) -> list[str] | None:
     dimensions = batch.get("dimensions")
     if not isinstance(dimensions, list) or not all(
         isinstance(dim, str) for dim in dimensions
     ):
-        return []
-    by_dimension = batch.get("evidence_by_dimension")
-    if isinstance(by_dimension, dict):
-        errors = batch.get("evidence_error_by_dimension")
-        errored = (
-            {normalize_dimension_name(key) for key in errors if isinstance(key, str)}
-            if isinstance(errors, dict)
-            else set()
-        )
-        truncated_by = batch.get("evidence_truncated_by_dimension")
-        truncated_by = truncated_by if isinstance(truncated_by, dict) else {}
+        return None
+    return dimensions
 
-        def _by_normalized(mapping: dict) -> dict[str, object]:
-            out: dict[str, object] = {}
-            for key, value in mapping.items():
-                if isinstance(key, str):
-                    out.setdefault(normalize_dimension_name(key), value)
-            return out
 
-        files_by = _by_normalized(by_dimension)
-        truncated_pairs = _by_normalized(truncated_by)
-        pairs = []
-        for raw_dimension in dimensions:
-            dimension = normalize_dimension_name(raw_dimension)
-            if not dimension or dimension in errored:
-                continue
-            files = files_by.get(dimension)
-            if isinstance(files, list):
-                pairs.append(
-                    (
-                        dimension,
-                        files,
-                        truncated_pairs.get(dimension, 0),
-                        f"evidence_by_dimension[{dimension!r}]",
-                        "evidence_truncated_by_dimension",
-                    )
+def _normalized_dimension_mapping(mapping: dict) -> dict[str, object]:
+    out: dict[str, object] = {}
+    for key, value in mapping.items():
+        if isinstance(key, str):
+            out.setdefault(normalize_dimension_name(key), value)
+    return out
+
+
+def _errored_dimensions(batch: dict) -> set[str]:
+    errors = batch.get("evidence_error_by_dimension")
+    if not isinstance(errors, dict):
+        return set()
+    return {normalize_dimension_name(key) for key in errors if isinstance(key, str)}
+
+
+def _merged_packet_pairs(
+    batch: dict,
+    dimensions: list[str],
+    by_dimension: dict,
+) -> list[tuple[str, list, object, str, str]]:
+    errored = _errored_dimensions(batch)
+    truncated_by = batch.get("evidence_truncated_by_dimension")
+    truncated_pairs = _normalized_dimension_mapping(
+        truncated_by if isinstance(truncated_by, dict) else {}
+    )
+    files_by = _normalized_dimension_mapping(by_dimension)
+    pairs: list[tuple[str, list, object, str, str]] = []
+    for raw_dimension in dimensions:
+        dimension = normalize_dimension_name(raw_dimension)
+        if not dimension or dimension in errored:
+            continue
+        files = files_by.get(dimension)
+        if isinstance(files, list):
+            pairs.append(
+                (
+                    dimension,
+                    files,
+                    truncated_pairs.get(dimension, 0),
+                    f"evidence_by_dimension[{dimension!r}]",
+                    "evidence_truncated_by_dimension",
                 )
-        return pairs
+            )
+    return pairs
+
+
+def _legacy_packet_pairs(
+    batch: dict, dimensions: list[str]
+) -> list[tuple[str, list, object, str, str]]:
     if len(dimensions) != 1 or "evidence_collector_error" in batch:
         return []
     dimension = normalize_dimension_name(dimensions[0])
@@ -148,6 +173,25 @@ def _packet_evidence_pairs(batch: dict) -> list[tuple[str, list, object, str, st
             "evidence_files_truncated",
         )
     ]
+
+
+def _packet_evidence_pairs(batch: dict) -> list[tuple[str, list, object, str, str]]:
+    """(dimension, files, truncated, source label, truncated label) per batch.
+
+    A merged family batch fans out by dimension over
+    ``evidence_by_dimension``; a dimension in ``evidence_error_by_dimension``
+    is absent (unknown), never an empty expectation, and dimensions the
+    packet does not name stay unknown too. A legacy single-dimension batch
+    contributes its lone dimension exactly as before. Multi-dimension
+    batches without the per-dimension shape (the full sweep) give nothing.
+    """
+    dimensions = _packet_dimensions(batch)
+    if dimensions is None:
+        return []
+    by_dimension = batch.get("evidence_by_dimension")
+    if isinstance(by_dimension, dict):
+        return _merged_packet_pairs(batch, dimensions, by_dimension)
+    return _legacy_packet_pairs(batch, dimensions)
 
 
 def _join_expected_dimension(

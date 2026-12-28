@@ -153,6 +153,17 @@ def _refuse_untrusted_state_dir(project_root: Path | None = None) -> None:
     refuse_nested_state_entries(project_root)
 
 
+def _saved_review_path(args: argparse.Namespace, runtime_root: Path) -> str | None:
+    try:
+        state_file = state_path(args)
+        load = load_state_read_only if read_only_mode(args) else load_state
+        saved_path = scan_path_of(load(state_file)) if state_file else None
+        return str((runtime_root / saved_path).resolve()) if saved_path else None
+    except (OSError, KeyError, ValueError, TypeError, AttributeError, CommandError) as exc:
+        log_best_effort_failure(logger, "resolve default review path from saved state", exc)
+        return None
+
+
 def _resolve_default_path(args: argparse.Namespace) -> None:
     """Fill args.path from detected language or default source path.
 
@@ -177,26 +188,17 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
     if getattr(args, "command", None) in {"plugins", "skill"}:
         return
     refuse_empty_target_args(args)
-    if getattr(args, "path", None) is not None:
-        return
-    if not hasattr(args, "path"):
+    if getattr(args, "path", None) is not None or not hasattr(args, "path"):
         return
     runtime_root = get_project_root()
     if getattr(args, "command", None) == "review":
-        try:
-            state_file = state_path(args)
-            if state_file:
-                load = load_state_read_only if read_only_mode(args) else load_state
-                saved_path = scan_path_of(load(state_file))
-                if saved_path:
-                    args.path = str((runtime_root / saved_path).resolve())
-                    return
-        except (OSError, KeyError, ValueError, TypeError, AttributeError, CommandError) as exc:
-            log_best_effort_failure(logger, "resolve default review path from saved state", exc)
+        saved_path = _saved_review_path(args, runtime_root)
+        if saved_path is not None:
+            args.path = saved_path
+            return
     lang = resolve_lang(args, read_only=read_only_mode(args))
     default_path = get_default_scan_path(
-        project_root=runtime_root,
-        default_src=lang.default_src if lang else None,
+        project_root=runtime_root, default_src=lang.default_src if lang else None
     )
     args.path = str(default_path)
 
@@ -456,6 +458,15 @@ def _handle_command_error(
     sys.exit(exc.exit_code)
 
 
+def _record_system_exit(
+    args: argparse.Namespace, exc: SystemExit, state_dir: Path | None
+) -> None:
+    if isinstance(exc.code, int):
+        _record_attempt(
+            args, exit_code=exc.code, error_code=None, state_dir=state_dir
+        )
+
+
 def main() -> None:
     """Run the CLI with pipe and shutdown handling."""
     run_with_attempt_finalization(_main, _record_attempt)
@@ -485,29 +496,17 @@ def _main() -> tuple[argparse.Namespace, Path | None] | None:
             _invoke_handler(args, handler, emit_error=emit_error)
     except CommandError as exc:
         _handle_command_error(
-            args,
-            exc,
-            handler_started=handler_started,
-            state_dir=attempt_state_dir,
+            args, exc, handler_started=handler_started, state_dir=attempt_state_dir
         )
     except BrokenPipeError:
-        _record_attempt(
-            args,
-            exit_code=BROKEN_PIPE_EXIT,
-            state_dir=attempt_state_dir,
-        )
+        _record_attempt(args, exit_code=BROKEN_PIPE_EXIT, state_dir=attempt_state_dir)
         raise
     except KeyboardInterrupt:
-        _record_attempt(
-            args, exit_code=EXIT_INTERRUPTED, state_dir=attempt_state_dir
-        )
+        _record_attempt(args, exit_code=EXIT_INTERRUPTED, state_dir=attempt_state_dir)
         emit_interrupted()
         sys.exit(EXIT_INTERRUPTED)
     except SystemExit as exc:
-        if isinstance(exc.code, int):
-            _record_attempt(
-                args, exit_code=exc.code, error_code=None, state_dir=attempt_state_dir
-            )
+        _record_system_exit(args, exc, attempt_state_dir)
         raise
     except Exception:
         _record_attempt(args, exit_code=1, state_dir=attempt_state_dir)

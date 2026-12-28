@@ -1,26 +1,25 @@
 from __future__ import annotations
 
-import shlex
 import time
 from types import SimpleNamespace
 
 import pytest
 
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
-from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 from amussis.languages.cxx import phases as cxx_phases
+from amussis.languages.cxx.tests._tool_runner_test_helpers import (
+    deadline_flip_fake,
+    empty_result,
+    ok_result,
+    patch_run_tool_result,
+    route_argv_through_result,
+    timeout_result,
+)
 
 
 @pytest.fixture(autouse=True)
 def _argv_route_uses_result_fake(monkeypatch):
-    """Route the Windows argv seam through the module's result seam."""
-
-    def _fake_argv(tool, args, path, parser, **kwargs):
-        return cxx_phases.run_tool_result(
-            shlex.join([tool, *args]), path, parser, **kwargs
-        )
-
-    monkeypatch.setattr(cxx_phases, "run_tool_argv", _fake_argv, raising=True)
+    route_argv_through_result(monkeypatch, cxx_phases)
 
 
 def test_phase_cppcheck_retries_per_file_after_batch_timeout(tmp_path, monkeypatch):
@@ -37,27 +36,20 @@ def test_phase_cppcheck_retries_per_file_after_batch_timeout(tmp_path, monkeypat
         assert cmd.startswith("cppcheck ")
         calls.append(cmd)
         if "unsafe_a.cpp" in cmd and "unsafe_b.cpp" in cmd:
-            return ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_timeout",
-                message="timeout",
-                returncode=1,
-            )
+            return timeout_result()
         if "unsafe_a.cpp" in cmd:
-            return ToolRunResult(
-                entries=[
+            return ok_result(
+                [
                     {
                         "file": "src/unsafe_a.cpp",
                         "line": 8,
                         "message": "Using 'system' can be unsafe",
                     }
                 ],
-                status="ok",
                 returncode=1,
             )
         if "unsafe_b.cpp" in cmd:
-            return ToolRunResult(entries=[], status="empty", returncode=0)
+            return empty_result()
         raise AssertionError(f"unexpected command: {cmd}")
 
     monkeypatch.setattr(
@@ -89,23 +81,11 @@ def test_phase_cppcheck_records_reduced_coverage_when_single_file_retry_still_fa
 
     def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
         if "unsafe_a.cpp" in cmd and "unsafe_b.cpp" in cmd:
-            return ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_timeout",
-                message="timeout",
-                returncode=1,
-            )
+            return timeout_result()
         if "unsafe_a.cpp" in cmd:
-            return ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_timeout",
-                message="timeout",
-                returncode=1,
-            )
+            return timeout_result()
         if "unsafe_b.cpp" in cmd:
-            return ToolRunResult(entries=[], status="empty", returncode=0)
+            return empty_result()
         raise AssertionError(f"unexpected command: {cmd}")
 
     monkeypatch.setattr(
@@ -133,8 +113,8 @@ def test_phase_cppcheck_uses_unique_issue_ids_for_same_line(tmp_path, monkeypatc
     )
 
     def _fake_run_tool_result(_cmd, _path, _parser, **_kwargs):
-        return ToolRunResult(
-            entries=[
+        return ok_result(
+            [
                 {
                     "file": "src/unsafe.cpp",
                     "line": 8,
@@ -146,16 +126,10 @@ def test_phase_cppcheck_uses_unique_issue_ids_for_same_line(tmp_path, monkeypatc
                     "message": "Buffer overflow risk",
                 },
             ],
-            status="ok",
             returncode=1,
         )
 
-    monkeypatch.setattr(
-        cxx_phases,
-        "run_tool_result",
-        _fake_run_tool_result,
-        raising=True,
-    )
+    patch_run_tool_result(monkeypatch, cxx_phases, _fake_run_tool_result)
 
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
     issues, signals = cxx_phases.phase_cppcheck_issue(tmp_path, lang)
@@ -211,11 +185,9 @@ def test_phase_cppcheck_scan_deadline_exhausted_skips_tools(tmp_path, monkeypatc
 
     def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
         calls.append(cmd)
-        return ToolRunResult(entries=[], status="empty", returncode=0)
+        return empty_result()
 
-    monkeypatch.setattr(
-        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=True
-    )
+    patch_run_tool_result(monkeypatch, cxx_phases, _fake_run_tool_result)
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
     runtime = RuntimeContext(
         project_root=tmp_path,
@@ -237,25 +209,21 @@ def test_phase_cppcheck_drops_unconfirmed_unused_when_deadline_flips(tmp_path, m
     )
     runtime = RuntimeContext(project_root=tmp_path)
     calls: list[str] = []
-
-    def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
-        calls.append(cmd)
-        runtime.child_process_deadline = time.monotonic() - 1
-        return ToolRunResult(
-            entries=[
+    _fake_run_tool_result = deadline_flip_fake(
+        runtime,
+        calls,
+        ok_result(
+            [
                 {
                     "file": "src/a.cpp",
                     "line": 3,
                     "message": "error: unusedFunction: 'helper' is never used",
                 }
-            ],
-            status="ok",
-            returncode=0,
-        )
-
-    monkeypatch.setattr(
-        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=True
+            ]
+        ),
     )
+
+    patch_run_tool_result(monkeypatch, cxx_phases, _fake_run_tool_result)
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
     with runtime_scope(runtime):
         issues, signals = cxx_phases.phase_cppcheck_issue(tmp_path, lang)
@@ -275,15 +243,9 @@ def test_phase_cppcheck_stops_before_later_batches_after_deadline(tmp_path, monk
     )
     runtime = RuntimeContext(project_root=tmp_path)
     calls: list[str] = []
+    _fake_run_tool_result = deadline_flip_fake(runtime, calls, empty_result())
 
-    def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
-        calls.append(cmd)
-        runtime.child_process_deadline = time.monotonic() - 1
-        return ToolRunResult(entries=[], status="empty", returncode=0)
-
-    monkeypatch.setattr(
-        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=True
-    )
+    patch_run_tool_result(monkeypatch, cxx_phases, _fake_run_tool_result)
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
     with runtime_scope(runtime):
         issues, signals = cxx_phases.phase_cppcheck_issue(tmp_path, lang)

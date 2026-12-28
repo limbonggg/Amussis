@@ -47,6 +47,12 @@ from .decision_messages import DecisionMessage
 
 
 @dataclass(frozen=True)
+class _CoverageCounts:
+    organized: int
+    total: int
+
+
+@dataclass(frozen=True)
 class CompletionReadiness:
     """Single completion-boundary verdict shared by command and runner paths."""
 
@@ -196,6 +202,100 @@ def find_all_trivial_clusters(clusters: dict) -> list[str]:
     return trivial_clusters
 
 
+def _completion_stage_gate(stages: dict, require_confirmed_stages: bool) -> CompletionReadiness | None:
+    if not require_confirmed_stages:
+        return None
+    ok, message = required_completion_stages_valid(stages)
+    return None if ok else CompletionReadiness(ok=False, message=message, stage_gate_failed=True)
+
+
+def _resolve_open_review_ids(plan: PlanModel, state: dict | None) -> tuple[set[str], CompletionReadiness | None]:
+    triage_scope = active_triage_issue_scope(plan, state)
+    if state is not None and triage_scope is None:
+        in_scope_open_ids = triage_open_review_ids_from_state(plan, state)
+    else:
+        in_scope_open_ids = triage_scope or set()
+    # An explicitly frozen-empty scope must never short-circuit to
+    # ready while live open review work exists outside it. Empty freeze
+    # and missing freeze are unified at the writers (no key); a legacy
+    # persisted ``[]`` still reaches here, so completeness falls back to
+    # the live open set instead of declaring victory over nothing.
+    if state is not None and not in_scope_open_ids:
+        live_open = triage_open_review_ids_from_state(plan, state)
+        if live_open:
+            return live_open, None
+        return in_scope_open_ids, CompletionReadiness(ok=True)
+    return in_scope_open_ids, None
+
+
+def _ready_readiness(in_scope_open_ids: set[str], manual_clusters: list[str], coverage: _CoverageCounts, message: str = "") -> CompletionReadiness:
+    return CompletionReadiness(ok=True, message=message, open_review_ids=frozenset(in_scope_open_ids), manual_clusters=tuple(manual_clusters), organized=coverage.organized, total=coverage.total)
+
+
+def _no_clusters_readiness(plan: PlanModel, manual_clusters: list[str], emit: Callable[[DecisionMessage], None]) -> CompletionReadiness | None:
+    if manual_clusters:
+        return None
+    any_clusters = [name for name, cluster in coerce_mapping(plan["clusters"]).items()
+        if cluster_issue_ids(cluster)]
+    if any_clusters:
+        return None
+    emit(DecisionMessage(text="  Cannot complete: no clusters with issues exist.", color="red"))
+    emit(DecisionMessage(text='  Create clusters: amussis plan cluster create <name> --description "..."', color="dim"))
+    return CompletionReadiness(ok=False, message="No clusters with issues exist.")
+
+
+def _enrichment_gaps_readiness(plan: PlanModel, state: dict | None, emit: Callable[[DecisionMessage], None]) -> CompletionReadiness | None:
+    gaps = unenriched_clusters(plan, state)
+    if not gaps:
+        return None
+    emit(DecisionMessage(text=f"  Cannot complete: {len(gaps)} cluster(s) still need enrichment.", color="red"))
+    for name, missing in gaps:
+        emit(DecisionMessage(text=f"    {safe_display(name, limit=0)}: missing {', '.join(missing)}", color="yellow"))
+    emit(DecisionMessage(text="  Consolidated steps in small clusters (<5 issues) must link every member with --issue-refs.", color="dim"))
+    emit(DecisionMessage(text='  Fix: amussis plan cluster update <name> --description "..." --steps "step1" "step2"', color="dim"))
+    return CompletionReadiness(ok=False, message=f"{len(gaps)} cluster(s) still need enrichment.")
+
+
+def _unclustered_readiness(plan: PlanModel, state: dict | None, emit: Callable[[DecisionMessage], None]) -> CompletionReadiness | None:
+    unclustered = unclustered_review_issues(plan, state)
+    if not unclustered:
+        return None
+    emit(DecisionMessage(text=f"  Cannot complete: {len(unclustered)} review issue(s) have no action plan.", color="red"))
+    for fid in unclustered[:5]:
+        short = fid.rsplit("::", 2)[-2] if "::" in fid else fid
+        emit(DecisionMessage(text=f"    {safe_display(short, limit=0)}", color="yellow"))
+    if len(unclustered) > 5:
+        emit(DecisionMessage(text=f"    ... and {len(unclustered) - 5} more", color="yellow"))
+    emit(DecisionMessage(text="  Add to a cluster or wontfix each unclustered issue.", color="dim"))
+    return CompletionReadiness(ok=False, message=f"{len(unclustered)} review issue(s) not in any cluster.")
+
+
+def _cluster_readiness_issues(plan: PlanModel, state: dict | None, manual_clusters: list[str], emit: Callable[[DecisionMessage], None]) -> CompletionReadiness | None:
+    readiness = _no_clusters_readiness(plan, manual_clusters, emit)
+    if readiness is not None:
+        return readiness
+    readiness = _enrichment_gaps_readiness(plan, state, emit)
+    if readiness is not None:
+        return readiness
+    return _unclustered_readiness(plan, state, emit)
+
+
+def _final_completion_readiness(plan: PlanModel, state: dict | None, in_scope_open_ids: set[str], manual_clusters: list[str]) -> CompletionReadiness:
+    scoped_clusters = triage_scoped_plan(plan, state).get("clusters", {})
+    ok, message = validate_cluster_dependency_cycles(scoped_clusters)
+    if not ok:
+        return CompletionReadiness(ok=False, message=message)
+    organized, total, _ = triage_coverage(plan, open_review_ids=in_scope_open_ids)
+    coverage = _CoverageCounts(organized, total)
+    trivial_clusters = find_all_trivial_clusters(scoped_clusters)
+    if trivial_clusters:
+        names = ", ".join(safe_display(name, limit=0) for name in sorted(trivial_clusters))
+        return _ready_readiness(
+            in_scope_open_ids, manual_clusters, coverage,
+            message=f"Advisory: all action steps are marked trivial in cluster(s): {names}")
+    return _ready_readiness(in_scope_open_ids, manual_clusters, coverage)
+
+
 def evaluate_completion_readiness(
     plan: PlanModel,
     state: dict | None,
@@ -206,118 +306,17 @@ def evaluate_completion_readiness(
     """Evaluate whether triage completion is ready from one owned boundary."""
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     stages = coerce_mapping(meta.get("triage_stages"))
-    if require_confirmed_stages:
-        ok, message = required_completion_stages_valid(stages)
-        if not ok:
-            return CompletionReadiness(ok=False, message=message, stage_gate_failed=True)
-
-    triage_scope = active_triage_issue_scope(plan, state)
-    in_scope_open_ids = (
-        triage_open_review_ids_from_state(plan, state)
-        if state is not None and triage_scope is None
-        else (triage_scope or set())
-    )
-    # An explicitly frozen-empty scope must never short-circuit to
-    # ready while live open review work exists outside it. Empty freeze
-    # and missing freeze are unified at the writers (no key); a legacy
-    # persisted ``[]`` still reaches here, so completeness falls back to
-    # the live open set instead of declaring victory over nothing.
-    if state is not None and not in_scope_open_ids:
-        live_open = triage_open_review_ids_from_state(plan, state)
-        if live_open:
-            in_scope_open_ids = live_open
-        else:
-            return CompletionReadiness(ok=True)
-
+    gate = _completion_stage_gate(stages, require_confirmed_stages)
+    if gate is not None:
+        return gate
+    in_scope_open_ids, early = _resolve_open_review_ids(plan, state)
+    if early is not None:
+        return early
     manual_clusters = scoped_manual_clusters_with_issues(plan, state)
-    if not manual_clusters:
-        any_clusters = [
-            name for name, cluster in coerce_mapping(plan["clusters"]).items()
-            if cluster_issue_ids(cluster)
-        ]
-        if not any_clusters:
-            emit(DecisionMessage(text="  Cannot complete: no clusters with issues exist.", color="red"))
-            emit(
-                DecisionMessage(
-                    text='  Create clusters: amussis plan cluster create <name> --description "..."',
-                    color="dim",
-                )
-            )
-            return CompletionReadiness(ok=False, message="No clusters with issues exist.")
-
-    gaps = unenriched_clusters(plan, state)
-    if gaps:
-        emit(
-            DecisionMessage(
-                text=f"  Cannot complete: {len(gaps)} cluster(s) still need enrichment.",
-                color="red",
-            )
-        )
-        for name, missing in gaps:
-            emit(
-                DecisionMessage(
-                    text=f"    {safe_display(name, limit=0)}: missing {', '.join(missing)}",
-                    color="yellow",
-                )
-            )
-        emit(
-            DecisionMessage(
-                text="  Consolidated steps in small clusters (<5 issues) must link every member with --issue-refs.",
-                color="dim",
-            )
-        )
-        emit(
-            DecisionMessage(
-                text='  Fix: amussis plan cluster update <name> --description "..." --steps "step1" "step2"',
-                color="dim",
-            )
-        )
-        return CompletionReadiness(ok=False, message=f"{len(gaps)} cluster(s) still need enrichment.")
-
-    unclustered = unclustered_review_issues(plan, state)
-    if unclustered:
-        emit(
-            DecisionMessage(
-                text=f"  Cannot complete: {len(unclustered)} review issue(s) have no action plan.",
-                color="red",
-            )
-        )
-        for fid in unclustered[:5]:
-            short = fid.rsplit("::", 2)[-2] if "::" in fid else fid
-            emit(DecisionMessage(text=f"    {safe_display(short, limit=0)}", color="yellow"))
-        if len(unclustered) > 5:
-            emit(DecisionMessage(text=f"    ... and {len(unclustered) - 5} more", color="yellow"))
-        emit(DecisionMessage(text="  Add to a cluster or wontfix each unclustered issue.", color="dim"))
-        return CompletionReadiness(
-            ok=False,
-            message=f"{len(unclustered)} review issue(s) not in any cluster.",
-        )
-
-    scoped_clusters = triage_scoped_plan(plan, state).get("clusters", {})
-    ok, message = validate_cluster_dependency_cycles(scoped_clusters)
-    if not ok:
-        return CompletionReadiness(ok=False, message=message)
-
-    organized, total, _ = triage_coverage(plan, open_review_ids=in_scope_open_ids)
-    trivial_clusters = find_all_trivial_clusters(scoped_clusters)
-    if trivial_clusters:
-        names = ", ".join(safe_display(name, limit=0) for name in sorted(trivial_clusters))
-        return CompletionReadiness(
-            ok=True,
-            message=f"Advisory: all action steps are marked trivial in cluster(s): {names}",
-            open_review_ids=frozenset(in_scope_open_ids),
-            manual_clusters=tuple(manual_clusters),
-            organized=organized,
-            total=total,
-        )
-
-    return CompletionReadiness(
-        ok=True,
-        open_review_ids=frozenset(in_scope_open_ids),
-        manual_clusters=tuple(manual_clusters),
-        organized=organized,
-        total=total,
-    )
+    early = _cluster_readiness_issues(plan, state, manual_clusters, emit)
+    if early is not None:
+        return early
+    return _final_completion_readiness(plan, state, in_scope_open_ids, manual_clusters)
 
 
 def resolve_completion_strategy(

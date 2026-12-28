@@ -111,6 +111,33 @@ def _iter_cargo_diagnostics(
         yield data, message, level, code
 
 
+def _usable_span(span: dict[str, Any]) -> bool:
+    return (
+        isinstance(span.get("file_name"), str)
+        and bool(str(span.get("file_name") or "").strip())
+        and isinstance(span.get("line_start"), int)
+    )
+
+
+def _dict_spans(spans: list[Any]) -> list[dict[str, Any]]:
+    dicts: list[dict[str, Any]] = []
+    for span in spans:
+        if isinstance(span, dict):
+            dicts.append(span)
+    return dicts
+
+
+def _usable_spans(dicts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [span for span in dicts if _usable_span(span)]
+
+
+def _has_primary_span(dicts: list[dict[str, Any]]) -> bool:
+    for span in dicts:
+        if span.get("is_primary"):
+            return True
+    return False
+
+
 def _pick_primary_span(spans: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Span to file on: usable primary preferred (§5.5 merged rule).
 
@@ -119,20 +146,16 @@ def _pick_primary_span(spans: list[dict[str, Any]]) -> dict[str, Any] | None:
     usable span; a diagnostic with no primary marked at all is dropped
     rather than filed in its first secondary's file (§5.4).
     """
-    dicts = [s for s in spans if isinstance(s, dict)]
-    usable = [
-        span
-        for span in dicts
-        if isinstance(span.get("file_name"), str)
-        and bool(str(span.get("file_name") or "").strip())
-        and isinstance(span.get("line_start"), int)
-    ]
+    dicts = _dict_spans(spans)
+    usable = _usable_spans(dicts)
     for span in usable:
         if span.get("is_primary"):
             return span
-    if any(span.get("is_primary") for span in dicts):
-        return usable[0] if usable else None
-    return None
+    if not _has_primary_span(dicts):
+        return None
+    if not usable:
+        return None
+    return usable[0]
 
 
 def _resolve_diagnostic_location(
@@ -208,6 +231,26 @@ def _diagnostic_entry_id(
     return f"{code or 'diagnostic'}@{line_no}:{digest}"
 
 
+def _manifest_for_spanless_entry(
+    data: dict[str, Any], workspace_root: Path
+) -> Path | None:
+    manifest_path = data.get("manifest_path")
+    if isinstance(manifest_path, str) and manifest_path.strip():
+        return Path(manifest_path).resolve()
+    manifest = (workspace_root / "Cargo.toml").resolve()
+    if not manifest.is_file():
+        return None
+    return manifest
+
+
+def _spanless_detail(code: str) -> dict[str, Any]:
+    detail: dict[str, Any] = {"line": 1, "spanless": True}
+    if code:
+        detail["code"] = code
+        detail["kind"] = code
+    return detail
+
+
 def _spanless_pseudo_entry(
     message: dict[str, Any],
     data: dict[str, Any],
@@ -222,26 +265,16 @@ def _spanless_pseudo_entry(
     reduced-coverage reason actionable instead of a generic failure.
     Only error-level diagnostics mint a pseudo-entry.
     """
-    manifest_path = data.get("manifest_path")
-    if isinstance(manifest_path, str) and manifest_path.strip():
-        manifest = Path(manifest_path).resolve()
-    else:
-        manifest = (workspace_root / "Cargo.toml").resolve()
-        if not manifest.is_file():
-            return None
-    if not manifest.is_relative_to(scan_root):
+    manifest = _manifest_for_spanless_entry(data, workspace_root)
+    if manifest is None or not manifest.is_relative_to(scan_root):
         return None
     rendered = str(message.get("rendered") or message.get("message") or "").strip()
     summary = _diagnostic_summary(rendered, code, fallback="spanless diagnostic")
     digest = hashlib.sha1(summary.encode("utf-8")).hexdigest()[:10]
-    detail: dict[str, Any] = {"line": 1, "spanless": True}
-    if code:
-        detail["code"] = code
-        detail["kind"] = code
     return {
         "file": manifest.relative_to(scan_root).as_posix(),
         "line": 1,
         "message": summary,
-        "detail": detail,
+        "detail": _spanless_detail(code),
         "id": f"{code or 'spanless'}@{digest}",
     }

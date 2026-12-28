@@ -11,8 +11,6 @@ that forces the normalization to live in the caller.
 
 from __future__ import annotations
 
-import importlib.util
-import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,26 +23,10 @@ from amussis.languages.python.detectors import unused as unused_mod
 from amussis.languages.python.detectors.ruff_smells import detect_with_ruff_smells
 from amussis.languages.python.detectors.unused import detect_unused
 from amussis.languages.python.phases import phase_unused
+from amussis.languages.python.tests._ruff_availability import RUFF_AVAILABLE
+from amussis.languages.python.tests._ruff_support import unused_project, write_py
 
-_RUFF_AVAILABLE = (
-    shutil.which("ruff") is not None or importlib.util.find_spec("ruff") is not None
-)
-pytestmark = pytest.mark.skipif(not _RUFF_AVAILABLE, reason="ruff not installed")
-
-
-def _py(project: Path, relative: str, code: str) -> Path:
-    target = project / relative
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(code)
-    return target
-
-
-def _unused_project(project: Path) -> Path:
-    """A tree where every file has an unused import."""
-    _py(project, "app.py", "import sys\n\nprint('app')\n")
-    _py(project, "core.py", "import sys\n\nprint('core')\n")
-    _py(project, "billing/core.py", "import os\n\nprint('billing')\n")
-    return project
+pytestmark = pytest.mark.skipif(not RUFF_AVAILABLE, reason="ruff not installed")
 
 
 def _files(entries: list[dict]) -> list[str]:
@@ -71,7 +53,7 @@ def test_dir_glob_exclusion_drops_absolute_ruff_findings(tmp_path: Path) -> None
     which only matches project-relative paths, so ``billing/core.py`` was
     re-reported as unused on every scan.
     """
-    project = _unused_project(tmp_path)
+    project = unused_project(tmp_path)
     billing = project / "billing"
 
     with runtime_scope(RuntimeContext(project_root=project)):
@@ -91,7 +73,7 @@ def test_exact_name_exclusion_still_matches_at_any_depth(tmp_path: Path) -> None
     ``billing/core.py`` at any depth, even though the tool reported them as
     absolute paths.
     """
-    project = _unused_project(tmp_path)
+    project = unused_project(tmp_path)
 
     with runtime_scope(RuntimeContext(project_root=project)):
         set_exclusions(["core.py"])
@@ -109,8 +91,8 @@ def test_nested_scan_path_anchors_exclusions_at_project_root(tmp_path: Path) -> 
     ``billing/core.py`` and leak the finding.
     """
     project = tmp_path
-    _py(project, "src/app.py", "import sys\n\nprint('app')\n")
-    _py(project, "src/billing/core.py", "import os\n\nprint('billing')\n")
+    write_py(project, "src/app.py", "import sys\n\nprint('app')\n")
+    write_py(project, "src/billing/core.py", "import os\n\nprint('billing')\n")
 
     with runtime_scope(RuntimeContext(project_root=project)):
         set_exclusions(["src/billing/*"])
@@ -130,7 +112,7 @@ def test_relative_scan_path_still_matches_dir_glob(tmp_path: Path) -> None:
     no-op; measured ruff spelling is absolute for both ``.`` and an absolute
     target.
     """
-    project = _unused_project(tmp_path)
+    project = unused_project(tmp_path)
 
     with runtime_scope(RuntimeContext(project_root=project)):
         set_exclusions(["billing/*"])
@@ -148,7 +130,7 @@ def test_exclusion_filter_also_applies_to_pyflakes_entries(
     Stubs stand at the linter seam; the assertion is on the retained entry set,
     so a filter that only handled ruff output fails here.
     """
-    project = _unused_project(tmp_path)
+    project = unused_project(tmp_path)
     billing_entry = {
         "file": str(project / "billing" / "core.py"),
         "line": 1,
@@ -184,7 +166,7 @@ def test_unused_potential_is_the_discovery_population(tmp_path: Path) -> None:
     the tool's own walk (which reports the excluded file) would leave it at 3
     and reweight a correct finding set.
     """
-    project = _unused_project(tmp_path)
+    project = unused_project(tmp_path)
     lang = SimpleNamespace(zone_map=None)
 
     with runtime_scope(RuntimeContext(project_root=project)):
@@ -217,8 +199,8 @@ def test_ruff_smells_drops_dir_glob_excluded_absolute_paths(
     buggy the same way and must not be re-emitted.
     """
     project = tmp_path
-    _py(project, "app.py", "x = 1\nif x == None:\n    pass\n")
-    _py(project, "billing/core.py", "try:\n    x = 1\nexcept:\n    pass\n")
+    write_py(project, "app.py", "x = 1\nif x == None:\n    pass\n")
+    write_py(project, "billing/core.py", "try:\n    x = 1\nexcept:\n    pass\n")
     billing = project / "billing"
 
     with runtime_scope(RuntimeContext(project_root=project)):
@@ -238,8 +220,8 @@ def test_ruff_smells_nested_scan_anchors_exclusions_at_project_root(
 ) -> None:
     """A nested scan keeps the project-relative exclusion spelling."""
     project = tmp_path
-    _py(project, "src/app.py", "x = 1\nif x == None:\n    pass\n")
-    _py(project, "src/billing/core.py", "try:\n    x = 1\nexcept:\n    pass\n")
+    write_py(project, "src/app.py", "x = 1\nif x == None:\n    pass\n")
+    write_py(project, "src/billing/core.py", "try:\n    x = 1\nexcept:\n    pass\n")
 
     with runtime_scope(RuntimeContext(project_root=project)):
         set_exclusions(["src/billing/*"])

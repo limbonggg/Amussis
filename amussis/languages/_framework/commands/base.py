@@ -7,7 +7,6 @@ Language-specific commands with unique display logic stay in their own modules.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -18,18 +17,15 @@ from amussis.engine.detectors import complexity as complexity_detector
 from amussis.engine.detectors import large as large_detector
 from amussis.engine.detectors import naming as naming_detector
 from amussis.engine.detectors import single_use as single_use_detector
+from amussis.languages._framework.commands._shared import (
+    emit_json_envelope,
+    set_module,
+)
 
 if TYPE_CHECKING:
     import argparse
 
     from amussis.engine.detectors.base import ComplexitySignal
-
-
-def _set_module(fn: Callable[..., Any], module_name: str | None) -> Callable[..., Any]:
-    """Set fn.__module__ from an explicit module name (no frame introspection)."""
-    if module_name is not None:
-        fn.__module__ = module_name
-    return fn
 
 
 def make_cmd_large(
@@ -56,7 +52,7 @@ def make_cmd_large(
             row_fn=lambda e: [rel(e["file"]), str(e["loc"])],
         )
 
-    return _set_module(cmd_large, module_name)
+    return set_module(cmd_large, module_name)
 
 
 def make_cmd_complexity(
@@ -90,7 +86,7 @@ def make_cmd_complexity(
             ],
         )
 
-    return _set_module(cmd_complexity, module_name)
+    return set_module(cmd_complexity, module_name)
 
 
 def make_cmd_single_use(
@@ -115,7 +111,7 @@ def make_cmd_single_use(
             row_fn=lambda e: [rel(e["file"]), str(e["loc"]), e["sole_importer"]],
         )
 
-    return _set_module(cmd_single_use, module_name)
+    return set_module(cmd_single_use, module_name)
 
 
 def make_cmd_passthrough(
@@ -146,7 +142,7 @@ def make_cmd_passthrough(
             ],
         )
 
-    return _set_module(cmd_passthrough, module_name)
+    return set_module(cmd_passthrough, module_name)
 
 
 def make_cmd_naming(
@@ -187,7 +183,7 @@ def make_cmd_naming(
             ],
         )
 
-    return _set_module(cmd_naming, module_name)
+    return set_module(cmd_naming, module_name)
 
 
 def make_cmd_facade(
@@ -200,16 +196,11 @@ def make_cmd_facade(
     def cmd_facade(args: argparse.Namespace) -> None:
         graph = build_dep_graph_fn(Path(args.path))
         entries, _ = detect_facades_fn(graph)
-        if getattr(args, "json", False):
-            print(
-                json.dumps(
-                    {
-                        "count": len(entries),
-                        "entries": [{**e, "file": rel(e["file"])} for e in entries],
-                    },
-                    indent=2,
-                )
-            )
+        if emit_json_envelope(
+            args,
+            entries,
+            map_entry=lambda e: {**e, "file": rel(e["file"])},
+        ):
             return
         if not entries:
             print(colorize("\nNo re-export facades found.", "green"))
@@ -238,7 +229,7 @@ def make_cmd_facade(
             ]
             print_table(["Directory", "Files", "Importers"], rows, [50, 6, 9])
 
-    return _set_module(cmd_facade, module_name)
+    return set_module(cmd_facade, module_name)
 
 
 def make_cmd_smells(
@@ -254,8 +245,7 @@ def make_cmd_smells(
 
     def cmd_smells(args: argparse.Namespace) -> None:
         entries, _ = detect_smells_fn(Path(args.path))
-        if getattr(args, "json", False):
-            print(json.dumps({"count": len(entries), "entries": entries}, indent=2))
+        if emit_json_envelope(args, entries):
             return
         if not entries:
             print(colorize("No code smells detected.", "green"))
@@ -287,7 +277,7 @@ def make_cmd_smells(
             for m in e["matches"][:10]:
                 print(f"    {rel(m['file'])}:{m['line']}  {m['content'][:60]}")
 
-    return _set_module(cmd_smells, module_name)
+    return set_module(cmd_smells, module_name)
 
 
 __all__ = [

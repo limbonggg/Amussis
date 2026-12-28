@@ -129,13 +129,31 @@ def _refactor_lanes(
     return lanes
 
 
-def compute_lanes(
-    actions: list[ActionItem],
+def _make_lane(
+    lane_actions: list[ActionItem],
     files_by_detector: dict[str, set[str]],
-) -> dict[str, LaneInfo]:
-    """Partition actions into parallelizable work lanes."""
-    lanes: dict[str, LaneInfo] = {}
+    *,
+    automation: str,
+) -> LaneInfo:
+    return {
+        "actions": [action["priority"] for action in lane_actions],
+        "file_count": len(_files_for_actions(lane_actions, files_by_detector)),
+        "total_impact": round(
+            sum(action.get("impact", 0) for action in lane_actions), 1
+        ),
+        "automation": automation,
+        "run_first": False,
+    }
 
+
+def _partition_actions(
+    actions: list[ActionItem],
+) -> tuple[
+    list[ActionItem],
+    list[ActionItem],
+    list[ActionItem],
+    list[ActionItem],
+]:
     cleanup_actions = _cleanup_lane_actions(
         [action for action in actions if action.get("type") == "auto_fix"]
     )
@@ -148,7 +166,38 @@ def compute_lanes(
         for action in actions
         if action.get("type") not in {"auto_fix", "reorganize", "debt_review"}
     ]
+    return cleanup_actions, reorganize_actions, debt_actions, refactor_actions
 
+
+def _mark_cleanup_first(
+    lanes: dict[str, LaneInfo],
+    actions: list[ActionItem],
+    files_by_detector: dict[str, set[str]],
+    cleanup_files: set[str],
+) -> None:
+    for lane_name, lane in lanes.items():
+        if lane_name == "cleanup":
+            continue
+        lane_files = _files_for_actions(
+            (action for action in actions if action["priority"] in lane["actions"]),
+            files_by_detector,
+        )
+        if cleanup_files & lane_files:
+            lanes["cleanup"]["run_first"] = True
+            break
+
+
+def compute_lanes(
+    actions: list[ActionItem],
+    files_by_detector: dict[str, set[str]],
+) -> dict[str, LaneInfo]:
+    """Partition actions into parallelizable work lanes."""
+    lanes: dict[str, LaneInfo] = {}
+    cleanup_actions, reorganize_actions, debt_actions, refactor_actions = (
+        _partition_actions(actions)
+    )
+
+    cleanup_files: set[str] = set()
     if cleanup_actions:
         cleanup_files = _files_for_actions(cleanup_actions, files_by_detector)
         lanes["cleanup"] = {
@@ -162,17 +211,9 @@ def compute_lanes(
         }
 
     if reorganize_actions:
-        lanes["restructure"] = {
-            "actions": [action["priority"] for action in reorganize_actions],
-            "file_count": len(
-                _files_for_actions(reorganize_actions, files_by_detector)
-            ),
-            "total_impact": round(
-                sum(action.get("impact", 0) for action in reorganize_actions), 1
-            ),
-            "automation": "manual",
-            "run_first": False,
-        }
+        lanes["restructure"] = _make_lane(
+            reorganize_actions, files_by_detector, automation="manual"
+        )
 
     if refactor_actions:
         lanes.update(_refactor_lanes(refactor_actions, files_by_detector))
@@ -187,16 +228,7 @@ def compute_lanes(
         }
 
     if "cleanup" in lanes:
-        for lane_name, lane in lanes.items():
-            if lane_name == "cleanup":
-                continue
-            lane_files = _files_for_actions(
-                (action for action in actions if action["priority"] in lane["actions"]),
-                files_by_detector,
-            )
-            if cleanup_files & lane_files:
-                lanes["cleanup"]["run_first"] = True
-                break
+        _mark_cleanup_first(lanes, actions, files_by_detector, cleanup_files)
 
     return lanes
 

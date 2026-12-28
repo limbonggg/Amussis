@@ -7,25 +7,11 @@ import pytest
 from amussis.languages._framework.base.types import DetectorPhase, LangConfig
 from amussis.languages._framework.contract_validation import validate_lang_contract
 from amussis.languages._framework.generic_support import capabilities
+from amussis.tests.lang.common._config_kwargs import lang_config_kwargs
 
 
 def _good_config(name: str = "dummy") -> LangConfig:
-    return LangConfig(
-        name=name,
-        extensions=[".dm"],
-        exclusions=[],
-        default_src=".",
-        build_dep_graph=lambda _p: {},
-        entry_patterns=[],
-        barrel_names=set(),
-        phases=[DetectorPhase("phase", lambda _p, _l: ([], {}))],
-        fixers={},
-        detect_commands={"deps": lambda _a: None},
-        extract_functions=lambda _p: [],
-        file_finder=lambda _p: [],
-        detect_markers=["dummy.toml"],
-        zone_rules=[object()],
-    )
+    return LangConfig(**lang_config_kwargs(name=name))
 
 
 def test_validate_lang_contract_accepts_valid_minimum():

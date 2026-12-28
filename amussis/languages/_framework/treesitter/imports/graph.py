@@ -58,6 +58,119 @@ def _path_identity(path: Path) -> str:
     return os.path.normcase(str(path))
 
 
+def _file_keys_by_path(file_paths_by_key: dict[str, Path]) -> dict[str, str]:
+    file_keys_by_path: dict[str, str] = {}
+    for filepath, resolved_path in file_paths_by_key.items():
+        identity = _path_identity(resolved_path)
+        previous_key = file_keys_by_path.get(identity)
+        if previous_key is not None and previous_key != filepath:
+            raise ValueError(
+                "Tree-sitter dependency graph received duplicate paths "
+                f"{previous_key!r} and {filepath!r} for {resolved_path}"
+            )
+        file_keys_by_path[identity] = filepath
+    return file_keys_by_path
+
+
+def _node_text(node) -> str:
+    raw_text = node.text
+    if isinstance(raw_text, bytes):
+        return raw_text.decode("utf-8", errors="replace")
+    return str(raw_text)
+
+
+def _captured_import_text(captures) -> str | None:
+    path_node = _unwrap_node(captures.get("path"))
+    if not path_node:
+        return None
+    import_text = _node_text(path_node).strip("\"'`")
+    prefix_node = _unwrap_node(captures.get("prefix"))
+    if prefix_node is not None:
+        prefix_text = _node_text(prefix_node).strip("\"'`")
+        import_text = f"{prefix_text}\\{import_text}"
+    return import_text
+
+
+def _resolve_import_target(
+    captures,
+    source_path: Path,
+    scan_path: Path,
+    resolve_import: Callable[[str, str, str], str | None],
+    file_keys_by_path: dict[str, str],
+) -> str | None:
+    import_text = _captured_import_text(captures)
+    if import_text is None:
+        return None
+    resolved = resolve_import(import_text, str(source_path), str(scan_path))
+    if resolved is None:
+        return None
+    return file_keys_by_path.get(
+        _path_identity(_import_path(resolved, scan_path))
+    )
+
+
+def _add_host_imports(
+    graph: dict[str, dict[str, Any]],
+    filepath: str,
+    source_path: Path,
+    tree,
+    query,
+    resolve_import: Callable[[str, str, str], str | None],
+    scan_path: Path,
+    file_keys_by_path: dict[str, str],
+) -> None:
+    matches = _run_query(query, tree.root_node)
+    for _pattern_idx, captures in matches:
+        target = _resolve_import_target(
+            captures, source_path, scan_path, resolve_import, file_keys_by_path
+        )
+        if target is None:
+            continue
+        graph[filepath]["imports"].add(target)
+        if target in graph:
+            graph[target]["importers"].add(filepath)
+
+
+def _index_host_files(
+    file_list: list[str],
+    parser,
+    spec: TreeSitterLangSpec,
+    query,
+    file_paths_by_key: dict[str, Path],
+    graph: dict[str, dict[str, Any]],
+    file_keys_by_path: dict[str, str],
+    scan_path: Path,
+    resolve_import: Callable[[str, str, str], str | None],
+) -> dict[str, PhpClassSymbols]:
+    php_symbols: dict[str, PhpClassSymbols] = {}
+    for filepath in file_list:
+        source_path = file_paths_by_key[filepath]
+        cached = get_or_parse_tree(str(source_path), parser, spec.grammar)
+        if cached is None:
+            continue
+        _source, tree = cached
+        if spec.grammar == "php":
+            php_symbols[filepath] = collect_php_class_symbols(tree.root_node)
+            continue
+        _add_host_imports(
+            graph,
+            filepath,
+            source_path,
+            tree,
+            query,
+            resolve_import,
+            scan_path,
+            file_keys_by_path,
+        )
+    return php_symbols
+
+
+def _finalize_graph(graph: dict[str, dict[str, Any]]) -> None:
+    for data in graph.values():
+        data["import_count"] = len(data["imports"])
+        data["importer_count"] = len(data["importers"])
+
+
 def ts_build_dep_graph(
     path: Path,
     spec: TreeSitterLangSpec,
@@ -95,7 +208,10 @@ def ts_build_dep_graph(
     Imports that do not resolve to a scanned host file are skipped one by one:
     a framework file with one odd specifier still contributes its other edges.
     """
-    if not spec.import_query or not spec.resolve_import:
+    if not spec.import_query:
+        return {}
+    resolve_import = spec.resolve_import
+    if resolve_import is None:
         return {}
 
     parser, language = _get_parser(spec.grammar)
@@ -108,74 +224,22 @@ def ts_build_dep_graph(
 
     scan_path = path.resolve()
     file_paths_by_key = {filepath: _source_path(filepath) for filepath in file_list}
-    file_keys_by_path: dict[str, str] = {}
-    for filepath, resolved_path in file_paths_by_key.items():
-        identity = _path_identity(resolved_path)
-        previous_key = file_keys_by_path.get(identity)
-        if previous_key is not None and previous_key != filepath:
-            raise ValueError(
-                "Tree-sitter dependency graph received duplicate paths "
-                f"{previous_key!r} and {filepath!r} for {resolved_path}"
-            )
-        file_keys_by_path[identity] = filepath
+    file_keys_by_path = _file_keys_by_path(file_paths_by_key)
     graph: dict[str, dict[str, Any]] = {}
-    php_symbols: dict[str, PhpClassSymbols] = {}
-
     for f in file_list:
         graph[f] = {"imports": set(), "importers": set()}
 
-    for filepath in file_list:
-        source_path = file_paths_by_key[filepath]
-        cached = get_or_parse_tree(str(source_path), parser, spec.grammar)
-        if cached is None:
-            continue
-        _source, tree = cached
-        if spec.grammar == "php":
-            php_symbols[filepath] = collect_php_class_symbols(tree.root_node)
-            continue
-        matches = _run_query(query, tree.root_node)
-
-        for _pattern_idx, captures in matches:
-            path_node = _unwrap_node(captures.get("path"))
-            if not path_node:
-                continue
-
-            raw_text = path_node.text
-            import_text = (
-                raw_text.decode("utf-8", errors="replace")
-                if isinstance(raw_text, bytes)
-                else str(raw_text)
-            )
-
-            import_text = import_text.strip("\"'`")
-
-            prefix_node = _unwrap_node(captures.get("prefix"))
-            if prefix_node is not None:
-                prefix_raw = prefix_node.text
-                prefix_text = (
-                    prefix_raw.decode("utf-8", errors="replace")
-                    if isinstance(prefix_raw, bytes)
-                    else str(prefix_raw)
-                ).strip("\"'`")
-                import_text = f"{prefix_text}\\{import_text}"
-
-            resolved = spec.resolve_import(
-                import_text, str(source_path), str(scan_path)
-            )
-            if resolved is None:
-                continue
-
-            resolved_key = file_keys_by_path.get(
-                _path_identity(_import_path(resolved, scan_path))
-            )
-            if resolved_key is None:
-                continue
-
-            target = resolved_key
-
-            graph[filepath]["imports"].add(target)
-            if target in graph:
-                graph[target]["importers"].add(filepath)
+    php_symbols = _index_host_files(
+        file_list,
+        parser,
+        spec,
+        query,
+        file_paths_by_key,
+        graph,
+        file_keys_by_path,
+        scan_path,
+        resolve_import,
+    )
 
     if php_symbols:
         add_php_class_reference_edges(graph, php_symbols)
@@ -191,11 +255,48 @@ def ts_build_dep_graph(
             path=path,
         )
 
-    for data in graph.values():
-        data["import_count"] = len(data["imports"])
-        data["importer_count"] = len(data["importers"])
-
+    _finalize_graph(graph)
     return graph
+
+def _framework_files(
+    path: Path,
+    framework_extensions: tuple[str, ...],
+    framework_file_finder: Callable[[Path], list[str]] | None,
+) -> list[str]:
+    if framework_file_finder is not None:
+        return framework_file_finder(path)
+    return find_source_files(path, list(framework_extensions))
+
+
+def _add_framework_import_match(
+    match,
+    importer_path: Path,
+    importer: str,
+    *,
+    resolve_import,
+    scan_path: Path,
+    file_keys_by_path: dict[str, str],
+    graph: dict[str, dict[str, Any]],
+) -> None:
+    try:
+        resolved = resolve_import(match.group(1), str(importer_path), str(scan_path))
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        logger.debug(
+            "tree-sitter framework import resolution failed for %s in %s: %s",
+            match.group(1),
+            importer_path,
+            exc,
+        )
+        return
+    if resolved is None:
+        return
+    host_key = file_keys_by_path.get(
+        _path_identity(_import_path(resolved, scan_path))
+    )
+    if host_key is None:
+        return
+    graph[host_key]["importers"].add(importer)
+
 
 def _add_framework_importers(
     *,
@@ -230,10 +331,9 @@ def _add_framework_importers(
     if resolve_import is None:
         return
 
-    if framework_file_finder is not None:
-        framework_files = framework_file_finder(path)
-    else:
-        framework_files = find_source_files(path, list(framework_extensions))
+    framework_files = _framework_files(
+        path, framework_extensions, framework_file_finder
+    )
 
     for framework_file in sorted(set(framework_files)):
         importer_path = _source_path(framework_file)
@@ -244,27 +344,15 @@ def _add_framework_importers(
             importer_path
         )
         for match in _FRAMEWORK_IMPORT_RE.finditer(content):
-            try:
-                resolved = resolve_import(
-                    match.group(1), str(importer_path), str(scan_path)
-                )
-            except (OSError, ValueError, TypeError, AttributeError) as exc:
-                logger.debug(
-                    "tree-sitter framework import resolution failed for %s "
-                    "in %s: %s",
-                    match.group(1),
-                    importer_path,
-                    exc,
-                )
-                continue
-            if resolved is None:
-                continue
-            host_key = file_keys_by_path.get(
-                _path_identity(_import_path(resolved, scan_path))
+            _add_framework_import_match(
+                match,
+                importer_path,
+                importer,
+                resolve_import=resolve_import,
+                scan_path=scan_path,
+                file_keys_by_path=file_keys_by_path,
+                graph=graph,
             )
-            if host_key is None:
-                continue
-            graph[host_key]["importers"].add(importer)
 
 def make_ts_dep_builder(
     spec: TreeSitterLangSpec,

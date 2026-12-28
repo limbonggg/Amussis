@@ -54,16 +54,45 @@ def _detector_imports_in(source: str) -> list[str]:
     return modules
 
 
-def _registers_shared_factory(
-    phase_file: Path, detector: str, *, languages_dir: Path
-) -> bool:
-    """Whether the phase file's language registers the shared factory for *detector*."""
+def _matching_exclusive_detectors(imp: str) -> list[str]:
+    return [
+        detector
+        for detector in EXCLUSIVE_DETECTOR_MODULES
+        if imp == detector or imp.startswith(f"{detector}.")
+    ]
+
+
+def _language_init_source(
+    phase_file: Path, languages_dir: Path, init_sources: dict[str, str | None]
+) -> str | None:
+    """Read and cache the phase file's language ``__init__.py`` source."""
     language = phase_file.relative_to(languages_dir).parts[0]
-    init_file = languages_dir / language / "__init__.py"
-    if not init_file.is_file():
-        return False
-    factory_name = _FACTORY_CALL_NAME_BY_DETECTOR[detector]
-    return f"{factory_name}(" in init_file.read_text()
+    if language not in init_sources:
+        init_file = languages_dir / language / "__init__.py"
+        init_sources[language] = (
+            init_file.read_text() if init_file.is_file() else None
+        )
+    return init_sources[language]
+
+
+def _violations_for_phase_file(
+    phase_file: Path,
+    languages_dir: Path,
+    init_sources: dict[str, str | None],
+) -> list[str]:
+    violations: list[str] = []
+    rel = phase_file.relative_to(languages_dir.parent).as_posix()
+    imports = _detector_imports_in(phase_file.read_text())
+    matched = [(imp, _matching_exclusive_detectors(imp)) for imp in imports]
+    if not any(detectors for _, detectors in matched):
+        return violations
+    init_source = _language_init_source(phase_file, languages_dir, init_sources)
+    for imp, detectors in matched:
+        for detector in detectors:
+            factory_name = _FACTORY_CALL_NAME_BY_DETECTOR[detector]
+            if init_source is not None and f"{factory_name}(" in init_source:
+                violations.append(f"{rel} imports '{imp}'")
+    return violations
 
 
 def _violations_in(languages_dir: Path) -> tuple[list[Path], list[str]]:
@@ -71,17 +100,12 @@ def _violations_in(languages_dir: Path) -> tuple[list[Path], list[str]]:
     phase_files = sorted(
         p for p in languages_dir.rglob("phases*.py") if "_framework" not in p.parts
     )
-    violations = []
+    violations: list[str] = []
+    init_sources: dict[str, str | None] = {}
     for phase_file in phase_files:
-        for imp in _detector_imports_in(phase_file.read_text()):
-            for detector in EXCLUSIVE_DETECTOR_MODULES:
-                if imp != detector and not imp.startswith(f"{detector}."):
-                    continue
-                if _registers_shared_factory(
-                    phase_file, detector, languages_dir=languages_dir
-                ):
-                    rel = phase_file.relative_to(languages_dir.parent).as_posix()
-                    violations.append(f"{rel} imports '{imp}'")
+        violations.extend(
+            _violations_for_phase_file(phase_file, languages_dir, init_sources)
+        )
     return phase_files, violations
 
 

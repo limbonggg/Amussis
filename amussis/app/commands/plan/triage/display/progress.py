@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from amussis.app.commands.helpers.issue_id_display import short_issue_id
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.engine.plan_triage import (
     dispositioned_skip_ids,
     triage_coverage,
 )
-from amussis.base.output.terminal import colorize, safe_display
+from amussis.base.output.terminal import colorize
 from amussis.base.coercions import coerce_mapping
 from .primitives import unclustered_issue_ids
+from .rows import active_cluster_row, print_unclustered_issue_rows
 
 
 def _print_progress(plan: dict, open_issues: dict) -> None:
@@ -32,25 +32,7 @@ def _print_active_clusters(clusters: dict[str, dict]) -> None:
         return
     print(colorize("\n  Current clusters:", "cyan"))
     for name, cluster in active_clusters.items():
-        count = len(cluster_issue_ids(cluster))
-        desc = cluster.get("description") or ""
-        tag_str = _cluster_tag_summary(cluster)
-        desc_str = f" - {safe_display(desc, limit=0)}" if desc else ""
-        print(f"    {safe_display(name, limit=0)}: {count} items{tag_str}{desc_str}")
-
-
-def _cluster_tag_summary(cluster: dict) -> str:
-    """Build compact tag summary for one cluster row."""
-    steps = cluster.get("action_steps", [])
-    auto = cluster.get("auto", False)
-    tags: list[str] = []
-    tags.append("auto" if auto else "manual")
-    tags.append("desc" if cluster.get("description") else "no desc")
-    if steps:
-        tags.append(f"{len(steps)} steps")
-    elif not auto:
-        tags.append("no steps")
-    return f" [{', '.join(tags)}]"
+        print(active_cluster_row(name, cluster, separator=" - ", include_manual=True))
 
 
 def _print_unclustered_issues(
@@ -61,20 +43,7 @@ def _print_unclustered_issues(
     """Print unclustered issues summary or all-clustered confirmation."""
     if unclustered:
         print(colorize(f"\n  {len(unclustered)} issues not yet in a cluster:", "yellow"))
-        for issue_id in unclustered[:10]:
-            issue = open_issues[issue_id]
-            dim = (
-                (coerce_mapping(issue.get("detail")) or {}).get("dimension", "")
-                if isinstance(issue.get("detail"), dict)
-                else ""
-            )
-            short = safe_display(short_issue_id(issue_id), limit=0)
-            print(
-                f"    [{short}] [{safe_display(dim, limit=0)}] "
-                f"{safe_display(issue.get('summary', ''), limit=0)}"
-            )
-        if len(unclustered) > 10:
-            print(colorize(f"    ... and {len(unclustered) - 10} more", "dim"))
+        print_unclustered_issue_rows(unclustered, open_issues)
         return
     if open_issues:
         organized, total, _ = triage_coverage(plan, open_review_ids=set(open_issues.keys()))

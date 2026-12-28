@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import subprocess
@@ -13,7 +14,10 @@ from pathlib import Path
 import pytest
 
 from amussis.base import process_runner as runner_mod
+from amussis.base.log_fallbacks import log_best_effort_failure
 from amussis.base.process_runner import run_bounded
+
+logger = logging.getLogger(__name__)
 
 _FAKE_KILL_RETURN = -9
 
@@ -250,11 +254,9 @@ def _pid_dead(pid: int) -> bool:
         except OSError:
             time.sleep(0.05)
             continue
-        try:
-            if stat.rsplit(")", 1)[-1].split()[0] == "Z":
-                return True
-        except IndexError:
-            pass
+        fields = stat.rsplit(")", 1)[-1].split()
+        if fields and fields[0] == "Z":
+            return True
         time.sleep(0.05)
     return False
 
@@ -278,6 +280,50 @@ def test_pid_dead_treats_missing_procfs_as_unknown(monkeypatch) -> None:
     assert len(calls) == 3
 
 
+def _send_sigint_when_ready(child_pid_file: Path, grandchild_pid_file: Path) -> None:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if child_pid_file.exists() and grandchild_pid_file.exists():
+            time.sleep(0.2)
+            os.kill(os.getpid(), signal.SIGINT)
+            return
+        time.sleep(0.05)
+
+
+def _read_process_pid(pid_file: Path) -> int | None:
+    try:
+        return int(pid_file.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _kill_sigint_processes(child_pid: int | None, grandchild_pid: int | None) -> None:
+    # Cleanup only after the dead checks: the grandchild shares the
+    # child's session group (pgid == child pid), so group-kill the
+    # child and direct-kill both; a survivor fails below, unmasked.
+    if child_pid is not None:
+        try:
+            os.killpg(child_pid, signal.SIGKILL)
+        except OSError as exc:
+            log_best_effort_failure(logger, "kill child process group", exc)
+    for pid in (child_pid, grandchild_pid):
+        if pid is not None:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError as exc:
+                log_best_effort_failure(logger, "kill child process", exc)
+
+
+def _sigint_child_dead_state(
+    child_pid_file: Path, grandchild_pid_file: Path
+) -> tuple[bool, bool, int | None, int | None]:
+    child_pid = _read_process_pid(child_pid_file)
+    grandchild_pid = _read_process_pid(grandchild_pid_file)
+    child_dead = child_pid is not None and _pid_dead(child_pid)
+    grandchild_dead = grandchild_pid is not None and _pid_dead(grandchild_pid)
+    return child_dead, grandchild_dead, child_pid, grandchild_pid
+
+
 def test_sigint_terminates_child_and_grandchild(tmp_path: Path) -> None:
     """Real SIGINT during a wait kills the own-session child and grandchild."""
     if os.name == "nt":
@@ -297,16 +343,11 @@ def test_sigint_terminates_child_and_grandchild(tmp_path: Path) -> None:
         "time.sleep(60)\n"
     )
 
-    def _send_sigint_when_ready() -> None:
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            if child_pid_file.exists() and grandchild_pid_file.exists():
-                time.sleep(0.2)
-                os.kill(os.getpid(), signal.SIGINT)
-                return
-            time.sleep(0.05)
-
-    timer = threading.Thread(target=_send_sigint_when_ready, daemon=True)
+    timer = threading.Thread(
+        target=_send_sigint_when_ready,
+        args=(child_pid_file, grandchild_pid_file),
+        daemon=True,
+    )
     timer.start()
     try:
         with pytest.raises(KeyboardInterrupt):
@@ -325,30 +366,10 @@ def test_sigint_terminates_child_and_grandchild(tmp_path: Path) -> None:
     finally:
         timer.join(timeout=5)
 
-    def _read_pid(pid_file: Path) -> int | None:
-        try:
-            return int(pid_file.read_text())
-        except (OSError, ValueError):
-            return None
-
-    child_pid = _read_pid(child_pid_file)
-    grandchild_pid = _read_pid(grandchild_pid_file)
-    child_dead = child_pid is not None and _pid_dead(child_pid)
-    grandchild_dead = grandchild_pid is not None and _pid_dead(grandchild_pid)
-    # Cleanup only after the dead checks: the grandchild shares the
-    # child's session group (pgid == child pid), so group-kill the
-    # child and direct-kill both; a survivor fails below, unmasked.
-    if child_pid is not None:
-        try:
-            os.killpg(child_pid, signal.SIGKILL)
-        except OSError:
-            pass
-    for pid in (child_pid, grandchild_pid):
-        if pid is not None:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
+    child_dead, grandchild_dead, child_pid, grandchild_pid = _sigint_child_dead_state(
+        child_pid_file, grandchild_pid_file
+    )
+    _kill_sigint_processes(child_pid, grandchild_pid)
     assert child_dead
     assert grandchild_dead
 
@@ -498,17 +519,6 @@ def test_sigterm_terminates_child_and_grandchild(tmp_path: Path) -> None:
     grandchild_pid = _read_pid(grandchild_pid_file)
     child_dead = child_pid is not None and _pid_dead(child_pid)
     grandchild_dead = grandchild_pid is not None and _pid_dead(grandchild_pid)
-    sigkill = getattr(signal, "SIGKILL", 9)
-    if child_pid is not None:
-        try:
-            os.killpg(child_pid, sigkill)
-        except OSError:
-            pass
-    for pid in (child_pid, grandchild_pid):
-        if pid is not None:
-            try:
-                os.kill(pid, sigkill)
-            except OSError:
-                pass
+    _kill_sigint_processes(child_pid, grandchild_pid)
     assert child_dead
     assert grandchild_dead

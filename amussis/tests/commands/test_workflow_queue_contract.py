@@ -1,13 +1,15 @@
 """CLI contracts for synthetic workflow actions and enumerable queue rows."""
 
-import json
 import sys
 from pathlib import Path
 
 from amussis import cli
 from amussis.app.commands.plan import queue_render
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._state.schema import empty_state
+from amussis.tests.commands._project_state_fixtures import (
+    scanned_state,
+    write_state,
+)
 
 
 RUN_SCAN_ID = "workflow::run-scan"
@@ -15,19 +17,7 @@ RUN_SCAN_ID = "workflow::run-scan"
 
 def _write_run_scan_project(root: Path) -> None:
     """Create a scanned project whose only next action is a post-flight scan."""
-    state_dir = root / ".amussis"
-    state_dir.mkdir(parents=True)
-    state = empty_state()
-    state["scan_metadata"] = {
-        "source": "scan",
-        "python": {
-            "scan_path": ".",
-            "last_scan": "2026-01-01T00:00:00+00:00",
-            "scan_count": 1,
-            "deferred_scans_since_boundary": 0,
-            "last_deferred_scan": None,
-        },
-    }
+    state = scanned_state(last_scan="2026-01-01T00:00:00+00:00")
     state["scan_count"] = 1
     state["last_scan"] = "2026-01-01T00:00:00+00:00"
 
@@ -41,7 +31,7 @@ def _write_run_scan_project(root: Path) -> None:
         "missing::src/a.py::x": {"issue_id": "missing::src/a.py::x"}
     }
     state["plan"] = plan
-    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    write_state(root, state)
 
 
 def _run_cli(monkeypatch, root: Path, argv: list[str]) -> int:

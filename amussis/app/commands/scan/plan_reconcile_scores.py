@@ -43,26 +43,41 @@ def _baseline_qualification(state: state_mod.StateModel) -> dict[str, object]:
     return {"partial_scope": True, "scope_qualification": qualification}
 
 
-def _seed_plan_start_scores(plan: dict[str, object], state: state_mod.StateModel) -> bool:
-    """Set plan_start_scores when beginning a new queue cycle."""
-    existing = plan.get("plan_start_scores")
+def _plan_start_scores_blocked(existing: object) -> bool:
     if existing is not None and not isinstance(existing, dict):
-        return False
-    if isinstance(existing, dict) and existing and not existing.get("reset"):
-        return False
-    scores = measured_score_snapshot(state)
-    if scores.strict is None:
-        return False
+        return True
+    return isinstance(existing, dict) and bool(existing) and not existing.get("reset")
+
+
+def _carry_previous_plan_start_scores(plan: dict[str, object], existing: object) -> None:
     if existing and isinstance(existing, dict) and not plan.get("previous_plan_start_scores"):
         plan["previous_plan_start_scores"] = dict(existing)
-    preserve_score_sentinel = "previous_plan_start_scores" in plan
-    plan["plan_start_scores"] = {
+
+
+def _plan_start_score_snapshot(
+    scores,
+    state: state_mod.StateModel,
+) -> dict[str, object]:
+    return {
         "strict": scores.strict,
         "overall": scores.overall,
         "objective": scores.objective,
         "verified": scores.verified,
         **_baseline_qualification(state),
     }
+
+
+def _seed_plan_start_scores(plan: dict[str, object], state: state_mod.StateModel) -> bool:
+    """Set plan_start_scores when beginning a new queue cycle."""
+    existing = plan.get("plan_start_scores")
+    if _plan_start_scores_blocked(existing):
+        return False
+    scores = measured_score_snapshot(state)
+    if scores.strict is None:
+        return False
+    _carry_previous_plan_start_scores(plan, existing)
+    preserve_score_sentinel = "previous_plan_start_scores" in plan
+    plan["plan_start_scores"] = _plan_start_score_snapshot(scores, state)
     if not preserve_score_sentinel:
         clear_score_communicated_sentinel(plan)
     clear_create_plan_sentinel(plan)

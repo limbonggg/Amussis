@@ -62,11 +62,14 @@ def _candidate_dimension(batch: dict[str, Any]) -> str | None:
     return dimension
 
 
-def _merge_issue_focuses(
-    focuses: list[dict[str, Any]],
-    dimensions: list[str],
-) -> dict[str, Any]:
-    """Union per-dimension historical focus slices for one family batch."""
+def _focus_item_key(issue: dict[str, Any]) -> str:
+    marker = issue.get("id")
+    if isinstance(marker, str) and marker:
+        return marker
+    return repr(issue)
+
+
+def _dedupe_focus_issues(focuses: list[dict[str, Any]]) -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
     seen: set[str] = set()
     for focus in focuses:
@@ -76,23 +79,120 @@ def _merge_issue_focuses(
         for issue in raw_issues:
             if not isinstance(issue, dict):
                 continue
-            marker = issue.get("id")
-            key = marker if isinstance(marker, str) and marker else repr(issue)
+            key = _focus_item_key(issue)
             if key in seen:
                 continue
             seen.add(key)
             issues.append(issue)
+    return issues
+
+
+def _focus_max_items(
+    focuses: list[dict[str, Any]], issues: list[dict[str, Any]]
+) -> int:
     limits = [
         focus["max_items"]
         for focus in focuses
         if _is_non_negative_int(focus.get("max_items"))
     ]
+    if limits:
+        return max(limits)
+    return len(issues)
+
+
+def _merge_issue_focuses(
+    focuses: list[dict[str, Any]],
+    dimensions: list[str],
+) -> dict[str, Any]:
+    """Union per-dimension historical focus slices for one family batch."""
+    issues = _dedupe_focus_issues(focuses)
     return {
         "dimensions": list(dimensions),
-        "max_items": max(limits) if limits else len(issues),
+        "max_items": _focus_max_items(focuses, issues),
         "selected_count": len(issues),
         "issues": issues,
     }
+
+
+def _non_empty_why(batch: dict[str, Any]) -> str | None:
+    why = batch.get("why")
+    if isinstance(why, str) and str(batch["why"]).strip():
+        return str(batch["why"]).strip()
+    return None
+
+
+def _family_why(
+    members: list[tuple[str, dict[str, Any]]], family: str
+) -> str:
+    whys: list[str] = []
+    for _dim, batch in members:
+        why = _non_empty_why(batch)
+        if why:
+            whys.append(why)
+    if whys:
+        return "; ".join(whys)
+    return f"{family} review"
+
+
+def _family_evidence_sections(
+    members: list[tuple[str, dict[str, Any]]],
+) -> tuple[dict[str, list], dict[str, Any], dict[str, str]]:
+    evidence_by_dimension: dict[str, list] = {}
+    truncated_by_dimension: dict[str, Any] = {}
+    error_by_dimension: dict[str, str] = {}
+    for dim, batch in members:
+        if "evidence_collector_error" in batch:
+            message = str(batch["evidence_collector_error"])
+            error_by_dimension[dim] = message[:_EVIDENCE_ERROR_MAX_CHARS]
+            continue
+        evidence = batch.get("evidence_files")
+        if isinstance(evidence, list):
+            evidence_by_dimension[dim] = list(evidence)
+            if "evidence_files_truncated" in batch:
+                truncated_by_dimension[dim] = batch["evidence_files_truncated"]
+    return evidence_by_dimension, truncated_by_dimension, error_by_dimension
+
+
+def _copy_present_key(
+    source: dict[str, Any], target: dict[str, Any], key: str
+) -> None:
+    if key in source:
+        target[key] = source[key]
+
+
+def _copy_concern_owner_fields(
+    merged: dict[str, Any], concern_owner: dict[str, Any] | None
+) -> None:
+    if concern_owner is None:
+        return
+    if "concern_signals" in concern_owner:
+        merged["concern_signals"] = concern_owner["concern_signals"]
+        _copy_present_key(concern_owner, merged, "concern_signal_count")
+        _copy_present_key(concern_owner, merged, "concern_signals_dropped")
+    _copy_present_key(concern_owner, merged, "judgment_finding_counts")
+    _copy_present_key(concern_owner, merged, "mechanical_finding_counts")
+
+
+def _concern_owner(
+    members: list[tuple[str, dict[str, Any]]],
+) -> dict[str, Any] | None:
+    return next(
+        (batch for dim, batch in members if dim == _CONCERN_BATCH_DIMENSION),
+        None,
+    )
+
+
+def _family_focus(
+    members: list[tuple[str, dict[str, Any]]], dimensions: list[str]
+) -> dict[str, Any] | None:
+    focuses = [
+        batch["historical_issue_focus"]
+        for _dim, batch in members
+        if isinstance(batch.get("historical_issue_focus"), dict)
+    ]
+    if not focuses:
+        return None
+    return _merge_issue_focuses(focuses, dimensions)
 
 
 def _merge_family_batches(
@@ -113,31 +213,16 @@ def _merge_family_batches(
     and no ``persona``, which is per-dimension attention shaping.
     """
     dimensions = [dim for dim, _batch in members]
-    whys = [
-        str(batch["why"]).strip()
-        for _dim, batch in members
-        if isinstance(batch.get("why"), str) and str(batch["why"]).strip()
-    ]
     merged: dict[str, Any] = {
         "name": family,
         "dimensions": dimensions,
-        "why": "; ".join(whys) if whys else f"{family} review",
+        "why": _family_why(members, family),
         "evidence_collector": family,
     }
 
-    evidence_by_dimension: dict[str, list] = {}
-    truncated_by_dimension: dict[str, Any] = {}
-    error_by_dimension: dict[str, str] = {}
-    for dim, batch in members:
-        if "evidence_collector_error" in batch:
-            message = str(batch["evidence_collector_error"])
-            error_by_dimension[dim] = message[:_EVIDENCE_ERROR_MAX_CHARS]
-            continue
-        evidence = batch.get("evidence_files")
-        if isinstance(evidence, list):
-            evidence_by_dimension[dim] = list(evidence)
-            if "evidence_files_truncated" in batch:
-                truncated_by_dimension[dim] = batch["evidence_files_truncated"]
+    evidence_by_dimension, truncated_by_dimension, error_by_dimension = (
+        _family_evidence_sections(members)
+    )
     if evidence_by_dimension:
         merged["evidence_by_dimension"] = evidence_by_dimension
     if truncated_by_dimension:
@@ -152,31 +237,90 @@ def _merge_family_batches(
     # one batch. No persona either: family siblings carry different
     # personas, and inheriting the first member's would mislabel the rest
     # in the scored packet (the blind packet drops the key regardless).
-    concern_owner = next(
-        (batch for dim, batch in members if dim == _CONCERN_BATCH_DIMENSION),
-        None,
-    )
-    if concern_owner is not None:
-        if "concern_signals" in concern_owner:
-            merged["concern_signals"] = concern_owner["concern_signals"]
-            if "concern_signal_count" in concern_owner:
-                merged["concern_signal_count"] = concern_owner["concern_signal_count"]
-            if "concern_signals_dropped" in concern_owner:
-                merged["concern_signals_dropped"] = concern_owner[
-                    "concern_signals_dropped"
-                ]
-        for key in ("judgment_finding_counts", "mechanical_finding_counts"):
-            if key in concern_owner:
-                merged[key] = concern_owner[key]
+    _copy_concern_owner_fields(merged, _concern_owner(members))
 
-    focuses = [
-        batch["historical_issue_focus"]
-        for _dim, batch in members
-        if isinstance(batch.get("historical_issue_focus"), dict)
-    ]
-    if focuses:
-        merged["historical_issue_focus"] = _merge_issue_focuses(focuses, dimensions)
+    focus = _family_focus(members, dimensions)
+    if focus is not None:
+        merged["historical_issue_focus"] = focus
     return merged
+
+
+def _family_candidates(
+    batches: list[dict[str, Any]],
+) -> tuple[dict[int, str], dict[str, int]]:
+    candidates: dict[int, str] = {}
+    dimension_counts: dict[str, int] = {}
+    for index, batch in enumerate(batches):
+        dimension = _candidate_dimension(batch)
+        if dimension is None:
+            continue
+        candidates[index] = dimension
+        dimension_counts[dimension] = dimension_counts.get(dimension, 0) + 1
+    return candidates, dimension_counts
+
+
+def _collect_families(
+    batches: list[dict[str, Any]],
+    candidates: dict[int, str],
+    dimension_counts: dict[str, int],
+) -> dict[str, list[tuple[int, str, dict[str, Any]]]]:
+    families: dict[str, list[tuple[int, str, dict[str, Any]]]] = {}
+    for index, dimension in candidates.items():
+        if dimension_counts[dimension] > 1:
+            continue
+        family = _DIMENSION_FILE_MAPPING[dimension]
+        families.setdefault(family, []).append((index, dimension, batches[index]))
+    return families
+
+
+def _mergeable_families(
+    families: dict[str, list[tuple[int, str, dict[str, Any]]]],
+) -> dict[str, list[tuple[int, str, dict[str, Any]]]]:
+    return {
+        family: members
+        for family, members in families.items()
+        if len(members) >= 2
+    }
+
+
+def _merged_batches_by_family(
+    mergeable: dict[str, list[tuple[int, str, dict[str, Any]]]],
+) -> dict[str, dict[str, Any]]:
+    return {
+        family: _merge_family_batches(
+            [(dim, batch) for _index, dim, batch in members], family
+        )
+        for family, members in mergeable.items()
+    }
+
+
+def _consumed_batch_indexes(
+    mergeable: dict[str, list[tuple[int, str, dict[str, Any]]]],
+) -> set[int]:
+    return {
+        index
+        for members in mergeable.values()
+        for index, _dim, _batch in members
+    }
+
+
+def _place_consolidated_batches(
+    batches: list[dict[str, Any]],
+    candidates: dict[int, str],
+    consumed: set[int],
+    merged_by_family: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    consolidated: list[dict[str, Any]] = []
+    placed: set[str] = set()
+    for index, batch in enumerate(batches):
+        if index not in consumed:
+            consolidated.append(batch)
+            continue
+        family = _DIMENSION_FILE_MAPPING[candidates[index]]
+        if family not in placed:
+            placed.add(family)
+            consolidated.append(merged_by_family[family])
+    return consolidated
 
 
 def _consolidate_batches_by_collector_family(
@@ -191,47 +335,16 @@ def _consolidate_batches_by_collector_family(
     their evidence into one list. Output order is deterministic: a merged
     batch takes its first member's position.
     """
-    candidates: dict[int, str] = {}
-    dimension_counts: dict[str, int] = {}
-    for index, batch in enumerate(batches):
-        dimension = _candidate_dimension(batch)
-        if dimension is None:
-            continue
-        candidates[index] = dimension
-        dimension_counts[dimension] = dimension_counts.get(dimension, 0) + 1
-
-    families: dict[str, list[tuple[int, str, dict[str, Any]]]] = {}
-    for index, dimension in candidates.items():
-        if dimension_counts[dimension] > 1:
-            continue
-        family = _DIMENSION_FILE_MAPPING[dimension]
-        families.setdefault(family, []).append((index, dimension, batches[index]))
-    mergeable = {
-        family: members for family, members in families.items() if len(members) >= 2
-    }
+    candidates, dimension_counts = _family_candidates(batches)
+    families = _collect_families(batches, candidates, dimension_counts)
+    mergeable = _mergeable_families(families)
     if not mergeable:
         return batches
-
-    merged_by_family = {
-        family: _merge_family_batches(
-            [(dim, batch) for _index, dim, batch in members], family
-        )
-        for family, members in mergeable.items()
-    }
-    consumed = {
-        index for members in mergeable.values() for index, _dim, _batch in members
-    }
-    consolidated: list[dict[str, Any]] = []
-    placed: set[str] = set()
-    for index, batch in enumerate(batches):
-        if index not in consumed:
-            consolidated.append(batch)
-            continue
-        family = _DIMENSION_FILE_MAPPING[candidates[index]]
-        if family not in placed:
-            placed.add(family)
-            consolidated.append(merged_by_family[family])
-    return consolidated
+    merged_by_family = _merged_batches_by_family(mergeable)
+    consumed = _consumed_batch_indexes(mergeable)
+    return _place_consolidated_batches(
+        batches, candidates, consumed, merged_by_family
+    )
 
 
 def _attach_issue_history_context(

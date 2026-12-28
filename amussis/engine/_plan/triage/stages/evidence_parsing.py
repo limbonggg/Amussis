@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
+from amussis.base.log_fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import safe_block, safe_display
 from amussis.engine._plan.triage.parsing import build_short_id_maps
+from amussis.engine._plan.triage.stages.evidence_parsing_helpers import (
+    ClusterVerdict,
+    _flush_cluster_verdict,
+    full_id_ci_index,
+    parse_yaml_files_field,
+)
 
+logger = logging.getLogger(__name__)
 
 VERDICT_KEYWORDS = frozenset({
     "genuine",
@@ -62,17 +71,6 @@ class ObserveEvidence:
 
 
 @dataclass
-class ClusterVerdict:
-    """A cluster-level verdict from observe-stage sampling."""
-
-    cluster_name: str
-    verdict: str
-    sample_count: int = 0
-    false_positive_rate: float = 0.0
-    recommendation: str = ""
-
-
-@dataclass
 class DecisionLedger:
     """Parsed keep/tighten/skip coverage from a value-check report."""
 
@@ -91,33 +89,7 @@ def _normalise_verdict(raw: str) -> str | None:
 
 
 def _full_id_ci_index(valid_ids: set[str]) -> dict[str, str]:
-    """Map each lowercased full issue ID to its canonical spelling.
-
-    ``_flush_yaml_entry`` lowercases the report's ``- hash:`` token so a
-    model's casing cannot break matching, then consulted ``valid_ids``
-    case-sensitively. Every issue ID carrying an uppercase path segment --
-    the ordinary shape of Python, TypeScript, C++, Kotlin and Java sources,
-    and therefore most of any real corpus -- could never validate, so its
-    entry was dropped and the issue read as "no verdict given".
-
-    Collision-aware the same way :func:`~amussis.engine._plan.triage.parsing.build_short_id_maps`
-    is: a key that would resolve to two distinct IDs is removed for good
-    rather than silently overwritten, and the input is sorted so the result
-    does not depend on set iteration order.
-    """
-    index: dict[str, str] = {}
-    ambiguous: set[str] = set()
-    for valid_id in sorted(valid_ids):
-        key = valid_id.lower()
-        if key in ambiguous:
-            continue
-        existing = index.get(key)
-        if existing is None:
-            index[key] = valid_id
-        elif existing != valid_id:
-            index.pop(key, None)
-            ambiguous.add(key)
-    return index
+    return full_id_ci_index(valid_ids)
 
 
 def _canonical_issue_token(
@@ -161,12 +133,7 @@ _YAML_RECOMMENDATION_RE = re.compile(r"^\s*recommendation\s*:\s*(.+)", re.IGNORE
 _YAML_CLUSTER_RE = re.compile(r"^\s*-?\s*cluster\s*:\s*(\S+)", re.IGNORECASE)
 
 def _parse_yaml_files_field(raw: str) -> list[str]:
-    """Parse the files_read field — supports [a, b] list or single path."""
-    raw = raw.strip()
-    if raw.startswith("[") and raw.endswith("]"):
-        raw = raw[1:-1]
-    paths = [p.strip().strip("'\"") for p in raw.split(",")]
-    return [p for p in paths if p]
+    return parse_yaml_files_field(raw)
 
 
 def _flush_yaml_entry(
@@ -195,6 +162,36 @@ def _flush_yaml_entry(
     )
 
 
+def _append_yaml_entry(
+    entries: list[ObserveAssessment],
+    current: dict,
+    short_map: dict[str, str],
+    valid_ids: set[str],
+    full_id_map: dict[str, str],
+) -> None:
+    entry = _flush_yaml_entry(current, short_map, valid_ids, full_id_map)
+    if entry:
+        entries.append(entry)
+
+
+def _apply_observe_yaml_field(current: dict, line: str) -> None:
+    m_verdict = _YAML_VERDICT_RE.match(line)
+    if m_verdict:
+        current["verdict"] = m_verdict.group(1).strip()
+        return
+    m_reasoning = _YAML_REASONING_RE.match(line)
+    if m_reasoning:
+        current["verdict_reasoning"] = m_reasoning.group(1).strip()
+        return
+    m_files = _YAML_FILES_RE.match(line)
+    if m_files:
+        current["files_read"] = _parse_yaml_files_field(m_files.group(1))
+        return
+    m_rec = _YAML_RECOMMENDATION_RE.match(line)
+    if m_rec:
+        current["recommendation"] = m_rec.group(1).strip()
+
+
 def _parse_yaml_template(
     report: str,
     short_map: dict[str, str],
@@ -204,17 +201,13 @@ def _parse_yaml_template(
     """Parse YAML-like template entries from report text."""
     entries: list[ObserveAssessment] = []
     current: dict | None = None
-
     for line in report.splitlines():
         m_hash = _YAML_HASH_RE.match(line)
         if m_hash:
             if current is not None:
-                entry = _flush_yaml_entry(current, short_map, valid_ids, full_id_map)
-                if entry:
-                    entries.append(entry)
+                _append_yaml_entry(entries, current, short_map, valid_ids, full_id_map)
             current = {"hash": m_hash.group(1).strip()}
             continue
-
         if _YAML_CLUSTER_RE.match(line):
             # A `- cluster:` block (the prompt-order trailer after the issue
             # entries, or a block between entries) ends the pending entry.
@@ -222,40 +215,13 @@ def _parse_yaml_template(
             # overwrote the last entry's, and flush then dropped it silently
             # (`genuine` -> `actionable` is not a recognised issue verdict).
             if current is not None:
-                entry = _flush_yaml_entry(current, short_map, valid_ids, full_id_map)
-                if entry:
-                    entries.append(entry)
+                _append_yaml_entry(entries, current, short_map, valid_ids, full_id_map)
                 current = None
             continue
-
-        if current is None:
-            continue
-
-        m_verdict = _YAML_VERDICT_RE.match(line)
-        if m_verdict:
-            current["verdict"] = m_verdict.group(1).strip()
-            continue
-
-        m_reasoning = _YAML_REASONING_RE.match(line)
-        if m_reasoning:
-            current["verdict_reasoning"] = m_reasoning.group(1).strip()
-            continue
-
-        m_files = _YAML_FILES_RE.match(line)
-        if m_files:
-            current["files_read"] = _parse_yaml_files_field(m_files.group(1))
-            continue
-
-        m_rec = _YAML_RECOMMENDATION_RE.match(line)
-        if m_rec:
-            current["recommendation"] = m_rec.group(1).strip()
-            continue
-
+        if current is not None:
+            _apply_observe_yaml_field(current, line)
     if current is not None:
-        entry = _flush_yaml_entry(current, short_map, valid_ids, full_id_map)
-        if entry:
-            entries.append(entry)
-
+        _append_yaml_entry(entries, current, short_map, valid_ids, full_id_map)
     return entries
 
 
@@ -300,41 +266,30 @@ _OBSERVE_TEMPLATE_HINT = (
 )
 
 
-def validate_observe_evidence(
+def _missing_entries_failure() -> EvidenceFailure:
+    return EvidenceFailure(
+        code="no_verdicts",
+        message=(
+            "No per-issue assessment entries found in report.\n"
+            "\n"
+            f"{_OBSERVE_TEMPLATE_HINT}\n"
+            "\n"
+            "  Example:\n"
+            "    - hash: 34580232\n"
+            "      verdict: false-positive\n"
+            "      verdict_reasoning: Uses branded string union KnownTaskType\n"
+            "      files_read: [src/types/database.ts]\n"
+            "      recommendation: No action needed"
+        ),
+    )
+
+
+def _missing_observe_fields(
     evidence: ObserveEvidence,
-    issue_count: int,
-) -> list[EvidenceFailure]:
-    """Validate parsed observe evidence — field presence only, no quality thresholds."""
-    if issue_count == 0:
-        return []
-
-    if not evidence.has_parseable_ids:
-        return []
-
-    failures: list[EvidenceFailure] = []
-
-    if not evidence.entries:
-        failures.append(EvidenceFailure(
-            code="no_verdicts",
-            message=(
-                "No per-issue assessment entries found in report.\n"
-                "\n"
-                f"{_OBSERVE_TEMPLATE_HINT}\n"
-                "\n"
-                "  Example:\n"
-                "    - hash: 34580232\n"
-                "      verdict: false-positive\n"
-                "      verdict_reasoning: Uses branded string union KnownTaskType\n"
-                "      files_read: [src/types/database.ts]\n"
-                "      recommendation: No action needed"
-            ),
-        ))
-        return failures
-
+) -> tuple[list[ObserveAssessment], list[ObserveAssessment], list[ObserveAssessment]]:
     missing_reasoning: list[ObserveAssessment] = []
     missing_files: list[ObserveAssessment] = []
     missing_recommendation: list[ObserveAssessment] = []
-
     for entry in evidence.entries:
         if not entry.verdict_reasoning.strip():
             missing_reasoning.append(entry)
@@ -342,67 +297,119 @@ def validate_observe_evidence(
             missing_files.append(entry)
         if not entry.recommendation.strip():
             missing_recommendation.append(entry)
+    return missing_reasoning, missing_files, missing_recommendation
 
-    def _presence_failure(
-        code: str, field_name: str, detail_label: str, entries: list[ObserveAssessment]
-    ) -> EvidenceFailure:
-        """Build one field-presence failure with a raw and a sanitized copy.
 
-        ``message`` is the machine-readable canonical text and keeps the
-        report's own bytes; ``display_message`` is what the terminal and the
-        refusal channel print. The two differ only in the per-entry fragment:
-        an ``issue_hash`` is copied out of the report and a ``verdict`` is
-        report text, so both are model- and repository-controlled. Composed raw,
-        a hash carrying control sequences rode the refusal to stderr. Each
-        fragment goes through :func:`safe_display` before it joins the multiline
-        display copy, so the block's own newlines survive and the untrusted
-        bytes do not.
-        """
-        def render(examples: str) -> str:
-            return (
-                f"{len(entries)} of {len(evidence.entries)} assessment(s) "
-                f"have no {field_name}.\n"
-                "\n"
-                f"{_OBSERVE_TEMPLATE_HINT}\n"
-                "\n"
-                f"  Entries missing {detail_label}:\n{examples}"
-            )
+@dataclass(frozen=True)
+class _PresenceFailureSpec:
+    code: str
+    field_name: str
+    detail_label: str
 
-        selected = entries[:5]
-        return EvidenceFailure(
-            code=code,
-            message=render(
-                "\n".join(f"    [{e.issue_hash}] {e.verdict}" for e in selected)
-            ),
-            display_message=render(
-                "\n".join(
-                    f"    [{safe_display(e.issue_hash, limit=0)}] "
-                    f"{safe_display(e.verdict, limit=0)}"
-                    for e in selected
-                )
-            ),
+
+def _presence_failure(
+    evidence: ObserveEvidence,
+    spec: _PresenceFailureSpec,
+    entries: list[ObserveAssessment],
+) -> EvidenceFailure:
+    """Build one field-presence failure with a raw and a sanitized copy.
+
+    ``message`` is the machine-readable canonical text and keeps the
+    report's own bytes; ``display_message`` is what the terminal and the
+    refusal channel print. The two differ only in the per-entry fragment:
+    an ``issue_hash`` is copied out of the report and a ``verdict`` is
+    report text, so both are model- and repository-controlled. Composed raw,
+    a hash carrying control sequences rode the refusal to stderr. Each
+    fragment goes through :func:`safe_display` before it joins the multiline
+    display copy, so the block's own newlines survive and the untrusted
+    bytes do not.
+    """
+
+    def render(examples: str) -> str:
+        return (
+            f"{len(entries)} of {len(evidence.entries)} assessment(s) "
+            f"have no {spec.field_name}.\n"
+            "\n"
+            f"{_OBSERVE_TEMPLATE_HINT}\n"
+            "\n"
+            f"  Entries missing {spec.detail_label}:\n{examples}"
         )
 
+    selected = entries[:5]
+    return EvidenceFailure(
+        code=spec.code,
+        message=render(
+            "\n".join(f"    [{e.issue_hash}] {e.verdict}" for e in selected)
+        ),
+        display_message=render(
+            "\n".join(
+                f"    [{safe_display(e.issue_hash, limit=0)}] "
+                f"{safe_display(e.verdict, limit=0)}"
+                for e in selected
+            )
+        ),
+    )
+
+
+def _observe_presence_failures(
+    evidence: ObserveEvidence,
+    missing_reasoning: list[ObserveAssessment],
+    missing_files: list[ObserveAssessment],
+    missing_recommendation: list[ObserveAssessment],
+) -> list[EvidenceFailure]:
+    failures: list[EvidenceFailure] = []
     if missing_reasoning:
         failures.append(
             _presence_failure(
-                "missing_verdict_reasoning", "verdict_reasoning", "reasoning", missing_reasoning
+                evidence,
+                _PresenceFailureSpec(
+                    "missing_verdict_reasoning", "verdict_reasoning", "reasoning"
+                ),
+                missing_reasoning,
             )
         )
-
     if missing_files:
         failures.append(
-            _presence_failure("missing_files_read", "files_read", "files_read", missing_files)
+            _presence_failure(
+                evidence,
+                _PresenceFailureSpec(
+                    "missing_files_read", "files_read", "files_read"
+                ),
+                missing_files,
+            )
         )
-
     if missing_recommendation:
         failures.append(
             _presence_failure(
-                "missing_recommendation", "recommendation", "recommendation", missing_recommendation
+                evidence,
+                _PresenceFailureSpec(
+                    "missing_recommendation",
+                    "recommendation",
+                    "recommendation",
+                ),
+                missing_recommendation,
             )
         )
-
     return failures
+
+
+def validate_observe_evidence(
+    evidence: ObserveEvidence,
+    issue_count: int,
+) -> list[EvidenceFailure]:
+    """Validate parsed observe evidence — field presence only, no quality thresholds."""
+    if issue_count == 0:
+        return []
+    if not evidence.has_parseable_ids:
+        return []
+    if not evidence.entries:
+        return [_missing_entries_failure()]
+    missing_reasoning, missing_files, missing_recommendation = (
+        _missing_observe_fields(evidence)
+    )
+    return _observe_presence_failures(
+        evidence, missing_reasoning, missing_files, missing_recommendation
+    )
 
 
 _SKIP_LINE_RE = re.compile(
@@ -515,6 +522,37 @@ _YAML_SAMPLE_COUNT_RE = re.compile(r"^\s*sample_count\s*:\s*(\d+)", re.IGNORECAS
 _YAML_FP_RATE_RE = re.compile(r"^\s*false_positive_rate\s*:\s*([\d.]+)", re.IGNORECASE)
 
 
+def _append_cluster_verdict(
+    verdicts: list[ClusterVerdict], current: dict
+) -> None:
+    verdict = _flush_cluster_verdict(current)
+    if verdict:
+        verdicts.append(verdict)
+
+
+def _apply_cluster_verdict_field(current: dict, line: str) -> None:
+    m_verdict = _YAML_VERDICT_RE.match(line)
+    if m_verdict:
+        current["verdict"] = m_verdict.group(1).strip()
+        return
+    m_sample = _YAML_SAMPLE_COUNT_RE.match(line)
+    if m_sample:
+        current["sample_count"] = int(m_sample.group(1))
+        return
+    m_fp = _YAML_FP_RATE_RE.match(line)
+    if m_fp:
+        try:
+            current["false_positive_rate"] = float(m_fp.group(1))
+        except ValueError as exc:
+            log_best_effort_failure(
+                logger, "parse cluster false_positive_rate", exc
+            )
+        return
+    m_rec = _YAML_RECOMMENDATION_RE.match(line)
+    if m_rec:
+        current["recommendation"] = m_rec.group(1).strip()
+
+
 def parse_cluster_verdicts(report: str) -> list[ClusterVerdict]:
     """Parse cluster-level verdicts from an observe-stage report.
 
@@ -527,76 +565,25 @@ def parse_cluster_verdicts(report: str) -> list[ClusterVerdict]:
     """
     verdicts: list[ClusterVerdict] = []
     current: dict | None = None
-
     for line in report.splitlines():
         m_cluster = _YAML_CLUSTER_RE.match(line)
         if m_cluster:
             if current is not None:
-                v = _flush_cluster_verdict(current)
-                if v:
-                    verdicts.append(v)
+                _append_cluster_verdict(verdicts, current)
             current = {"cluster": m_cluster.group(1).strip()}
             continue
-
         if _YAML_HASH_RE.match(line):
             # Mirror boundary: an issue entry after a cluster block ends the
             # pending cluster verdict instead of overwriting its fields.
             if current is not None:
-                v = _flush_cluster_verdict(current)
-                if v:
-                    verdicts.append(v)
+                _append_cluster_verdict(verdicts, current)
                 current = None
             continue
-
-        if current is None:
-            continue
-
-        m_verdict = _YAML_VERDICT_RE.match(line)
-        if m_verdict:
-            current["verdict"] = m_verdict.group(1).strip()
-            continue
-
-        m_sample = _YAML_SAMPLE_COUNT_RE.match(line)
-        if m_sample:
-            current["sample_count"] = int(m_sample.group(1))
-            continue
-
-        m_fp = _YAML_FP_RATE_RE.match(line)
-        if m_fp:
-            try:
-                current["false_positive_rate"] = float(m_fp.group(1))
-            except ValueError:
-                pass
-            continue
-
-        m_rec = _YAML_RECOMMENDATION_RE.match(line)
-        if m_rec:
-            current["recommendation"] = m_rec.group(1).strip()
-            continue
-
+        if current is not None:
+            _apply_cluster_verdict_field(current, line)
     if current is not None:
-        v = _flush_cluster_verdict(current)
-        if v:
-            verdicts.append(v)
-
+        _append_cluster_verdict(verdicts, current)
     return verdicts
-
-
-def _flush_cluster_verdict(current: dict) -> ClusterVerdict | None:
-    """Convert a collected cluster verdict dict into a ClusterVerdict."""
-    cluster_name = current.get("cluster", "")
-    if not cluster_name:
-        return None
-    raw_verdict = current.get("verdict", "")
-    if not raw_verdict:
-        return None
-    return ClusterVerdict(
-        cluster_name=cluster_name,
-        verdict=raw_verdict.lower().strip(),
-        sample_count=current.get("sample_count", 0),
-        false_positive_rate=current.get("false_positive_rate", 0.0),
-        recommendation=current.get("recommendation", ""),
-    )
 
 
 def format_evidence_failures(

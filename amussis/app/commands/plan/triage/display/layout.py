@@ -51,6 +51,35 @@ def _print_stage_paths(
         print(colorize(f"    Ingest:  {manual_fallback}", "dim"))
 
 
+def _new_since_triage_ids(
+    si: TriageInput, snapshot: TriageSnapshot | None
+) -> set[str]:
+    if snapshot is not None:
+        return set(snapshot.new_since_triage_ids)
+    return set(si.new_since_last)
+
+
+def _print_new_issue_line(fid: str, issue: dict) -> None:
+    dim = ""
+    detail = issue.get("detail")
+    if isinstance(detail, dict):
+        dim = detail.get("dimension", "")
+    dim_tag = f" ({safe_display(dim, limit=0)})" if dim else ""
+    summary = safe_display(issue.get("summary", ""), limit=0)
+    short = safe_display(short_issue_id(fid), limit=0)
+    print(colorize(f"    * [{short}] {summary}{dim_tag}", "yellow"))
+
+
+def _print_new_since_triage(
+    new_since_last: set[str], review_issues: dict
+) -> None:
+    if not new_since_last:
+        return
+    print(colorize(f"  New since last triage: {len(new_since_last)}", "yellow"))
+    for fid in sorted(new_since_last):
+        _print_new_issue_line(fid, review_issues.get(fid, {}))
+
+
 def print_dashboard_header(
     si: TriageInput,
     stages: dict,
@@ -72,21 +101,7 @@ def print_dashboard_header(
     existing_clusters = si.existing_clusters
     if existing_clusters:
         print(f"  Existing clusters: {len(existing_clusters)}")
-    new_since_last = (
-        set(snapshot.new_since_triage_ids) if snapshot is not None else set(si.new_since_last)
-    )
-    if new_since_last:
-        print(colorize(f"  New since last triage: {len(new_since_last)}", "yellow"))
-        for fid in sorted(new_since_last):
-            issue = review_issues.get(fid, {})
-            dim = ""
-            detail = issue.get("detail")
-            if isinstance(detail, dict):
-                dim = detail.get("dimension", "")
-            dim_tag = f" ({safe_display(dim, limit=0)})" if dim else ""
-            summary = safe_display(issue.get("summary", ""), limit=0)
-            short = safe_display(short_issue_id(fid), limit=0)
-            print(colorize(f"    * [{short}] {summary}{dim_tag}", "yellow"))
+    _print_new_since_triage(_new_since_triage_ids(si, snapshot), review_issues)
     if si.resolved_since_last:
         print(f"  Resolved since last triage: {len(si.resolved_since_last)}")
 
@@ -131,6 +146,96 @@ def _print_retriage_guidance(si: TriageInput, meta: dict) -> None:
         print(colorize("    (cross-cycle history, rework loops, score churn, and strategic constraints)", "dim"))
 
 
+def _at_or_before_stage(stages: dict, current_stage: str | None, stage: str) -> bool:
+    return stage not in stages or current_stage == stage
+
+
+def _print_blocked_guidance(progress) -> None:
+    print(colorize(f"  {progress.blocked_reason}", "yellow"))
+    if progress.next_command:
+        print(colorize(f"    {progress.next_command}", "dim"))
+
+
+def _print_reflect_guidance() -> None:
+    _print_stage_paths(
+        only_stage="reflect",
+        manual_fallback=TRIAGE_CMD_REFLECT,
+        intro="  Next step: use the completed work and patterns below to write your reflect report.",
+    )
+    print(colorize("    (Contradictions, recurring patterns, which direction to take, what to defer)", "dim"))
+
+
+def _print_organize_manual_guidance() -> None:
+    _print_stage_paths(
+        only_stage="organize",
+        manual_fallback=TRIAGE_CMD_ORGANIZE,
+        intro="  Next steps:",
+    )
+    print("    0. Defer contradictory issues: `amussis plan skip <hash>`")
+    print(f"    1. Create clusters:  {TRIAGE_CMD_CLUSTER_CREATE}")
+    print(f"    2. Add issues:     {TRIAGE_CMD_CLUSTER_ADD}")
+    print(f"    3. Enrich clusters:  {TRIAGE_CMD_CLUSTER_STEPS}")
+    print(f"    4. Record stage:     {TRIAGE_CMD_ORGANIZE}")
+
+
+def _print_organize_gaps_guidance(gaps: list) -> None:
+    print(colorize("  Enrich these clusters before recording organize:", "yellow"))
+    for name, missing in gaps:
+        print(colorize(f"    {safe_display(name, limit=0)}: missing {', '.join(missing)}", "yellow"))
+    print(colorize(f"    Fix: {TRIAGE_CMD_CLUSTER_ENRICH_COMPACT}", "dim"))
+    print(colorize(f"    Then: {TRIAGE_CMD_ORGANIZE}", "dim"))
+
+
+def _print_organize_fast_track(meta: dict) -> None:
+    if not meta.get("strategy_summary"):
+        return
+    print()
+    print(colorize("  Or fast-track by reusing the current enriched cluster plan:", "dim"))
+    print(colorize("    (This confirms the existing manual clusters; it does not materialize a new reflect blueprint.)", "dim"))
+    print(f"    {TRIAGE_CMD_CONFIRM_EXISTING}")
+
+
+def _print_organize_guidance(meta: dict, plan: dict) -> None:
+    gaps = unenriched_clusters(plan)
+    manual = manual_clusters_with_issues(plan)
+    if not manual:
+        _print_organize_manual_guidance()
+    elif gaps:
+        _print_organize_gaps_guidance(gaps)
+    else:
+        print(colorize("  All clusters enriched! Record the organize stage:", "green"))
+        _print_stage_paths(
+            only_stage="organize",
+            manual_fallback=TRIAGE_CMD_ORGANIZE,
+            intro="  Next steps:",
+        )
+    _print_organize_fast_track(meta)
+
+
+def _print_enrich_guidance(plan: dict) -> None:
+    shallow = unenriched_clusters(plan)
+    if shallow:
+        print(colorize("  Next step: enrich steps with detail and issue_refs.", "yellow"))
+        print(colorize('    amussis plan cluster update <name> --update-step N --detail "sub-details"', "dim"))
+    else:
+        print(colorize("  Steps look enriched. Record the enrich stage:", "green"))
+    _print_stage_paths(
+        only_stage="enrich",
+        manual_fallback=TRIAGE_CMD_ENRICH,
+        intro="  Next steps:",
+    )
+    print(colorize("  You can still reorganize: add/remove clusters, reorder items.", "dim"))
+
+
+def _print_complete_guidance() -> None:
+    print(colorize("  Ready to complete:", "green"))
+    _print_stage_paths(
+        manual_fallback=TRIAGE_CMD_COMPLETE_VERBOSE,
+        intro="  Next steps:",
+    )
+    print(colorize('    (use --strategy "same" to keep existing strategy)', "dim"))
+
+
 def _print_in_progress_guidance(
     stages: dict,
     meta: dict,
@@ -141,72 +246,17 @@ def _print_in_progress_guidance(
     """Triage stages are active — guide through the stage chain."""
     current_stage = snapshot.progress.current_stage
     if current_stage is None and snapshot.progress.blocked_reason:
-        print(colorize(f"  {snapshot.progress.blocked_reason}", "yellow"))
-        if snapshot.progress.next_command:
-            print(colorize(f"    {snapshot.progress.next_command}", "dim"))
+        _print_blocked_guidance(snapshot.progress)
         return
 
-    if "reflect" not in stages or current_stage == "reflect":
-        _print_stage_paths(
-            only_stage="reflect",
-            manual_fallback=TRIAGE_CMD_REFLECT,
-            intro="  Next step: use the completed work and patterns below to write your reflect report.",
-        )
-        print(colorize("    (Contradictions, recurring patterns, which direction to take, what to defer)", "dim"))
-    elif "organize" not in stages or current_stage == "organize":
-        gaps = unenriched_clusters(plan)
-        manual = manual_clusters_with_issues(plan)
-
-        if not manual:
-            _print_stage_paths(
-                only_stage="organize",
-                manual_fallback=TRIAGE_CMD_ORGANIZE,
-                intro="  Next steps:",
-            )
-            print("    0. Defer contradictory issues: `amussis plan skip <hash>`")
-            print(f"    1. Create clusters:  {TRIAGE_CMD_CLUSTER_CREATE}")
-            print(f"    2. Add issues:     {TRIAGE_CMD_CLUSTER_ADD}")
-            print(f"    3. Enrich clusters:  {TRIAGE_CMD_CLUSTER_STEPS}")
-            print(f"    4. Record stage:     {TRIAGE_CMD_ORGANIZE}")
-        elif gaps:
-            print(colorize("  Enrich these clusters before recording organize:", "yellow"))
-            for name, missing in gaps:
-                print(colorize(f"    {safe_display(name, limit=0)}: missing {', '.join(missing)}", "yellow"))
-            print(colorize(f"    Fix: {TRIAGE_CMD_CLUSTER_ENRICH_COMPACT}", "dim"))
-            print(colorize(f"    Then: {TRIAGE_CMD_ORGANIZE}", "dim"))
-        else:
-            print(colorize("  All clusters enriched! Record the organize stage:", "green"))
-            _print_stage_paths(
-                only_stage="organize",
-                manual_fallback=TRIAGE_CMD_ORGANIZE,
-                intro="  Next steps:",
-            )
-
-        if meta.get("strategy_summary"):
-            print()
-            print(colorize("  Or fast-track by reusing the current enriched cluster plan:", "dim"))
-            print(colorize("    (This confirms the existing manual clusters; it does not materialize a new reflect blueprint.)", "dim"))
-            print(f"    {TRIAGE_CMD_CONFIRM_EXISTING}")
-    elif "enrich" not in stages or current_stage == "enrich":
-        shallow = unenriched_clusters(plan)
-        if shallow:
-            print(colorize("  Next step: enrich steps with detail and issue_refs.", "yellow"))
-            print(colorize('    amussis plan cluster update <name> --update-step N --detail "sub-details"', "dim"))
-        else:
-            print(colorize("  Steps look enriched. Record the enrich stage:", "green"))
-        _print_stage_paths(
-            only_stage="enrich",
-            manual_fallback=TRIAGE_CMD_ENRICH,
-            intro="  Next steps:",
-        )
-        print(colorize("  You can still reorganize: add/remove clusters, reorder items.", "dim"))
+    if _at_or_before_stage(stages, current_stage, "reflect"):
+        _print_reflect_guidance()
+    elif _at_or_before_stage(stages, current_stage, "organize"):
+        _print_organize_guidance(meta, plan)
+    elif _at_or_before_stage(stages, current_stage, "enrich"):
+        _print_enrich_guidance(plan)
     else:
-        print(colorize("  Ready to complete:", "green"))
-        _print_stage_paths(
-            manual_fallback=TRIAGE_CMD_COMPLETE_VERBOSE,
-            intro="  Next steps:",
-        )
-        print(colorize('    (use --strategy "same" to keep existing strategy)', "dim"))
+        _print_complete_guidance()
 
 
 def print_action_guidance(
@@ -278,12 +328,34 @@ def print_prior_stage_reports(stages: dict) -> None:
                 print(colorize("    ...", "dim"))
 
 
+def _issue_detail(issue: dict) -> dict:
+    detail = issue.get("detail")
+    return coerce_mapping(detail) if isinstance(detail, dict) else {}
+
+
+def _print_dimension_issue(fid: str, issue: dict) -> None:
+    summary = safe_display(issue.get("summary", ""), limit=0)
+    short = safe_display(short_issue_id(fid), limit=0)
+    detail = _issue_detail(issue)
+    suggestion = safe_display(detail.get("suggestion") or "", limit=0)[:120]
+    print(f"      [{short}] {summary}")
+    if suggestion:
+        print(colorize(f"        → {suggestion}", "dim"))
+
+
+def _print_dimension_items(dim: str, items: list, max_per_dim: int) -> None:
+    print(colorize(f"\n    {safe_display(dim, limit=0)} ({len(items)}):", "bold"))
+    for fid, issue in items[:max_per_dim]:
+        _print_dimension_issue(fid, issue)
+    if len(items) > max_per_dim:
+        print(colorize(f"      ... and {len(items) - max_per_dim} more", "dim"))
+
+
 def print_issues_by_dimension(open_issues: dict) -> None:
     """Print issues grouped by dimension with suggestions to surface contradictions."""
     by_dim: dict[str, list[tuple[str, dict]]] = defaultdict(list)
     for fid, issue in open_issues.items():
-        detail = coerce_mapping(issue.get("detail")) if isinstance(issue.get("detail"), dict) else {}
-        dim = detail.get("dimension", "unknown")
+        dim = _issue_detail(issue).get("dimension", "unknown")
         by_dim[dim].append((fid, issue))
 
     print(colorize("\n  Review issues by dimension:", "cyan"))
@@ -291,60 +363,72 @@ def print_issues_by_dimension(open_issues: dict) -> None:
     print(colorize("  recommend opposite changes. These must be resolved before clustering.)", "dim"))
     max_per_dim = 5
     for dim in sorted(by_dim, key=lambda d: (-len(by_dim[d]), d)):
-        items = by_dim[dim]
-        print(colorize(f"\n    {safe_display(dim, limit=0)} ({len(items)}):", "bold"))
-        for fid, issue in items[:max_per_dim]:
-            summary = safe_display(issue.get("summary", ""), limit=0)
-            short = safe_display(short_issue_id(fid), limit=0)
-            detail = coerce_mapping(issue.get("detail")) if isinstance(issue.get("detail"), dict) else {}
-            suggestion = safe_display(detail.get("suggestion") or "", limit=0)[:120]
-            print(f"      [{short}] {summary}")
-            if suggestion:
-                print(colorize(f"        → {suggestion}", "dim"))
-        if len(items) > max_per_dim:
-            print(colorize(f"      ... and {len(items) - max_per_dim} more", "dim"))
+        _print_dimension_items(dim, by_dim[dim], max_per_dim)
     print(colorize("\n  Use hash in commands: amussis plan skip <hash>  |  amussis show <hash>", "dim"))
 
 
-def show_plan_summary(plan: dict, state: dict) -> None:
-    """Print a compact plan rendering: clusters + queue order + coverage."""
-    clusters = coerce_mapping(plan.get("clusters"))
-    active = {
+def _active_clusters(clusters: dict) -> dict:
+    return {
         name: cluster
         for name, cluster in clusters.items()
         if cluster_issue_ids(cluster) and not cluster.get("auto")
     }
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
 
-    if active:
-        print(colorize(f"\n  Clusters ({len(active)}):", "bold"))
-        for name, cluster in active.items():
-            count = len(cluster_issue_ids(cluster))
-            steps = len(coerce_sequence(cluster.get("action_steps")))
-            desc = safe_display(cluster.get("description") or "", limit=0)[:60]
-            print(f"    {safe_display(name, limit=0)}: {count} items, {steps} steps — {desc}")
 
-    queue_order = [
+def _print_active_clusters(active: dict) -> None:
+    if not active:
+        return
+    print(colorize(f"\n  Clusters ({len(active)}):", "bold"))
+    for name, cluster in active.items():
+        count = len(cluster_issue_ids(cluster))
+        steps = len(coerce_sequence(cluster.get("action_steps")))
+        desc = safe_display(cluster.get("description") or "", limit=0)[:60]
+        print(f"    {safe_display(name, limit=0)}: {count} items, {steps} steps — {desc}")
+
+
+def _queue_order(plan: dict) -> list[str]:
+    return [
         fid
         for fid in coerce_sequence(plan.get("queue_order"))
         if not is_synthetic_id(fid)
     ]
-    if queue_order:
-        show = min(15, len(queue_order))
-        print(colorize(f"\n  Queue order (first {show} of {len(queue_order)}):", "bold"))
-        for i, fid in enumerate(queue_order[:show]):
-            issue = issues.get(fid, {})
-            summary = safe_display(issue.get("summary") or fid, limit=0)[:60]
-            detector = issue.get("detector", "?")
-            cluster_name = find_cluster_for(fid, active)
-            print(f"    {i + 1}. [{detector}] {summary}{f' ({safe_display(cluster_name, limit=0)})' if cluster_name else ''}")
 
+
+def _format_queue_line(i: int, fid: str, issues: dict, active: dict) -> str:
+    issue = issues.get(fid, {})
+    summary = safe_display(issue.get("summary") or fid, limit=0)[:60]
+    detector = issue.get("detector", "?")
+    cluster_name = find_cluster_for(fid, active)
+    cluster_suffix = f" ({safe_display(cluster_name, limit=0)})" if cluster_name else ""
+    return f"    {i + 1}. [{detector}] {summary}{cluster_suffix}"
+
+
+def _print_queue_order(queue_order: list[str], issues: dict, active: dict) -> None:
+    if not queue_order:
+        return
+    show = min(15, len(queue_order))
+    print(colorize(f"\n  Queue order (first {show} of {len(queue_order)}):", "bold"))
+    for i, fid in enumerate(queue_order[:show]):
+        print(_format_queue_line(i, fid, issues, active))
+
+
+def _print_coverage_summary(plan: dict, state: dict) -> None:
     organized, total, _ = triage_coverage(
         plan,
         open_review_ids=triage_open_review_ids_from_state(plan, state),
     )
     pct = int(organized / total * 100) if total else 0
     print(colorize(f"\n  Coverage: {organized}/{total} dispositioned ({pct}%)", "bold"))
+
+
+def show_plan_summary(plan: dict, state: dict) -> None:
+    """Print a compact plan rendering: clusters + queue order + coverage."""
+    clusters = coerce_mapping(plan.get("clusters"))
+    active = _active_clusters(clusters)
+    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    _print_active_clusters(active)
+    _print_queue_order(_queue_order(plan), issues, active)
+    _print_coverage_summary(plan, state)
 
 
 __all__ = [

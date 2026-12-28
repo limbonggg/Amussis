@@ -37,7 +37,7 @@ class FakeNode:
             child.parent = self
 
 
-def test_complexity_function_metrics_helpers(monkeypatch) -> None:
+def test_count_decisions_counts_branch_and_logical_nodes() -> None:
     binary = FakeNode(
         "binary_expression",
         children=[FakeNode("identifier", text="a"), FakeNode("&&", text="&&")],
@@ -45,28 +45,24 @@ def test_complexity_function_metrics_helpers(monkeypatch) -> None:
     root = FakeNode("function_definition", children=[FakeNode("if_statement"), binary])
     assert function_metrics_mod._count_decisions(root) == 2
 
-    spec = SimpleNamespace(grammar="python")
-    def fake_ensure_parser(cache, _spec, *, with_query=False):
-        cache["parser"] = "parser"
-        if with_query:
-            cache["query"] = "query"
-        return True
 
-    monkeypatch.setattr(function_metrics_mod, "_ensure_parser", fake_ensure_parser)
+def test_max_params_compute_ignores_self_parameter(monkeypatch) -> None:
+    params = FakeNode(
+        "parameters",
+        children=[
+            FakeNode("identifier", text="self"),
+            FakeNode("identifier", text="value"),
+        ],
+    )
+    func_node = FakeNode("func", children=[params])
     monkeypatch.setattr(
         function_metrics_mod,
-        "get_or_parse_tree",
-        lambda *_a, **_k: (b"source", SimpleNamespace(root_node=FakeNode("root"))),
+        "_function_matches",
+        lambda *_a, **_k: [(0, {"func": func_node})],
     )
-    monkeypatch.setattr(
-        "amussis.languages._framework.treesitter.analysis.extractors._run_query",
-        lambda *_a, **_k: [(0, {"func": FakeNode("func", children=[FakeNode("parameters", children=[FakeNode("identifier", text="self"), FakeNode("identifier", text="value")])])})],
+    compute = function_metrics_mod.make_max_params_compute(
+        SimpleNamespace(grammar="python")
     )
-    monkeypatch.setattr(
-        "amussis.languages._framework.treesitter.analysis.extractors._unwrap_node",
-        lambda node: node,
-    )
-    compute = function_metrics_mod.make_max_params_compute(spec)
     assert compute("", [], _filepath="src/app.py") == (1, "1 params")
 
 

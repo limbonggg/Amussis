@@ -160,6 +160,40 @@ def _run_ruff_smells(path: Path) -> RuffSmellsResult:
     return RuffSmellsResult(entries=_entries_from_report(report), report=report)
 
 
+def _diagnostic_candidate(diag: dict) -> dict | None:
+    code = diag.get("code", "")
+    if code not in _RULE_MAP:
+        return None
+    filepath = diag.get("filename", "")
+    if not filepath:
+        return None
+    location = diag.get("location", {})
+    line = location.get("row", 0) if isinstance(location, dict) else 0
+    return {"file": filepath, "code": code, "line": line}
+
+
+def _candidate_entries(diagnostics: list[dict]) -> list[dict]:
+    candidates = []
+    for diag in diagnostics:
+        candidate = _diagnostic_candidate(diag)
+        if candidate is not None:
+            candidates.append(candidate)
+    return candidates
+
+
+def _matches_by_code(candidates: list[dict]) -> dict[str, list[dict]]:
+    by_code_file: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for entry in drop_excluded_entries(candidates, get_project_root()):
+        by_code_file[(entry["code"], entry["file"])].append(
+            {"file": entry["file"], "line": entry["line"]}
+        )
+
+    by_code: dict[str, list[dict]] = {}
+    for (code, _filepath), matches in by_code_file.items():
+        by_code.setdefault(code, []).extend(matches)
+    return by_code
+
+
 def _entries_from_report(report: RuffReport) -> list[dict] | None:
     """Map one decoded report to supplemental smell entries.
 
@@ -170,43 +204,115 @@ def _entries_from_report(report: RuffReport) -> list[dict] | None:
     if diagnostics is None:
         return None
 
-    candidates = []
-    for diag in diagnostics:
-        code = diag.get("code", "")
-        if code not in _RULE_MAP:
-            continue
-        filepath = diag.get("filename", "")
-        if not filepath:
-            continue
-        location = diag.get("location", {})
-        line = location.get("row", 0) if isinstance(location, dict) else 0
-        candidates.append({"file": filepath, "code": code, "line": line})
-
-    by_code_file: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    for entry in drop_excluded_entries(candidates, get_project_root()):
-        by_code_file[(entry["code"], entry["file"])].append(
-            {"file": entry["file"], "line": entry["line"]}
-        )
-
-    by_code: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
-    for (code, filepath), matches in by_code_file.items():
-        by_code[code][filepath].extend(matches)
-
+    matches_by_code = _matches_by_code(_candidate_entries(diagnostics))
     entries: list[dict] = []
-    for code, files in by_code.items():
+    for code, matches in matches_by_code.items():
         smell_id, label, severity = _RULE_MAP[code]
-        all_matches = [m for ms in files.values() for m in ms]
         entries.append(
             {
                 "id": smell_id,
                 "label": label,
                 "severity": severity,
-                "matches": all_matches,
+                "matches": matches,
             }
         )
 
     logger.debug("ruff smells: %d supplemental smell entries", len(entries))
     return entries
+
+
+def _refused_ruff_coverage(
+    report: RuffReport, detail: str
+) -> DetectorCoverageStatus:
+    return DetectorCoverageStatus(
+        detector=_SMELLS_DETECTOR,
+        status="reduced",
+        confidence=0.6,
+        summary=(
+            "ruff was refused under --untrusted-project consent — "
+            "supplemental ruff smell rules were not checked; the custom "
+            f"smell detectors still ran{detail}."
+        ),
+        impact=_RUFF_SMELLS_IMPACT,
+        remediation=(
+            report.detail
+            or "Rerun with --allow-tool-execution executes_project_tool "
+            "to allow the ruff module launcher."
+        ),
+        tool=_RUFF_TOOL,
+        reason=TOOL_EXECUTION_REFUSED_KIND,
+    )
+
+
+def _missing_tool_ruff_coverage() -> DetectorCoverageStatus:
+    return DetectorCoverageStatus(
+        detector=_SMELLS_DETECTOR,
+        status="reduced",
+        confidence=0.6,
+        summary=(
+            "ruff is not installed — supplemental ruff smell rules were not "
+            "checked; the custom smell detectors still ran."
+        ),
+        impact=_RUFF_SMELLS_IMPACT,
+        remediation="Install ruff: pip install ruff",
+        tool=_RUFF_TOOL,
+        reason="missing_dependency",
+    )
+
+
+def _timeout_ruff_coverage(detail: str) -> DetectorCoverageStatus:
+    return DetectorCoverageStatus(
+        detector=_SMELLS_DETECTOR,
+        status="reduced",
+        confidence=0.75,
+        summary=(
+            f"ruff timed out{detail} — supplemental ruff smell rules were "
+            "not checked this scan; the custom smell detectors still ran."
+        ),
+        impact=_RUFF_SMELLS_IMPACT,
+        remediation=(
+            "Rerun scan or run `ruff check --isolated --no-cache` manually "
+            "to see why it is slow."
+        ),
+        tool=_RUFF_TOOL,
+        reason="timeout",
+    )
+
+
+def _parse_error_ruff_coverage(detail: str) -> DetectorCoverageStatus:
+    return DetectorCoverageStatus(
+        detector=_SMELLS_DETECTOR,
+        status="reduced",
+        confidence=0.75,
+        summary=(
+            "ruff did not report a parseable result — supplemental ruff "
+            "smell rules were not checked this scan; the custom smell "
+            f"detectors still ran{detail}."
+        ),
+        impact=_RUFF_SMELLS_IMPACT,
+        remediation=(
+            "Run `ruff check --isolated --output-format json` manually and "
+            "report its output if it looks valid."
+        ),
+        tool=_RUFF_TOOL,
+        reason="parse_error",
+    )
+
+
+def _execution_error_ruff_coverage(detail: str) -> DetectorCoverageStatus:
+    return DetectorCoverageStatus(
+        detector=_SMELLS_DETECTOR,
+        status="reduced",
+        confidence=0.75,
+        summary=(
+            "ruff failed to execute — supplemental ruff smell rules were not "
+            f"checked; the custom smell detectors still ran{detail}."
+        ),
+        impact=_RUFF_SMELLS_IMPACT,
+        remediation="Verify `ruff check` runs manually, then rerun scan.",
+        tool=_RUFF_TOOL,
+        reason="execution_error",
+    )
 
 
 def _ruff_smells_coverage(report: RuffReport) -> DetectorCoverageStatus | None:
@@ -228,87 +334,11 @@ def _ruff_smells_coverage(report: RuffReport) -> DetectorCoverageStatus | None:
 
     detail = f" ({report.detail})" if report.detail else ""
     if report.status == TOOL_EXECUTION_REFUSED_KIND:
-        return DetectorCoverageStatus(
-            detector=_SMELLS_DETECTOR,
-            status="reduced",
-            confidence=0.6,
-            summary=(
-                "ruff was refused under --untrusted-project consent — "
-                "supplemental ruff smell rules were not checked; the custom "
-                f"smell detectors still ran{detail}."
-            ),
-            impact=_RUFF_SMELLS_IMPACT,
-            remediation=(
-                report.detail
-                or "Rerun with --allow-tool-execution executes_project_tool "
-                "to allow the ruff module launcher."
-            ),
-            tool=_RUFF_TOOL,
-            reason=TOOL_EXECUTION_REFUSED_KIND,
-        )
-
+        return _refused_ruff_coverage(report, detail)
     if report.status == "missing_tool":
-        return DetectorCoverageStatus(
-            detector=_SMELLS_DETECTOR,
-            status="reduced",
-            confidence=0.6,
-            summary=(
-                "ruff is not installed — supplemental ruff smell rules were not "
-                "checked; the custom smell detectors still ran."
-            ),
-            impact=_RUFF_SMELLS_IMPACT,
-            remediation="Install ruff: pip install ruff",
-            tool=_RUFF_TOOL,
-            reason="missing_dependency",
-        )
-
+        return _missing_tool_ruff_coverage()
     if report.status == "timeout":
-        return DetectorCoverageStatus(
-            detector=_SMELLS_DETECTOR,
-            status="reduced",
-            confidence=0.75,
-            summary=(
-                f"ruff timed out{detail} — supplemental ruff smell rules were "
-                "not checked this scan; the custom smell detectors still ran."
-            ),
-            impact=_RUFF_SMELLS_IMPACT,
-            remediation=(
-                "Rerun scan or run `ruff check --isolated --no-cache` manually "
-                "to see why it is slow."
-            ),
-            tool=_RUFF_TOOL,
-            reason="timeout",
-        )
-
+        return _timeout_ruff_coverage(detail)
     if report.status == "parse_error":
-        return DetectorCoverageStatus(
-            detector=_SMELLS_DETECTOR,
-            status="reduced",
-            confidence=0.75,
-            summary=(
-                "ruff did not report a parseable result — supplemental ruff "
-                "smell rules were not checked this scan; the custom smell "
-                f"detectors still ran{detail}."
-            ),
-            impact=_RUFF_SMELLS_IMPACT,
-            remediation=(
-                "Run `ruff check --isolated --output-format json` manually and "
-                "report its output if it looks valid."
-            ),
-            tool=_RUFF_TOOL,
-            reason="parse_error",
-        )
-
-    return DetectorCoverageStatus(
-        detector=_SMELLS_DETECTOR,
-        status="reduced",
-        confidence=0.75,
-        summary=(
-            "ruff failed to execute — supplemental ruff smell rules were not "
-            f"checked; the custom smell detectors still ran{detail}."
-        ),
-        impact=_RUFF_SMELLS_IMPACT,
-        remediation="Verify `ruff check` runs manually, then rerun scan.",
-        tool=_RUFF_TOOL,
-        reason="execution_error",
-    )
+        return _parse_error_ruff_coverage(detail)
+    return _execution_error_ruff_coverage(detail)

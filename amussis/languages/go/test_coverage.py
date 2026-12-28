@@ -39,6 +39,50 @@ def has_testable_logic(_filepath: str, content: str) -> bool:
     return bool(re.search(r"(?m)^func\s+", content))
 
 
+def _go_import_candidates(segments: list[str]) -> list[str]:
+    candidates: list[str] = []
+    for idx in range(len(segments)):
+        tail = "/".join(segments[idx:])
+        if not tail:
+            continue
+        leaf = tail.split("/")[-1]
+        candidates.append(f"{tail}.go")
+        candidates.append(f"{tail}/{leaf}.go")
+    return candidates
+
+
+def _go_test_path_candidates(test_path: str, leaf: str) -> list[str]:
+    test_path = test_path.replace("\\", "/").strip()
+    if not test_path:
+        return []
+    test_dir = os.path.dirname(test_path)
+    candidates = [f"{test_dir}/{leaf}.go"]
+    parent = os.path.dirname(test_dir)
+    if parent:
+        candidates.append(f"{parent}/{leaf}.go")
+    return candidates
+
+
+def _normalized_go_production(production_files: set[str]) -> dict[str, str]:
+    return {
+        file_path.replace("\\", "/").strip("/"): file_path
+        for file_path in production_files
+    }
+
+
+def _match_go_candidate(
+    candidate: str, normalized_production: dict[str, str]
+) -> str | None:
+    normalized_candidate = candidate.replace("\\", "/").strip("/")
+    if normalized_candidate in normalized_production:
+        return normalized_production[normalized_candidate]
+    suffix = f"/{normalized_candidate}"
+    for normalized_path, original in normalized_production.items():
+        if normalized_path.endswith(suffix):
+            return original
+    return None
+
+
 def resolve_import_spec(
     spec: str, test_path: str, production_files: set[str]
 ) -> str | None:
@@ -51,35 +95,13 @@ def resolve_import_spec(
     if not segments:
         return None
 
-    candidates: list[str] = []
-    for idx in range(len(segments)):
-        tail = "/".join(segments[idx:])
-        if not tail:
-            continue
-        leaf = tail.split("/")[-1]
-        candidates.append(f"{tail}.go")
-        candidates.append(f"{tail}/{leaf}.go")
-
-    test_path = test_path.replace("\\", "/").strip()
-    if test_path:
-        test_dir = os.path.dirname(test_path)
-        leaf = segments[-1]
-        candidates.append(f"{test_dir}/{leaf}.go")
-        parent = os.path.dirname(test_dir)
-        if parent:
-            candidates.append(f"{parent}/{leaf}.go")
-
-    normalized_production = {
-        file_path.replace("\\", "/").strip("/"): file_path for file_path in production_files
-    }
+    candidates = _go_import_candidates(segments)
+    candidates.extend(_go_test_path_candidates(test_path, segments[-1]))
+    normalized_production = _normalized_go_production(production_files)
     for candidate in candidates:
-        normalized_candidate = candidate.replace("\\", "/").strip("/")
-        if normalized_candidate in normalized_production:
-            return normalized_production[normalized_candidate]
-        suffix = f"/{normalized_candidate}"
-        for normalized_path, original in normalized_production.items():
-            if normalized_path.endswith(suffix):
-                return original
+        matched = _match_go_candidate(candidate, normalized_production)
+        if matched is not None:
+            return matched
     return None
 
 

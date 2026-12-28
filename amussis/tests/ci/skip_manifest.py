@@ -100,6 +100,132 @@ class SkipReport:
         return "\n".join(lines)
 
 
+def _validate_unknown_fields(index: int, raw: dict) -> None:
+    unknown = set(raw) - ENTRY_FIELDS
+    if unknown:
+        raise ValueError(
+            f"skip[{index}] has unknown field(s) {sorted(unknown)}: a misspelt condition "
+            "would be dropped silently, and the entry would hold on a host it never described"
+        )
+
+
+def _validate_condition_values(index: int, raw: dict) -> None:
+    for name, value in raw.items():
+        if name in CONDITION_KEYS and not str(value).strip():
+            raise ValueError(
+                f"skip[{index}] ({name}) has an empty value: an empty condition is a wildcard"
+            )
+
+
+def _validate_platform(index: int, raw: dict) -> None:
+    if "platform" in raw and str(raw["platform"]) not in PLATFORM_PREFIXES:
+        raise ValueError(
+            f"skip[{index}] platform {raw['platform']!r} is not one of "
+            f"{sorted(PLATFORM_PREFIXES)}"
+        )
+
+
+def _validate_command(index: int, raw: dict) -> None:
+    if "command" not in raw:
+        return
+    command = str(raw["command"])
+    try:
+        shlex.split(command, posix=os.name != "nt")
+    except ValueError as exc:
+        raise ValueError(
+            f"skip[{index}] command {command!r} does not parse: {exc}"
+        ) from exc
+    if command not in COMMAND_PROBE_ALLOWLIST:
+        raise ValueError(
+            f"skip[{index}] command {command!r} is not in "
+            f"COMMAND_PROBE_ALLOWLIST {sorted(COMMAND_PROBE_ALLOWLIST)}: "
+            "the probe executes the full command string on every check "
+            "run, including PR CI, so vocabulary widening (e.g. "
+            "'cargo build') needs a reviewed allowlist entry, not just "
+            "a manifest line"
+        )
+
+
+def _entry_keys(index: int, raw: dict) -> set[str]:
+    keys = set(KEY_FIELDS & raw.keys())
+    if len(keys) != 1:
+        raise ValueError(
+            f"skip[{index}] must define exactly one of {sorted(KEY_FIELDS)}, got {sorted(keys)}"
+        )
+    return keys
+
+
+def _entry_conditions(raw: dict) -> dict[str, str]:
+    return {
+        name: str(value) for name, value in raw.items() if name in CONDITION_KEYS
+    }
+
+
+def _validate_has_condition(index: int, keys: set[str], conditions: dict[str, str]) -> None:
+    if not conditions:
+        raise ValueError(
+            f"skip[{index}] ({sorted(keys)[0]}) has no condition: an entry that "
+            "always holds would accept the skip on any host"
+        )
+
+
+def _validate_contradicting_conditions(index: int, conditions: dict[str, str]) -> None:
+    if (
+        "missing" in conditions
+        and "present" in conditions
+        and conditions["missing"] == conditions["present"]
+    ):
+        raise ValueError(
+            f"skip[{index}] carries both missing={conditions['missing']!r} and "
+            f"present={conditions['missing']!r}: the conditions contradict, so "
+            "the entry can never hold and would pass every gate forever as "
+            "dead weight"
+        )
+
+
+def _entry_reason(index: int, raw: dict) -> str:
+    reason = str(raw.get("reason", "")).strip()
+    if len(reason) < 20:
+        raise ValueError(f"skip[{index}] needs a real reason, got {reason!r}")
+    return reason
+
+
+def _validate_module_key(index: int, key: str) -> None:
+    if key.count(".") < 2:
+        raise ValueError(
+            f"skip[{index}] module {key!r} must name a module inside the package "
+            "(at least pkg.sub.module): a package root covers every test below it"
+        )
+    module_file = Path(__file__).parents[3] / (key.replace(".", "/") + ".py")
+    if not module_file.is_file():
+        raise ValueError(
+            f"skip[{index}] module {key!r} does not resolve to a file in the tree "
+            f"({module_file}): a module key that names a package root covers every "
+            "test below it, which is the wildcard this gate exists to stop"
+        )
+
+
+def _validated_entry(index: int, raw: dict) -> SkipEntry:
+    _validate_unknown_fields(index, raw)
+    _validate_condition_values(index, raw)
+    _validate_platform(index, raw)
+    _validate_command(index, raw)
+    keys = _entry_keys(index, raw)
+    conditions = _entry_conditions(raw)
+    _validate_has_condition(index, keys, conditions)
+    _validate_contradicting_conditions(index, conditions)
+    reason = _entry_reason(index, raw)
+    key = str(raw[next(iter(keys))])
+    if "module" in keys:
+        _validate_module_key(index, key)
+    return SkipEntry(
+        key=key,
+        is_module="module" in keys,
+        reason=reason,
+        conditions=conditions,
+    )
+
+
 def load_manifest(path: Path) -> list[SkipEntry]:
     """Load and validate ``tools/ci/expected_skips.toml``.
 
@@ -112,87 +238,10 @@ def load_manifest(path: Path) -> list[SkipEntry]:
     or a path that is not in the tree, covers tests it was never written for.
     """
     doc = tomllib.loads(Path(path).read_text(encoding="utf-8"))
-    entries: list[SkipEntry] = []
-    for index, raw in enumerate(doc.get("skip", [])):
-        unknown = set(raw) - ENTRY_FIELDS
-        if unknown:
-            raise ValueError(
-                f"skip[{index}] has unknown field(s) {sorted(unknown)}: a misspelt condition "
-                "would be dropped silently, and the entry would hold on a host it never described"
-            )
-        for name, value in raw.items():
-            if name in CONDITION_KEYS and not str(value).strip():
-                raise ValueError(
-                    f"skip[{index}] ({name}) has an empty value: an empty condition is a wildcard"
-                )
-        if "platform" in raw and str(raw["platform"]) not in PLATFORM_PREFIXES:
-            raise ValueError(
-                f"skip[{index}] platform {raw['platform']!r} is not one of "
-                f"{sorted(PLATFORM_PREFIXES)}"
-            )
-        if "command" in raw:
-            command = str(raw["command"])
-            try:
-                parts = shlex.split(command, posix=os.name != "nt")
-            except ValueError as exc:
-                raise ValueError(
-                    f"skip[{index}] command {command!r} does not parse: {exc}"
-                ) from exc
-            if command not in COMMAND_PROBE_ALLOWLIST:
-                raise ValueError(
-                    f"skip[{index}] command {command!r} is not in "
-                    f"COMMAND_PROBE_ALLOWLIST {sorted(COMMAND_PROBE_ALLOWLIST)}: "
-                    "the probe executes the full command string on every check "
-                    "run, including PR CI, so vocabulary widening (e.g. "
-                    "'cargo build') needs a reviewed allowlist entry, not just "
-                    "a manifest line"
-                )
-        keys = KEY_FIELDS & raw.keys()
-        if len(keys) != 1:
-            raise ValueError(
-                f"skip[{index}] must define exactly one of {sorted(KEY_FIELDS)}, got {sorted(keys)}"
-            )
-        conditions = {
-            name: str(value) for name, value in raw.items() if name in CONDITION_KEYS
-        }
-        if not conditions:
-            raise ValueError(
-                f"skip[{index}] ({sorted(keys)[0]}) has no condition: an entry that "
-                "always holds would accept the skip on any host"
-            )
-        if "missing" in conditions and "present" in conditions and conditions["missing"] == conditions["present"]:
-            raise ValueError(
-                f"skip[{index}] carries both missing={conditions['missing']!r} and "
-                f"present={conditions['missing']!r}: the conditions contradict, so "
-                "the entry can never hold and would pass every gate forever as "
-                "dead weight"
-            )
-        reason = str(raw.get("reason", "")).strip()
-        if len(reason) < 20:
-            raise ValueError(f"skip[{index}] needs a real reason, got {reason!r}")
-        key = str(raw[next(iter(keys))])
-        if "module" in keys:
-            if key.count(".") < 2:
-                raise ValueError(
-                    f"skip[{index}] module {key!r} must name a module inside the package "
-                    "(at least pkg.sub.module): a package root covers every test below it"
-                )
-            module_file = Path(__file__).parents[3] / (key.replace(".", "/") + ".py")
-            if not module_file.is_file():
-                raise ValueError(
-                    f"skip[{index}] module {key!r} does not resolve to a file in the tree "
-                    f"({module_file}): a module key that names a package root covers every "
-                    "test below it, which is the wildcard this gate exists to stop"
-                )
-        entries.append(
-            SkipEntry(
-                key=key,
-                is_module="module" in keys,
-                reason=reason,
-                conditions=conditions,
-            )
-        )
-    return entries
+    return [
+        _validated_entry(index, raw)
+        for index, raw in enumerate(doc.get("skip", []))
+    ]
 
 
 def dist_installed(name: str) -> bool:
@@ -213,17 +262,26 @@ def env_flag_set(name: str) -> bool:
     return bool(os.environ.get(name))
 
 
+_GRAMMAR_PROBE_ERRORS = (
+    ImportError,
+    OSError,
+    ValueError,
+    RuntimeError,
+    LookupError,
+)
+
+
 def grammar_available(name: str) -> bool:
     try:
         import tree_sitter_language_pack as pack
-    except Exception:
+    except _GRAMMAR_PROBE_ERRORS:
         return False
     getter = getattr(pack, "get_language", None)
     if getter is None:
         return False
     try:
         getter(name)
-    except Exception:
+    except _GRAMMAR_PROBE_ERRORS:
         return False
     return True
 

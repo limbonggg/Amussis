@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import inspect
 from types import SimpleNamespace
 
 import amussis.app.commands.plan.triage.display.dashboard as display_mod
 import amussis.app.commands.plan.triage.display.layout as layout_mod
 import amussis.app.commands.plan.triage.display.primitives as primitives_mod
+import amussis.app.commands.plan.triage.display.rows as rows_mod
 import amussis.engine.plan_triage as triage_mod
+from amussis.tests.commands.plan._triage_display_test_support import (
+    patch_display_helpers,
+)
 
 
 def test_print_stage_progress_shows_enrichment_gap(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(primitives_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, primitives_mod)
     monkeypatch.setattr(primitives_mod, "unenriched_clusters", lambda _plan: [("cluster-a", ["steps"])])
     monkeypatch.setattr(primitives_mod, "manual_clusters_with_issues", lambda _plan: ["cluster-a"])
 
@@ -24,7 +29,7 @@ def test_print_stage_progress_shows_enrichment_gap(monkeypatch, capsys) -> None:
 def test_print_stage_progress_surfaces_cluster_ops_since_reflect(monkeypatch, capsys) -> None:
     """Dashboard names the organize ops requirement before the gate hits it:
     1 op logged since reflect of a needed 3+ -> '2 more ... since reflect'."""
-    monkeypatch.setattr(primitives_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, primitives_mod)
     monkeypatch.setattr(primitives_mod, "unenriched_clusters", lambda _plan: [])
     monkeypatch.setattr(
         primitives_mod, "manual_clusters_with_issues", lambda _plan: ["cluster-a"]
@@ -47,7 +52,7 @@ def test_print_stage_progress_uses_plumbed_gate_manual_count(monkeypatch, capsys
     """Gate parity: the dashboard must use the scoped/open-filtered manual
     count the organize gate enforces, not every manual cluster in the plan.
     Five unscoped manuals but a plumbed gate count of 1 -> need 3+, not 5+."""
-    monkeypatch.setattr(primitives_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, primitives_mod)
     monkeypatch.setattr(primitives_mod, "unenriched_clusters", lambda _plan: [])
     monkeypatch.setattr(
         primitives_mod,
@@ -71,8 +76,8 @@ def test_print_stage_progress_uses_plumbed_gate_manual_count(monkeypatch, capsys
 
 
 def test_print_progress_reports_unclustered_issues(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(display_mod, "colorize", lambda text, _style: text)
-    monkeypatch.setattr(display_mod, "short_issue_id", lambda fid: fid.split("::")[-1])
+    patch_display_helpers(monkeypatch, display_mod)
+    patch_display_helpers(monkeypatch, rows_mod, shorten_issue_ids=True)
 
     plan = {
         "clusters": {
@@ -124,7 +129,7 @@ def _stub_snapshot(*, triage_has_run=False, is_triage_stale=False, current_stage
 def test_action_guidance_shows_execution_after_completion(monkeypatch, capsys) -> None:
     """After triage completion (empty stages, triaged_ids present, no new issues),
     guidance should say 'Triage complete' not 'start with observe'."""
-    monkeypatch.setattr(layout_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, layout_mod)
 
     stages: dict = {}
     meta = {
@@ -150,7 +155,7 @@ def test_action_guidance_shows_execution_after_completion(monkeypatch, capsys) -
 
 def test_action_guidance_shows_observe_when_never_triaged(monkeypatch, capsys) -> None:
     """When triaged_ids is absent (never triaged), should show observe guidance."""
-    monkeypatch.setattr(layout_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, layout_mod)
 
     stages: dict = {}
     meta: dict = {}
@@ -173,7 +178,7 @@ def test_action_guidance_shows_observe_when_never_triaged(monkeypatch, capsys) -
 def test_action_guidance_shows_retriage_when_new_issues(monkeypatch, capsys) -> None:
     """When triage completed but new issues appeared, should NOT short-circuit
     to 'complete' — should show two-paths or observe guidance."""
-    monkeypatch.setattr(layout_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, layout_mod)
 
     stages: dict = {}
     meta = {
@@ -197,7 +202,7 @@ def test_action_guidance_shows_retriage_when_new_issues(monkeypatch, capsys) -> 
 
 def test_action_guidance_shows_resolved_count_after_completion(monkeypatch, capsys) -> None:
     """Post-completion with only resolutions should mention resolved count."""
-    monkeypatch.setattr(layout_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, layout_mod)
 
     stages: dict = {}
     meta = {
@@ -242,7 +247,7 @@ def test_triage_phase_banner_reports_recovery_gap() -> None:
 
 
 def test_action_guidance_blocks_enrich_until_organize_confirmed(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(layout_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, layout_mod)
 
     stages = {
         "strategize": {"report": "strategize", "confirmed_at": "2026-03-12T11:00:00Z"},
@@ -341,7 +346,7 @@ def test_dashboard_progress_shows_dispositioned_not_unclustered_list(
 ) -> None:
     """Display: 1 clustered + 1 explicitly skipped must read as
     fully dispositioned, with no yellow 'not yet in a cluster' list."""
-    monkeypatch.setattr(display_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, display_mod)
 
     display_mod.print_progress(
         _dispositioned_display_plan(), _dispositioned_open_issues()
@@ -358,7 +363,7 @@ def test_progress_rendering_shows_dispositioned_not_unclustered_list(
     """Progress twin of the dashboard surface above."""
     import amussis.app.commands.plan.triage.display.progress as progress_mod
 
-    monkeypatch.setattr(progress_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, progress_mod)
 
     progress_mod._print_progress(
         _dispositioned_display_plan(), _dispositioned_open_issues()
@@ -371,7 +376,7 @@ def test_progress_rendering_shows_dispositioned_not_unclustered_list(
 
 def test_layout_coverage_labels_skips_as_dispositioned(monkeypatch, capsys) -> None:
     """Coverage line must not claim skipped issues are 'in clusters'."""
-    monkeypatch.setattr(layout_mod, "colorize", lambda text, _style: text)
+    patch_display_helpers(monkeypatch, layout_mod)
     state = {
         "issues": {
             "review::test.py::abc12345": {"status": "open", "detector": "review"},
@@ -384,6 +389,48 @@ def test_layout_coverage_labels_skips_as_dispositioned(monkeypatch, capsys) -> N
     out = capsys.readouterr().out
     assert "Coverage: 2/2 dispositioned (100%)" in out
     assert "in clusters" not in out
+
+def _find_progress_triage_coverage_fn(progress_mod):
+    source_fns = [
+        obj
+        for _name, obj in inspect.getmembers(progress_mod, inspect.isfunction)
+        if obj.__module__ == progress_mod.__name__
+    ]
+    for fn in source_fns:
+        try:
+            if "triage_coverage(plan" in inspect.getsource(fn):
+                return fn
+        except OSError:
+            continue
+    return None
+
+
+def _progress_fn_kwargs(
+    sig: inspect.Signature, plan: dict, open_issues: dict
+) -> dict[str, object]:
+    kwargs: dict[str, object] = {}
+    for name in sig.parameters:
+        if name == "plan":
+            kwargs[name] = plan
+        elif name in ("open_issues", "issues"):
+            kwargs[name] = open_issues
+        elif name in ("unclustered", "unclustered_ids"):
+            kwargs[name] = []
+        elif name == "colorize":
+            kwargs[name] = lambda text, *_a, **_k: text
+        elif name == "clusters":
+            kwargs[name] = plan["clusters"]
+    return kwargs
+
+
+def _invoke_progress_fn(
+    target, sig: inspect.Signature, kwargs: dict[str, object]
+) -> None:
+    try:
+        target(**kwargs)
+    except TypeError:
+        raise AssertionError(f"pin cannot drive {target.__name__}{sig}")
+
 
 def test_progress_dispositioned_counts_finally_skipped_in_denominator(monkeypatch, capsys) -> None:
     """Roast-pinned: the progress twin surface must pass open_review_ids —
@@ -412,38 +459,11 @@ def test_progress_dispositioned_counts_finally_skipped_in_denominator(monkeypatc
     printed = []
     monkeypatch.setattr("builtins.print", lambda *a, **k: printed.append(" ".join(str(x) for x in a)))
     # locate the exact function containing the triage_coverage call
-    import inspect
-    source_fns = [
-        obj for name, obj in inspect.getmembers(progress_mod, inspect.isfunction)
-        if obj.__module__ == progress_mod.__name__
-    ]
-    target = None
-    for fn in source_fns:
-        try:
-            if "triage_coverage(plan" in inspect.getsource(fn):
-                target = fn
-                break
-        except OSError:
-            continue
+    target = _find_progress_triage_coverage_fn(progress_mod)
     assert target is not None, "no progress fn calls triage_coverage"
     sig = inspect.signature(target)
-    kwargs = {}
-    for name in sig.parameters:
-        if name == "plan":
-            kwargs[name] = plan
-        elif name in ("open_issues", "issues"):
-            kwargs[name] = open_issues
-        elif name in ("unclustered", "unclustered_ids"):
-            kwargs[name] = []
-        elif name == "colorize":
-            kwargs[name] = lambda text, *_a, **_k: text
-        elif name == "clusters":
-            kwargs[name] = plan["clusters"]
-    try:
-        target(**kwargs)
-    except TypeError:
-        # signature mismatch — the pin cannot drive the surface this way
-        raise AssertionError(f"pin cannot drive {target.__name__}{sig}")
+    kwargs = _progress_fn_kwargs(sig, plan, open_issues)
+    _invoke_progress_fn(target, sig, kwargs)
     text = "\n".join(printed)
     assert "2/2" in text, f"expected 2/2 dispositioned in output, got: {text[:200]}"
 

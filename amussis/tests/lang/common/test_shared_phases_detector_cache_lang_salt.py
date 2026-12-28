@@ -19,8 +19,8 @@ import pytest
 
 import amussis.languages._framework.base.shared_phases_review as review_mod
 import amussis.languages._framework.base.shared_phases_cache as cache_mod
-from amussis.engine.detectors import dupes as dupes_mod
 from amussis.engine.detectors.base import FunctionInfo
+from amussis.tests._dupes_helpers import counting_sequence_matcher
 
 
 def _fn(name: str, file: str, body: str, line: int = 1) -> FunctionInfo:
@@ -134,15 +134,7 @@ class TestAlternatingLanguagesUnderOnePinnedState:
         ]
         review_cache = self._shared_review_cache()
 
-        matcher_calls = {"count": 0}
-        real_matcher = dupes_mod.difflib.SequenceMatcher
-
-        class _CountingMatcher(real_matcher):
-            def __init__(self, *args, **kwargs):
-                matcher_calls["count"] += 1
-                super().__init__(*args, **kwargs)
-
-        monkeypatch.setattr(dupes_mod.difflib, "SequenceMatcher", _CountingMatcher)
+        matcher_calls = counting_sequence_matcher(monkeypatch)
         monkeypatch.setattr(review_mod, "make_dupe_issues", lambda entries, _log: [])
 
         review_mod.phase_dupes(Path("."), _lang("python", review_cache, function_sets=[py_fns]))
@@ -179,15 +171,7 @@ class TestAlternatingLanguagesUnderOnePinnedState:
         b_extra = [_fn("gamma", "web/c.ts", "\n".join(f"const q{i} = z{i}" for i in range(20)))]
         review_cache = self._shared_review_cache()
 
-        matcher_calls = {"count": 0}
-        real_matcher = dupes_mod.difflib.SequenceMatcher
-
-        class _CountingMatcher(real_matcher):
-            def __init__(self, *args, **kwargs):
-                matcher_calls["count"] += 1
-                super().__init__(*args, **kwargs)
-
-        monkeypatch.setattr(dupes_mod.difflib, "SequenceMatcher", _CountingMatcher)
+        matcher_calls = counting_sequence_matcher(monkeypatch)
         monkeypatch.setattr(review_mod, "make_dupe_issues", lambda entries, _log: [])
 
         review_mod.phase_dupes(

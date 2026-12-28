@@ -39,6 +39,37 @@ _IGNORABLE_NODE_TYPES = frozenset({
 })
 
 
+def _iter_parsed_trees(
+    file_list: list[str],
+    parser,
+    grammar: str,
+):
+    for filepath in file_list:
+        cached = get_or_parse_tree(filepath, parser, grammar)
+        if cached is None:
+            continue
+        yield filepath, cached[1]
+
+
+def _iter_tree_nodes(root):
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        yield node
+        for i in range(node.child_count - 1, -1, -1):
+            stack.append(node.children[i])
+
+
+def _walk_empty_catches(tree, filepath: str, entries: list[dict]) -> None:
+    for node in _iter_tree_nodes(tree.root_node):
+        if node.type in _CATCH_NODE_TYPES and _is_empty_handler(node):
+            entries.append({
+                "file": filepath,
+                "line": node.start_point[0] + 1,
+                "type": node.type,
+            })
+
+
 def detect_empty_catches(
     file_list: list[str],
     spec: TreeSitterLangSpec,
@@ -59,65 +90,81 @@ def detect_empty_catches(
 
     entries: list[dict] = []
     checked = 0
-    for filepath in file_list:
-        cached = get_or_parse_tree(filepath, parser, spec.grammar)
-        if cached is None:
-            continue
-        _source, tree = cached
+    for filepath, tree in _iter_parsed_trees(file_list, parser, spec.grammar):
         checked += 1
-
-        stack = [tree.root_node]
-        while stack:
-            node = stack.pop()
-            if node.type in _CATCH_NODE_TYPES:
-                if _is_empty_handler(node):
-                    entries.append({
-                        "file": filepath,
-                        "line": node.start_point[0] + 1,
-                        "type": node.type,
-                    })
-            for i in range(node.child_count - 1, -1, -1):
-                stack.append(node.children[i])
+        _walk_empty_catches(tree, filepath, entries)
 
     return entries, checked
 
 
-def _is_empty_handler(catch_node) -> bool:
-    """Check if a catch/except handler has an empty body."""
-    body = None
+def _find_block_body(catch_node):
     for child in catch_node.children:
         if child.type in _BLOCK_NODE_TYPES:
-            body = child
-            break
+            return child
+    return None
 
-    if body is None and catch_node.type == "catch_clause":
-        parent = getattr(catch_node, "parent", None)
-        if parent is not None and parent.type == "try_statement":
-            sibling = catch_node.next_named_sibling
-            while sibling is not None and sibling.type in _IGNORABLE_NODE_TYPES:
-                sibling = sibling.next_named_sibling
-            if sibling is None or sibling.type not in _BLOCK_NODE_TYPES:
-                return False
-            body = sibling
 
-    if body is None:
-        meaningful = [
-            c for c in catch_node.children
-            if c.type not in _IGNORABLE_NODE_TYPES
-            and c.type not in _CATCH_NODE_TYPES
-            and not c.type.startswith("catch")
-            and not c.type.startswith("except")
-        ]
-        has_statement = any(
-            c.type.endswith("statement") or c.type.endswith("expression")
-            for c in meaningful
-        )
-        return not has_statement and len(catch_node.children) > 0
+def _next_meaningful_sibling(node):
+    sibling = node.next_named_sibling
+    while sibling is not None and sibling.type in _IGNORABLE_NODE_TYPES:
+        sibling = sibling.next_named_sibling
+    return sibling
 
+
+_MISSING_CATCH_BODY = object()
+
+
+def _resolve_catch_body(catch_node):
+    body = _find_block_body(catch_node)
+    if body is not None:
+        return body
+    if catch_node.type != "catch_clause":
+        return None
+    parent = getattr(catch_node, "parent", None)
+    if parent is None or parent.type != "try_statement":
+        return None
+    sibling = _next_meaningful_sibling(catch_node)
+    if sibling is None or sibling.type not in _BLOCK_NODE_TYPES:
+        return _MISSING_CATCH_BODY
+    return sibling
+
+
+def _is_meaningful_catch_child(child) -> bool:
+    return (
+        child.type not in _IGNORABLE_NODE_TYPES
+        and child.type not in _CATCH_NODE_TYPES
+        and not child.type.startswith("catch")
+        and not child.type.startswith("except")
+    )
+
+
+def _is_statement_like(node) -> bool:
+    return node.type.endswith("statement") or node.type.endswith("expression")
+
+
+def _handler_without_block_is_empty(catch_node) -> bool:
+    meaningful = [
+        child for child in catch_node.children if _is_meaningful_catch_child(child)
+    ]
+    has_statement = any(_is_statement_like(child) for child in meaningful)
+    return not has_statement and len(catch_node.children) > 0
+
+
+def _block_is_empty(body) -> bool:
     for child in body.children:
         if child.type not in _IGNORABLE_NODE_TYPES:
             return False
     return True
+
+
+def _is_empty_handler(catch_node) -> bool:
+    """Check if a catch/except handler has an empty body."""
+    body = _resolve_catch_body(catch_node)
+    if body is _MISSING_CATCH_BODY:
+        return False
+    if body is None:
+        return _handler_without_block_is_empty(catch_node)
+    return _block_is_empty(body)
 
 
 _TERMINATOR_TYPES = frozenset({
@@ -177,6 +224,33 @@ def detect_unreachable_code(
     return entries, checked
 
 
+_NON_DEAD_SIBLING_TYPES = frozenset({
+    "}", "]", ")", "end", "else_clause", "elif_clause",
+    "else", "elif", "catch_clause", "except_clause",
+    "finally_clause", "case_clause", "default_clause",
+    "rescue",
+})
+
+
+def _is_unreachable_child(child) -> bool:
+    if child.type in _NON_DEAD_SIBLING_TYPES:
+        return False
+    if child.type in _HOISTED_DECLARATION_TYPES:
+        return False
+    return child.type != "ERROR"
+
+
+def _child_terminator_type(child) -> str | None:
+    terminal = _terminator_type(child)
+    if terminal is not None:
+        return terminal
+    if child.type != "yield_statement":
+        return None
+    if any(token.type == "break" for token in child.children):
+        return child.type
+    return None
+
+
 def _check_sequence_for_unreachable(block_node, filepath: str, entries: list[dict]):
     """Check a statement sequence for code after terminators.
 
@@ -193,12 +267,7 @@ def _check_sequence_for_unreachable(block_node, filepath: str, entries: list[dic
             continue
 
         if saw_terminator:
-            if child.type not in _IGNORABLE_NODE_TYPES and child.type not in (
-                "}", "]", ")", "end", "else_clause", "elif_clause",
-                "else", "elif", "catch_clause", "except_clause",
-                "finally_clause", "case_clause", "default_clause",
-                "rescue",
-            ) and child.type not in _HOISTED_DECLARATION_TYPES and child.type != "ERROR":
+            if _is_unreachable_child(child):
                 entries.append({
                     "file": filepath,
                     "line": child.start_point[0] + 1,
@@ -206,11 +275,7 @@ def _check_sequence_for_unreachable(block_node, filepath: str, entries: list[dic
                 })
             saw_terminator = False
 
-        terminal = _terminator_type(child)
-        if terminal is None and child.type == "yield_statement" and any(
-            token.type == "break" for token in child.children
-        ):
-            terminal = child.type
+        terminal = _child_terminator_type(child)
         if terminal is not None:
             saw_terminator = True
             terminator_type = terminal
@@ -229,6 +294,23 @@ def _terminator_type(node) -> str | None:
         if len(meaningful) == 1 and meaningful[0].type == "throw_expression":
             return "throw_expression"
     return None
+
+
+def _walk_smells(
+    tree,
+    filepath: str,
+    catch_entries: list[dict],
+    unreachable_entries: list[dict],
+) -> None:
+    for node in _iter_tree_nodes(tree.root_node):
+        if node.type in _CATCH_NODE_TYPES and _is_empty_handler(node):
+            catch_entries.append({
+                "file": filepath,
+                "line": node.start_point[0] + 1,
+                "type": node.type,
+            })
+        if node.type in _SEQUENCE_NODE_TYPES:
+            _check_sequence_for_unreachable(node, filepath, unreachable_entries)
 
 
 def detect_smells_single_pass(
@@ -250,28 +332,9 @@ def detect_smells_single_pass(
     catch_entries: list[dict] = []
     unreachable_entries: list[dict] = []
     checked = 0
-    for filepath in file_list:
-        cached = get_or_parse_tree(filepath, parser, spec.grammar)
-        if cached is None:
-            continue
-        _source, tree = cached
+    for filepath, tree in _iter_parsed_trees(file_list, parser, spec.grammar):
         checked += 1
-
-        stack = [tree.root_node]
-        while stack:
-            node = stack.pop()
-            if node.type in _CATCH_NODE_TYPES:
-                if _is_empty_handler(node):
-                    catch_entries.append({
-                        "file": filepath,
-                        "line": node.start_point[0] + 1,
-                        "type": node.type,
-                    })
-            if node.type in _SEQUENCE_NODE_TYPES:
-                _check_sequence_for_unreachable(node, filepath, unreachable_entries)
-
-            for i in range(node.child_count - 1, -1, -1):
-                stack.append(node.children[i])
+        _walk_smells(tree, filepath, catch_entries, unreachable_entries)
 
     return catch_entries, unreachable_entries, checked
 

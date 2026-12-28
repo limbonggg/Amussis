@@ -22,6 +22,42 @@ def add_structural_signal(structural: dict, file: str, signal: str, detail: dict
     structural[f]["detail"].update(detail)
 
 
+def _ensure_structural_loc(filepath: str, detail: dict) -> None:
+    if "loc" in detail:
+        return
+    try:
+        path = (
+            Path(filepath)
+            if Path(filepath).is_absolute()
+            else get_project_root() / filepath
+        )
+        detail["loc"] = count_lines(path)
+    except (OSError, UnicodeDecodeError):
+        detail["loc"] = 0
+
+
+def _structural_issue(
+    filepath: str, data: dict, *, complexity_only_min: int
+) -> Issue | None:
+    signals = data["signals"]
+    is_complexity_only = all(s.startswith("complexity") for s in signals)
+    if is_complexity_only and data["detail"].get("complexity_score", 0) < complexity_only_min:
+        return None
+    signal_count = len(signals)
+    tier = 4 if signal_count >= 3 else 3
+    confidence = "high" if signal_count >= 3 else "medium"
+    summary = "Large file: " + " / ".join(signals)
+    return make_issue(
+        "structural",
+        filepath,
+        "",
+        tier=tier,
+        confidence=confidence,
+        summary=summary,
+        detail=data["detail"],
+    )
+
+
 def merge_structural_signals(
     structural: dict,
     stderr_fn,
@@ -35,41 +71,17 @@ def merge_structural_signals(
     Complexity-only files (no large/god signals) need score >= complexity_only_min
     to be flagged — lower complexity in small files is normal, not decomposition-worthy.
     """
-    results = []
+    results: list[Issue] = []
     suppressed = 0
     for filepath, data in structural.items():
-        if "loc" not in data["detail"]:
-            try:
-                p = (
-                    Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-                )
-                data["detail"]["loc"] = count_lines(p)
-            except (OSError, UnicodeDecodeError):
-                data["detail"]["loc"] = 0
-
-        signals = data["signals"]
-        is_complexity_only = all(s.startswith("complexity") for s in signals)
-        if is_complexity_only:
-            score = data["detail"].get("complexity_score", 0)
-            if score < complexity_only_min:
-                suppressed += 1
-                continue
-
-        signal_count = len(signals)
-        tier = 4 if signal_count >= 3 else 3
-        confidence = "high" if signal_count >= 3 else "medium"
-        summary = "Large file: " + " / ".join(signals)
-        results.append(
-            make_issue(
-                "structural",
-                filepath,
-                "",
-                tier=tier,
-                confidence=confidence,
-                summary=summary,
-                detail=data["detail"],
-            )
+        _ensure_structural_loc(filepath, data["detail"])
+        issue = _structural_issue(
+            filepath, data, complexity_only_min=complexity_only_min
         )
+        if issue is None:
+            suppressed += 1
+            continue
+        results.append(issue)
     if suppressed:
         stderr_fn(
             "         "

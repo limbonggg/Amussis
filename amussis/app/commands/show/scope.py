@@ -119,26 +119,48 @@ def resolve_entity(pattern: str, state: StateModel) -> ResolvedEntity:
     )
 
 
+def _dimension_detectors(dim: Any) -> list[str]:
+    return list(dim.detectors) if hasattr(dim, "detectors") else []
+
+
+def _register_dimension_entry(lookup: dict[str, list[str]], dim: Any) -> None:
+    detectors = _dimension_detectors(dim)
+    lowered = dim.name.lower()
+    lookup[lowered] = detectors
+    key = lowered.replace(" ", "_")
+    if key not in lookup:
+        lookup[key] = detectors
+
+
+def _display_name_matches(
+    dim: Any, normalized_key: str, normalized_display: str
+) -> bool:
+    dim_lower = dim.name.lower()
+    return normalized_display == dim_lower or normalized_key == dim_lower.replace(" ", "_")
+
+
+def _register_display_aliases(
+    lookup: dict[str, list[str]], key: str, display: str
+) -> None:
+    normalized_key = key.lower().replace(" ", "_")
+    normalized_display = display.lower()
+    for dim in DIMENSIONS:
+        if not _display_name_matches(dim, normalized_key, normalized_display):
+            continue
+        detectors = _dimension_detectors(dim)
+        if normalized_key not in lookup:
+            lookup[normalized_key] = detectors
+        if normalized_display not in lookup:
+            lookup[normalized_display] = detectors
+
+
 def _build_dimension_lookup() -> dict[str, list[str]]:
     """Build a map from dimension name/key (lowered) to detector names."""
     lookup: dict[str, list[str]] = {}
     for dim in DIMENSIONS:
-        detectors = list(dim.detectors) if hasattr(dim, "detectors") else []
-        lookup[dim.name.lower()] = detectors
-        key = dim.name.lower().replace(" ", "_")
-        if key not in lookup:
-            lookup[key] = detectors
+        _register_dimension_entry(lookup, dim)
     for key, display in DISPLAY_NAMES.items():
-        normalized_key = key.lower().replace(" ", "_")
-        normalized_display = display.lower()
-        for dim in DIMENSIONS:
-            dim_lower = dim.name.lower()
-            if normalized_display == dim_lower or normalized_key == dim_lower.replace(" ", "_"):
-                detectors = list(dim.detectors) if hasattr(dim, "detectors") else []
-                if normalized_key not in lookup:
-                    lookup[normalized_key] = detectors
-                if normalized_display not in lookup:
-                    lookup[normalized_display] = detectors
+        _register_display_aliases(lookup, key, display)
     return lookup
 
 
@@ -226,6 +248,17 @@ def load_matches(
     )
 
 
+def _issue_scope_candidate(
+    issue_id: object, issue: object
+) -> dict[str, Any] | None:
+    if not isinstance(issue_id, str) or not isinstance(issue, dict):
+        return None
+    item = dict(issue)
+    item["id"] = issue_id
+    item.setdefault("kind", "issue")
+    return item
+
+
 def _matching_issue_ids_for_scope(
     state: StateModel,
     scope: str | None,
@@ -239,12 +272,8 @@ def _matching_issue_ids_for_scope(
 
     matched: set[str] = set()
     for issue_id, issue in issue_map.items():
-        if not isinstance(issue_id, str) or not isinstance(issue, dict):
-            continue
-        item = dict(issue)
-        item["id"] = issue_id
-        item.setdefault("kind", "issue")
-        if scope_matches(item, scope):
+        item = _issue_scope_candidate(issue_id, issue)
+        if item is not None and scope_matches(item, scope):
             matched.add(issue_id)
     return matched
 

@@ -25,24 +25,32 @@ _SUBPROCESS_ENTRY_POINTS = frozenset(
 )
 
 
+def _is_subprocess_launch(node: ast.Call) -> bool:
+    func = node.func
+    return (
+        isinstance(func, ast.Attribute)
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "subprocess"
+        and func.attr in _SUBPROCESS_ENTRY_POINTS
+    )
+
+
+def _timeout_keyword(node: ast.Call) -> ast.expr | None:
+    return next(
+        (keyword.value for keyword in node.keywords if keyword.arg == "timeout"),
+        None,
+    )
+
+
 def _subprocess_calls_without_timeout(tree: ast.AST) -> list[int]:
     """Return line numbers of subprocess launches without ``timeout=120``."""
     missing: list[int] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        func = node.func
-        if not (
-            isinstance(func, ast.Attribute)
-            and isinstance(func.value, ast.Name)
-            and func.value.id == "subprocess"
-            and func.attr in _SUBPROCESS_ENTRY_POINTS
-        ):
+        if not _is_subprocess_launch(node):
             continue
-        timeout = next(
-            (keyword.value for keyword in node.keywords if keyword.arg == "timeout"),
-            None,
-        )
+        timeout = _timeout_keyword(node)
         if not (
             isinstance(timeout, ast.Constant)
             and timeout.value == PROBE_TIMEOUT_SECONDS

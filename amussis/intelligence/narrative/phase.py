@@ -25,39 +25,79 @@ def stable_strict_streak(history: list[dict], *, tolerance: float = 0.5) -> int:
     return streak
 
 
-def detect_phase(history: list[dict], strict_score: float | None) -> str:
-    """Detect project phase from scan history trajectory."""
-    if not history:
-        return "first_scan"
+def _phase_strict(history: list[dict], strict_score: float | None) -> float | None:
+    if strict_score is not None:
+        return strict_score
+    return _history_strict(history[-1])
 
-    if len(history) == 1:
-        return "first_scan"
 
-    strict = strict_score
-    if strict is None:
-        strict = _history_strict(history[-1])
-
+def _is_regression(history: list[dict]) -> bool:
     prev = _history_strict(history[-2])
     curr = _history_strict(history[-1])
-    if prev is not None and curr is not None and curr < prev - 0.5:
-        return "regression"
+    return prev is not None and curr is not None and curr < prev - 0.5
 
+
+def _has_early_momentum(history: list[dict]) -> bool:
+    if len(history) > 5:
+        return False
+    first = _history_strict(history[0])
+    last = _history_strict(history[-1])
+    return first is not None and last is not None and last > first
+
+
+def _strict_phase(strict: float | None) -> str | None:
+    if strict is None:
+        return None
+    if strict > 93:
+        return "maintenance"
+    if strict > 80:
+        return "refinement"
+    return None
+
+
+def detect_phase(history: list[dict], strict_score: float | None) -> str:
+    """Detect project phase from scan history trajectory."""
+    if not history or len(history) == 1:
+        return "first_scan"
+    strict = _phase_strict(history, strict_score)
+    if _is_regression(history):
+        return "regression"
     if stable_strict_streak(history) >= 3:
         return "stagnation"
+    if _has_early_momentum(history):
+        return "early_momentum"
+    return _strict_phase(strict) or "middle_grind"
 
-    if len(history) <= 5:
-        first = _history_strict(history[0])
-        last = _history_strict(history[-1])
-        if first is not None and last is not None and last > first:
-            return "early_momentum"
 
-    if strict is not None:
-        if strict > 93:
-            return "maintenance"
-        if strict > 80:
-            return "refinement"
+def _crossed_threshold_milestone(
+    history: list[dict], strict_score: float | None
+) -> str | None:
+    if len(history) < 2:
+        return None
+    prev_strict = _history_strict(history[-2])
+    if prev_strict is None or strict_score is None:
+        return None
+    thresholds = ((90, "Crossed 90% strict!"), (80, "Crossed 80% strict!"))
+    for threshold, message in thresholds:
+        if prev_strict < threshold and strict_score >= threshold:
+            return message
+    return None
 
-    return "middle_grind"
+
+def _tier_total(by_tier: dict, key: str) -> int:
+    return sum(coerce_mapping(by_tier.get(key)).values())
+
+
+def _cleared_tier_milestone(
+    by_tier: dict, t1_open: object, t2_open: object
+) -> str | None:
+    if t1_open == 0 and t2_open == 0:
+        total = _tier_total(by_tier, "1") + _tier_total(by_tier, "2")
+        if total > 0:
+            return "All T1 and T2 items cleared!"
+    if t1_open == 0 and _tier_total(by_tier, "1") > 0:
+        return "All T1 items cleared!"
+    return None
 
 
 def detect_milestone(
@@ -66,31 +106,16 @@ def detect_milestone(
     """Detect notable milestones worth celebrating."""
     strict_score = score_snapshot(state).strict
     stats = coerce_mapping(state.get("stats"))
-
     by_tier = coerce_mapping(stats.get("by_tier"))
     t1_open = coerce_mapping(by_tier.get("1")).get("open", 0)
     t2_open = coerce_mapping(by_tier.get("2")).get("open", 0)
 
-    if len(history) >= 2:
-        prev_strict = _history_strict(history[-2])
-        if prev_strict is not None and strict_score is not None:
-            if prev_strict < 90 and strict_score >= 90:
-                return "Crossed 90% strict!"
-            if prev_strict < 80 and strict_score >= 80:
-                return "Crossed 80% strict!"
-
-    if t1_open == 0 and t2_open == 0:
-        total_t1 = sum(coerce_mapping(by_tier.get("1")).values())
-        total_t2 = sum(coerce_mapping(by_tier.get("2")).values())
-        if total_t1 + total_t2 > 0:
-            return "All T1 and T2 items cleared!"
-
-    if t1_open == 0:
-        total_t1 = sum(coerce_mapping(by_tier.get("1")).values())
-        if total_t1 > 0:
-            return "All T1 items cleared!"
-
+    milestone = _crossed_threshold_milestone(history, strict_score)
+    if milestone is not None:
+        return milestone
+    milestone = _cleared_tier_milestone(by_tier, t1_open, t2_open)
+    if milestone is not None:
+        return milestone
     if stats.get("open", 0) == 0 and stats.get("total", 0) > 0:
         return "Zero open issues!"
-
     return None

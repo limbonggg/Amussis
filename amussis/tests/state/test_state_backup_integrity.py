@@ -12,7 +12,6 @@ from amussis.engine._state import persistence as state_persistence
 import json
 import os
 import stat
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -21,26 +20,15 @@ import pytest
 from amussis.base.discovery.backup_rotation import parses_as_json_object
 from amussis.engine._state.schema import CURRENT_VERSION
 from amussis.state_io import load_state, save_state
-
-
-def _item(item_id: str) -> dict[str, Any]:
-    return {
-        "id": item_id,
-        "detector": "unused_import",
-        "tier": 2,
-        "status": "open",
-        "file": "a.py",
-        "confidence": "high",
-        "summary": "s",
-    }
+from amussis.tests.state._state_test_helpers import (
+    assert_backup_temp_files_unique,
+    assert_interrupted_backup_cleans_up,
+)
+from amussis.tests.state.test_state_integrity import _item, _quarantined
 
 
 def _good_state() -> dict[str, Any]:
     return {"version": CURRENT_VERSION, "work_items": {"a": _item("a")}}
-
-
-def _quarantined(tmp_path: Path) -> list[Path]:
-    return sorted(tmp_path.glob("state.json.corrupted*"))
 
 
 def _seed_corrupt_primary(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
@@ -154,10 +142,13 @@ def test_atomic_backup_fsyncs_the_directory(tmp_path: Path, monkeypatch) -> None
 
     def _spy(fd: int) -> None:
         try:
-            if stat.S_ISDIR(os.fstat(fd).st_mode):
-                directory_syncs.append(fd)
+            is_directory = stat.S_ISDIR(os.fstat(fd).st_mode)
         except OSError:
-            pass
+            # An unstatable descriptor cannot be classified as a directory;
+            # the wrapped fsync call reports the real OS error.
+            is_directory = False
+        if is_directory:
+            directory_syncs.append(fd)
         real_fsync(fd)
 
     monkeypatch.setattr(os, "fsync", _spy)
@@ -170,28 +161,14 @@ def test_atomic_backup_fsyncs_the_directory(tmp_path: Path, monkeypatch) -> None
 
 def test_backup_temp_files_are_unique_per_write(tmp_path: Path, monkeypatch) -> None:
     """A fixed ``.tmp`` name let two concurrent writers share one file."""
-    created: list[str] = []
-    real_mkstemp = tempfile.mkstemp
-
-    def _spy(*args, **kwargs):
-        fd, name = real_mkstemp(*args, **kwargs)
-        created.append(name)
-        return fd, name
-
-    monkeypatch.setattr(tempfile, "mkstemp", _spy)
-
-    path = tmp_path / "state.json"
-    backup = tmp_path / "state.json.bak"
-    path.write_text(json.dumps(_good_state()))
-    assert state_persistence._atomic_backup(path, backup) is True
-
-    path.write_text(json.dumps({"version": CURRENT_VERSION, "work_items": {}}))
-    assert state_persistence._atomic_backup(path, backup) is True
-
+    created = assert_backup_temp_files_unique(
+        tmp_path,
+        monkeypatch,
+        atomic_backup=state_persistence._atomic_backup,
+        write_primary=lambda path: path.write_text(json.dumps(_good_state())),
+    )
     assert len(created) == 2
     assert created[0] != created[1]
-    assert all(Path(name).parent == tmp_path for name in created)
-    assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_an_interrupted_backup_leaves_no_temp_file(tmp_path: Path, monkeypatch) -> None:
@@ -202,20 +179,14 @@ def test_an_interrupted_backup_leaves_no_temp_file(tmp_path: Path, monkeypatch) 
     ``test_plan_backup_integrity``). The stranded ``state.json.bak.<rand>.tmp``
     then sits in the state directory forever.
     """
-    path = tmp_path / "state.json"
-    backup = tmp_path / "state.json.bak"
-    path.write_text(json.dumps(_good_state()))
-
-    def _interrupt(*_args, **_kwargs):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(os, "replace", _interrupt)
-
-    with pytest.raises(KeyboardInterrupt):
-        state_persistence._atomic_backup(path, backup)
-
-    assert not list(tmp_path.glob("*.tmp"))
+    backup = assert_interrupted_backup_cleans_up(
+        tmp_path,
+        monkeypatch,
+        atomic_backup=state_persistence._atomic_backup,
+        write_primary=lambda path: path.write_text(json.dumps(_good_state())),
+    )
     assert not backup.exists()
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_quarantine_copy_never_writes_through_a_symlink(tmp_path):

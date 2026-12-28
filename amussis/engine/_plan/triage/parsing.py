@@ -23,6 +23,25 @@ class ShortIdMaps:
     short_hex_map: dict[str, str]
 
 
+_HEX_SUFFIX_RE = re.compile(r"[0-9a-f]{8,}")
+
+
+def _record_unique_hex(
+    hex_map: dict[str, str],
+    ambiguous: set[str],
+    hex_key: str,
+    valid_id: str,
+) -> None:
+    if hex_key in ambiguous or not _HEX_SUFFIX_RE.fullmatch(hex_key):
+        return
+    existing = hex_map.get(hex_key)
+    if existing is None:
+        hex_map[hex_key] = valid_id
+    elif existing != valid_id:
+        hex_map.pop(hex_key, None)
+        ambiguous.add(hex_key)
+
+
 def build_short_id_maps(valid_ids: set[str]) -> ShortIdMaps:
     """Build exact-case reflect maps and lowercase-normalized observe maps."""
     exact_buckets: dict[str, list[str]] = {}
@@ -38,20 +57,10 @@ def build_short_id_maps(valid_ids: set[str]) -> ShortIdMaps:
         exact_buckets.setdefault(suffix, []).append(valid_id)
         normalized = suffix.lower()
         normalized_buckets.setdefault(normalized, []).append(valid_id)
-        if re.fullmatch(r"[0-9a-f]{8,}", suffix) and suffix not in ambiguous_exact_hex:
-            existing = exact_hex_map.get(suffix)
-            if existing is None:
-                exact_hex_map[suffix] = valid_id
-            elif existing != valid_id:
-                exact_hex_map.pop(suffix, None)
-                ambiguous_exact_hex.add(suffix)
-        if re.fullmatch(r"[0-9a-f]{8,}", normalized) and normalized not in ambiguous_normalized_hex:
-            existing = short_hex_map.get(normalized)
-            if existing is None:
-                short_hex_map[normalized] = valid_id
-            elif existing != valid_id:
-                short_hex_map.pop(normalized, None)
-                ambiguous_normalized_hex.add(normalized)
+        _record_unique_hex(exact_hex_map, ambiguous_exact_hex, suffix, valid_id)
+        _record_unique_hex(
+            short_hex_map, ambiguous_normalized_hex, normalized, valid_id
+        )
     return ShortIdMaps(
         exact_buckets=exact_buckets,
         normalized_buckets=normalized_buckets,

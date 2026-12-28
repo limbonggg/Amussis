@@ -43,27 +43,20 @@ from amussis.engine.scan import (
 from amussis.languages._framework.base.types import DetectorPhase
 from amussis.languages._framework.runtime_support.runtime import make_lang_run
 from amussis.languages.python import PythonConfig
+from amussis.tests._zone_project_support import (
+    ZONE_OVERRIDES,
+    assert_zone_overrides,
+    build_zone_project,
+)
 
-OVERRIDES = {"src/real.py": "vendor"}
+OVERRIDES = dict(ZONE_OVERRIDES)
 
 ATTEST = "I have actually reviewed the file and I am not gaming the score"
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Project root with src/vendor/sub trees, plus a CWD outside the root."""
-    root = tmp_path / "root"
-    (root / "src").mkdir(parents=True)
-    (root / "vendor" / "lib").mkdir(parents=True)
-    (root / "sub").mkdir()
-    (root / "src" / "real.py").write_text("x = 1\n", encoding="utf-8")
-    (root / "vendor" / "lib" / "dep.py").write_text("y = 2\n", encoding="utf-8")
-    (root / "sub" / "helper.py").write_text("z = 3\n", encoding="utf-8")
-
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-
-    monkeypatch.setenv("AMUSSIS_ROOT", str(root))
-    return SimpleNamespace(root=root, outside=outside, sub=root / "sub")
+    return build_zone_project(tmp_path, monkeypatch)
 
 def _python_run():
     return make_lang_run(PythonConfig())
@@ -74,18 +67,18 @@ def test_zone_override_wins_when_scan_runs_from_foreign_cwd(project, monkeypatch
     run = _python_run()
     _build_zone_map(project.root, run, OVERRIDES)
 
+    assert_zone_overrides(run.zone_map)
     assert run.zone_map is not None
     assert run.zone_map.get("src/real.py") is Zone.VENDOR
-    assert run.zone_map.get("sub/helper.py") is Zone.PRODUCTION
 
 def test_zone_override_wins_when_scan_runs_from_project_subdirectory(project, monkeypatch):
     monkeypatch.chdir(project.sub)
     run = _python_run()
     _build_zone_map(project.root, run, OVERRIDES)
 
+    assert_zone_overrides(run.zone_map)
     assert run.zone_map is not None
     assert run.zone_map.get("src/real.py") is Zone.VENDOR
-    assert run.zone_map.get("sub/helper.py") is Zone.PRODUCTION
 
 def test_override_stamps_the_issue_zone_from_foreign_cwd(project, monkeypatch):
     monkeypatch.chdir(project.outside)

@@ -43,6 +43,7 @@ from amussis.languages._framework.runtime_support.runtime import (
     make_lang_run,
 )
 from amussis.languages.typescript import TypeScriptConfig
+from amussis.tests._scan_runtime_fixtures import expiry_scan_runtime as _expiry_runtime
 
 
 def test_prepare_scan_runtime_surfaces_changed_since_finder_failure(
@@ -708,32 +709,6 @@ def test_merge_scan_results_expires_provisional_manual_overrides(tmp_path):
     assert pending["source"] == "manual_override"
     assert pending["provisional_until_scan"] == 9
     assert pending["provisional_override"] is True
-
-
-def _expiry_runtime(state_path: Path, tmp_path: Path, state: dict) -> ScanRuntime:
-    return ScanRuntime(
-        args=SimpleNamespace(force_resolve=False),
-        state_path=state_path,
-        state=state,
-        path=tmp_path,
-        config={
-            "ignore": [],
-            "needs_rescan": False,
-            "holistic_max_age_days": 30,
-        },
-        settings=ConfigView.from_mapping(
-            {
-                "ignore": [],
-                "needs_rescan": False,
-                "holistic_max_age_days": 30,
-            }
-        ),
-        lang=None,
-        lang_label="",
-        profile="full",
-        effective_include_slow=True,
-        zone_overrides=None,
-    )
 
 
 def test_expired_override_stops_counting_when_the_scan_measures_nothing(tmp_path):

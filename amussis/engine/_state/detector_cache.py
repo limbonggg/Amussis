@@ -192,6 +192,91 @@ def load_detector_cache(
     return _detector_first(detectors), _envelope_fingerprint(envelope)
 
 
+def _touched_languages(
+    state_path: Path, detectors: Mapping[str, Any], lang: str | None
+) -> tuple[str | None, dict[str, dict[str, Any]]]:
+    wanted = _wanted_lang(state_path, lang)
+    touched = _slots_by_lang(detectors)
+    if wanted is not None:
+        touched = {wanted: touched[wanted]} if wanted in touched else {}
+    return wanted, touched
+
+
+def _targeted_cache_unchanged(
+    wanted: str,
+    touched_fps: dict[str, str],
+    all_detectors: dict[str, Any],
+    fingerprints: dict[str, Any],
+) -> str | None:
+    if wanted not in touched_fps:
+        return None
+    expected = touched_fps[wanted]
+    stored = all_detectors.get(wanted)
+    if (
+        fingerprints.get(wanted) == expected
+        and isinstance(stored, dict)
+        and _detector_fingerprint(stored) == expected
+    ):
+        return expected
+    return None
+
+
+def _stored_subtree_fingerprints_match(
+    all_detectors: dict[str, Any], touched_fps: dict[str, str]
+) -> bool:
+    return all(
+        isinstance(all_detectors.get(key), dict)
+        and _detector_fingerprint(all_detectors[key]) == fp
+        for key, fp in touched_fps.items()
+    )
+
+
+def _stored_fingerprint_entries_match(
+    fingerprints: dict[str, Any], touched_fps: dict[str, str]
+) -> bool:
+    return all(fingerprints.get(key) == fp for key, fp in touched_fps.items())
+
+
+def _untargeted_cache_unchanged(
+    previous_fingerprint: str,
+    touched_fps: dict[str, str],
+    envelope: dict[str, Any],
+    all_detectors: dict[str, Any],
+    fingerprints: dict[str, Any],
+) -> str | None:
+    if (
+        previous_fingerprint == _envelope_fingerprint(envelope)
+        and _stored_subtree_fingerprints_match(all_detectors, touched_fps)
+        and _stored_fingerprint_entries_match(fingerprints, touched_fps)
+    ):
+        return previous_fingerprint
+    return None
+
+
+def _unchanged_cache_fingerprint(
+    wanted: str | None,
+    previous_fingerprint: str,
+    *,
+    touched_fps: dict[str, str],
+    envelope: dict[str, Any],
+    all_detectors: dict[str, Any],
+    fingerprints: dict[str, Any],
+) -> str | None:
+    if wanted is not None:
+        return _targeted_cache_unchanged(
+            wanted, touched_fps, all_detectors, fingerprints
+        )
+    if previous_fingerprint:
+        return _untargeted_cache_unchanged(
+            previous_fingerprint,
+            touched_fps,
+            envelope,
+            all_detectors,
+            fingerprints,
+        )
+    return None
+
+
 def save_detector_cache(
     state_path: Path,
     detectors: Mapping[str, Any],
@@ -217,10 +302,7 @@ def save_detector_cache(
     rewrite (read-modify-write), so a stale-fingerprint save for one
     language never drops another's subtree.
     """
-    wanted = _wanted_lang(state_path, lang)
-    touched = _slots_by_lang(detectors)
-    if wanted is not None:
-        touched = {wanted: touched[wanted]} if wanted in touched else {}
+    wanted, touched = _touched_languages(state_path, detectors, lang)
     if not touched:
         return previous_fingerprint
     path = detector_cache_path(state_path)
@@ -230,26 +312,16 @@ def save_detector_cache(
     touched_fps = {
         key: _detector_fingerprint(subtree) for key, subtree in touched.items()
     }
-    if wanted is not None and wanted in touched_fps:
-        stored = all_detectors.get(wanted)
-        if (
-            fingerprints.get(wanted) == touched_fps[wanted]
-            and isinstance(stored, dict)
-            and _detector_fingerprint(stored) == touched_fps[wanted]
-        ):
-            return touched_fps[wanted]
-    elif wanted is None and previous_fingerprint:
-        stored_matches = all(
-            isinstance(all_detectors.get(key), dict)
-            and _detector_fingerprint(all_detectors[key]) == fp
-            for key, fp in touched_fps.items()
-        )
-        if (
-            previous_fingerprint == _envelope_fingerprint(envelope)
-            and stored_matches
-            and all(fingerprints.get(key) == fp for key, fp in touched_fps.items())
-        ):
-            return previous_fingerprint
+    skipped = _unchanged_cache_fingerprint(
+        wanted,
+        previous_fingerprint,
+        touched_fps=touched_fps,
+        envelope=envelope,
+        all_detectors=all_detectors,
+        fingerprints=fingerprints,
+    )
+    if skipped is not None:
+        return skipped
     for key, subtree in touched.items():
         all_detectors[key] = subtree
         fingerprints[key] = touched_fps[key]

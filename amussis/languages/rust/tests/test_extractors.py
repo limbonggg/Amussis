@@ -2,20 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from amussis.languages.rust.extractors import (
     extract_functions,
     extract_rust_functions,
     normalize_rust_body,
 )
-
-
-def _write(path: Path, rel_path: str, content: str) -> str:
-    target = path / rel_path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content)
-    return str(target)
+from amussis.tests.lang.common._source_writer import write_source as _write
 
 
 def test_extract_rust_functions_fallback_handles_methods_and_free_functions(tmp_path):

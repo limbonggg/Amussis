@@ -42,6 +42,14 @@ DeferDetails = dict[str, dict[str, "str | None"]]
 _DEFER_TEXT_FIELDS = ("note", "reason", "attestation")
 
 
+def _is_confirmed_defer(entry: dict[str, Any]) -> bool:
+    return (
+        entry.get("confirm") is True
+        and isinstance(entry.get("reason"), str)
+        and bool(entry["reason"].strip())
+    )
+
+
 def _action_ids(actions: list[dict[str, Any]], kind: str) -> set[str]:
     ids: set[str] = set()
     for entry in actions:
@@ -82,12 +90,7 @@ def refuse_bulk_defer(actions: list[dict[str, Any]]) -> None:
     unconfirmed = [
         index
         for index, entry in enumerate(actions)
-        if entry.get("action") == "defer"
-        and not (
-            entry.get("confirm") is True
-            and isinstance(entry.get("reason"), str)
-            and entry["reason"].strip()
-        )
+        if entry.get("action") == "defer" and not _is_confirmed_defer(entry)
     ]
     if unconfirmed:
         raise PlanGateBlockedError(
@@ -171,6 +174,37 @@ def _flip_state_deferred(
         resolve_issue_ids(state, ids, Status.DEFERRED, note, attestation=attestation)
 
 
+def _finalize_deferred_issue(
+    plan: PlanModel,
+    issue_id: str,
+    detail: dict[str, str | None],
+    existing: dict[str, Any],
+    *,
+    current_scan: int | None,
+) -> None:
+    try:
+        skipped = skip_items(
+            plan,
+            [issue_id],
+            kind="temporary",
+            reason=_text_or(detail["reason"], existing.get("reason")),
+            note=_text_or(detail["note"], existing.get("note")),
+            attestation=_text_or(
+                detail["attestation"], existing.get("attestation")
+            ),
+            review_after=_int_or_none(existing.get("review_after")),
+            scan_count=_scan_stamp(
+                current_scan, existing.get("skipped_at_scan")
+            ),
+        )
+    except ValueError as exc:
+        raise PlanGateBlockedError(str(exc)) from exc
+    if skipped != 1:
+        raise PlanGateBlockedError(
+            f"protected review item refuses a defer: {issue_id}"
+        )
+
+
 def finalize_deferred(
     plan: PlanModel,
     pending_deferred: list[str],
@@ -197,27 +231,13 @@ def finalize_deferred(
         if issue_id in queued_final or issue_id not in pending_deferred:
             continue
         existing = coerce_mapping(skipped_map.get(issue_id))
-        try:
-            skipped = skip_items(
-                plan,
-                [issue_id],
-                kind="temporary",
-                reason=_text_or(detail["reason"], existing.get("reason")),
-                note=_text_or(detail["note"], existing.get("note")),
-                attestation=_text_or(
-                    detail["attestation"], existing.get("attestation")
-                ),
-                review_after=_int_or_none(existing.get("review_after")),
-                scan_count=_scan_stamp(
-                    current_scan, existing.get("skipped_at_scan")
-                ),
-            )
-        except ValueError as exc:
-            raise PlanGateBlockedError(str(exc)) from exc
-        if skipped != 1:
-            raise PlanGateBlockedError(
-                f"protected review item refuses a defer: {issue_id}"
-            )
+        _finalize_deferred_issue(
+            plan,
+            issue_id,
+            detail,
+            existing,
+            current_scan=current_scan,
+        )
         pending_deferred.remove(issue_id)
         newly_deferred.append(issue_id)
     # The flip runs after the plan-side skips land and before

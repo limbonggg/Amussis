@@ -276,16 +276,24 @@ def _walk_path_actions(parser: argparse.ArgumentParser) -> dict[str, str | None]
     """
     found: dict[str, str | None] = {}
 
-    def visit(node: argparse.ArgumentParser, prefix: str) -> None:
-        for action in node._actions:
-            if "--path" in action.option_strings:
-                found[prefix or "<root>"] = action.help
+    def child_parsers(
+        node: argparse.ArgumentParser,
+    ) -> list[tuple[str, argparse.ArgumentParser]]:
+        children: list[tuple[str, argparse.ArgumentParser]] = []
         for action in node._subparsers._group_actions if node._subparsers else ():
             if not isinstance(action, argparse._SubParsersAction):
                 continue
             for name, child in action.choices.items():
                 if isinstance(child, argparse.ArgumentParser):
-                    visit(child, f"{prefix} {name}".strip())
+                    children.append((name, child))
+        return children
+
+    def visit(node: argparse.ArgumentParser, prefix: str) -> None:
+        for action in node._actions:
+            if "--path" in action.option_strings:
+                found[prefix or "<root>"] = action.help
+        for name, child in child_parsers(node):
+            visit(child, f"{prefix} {name}".strip())
 
     visit(parser, "")
     return found

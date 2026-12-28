@@ -67,6 +67,8 @@ class AssessmentImportAuditEntry(TypedDict, total=False):
     timestamp: str
     scan_timestamp: str
     assessment_timestamps: dict[str, str]
+    assessment_import_id: str
+    reconciled_scan_count: int
     mode: str
     trusted: bool
     reason: str

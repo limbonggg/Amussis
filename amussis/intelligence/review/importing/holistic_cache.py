@@ -67,6 +67,29 @@ def _resolve_total_files(state: StateModel, lang_name: str | None) -> int:
     return fallback
 
 
+def _valid_holistic_dimensions(holistic_prompts: dict[str, Any]) -> set[str]:
+    return {
+        normalize_dimension_name(dimension)
+        for dimension in holistic_prompts
+        if isinstance(dimension, str) and dimension.strip()
+    }
+
+
+def _usable_dimension_key(
+    raw_dimension: object,
+    value: object,
+    valid_dimensions: set[str],
+) -> str | None:
+    if not isinstance(raw_dimension, str) or not raw_dimension.strip():
+        return None
+    dimension = normalize_dimension_name(raw_dimension)
+    if dimension not in valid_dimensions:
+        return None
+    if coerce_assessment_score(value) is None:
+        return None
+    return dimension
+
+
 def _usable_assessment_dimensions(
     assessments: object,
     holistic_prompts: dict[str, Any],
@@ -74,22 +97,78 @@ def _usable_assessment_dimensions(
     """Return holistic dimensions carrying a usable score in this import."""
     if not isinstance(assessments, dict):
         return set()
-    valid_dimensions = {
-        normalize_dimension_name(dimension)
-        for dimension in holistic_prompts
-        if isinstance(dimension, str) and dimension.strip()
-    }
+    valid_dimensions = _valid_holistic_dimensions(holistic_prompts)
     dimensions: set[str] = set()
     for raw_dimension, value in assessments.items():
-        if not isinstance(raw_dimension, str) or not raw_dimension.strip():
-            continue
-        dimension = normalize_dimension_name(raw_dimension)
-        if dimension not in valid_dimensions:
-            continue
-        if coerce_assessment_score(value) is None:
-            continue
-        dimensions.add(dimension)
+        dimension = _usable_dimension_key(raw_dimension, value, valid_dimensions)
+        if dimension is not None:
+            dimensions.add(dimension)
     return dimensions
+
+def _warn_no_usable_dimensions(imported_assessments: dict[str, Any] | None) -> None:
+    imported_names = format_name_list(
+        sorted(
+            str(dimension).strip()
+            for dimension in (imported_assessments or {})
+            if str(dimension).strip()
+        )
+    )
+    logger.warning(
+        "holistic review import carried no usable dimension score; "
+        "leaving review_cache untouched (imported assessments: %s)",
+        imported_names or "<none>",
+    )
+
+
+def _valid_holistic_issues(
+    issues_data: Sequence[Mapping[str, Any]],
+    holistic_prompts: dict[str, Any],
+) -> list[Mapping[str, Any]]:
+    return [
+        issue
+        for issue in issues_data
+        if all(key in issue for key in ("dimension", "identifier", "summary", "confidence"))
+        and issue["dimension"] in holistic_prompts
+    ]
+
+
+def _positive_int(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def _resolved_total_files(
+    state: StateModel,
+    lang_name: str | None,
+    review_scope: Mapping[str, Any] | None,
+) -> int:
+    total_override = (
+        review_scope.get("total_files") if isinstance(review_scope, dict) else None
+    )
+    resolved = _positive_int(total_override)
+    if resolved is not None:
+        return resolved
+    return _resolve_total_files(state, lang_name)
+
+
+def _apply_review_scope_fields(
+    entry: dict[str, Any],
+    review_scope: Mapping[str, Any] | None,
+) -> None:
+    if not isinstance(review_scope, dict):
+        return
+    reviewed_files_count = review_scope.get("reviewed_files_count")
+    if (
+        isinstance(reviewed_files_count, int)
+        and not isinstance(reviewed_files_count, bool)
+        and reviewed_files_count >= 0
+    ):
+        entry["reviewed_files_count"] = reviewed_files_count
+    full_sweep_included = review_scope.get("full_sweep_included")
+    if isinstance(full_sweep_included, bool):
+        entry["full_sweep_included"] = full_sweep_included
+
 
 def update_holistic_review_cache(
     state: StateModel,
@@ -113,18 +192,7 @@ def update_holistic_review_cache(
         holistic_prompts,
     )
     if not reviewed_dimensions:
-        imported_names = format_name_list(
-            sorted(
-                str(dimension).strip()
-                for dimension in (imported_assessments or {})
-                if str(dimension).strip()
-            )
-        )
-        logger.warning(
-            "holistic review import carried no usable dimension score; "
-            "leaving review_cache untouched (imported assessments: %s)",
-            imported_names or "<none>",
-        )
+        _warn_no_usable_dimensions(imported_assessments)
         return False
 
     raw_cache: object = state.get("review_cache")
@@ -132,41 +200,15 @@ def update_holistic_review_cache(
         state["review_cache"] = {}
     review_cache = state.setdefault("review_cache", {})
     now = utc_now_fn()
-
-    valid = [
-        issue
-        for issue in issues_data
-        if all(key in issue for key in ("dimension", "identifier", "summary", "confidence"))
-        and issue["dimension"] in holistic_prompts
-    ]
-
-    total_override = review_scope.get("total_files") if isinstance(review_scope, dict) else None
-    if (
-        isinstance(total_override, int)
-        and not isinstance(total_override, bool)
-        and total_override > 0
-    ):
-        resolved_total_files = total_override
-    else:
-        resolved_total_files = _resolve_total_files(state, lang_name)
+    valid = _valid_holistic_issues(issues_data, holistic_prompts)
+    resolved_total_files = _resolved_total_files(state, lang_name, review_scope)
 
     holistic_entry: dict[str, Any] = {
         "reviewed_at": now,
         "file_count_at_review": resolved_total_files,
         "issue_count": len(valid),
     }
-    if isinstance(review_scope, dict):
-        reviewed_files_count = review_scope.get("reviewed_files_count")
-        if (
-            isinstance(reviewed_files_count, int)
-            and not isinstance(reviewed_files_count, bool)
-            and reviewed_files_count >= 0
-        ):
-            holistic_entry["reviewed_files_count"] = reviewed_files_count
-        full_sweep_included = review_scope.get("full_sweep_included")
-        if isinstance(full_sweep_included, bool):
-            holistic_entry["full_sweep_included"] = full_sweep_included
-
+    _apply_review_scope_fields(holistic_entry, review_scope)
     review_cache["holistic"] = holistic_entry
     return True
 

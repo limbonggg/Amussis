@@ -2,36 +2,33 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from amussis.engine.detectors.coupling import detect_cross_tool_imports
+from amussis.tests.detectors.coupling._coupling_test_helpers import (
+    graph_entry as _graph_entry,
+    write_file as _write_file,
+)
 
 SHARED_PREFIX = "/project/src/shared/"
 TOOLS_PREFIX = "/project/src/tools/"
 
 
-def _graph_entry(
+def _detect_tools(
+    graph: dict,
     *,
-    imports: set[str] | None = None,
-    importer_count: int = 0,
-    importers: list[str] | None = None,
-) -> dict:
-    """Build a minimal graph node dict."""
-    return {
-        "imports": imports or set(),
-        "importer_count": importer_count,
-        "importers": importers or [],
-    }
-
-
-def _write_file(path: Path, lines: int = 20) -> Path:
-    """Write a dummy file with the given number of lines."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(f"line {i}" for i in range(lines)))
-    return path
+    root: Path = Path("/project"),
+    tools_prefix: str = TOOLS_PREFIX,
+    rel_side_effect: Callable[[str], str] | None = None,
+):
+    """Run detect_cross_tool_imports with rel anchored at the test root."""
+    normalize = rel_side_effect or (lambda p: p.replace("/project/", ""))
+    with patch("amussis.engine.detectors.coupling.rel", side_effect=normalize):
+        return detect_cross_tool_imports(root, graph, tools_prefix)
 
 
 class TestDetectCrossToolImports:
@@ -45,13 +42,7 @@ class TestDetectCrossToolImports:
             ),
         }
 
-        with patch(
-            "amussis.engine.detectors.coupling.rel",
-            side_effect=lambda p: p.replace("/project/", ""),
-        ):
-            entries, total_edges = detect_cross_tool_imports(
-                Path("/project"), graph, TOOLS_PREFIX
-            )
+        entries, total_edges = _detect_tools(graph)
 
         assert len(entries) == 1
         assert entries[0]["source_tool"] == "editor"
@@ -67,13 +58,7 @@ class TestDetectCrossToolImports:
             ),
         }
 
-        with patch(
-            "amussis.engine.detectors.coupling.rel",
-            side_effect=lambda p: p.replace("/project/", ""),
-        ):
-            entries, total_edges = detect_cross_tool_imports(
-                Path("/project"), graph, TOOLS_PREFIX
-            )
+        entries, total_edges = _detect_tools(graph)
 
         assert entries == []
         assert total_edges.eligible_edges == 1
@@ -89,13 +74,7 @@ class TestDetectCrossToolImports:
             ),
         }
 
-        with patch(
-            "amussis.engine.detectors.coupling.rel",
-            side_effect=lambda p: p.replace("/project/", ""),
-        ):
-            entries, total_edges = detect_cross_tool_imports(
-                Path("/project"), graph, TOOLS_PREFIX
-            )
+        entries, total_edges = _detect_tools(graph)
 
         assert len(entries) == 1
         assert total_edges.eligible_edges == 2
@@ -108,13 +87,7 @@ class TestDetectCrossToolImports:
             ),
         }
 
-        with patch(
-            "amussis.engine.detectors.coupling.rel",
-            side_effect=lambda p: p.replace("/project/", ""),
-        ):
-            entries, total_edges = detect_cross_tool_imports(
-                Path("/project"), graph, TOOLS_PREFIX
-            )
+        entries, total_edges = _detect_tools(graph)
 
         assert entries == []
         assert total_edges.eligible_edges == 0
@@ -127,13 +100,7 @@ class TestDetectCrossToolImports:
             ),
         }
 
-        with patch(
-            "amussis.engine.detectors.coupling.rel",
-            side_effect=lambda p: p.replace("/project/", ""),
-        ):
-            entries, total_edges = detect_cross_tool_imports(
-                Path("/project"), graph, TOOLS_PREFIX
-            )
+        entries, total_edges = _detect_tools(graph)
 
         assert entries == []
         assert total_edges.eligible_edges == 0
@@ -146,13 +113,7 @@ class TestDetectCrossToolImports:
             ),
         }
 
-        with patch(
-            "amussis.engine.detectors.coupling.rel",
-            side_effect=lambda p: p.replace("/project/", ""),
-        ):
-            entries, total_edges = detect_cross_tool_imports(
-                Path("/project"), graph, TOOLS_PREFIX
-            )
+        entries, total_edges = _detect_tools(graph)
 
         assert entries == []
         assert total_edges.eligible_edges == 0
@@ -177,13 +138,7 @@ class TestDetectCrossToolImports:
             ),
         }
 
-        with patch(
-            "amussis.engine.detectors.coupling.rel",
-            side_effect=lambda p: p.replace("/project/", ""),
-        ):
-            entries, total_edges = detect_cross_tool_imports(
-                Path("/project"), graph, TOOLS_PREFIX
-            )
+        entries, total_edges = _detect_tools(graph)
 
         assert len(entries) == 3
         assert entries[0]["source_tool"] == "alpha"
@@ -207,10 +162,9 @@ class TestDetectCrossToolImports:
                 imports={"src/tools/viewer/utils.ts"},
             ),
         }
-        with patch("amussis.engine.detectors.coupling.rel", side_effect=lambda p: p):
-            entries, total_edges = detect_cross_tool_imports(
-                tmp_path, graph, tools_prefix
-            )
+        entries, total_edges = _detect_tools(
+            graph, root=tmp_path, tools_prefix=tools_prefix, rel_side_effect=lambda p: p
+        )
         assert len(entries) == 1
         assert total_edges.eligible_edges == 1
         assert entries[0]["source_tool"] == "editor"
@@ -232,13 +186,7 @@ class TestDetectCrossToolImports:
             ),
         }
 
-        with patch(
-            "amussis.engine.detectors.coupling.rel",
-            side_effect=lambda p: p.replace("/project/", ""),
-        ):
-            entries, total_edges = detect_cross_tool_imports(
-                Path("/project"), graph, TOOLS_PREFIX
-            )
+        entries, total_edges = _detect_tools(graph)
 
         assert len(entries) == 2
         assert total_edges.eligible_edges == 2
@@ -256,13 +204,7 @@ class TestDetectCrossToolImports:
             ),
         }
 
-        with patch(
-            "amussis.engine.detectors.coupling.rel",
-            side_effect=lambda p: p.replace("/project/", ""),
-        ):
-            entries, total_edges = detect_cross_tool_imports(
-                Path("/project"), graph, TOOLS_PREFIX
-            )
+        entries, total_edges = _detect_tools(graph)
 
         assert len(entries) == 2
         assert total_edges.eligible_edges == 2

@@ -48,6 +48,18 @@ def _detail_mapping(item: dict) -> dict:
     return detail if isinstance(detail, dict) else {}
 
 
+def _command_entry_text(idx: int, entry: dict) -> str | None:
+    label = str(entry.get("label", "")).strip()
+    command = str(entry.get("command", "")).strip()
+    if label and command:
+        return f"  {idx}. {label}: {command}"
+    if command:
+        return f"  {idx}. {command}"
+    if label:
+        return f"  {idx}. {label}"
+    return None
+
+
 def _print_command_list(
     title: str,
     entries: object,
@@ -60,14 +72,9 @@ def _print_command_list(
     for idx, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
             continue
-        label = str(entry.get("label", "")).strip()
-        command = str(entry.get("command", "")).strip()
-        if label and command:
-            print(colorize_fn(f"  {idx}. {label}: {command}", "dim"))
-        elif command:
-            print(colorize_fn(f"  {idx}. {command}", "dim"))
-        elif label:
-            print(colorize_fn(f"  {idx}. {label}", "dim"))
+        text = _command_entry_text(idx, entry)
+        if text is not None:
+            print(colorize_fn(text, "dim"))
 
 
 def _print_blocked_stage_actions(

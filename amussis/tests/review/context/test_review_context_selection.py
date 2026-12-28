@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 from amussis.intelligence.review import build_review_context
+from amussis.tests.review._hook_fixtures import write_hook_modules
 
 
 class TestBuildReviewContext:
@@ -77,13 +78,8 @@ class TestBuildReviewContext:
         assert ctx.codebase_stats["avg_file_loc"] == 2
 
     def test_module_patterns(self, mock_lang, empty_state, tmp_path):
-        hooks = tmp_path / "hooks"
-        hooks.mkdir()
-        for i in range(4):
-            (hooks / f"hook{i}.ts").write_text(f"export function useHook{i}() {{}}")
-        mock_lang.file_finder = MagicMock(
-            return_value=[str(hooks / f"hook{i}.ts") for i in range(4)]
-        )
+        files = write_hook_modules(tmp_path, "export function useHook{i}() {}")
+        mock_lang.file_finder = MagicMock(return_value=files)
         ctx = build_review_context(tmp_path, mock_lang, empty_state)
         assert "hooks/" in ctx.module_patterns
 

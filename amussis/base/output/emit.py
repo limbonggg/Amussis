@@ -20,7 +20,6 @@ to exist before the surface grows.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import sys
@@ -44,9 +43,8 @@ def _stderr_best_effort(text: str) -> None:
     """
     try:
         print(text, file=sys.stderr)
-    except Exception as exc:
-        with contextlib.suppress(Exception):
-            log_best_effort_failure(logger, "write a diagnostic to stderr", exc)
+    except (OSError, ValueError) as exc:
+        log_best_effort_failure(logger, "write a diagnostic to stderr", exc)
 
 __all__ = [
     "emit_document",

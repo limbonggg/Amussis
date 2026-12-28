@@ -30,6 +30,20 @@ NEVER_RESOLVED = "never_resolved"
 REOPENED = "reopened"
 
 
+def _attested_reopen_at(item: Mapping[str, Any]) -> str | None:
+    attestation = item.get("resolution_attestation")
+    if not isinstance(attestation, dict) or attestation.get("kind") != "manual_reopen":
+        return None
+    attested_at = attestation.get("attested_at")
+    if isinstance(attested_at, str) and attested_at:
+        return attested_at
+    return None
+
+
+def _text_or_none(value: object) -> str | None:
+    return coerce_text(value) or None
+
+
 def item_temporal(item: Mapping[str, Any]) -> dict[str, Any]:
     """Derive the temporal provenance block for one queue item.
 
@@ -43,17 +57,13 @@ def item_temporal(item: Mapping[str, Any]) -> dict[str, Any]:
     through as recorded (empty when absent or corrupt).
     """
     reopen_count = coerce_count(item.get("reopen_count")) or 0
-    last_reopened_at = coerce_text(item.get("last_reopened_at")) or None
+    last_reopened_at = _text_or_none(item.get("last_reopened_at"))
     if last_reopened_at is None and reopen_count > 0:
-        attestation = item.get("resolution_attestation")
-        if isinstance(attestation, dict) and attestation.get("kind") == "manual_reopen":
-            attested_at = attestation.get("attested_at")
-            if isinstance(attested_at, str) and attested_at:
-                last_reopened_at = attested_at
+        last_reopened_at = _attested_reopen_at(item)
     return {
         "provenance": REOPENED if reopen_count > 0 else NEVER_RESOLVED,
-        "first_seen": coerce_text(item.get("first_seen")) or None,
-        "last_seen": coerce_text(item.get("last_seen")) or None,
+        "first_seen": _text_or_none(item.get("first_seen")),
+        "last_seen": _text_or_none(item.get("last_seen")),
         "last_reopened_at": last_reopened_at,
         "reopen_count": reopen_count,
     }

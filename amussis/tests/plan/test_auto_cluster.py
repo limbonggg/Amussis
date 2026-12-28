@@ -39,6 +39,10 @@ from amussis.engine._work_queue.plan_order import (
 )
 from amussis.engine._work_queue.ranking import item_sort_key
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
+from amussis.tests._state_fixtures import (
+    stale_subjective_state,
+    unscored_subjective_state,
+)
 
 
 def _issue(fid: str, detector: str = "unused", tier: int = 1,
@@ -793,67 +797,6 @@ def test_narrative_actions_no_clusters_unchanged():
     assert actions[0]["description"] == "original desc"
 
 
-def _unscored_state(*dim_keys: str) -> dict:
-    """Build a state with unscored (placeholder) subjective dimensions."""
-    dim_scores: dict = {}
-    assessments: dict = {}
-    for dim_key in dim_keys:
-        dim_scores[dim_key] = {
-            "score": 0,
-            "strict": 0,
-            "checks": 1,
-            "failing": 0,
-            "detectors": {
-                "subjective_assessment": {
-                    "dimension_key": dim_key,
-                    "placeholder": True,
-                }
-            },
-        }
-        assessments[dim_key] = {
-            "score": 0.0,
-            "source": "scan_reset_subjective",
-            "placeholder": True,
-        }
-    return {
-        "issues": {},
-        "scan_count": 1,
-        "dimension_scores": dim_scores,
-        "subjective_assessments": assessments,
-    }
-
-
-def _stale_state(*dim_keys: str, score: float = 50.0) -> dict:
-    """Build a state with stale (previously scored) subjective dimensions."""
-    dim_scores: dict = {}
-    assessments: dict = {}
-    for dim_key in dim_keys:
-        dim_scores[dim_key] = {
-            "score": score,
-            "strict": score,
-            "checks": 1,
-            "failing": 0,
-            "detectors": {
-                "subjective_assessment": {
-                    "dimension_key": dim_key,
-                    "placeholder": False,
-                }
-            },
-        }
-        assessments[dim_key] = {
-            "score": score,
-            "needs_review_refresh": True,
-            "refresh_reason": "mechanical_issues_changed",
-            "stale_since": "2025-01-01T00:00:00+00:00",
-        }
-    return {
-        "issues": {},
-        "scan_count": 5,
-        "dimension_scores": dim_scores,
-        "subjective_assessments": assessments,
-    }
-
-
 def test_initial_review_never_clusters_retired_rows():
     """Unscored dims are no longer grouped: retired rows never cluster."""
     plan = empty_plan()
@@ -861,7 +804,7 @@ def test_initial_review_never_clusters_retired_rows():
         "subjective::design_coherence",
         "subjective::error_consistency",
     ]
-    state = _unscored_state("design_coherence", "error_consistency")
+    state = unscored_subjective_state("design_coherence", "error_consistency")
 
     changes = auto_cluster_issues(plan, state)
 
@@ -875,7 +818,7 @@ def test_single_unscored_dim_creates_no_cluster():
     """A single unscored dim creates no cluster under retirement."""
     plan = empty_plan()
     plan["queue_order"] = ["subjective::design_coherence"]
-    state = _unscored_state("design_coherence")
+    state = unscored_subjective_state("design_coherence")
 
     changes = auto_cluster_issues(plan, state)
 
@@ -891,8 +834,8 @@ def test_stale_and_unscored_create_no_clusters():
         "subjective::error_consistency",
         "subjective::convention_drift",
     ]
-    state = _unscored_state("design_coherence")
-    stale = _stale_state("error_consistency", "convention_drift")
+    state = unscored_subjective_state("design_coherence")
+    stale = stale_subjective_state("error_consistency", "convention_drift")
     state["dimension_scores"].update(stale["dimension_scores"])
     state["subjective_assessments"].update(stale["subjective_assessments"])
 
@@ -1146,7 +1089,9 @@ def test_stale_dims_create_no_cluster():
     ]
 
     ut = _under_target_state("design_coherence", "error_consistency", score=70.0)
-    stale = _stale_state("convention_drift", "naming_quality", score=50.0)
+    stale = stale_subjective_state(
+        "convention_drift", "naming_quality", score=50.0
+    )
     state = {
         "issues": {},
         "scan_count": 5,
@@ -1199,7 +1144,9 @@ def test_under_target_rows_never_enter_queue_or_cluster():
 def test_stale_rows_never_survive_auto_cluster():
     """Stale rows are pruned at load and never re-enter via clustering."""
     plan = empty_plan()
-    stale_state = _stale_state("design_coherence", "error_consistency", score=50.0)
+    stale_state = stale_subjective_state(
+        "design_coherence", "error_consistency", score=50.0
+    )
     plan["queue_order"] = [
         "subjective::design_coherence",
         "subjective::error_consistency",

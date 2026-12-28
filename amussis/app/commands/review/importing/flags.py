@@ -13,28 +13,22 @@ from amussis.intelligence.review.importing.contracts_types import (
     NormalizedReviewImportPayload,
 )
 
-from amussis.intelligence.review.importing.parse import ImportParseOptions
+from amussis.intelligence.review.importing.parse import (
+    ImportParseOptions,
+    ImportPolicyOptions,
+)
 
 
 @dataclass(frozen=True)
-class ReviewImportConfig:
+class ReviewImportConfig(ImportPolicyOptions):
     """Configuration bundle for review import/validate flows.
 
-    ``attested_external`` is typed by the operator: an attested external
-    import pairs ``--attested-external`` with ``--attest`` and valid blind
-    packet provenance.
-    ``operator_attested`` pairs ``--operator-attested`` with ``--attest``
-    alone — the retroactive recovery path for unsigned batches.
+    Shared policy flags inherit from :class:`ImportPolicyOptions`; ``config``
+    supplies operator settings and ``resolve_missing`` opts into fixed
+    disposition for unreported findings in covered dimensions.
     """
 
     config: ConfigView | None = None
-    allow_partial: bool = False
-    trusted_assessment_source: bool = False
-    trusted_assessment_label: str | None = None
-    attested_external: bool = False
-    operator_attested: bool = False
-    manual_override: bool = False
-    manual_attest: str | None = None
     # Opt-in fixed disposition for unreported findings in
     # covered dimensions (default quarantines instead).
     resolve_missing: bool = False

@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import os
 import stat
-import tempfile
 import threading
 from pathlib import Path
 
@@ -19,6 +18,10 @@ import pytest
 
 from amussis.engine._plan import persistence as plan_persistence
 from amussis.engine._plan.schema import empty_plan
+from amussis.tests.state._state_test_helpers import (
+    assert_backup_temp_files_unique,
+    assert_interrupted_backup_cleans_up,
+)
 
 def _plan(queue: list[str]) -> dict:
     return {"queue_order": queue}
@@ -201,28 +204,17 @@ def test_mutate_plan_quarantines_a_corrupt_plan_once(tmp_path: Path) -> None:
 
 def test_backup_temp_files_are_unique_per_write(tmp_path: Path, monkeypatch) -> None:
     """A fixed ``.tmp`` name let two concurrent writers share one file."""
-    created: list[str] = []
-    real_mkstemp = tempfile.mkstemp
-
-    def _spy(*args, **kwargs):
-        fd, name = real_mkstemp(*args, **kwargs)
-        created.append(name)
-        return fd, name
-
-    monkeypatch.setattr(tempfile, "mkstemp", _spy)
-
-    path = tmp_path / "plan.json"
-    backup = tmp_path / "plan.json.bak"
-    path.write_text(json.dumps(_plan(["from-a"])), encoding="utf-8")
-    assert plan_persistence._atomic_backup(path, backup) is True
-
-    path.write_text(json.dumps(_plan(["from-b"])), encoding="utf-8")
-    assert plan_persistence._atomic_backup(path, backup) is True
-
+    created = assert_backup_temp_files_unique(
+        tmp_path,
+        monkeypatch,
+        atomic_backup=plan_persistence._atomic_backup,
+        write_primary=lambda path: path.write_text(
+            json.dumps(_plan(["from-a"])), encoding="utf-8"
+        ),
+    )
     assert len(created) == 2
     assert created[0] != created[1]
-    assert all(Path(name).parent == tmp_path for name in created)
-    assert not list(tmp_path.glob("*.tmp"))
+
 
 def test_an_interrupted_backup_leaves_no_temp_file(tmp_path: Path, monkeypatch) -> None:
     """A ``KeyboardInterrupt`` mid-write must not strand the temp file.
@@ -233,20 +225,16 @@ def test_an_interrupted_backup_leaves_no_temp_file(tmp_path: Path, monkeypatch) 
     Ctrl-C. The stranded ``plan.json.bak.<rand>.tmp`` then sits in the state
     directory forever, and the next scan reports it as unexplained residue.
     """
-    path = tmp_path / "plan.json"
-    backup = tmp_path / "plan.json.bak"
-    path.write_text(json.dumps(_plan(["from-a"])), encoding="utf-8")
-
-    def _interrupt(*_args, **_kwargs):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(os, "replace", _interrupt)
-
-    with pytest.raises(KeyboardInterrupt):
-        plan_persistence._atomic_backup(path, backup)
-
-    assert not list(tmp_path.glob("*.tmp"))
+    backup = assert_interrupted_backup_cleans_up(
+        tmp_path,
+        monkeypatch,
+        atomic_backup=plan_persistence._atomic_backup,
+        write_primary=lambda path: path.write_text(
+            json.dumps(_plan(["from-a"])), encoding="utf-8"
+        ),
+    )
     assert not backup.exists()
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_two_writers_do_not_share_one_temp_file(tmp_path: Path, monkeypatch) -> None:

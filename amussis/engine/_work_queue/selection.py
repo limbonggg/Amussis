@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from amussis.base.coercions import coerce_mapping
 from amussis.base.enums import Status
 from amussis.engine.plan_triage import protected_review_issue_ids
@@ -14,7 +16,7 @@ from amussis.engine._work_queue.helpers import scope_matches
 from amussis.engine._work_queue.inputs import gather_subjective_items
 from amussis.engine._work_queue.models import QueueBuildOptions, QueueVisibility
 from amussis.engine._work_queue.ranking import build_issue_items
-from amussis.engine._work_queue.snapshot import build_queue_snapshot
+from amussis.engine._work_queue.snapshot import QueueSnapshot, build_queue_snapshot
 from amussis.engine._work_queue.types import WorkQueueItem
 
 
@@ -46,7 +48,53 @@ def _context_snapshot_matches(opts: QueueBuildOptions, scan_path: str | None) ->
     )
 
 
-def select_queue_items(
+def _selected_snapshot(
+    state: StateModel,
+    *,
+    opts: QueueBuildOptions,
+    plan: dict | None,
+    scan_path: str | None,
+    threshold: float,
+) -> QueueSnapshot:
+    ctx = opts.context
+    if ctx is not None and _context_snapshot_matches(opts, scan_path):
+        return ctx.snapshot
+    return build_queue_snapshot(
+        state,
+        options=opts,
+        plan=plan,
+        target_strict=threshold,
+    )
+
+
+def _open_queue_items(
+    state: StateModel,
+    *,
+    opts: QueueBuildOptions,
+    plan: dict | None,
+    scan_path: str | None,
+    threshold: float,
+    visibility: str,
+) -> list[WorkQueueItem]:
+    snapshot = _selected_snapshot(
+        state,
+        opts=opts,
+        plan=plan,
+        scan_path=scan_path,
+        threshold=threshold,
+    )
+    items = filter_snapshot_items(
+        items_for_visibility(snapshot=snapshot, visibility=visibility),
+        opts,
+    )
+    if opts.include_skipped:
+        items = _append_skipped_items(
+            state, items, plan=plan, scan_path=scan_path, opts=opts
+        )
+    return items
+
+
+def _build_issue_queue_items(
     state: StateModel,
     *,
     opts: QueueBuildOptions,
@@ -54,31 +102,7 @@ def select_queue_items(
     scan_path: str | None,
     status: str,
     threshold: float,
-    visibility: str,
 ) -> list[WorkQueueItem]:
-    """Select the raw queue item list before ranking/finalization."""
-    if status == Status.OPEN and not opts.chronic:
-        ctx = opts.context
-        snapshot = (
-            ctx.snapshot
-            if ctx is not None and _context_snapshot_matches(opts, scan_path)
-            else build_queue_snapshot(
-                state,
-                options=opts,
-                plan=plan,
-                target_strict=threshold,
-            )
-        )
-        items = filter_snapshot_items(
-            items_for_visibility(snapshot=snapshot, visibility=visibility),
-            opts,
-        )
-        if opts.include_skipped:
-            items = _append_skipped_items(
-                state, items, plan=plan, scan_path=scan_path, opts=opts
-            )
-        return items
-
     items = build_issue_items(
         state,
         scan_path=scan_path,
@@ -92,6 +116,36 @@ def select_queue_items(
     if protected_ids:
         items = [item for item in items if item.get("id", "") not in protected_ids]
     return items
+
+
+def select_queue_items(
+    state: StateModel,
+    *,
+    opts: QueueBuildOptions,
+    plan: dict | None,
+    scan_path: str | None,
+    status: str,
+    threshold: float,
+    visibility: str,
+) -> list[WorkQueueItem]:
+    """Select the raw queue item list before ranking/finalization."""
+    if status == Status.OPEN and not opts.chronic:
+        return _open_queue_items(
+            state,
+            opts=opts,
+            plan=plan,
+            scan_path=scan_path,
+            threshold=threshold,
+            visibility=visibility,
+        )
+    return _build_issue_queue_items(
+        state,
+        opts=opts,
+        plan=plan,
+        scan_path=scan_path,
+        status=status,
+        threshold=threshold,
+    )
 
 
 def _append_skipped_items(
@@ -157,6 +211,32 @@ def items_for_visibility(*, snapshot, visibility: str) -> list[WorkQueueItem]:
     return [item.copy() for item in snapshot.execution_items]
 
 
+def _is_objective_issue(item: WorkQueueItem | dict[str, Any]) -> bool:
+    if item.get("kind") not in {"issue", "cluster"}:
+        return False
+    return not is_review_work_item(item) and not is_assessment_request(item)
+
+
+def _keep_without_subjective(
+    item: WorkQueueItem | dict[str, Any], has_objective_issue: bool
+) -> bool:
+    if item.get("kind") == "subjective_dimension":
+        return False
+    if is_assessment_request(item):
+        return False
+    return not (has_objective_issue and is_review_work_item(item))
+
+
+def _matches_scope_filter(item: WorkQueueItem | dict[str, Any], scope: str) -> bool:
+    if item.get("kind") not in {
+        "subjective_dimension",
+        "workflow_stage",
+        "workflow_action",
+    }:
+        return True
+    return scope_matches(item, scope)
+
+
 def filter_snapshot_items(
     items: list[WorkQueueItem],
     opts: QueueBuildOptions,
@@ -164,24 +244,15 @@ def filter_snapshot_items(
     """Apply view-local filtering after snapshot partition selection."""
     filtered = items
     if not opts.include_subjective:
-        has_objective_issue = any(
-            item.get("kind") in {"issue", "cluster"}
-            and not is_review_work_item(item)
-            and not is_assessment_request(item)
-            for item in filtered
-        )
+        has_objective_issue = any(_is_objective_issue(item) for item in filtered)
         filtered = [
-            item for item in filtered
-            if item.get("kind") != "subjective_dimension"
-            and not is_assessment_request(item)
-            and not (has_objective_issue and is_review_work_item(item))
+            item
+            for item in filtered
+            if _keep_without_subjective(item, has_objective_issue)
         ]
     if opts.scope:
         filtered = [
-            item for item in filtered
-            if item.get("kind")
-            not in {"subjective_dimension", "workflow_stage", "workflow_action"}
-            or scope_matches(item, opts.scope)
+            item for item in filtered if _matches_scope_filter(item, opts.scope)
         ]
     return filtered
 

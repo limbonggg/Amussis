@@ -173,86 +173,86 @@ def phase_dict_keys(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue],
         return _phase_dict_keys(path, lang)
 
 
+def _dict_key_flow_issue(entry: dict) -> Issue:
+    return make_issue(
+        "dict_keys",
+        entry["file"],
+        f"{entry['kind']}::{entry['variable']}::{entry['key']}"
+        if "variable" in entry
+        else f"{entry['kind']}::{entry['key']}",
+        tier=entry["tier"],
+        confidence=entry["confidence"],
+        summary=entry["summary"],
+        detail={
+            "kind": entry["kind"],
+            "key": entry.get("key", ""),
+            "line": entry.get("line"),
+            "info": entry.get("detail", ""),
+        },
+    )
+
+
+def _schema_drift_issue(entry: dict) -> Issue:
+    return make_issue(
+        "dict_keys",
+        entry["file"],
+        f"schema_drift::{entry['key']}",
+        tier=entry["tier"],
+        confidence=entry["confidence"],
+        summary=entry["summary"],
+        detail={
+            "kind": "schema_drift",
+            "key": entry["key"],
+            "line": entry["line"],
+            "info": entry.get("detail", ""),
+        },
+    )
+
+
+def _record_semantic_corrections(
+    lang: LangRuntimeContract, entries: list[dict]
+) -> None:
+    filtered = filter_entries(lang.zone_map, entries, "dict_keys")
+    semantic_corrections = getattr(lang, "semantic_corrections", None)
+    if not isinstance(semantic_corrections, dict):
+        return
+    for entry in filtered:
+        correction_issue = make_issue(
+            "dict_keys",
+            entry["file"],
+            f"schema_drift::{entry['key']}",
+            tier=entry["tier"],
+            confidence=entry["confidence"],
+            summary=entry["summary"],
+            detail={"line": entry["line"]},
+        )
+        semantic_corrections[correction_issue["id"]] = {
+            "detector": "dict_keys",
+            "kind": "schema_drift",
+            "file": correction_issue["file"],
+            "key": entry["key"],
+            "line": str(entry["line"]),
+            "rule": entry["rule"],
+            "evidence": (
+                f"{entry['file']}:{entry['line']} is "
+                f"{entry['comparison_scope']} and is absent from "
+                "the scoped schema-drift output"
+            ),
+        }
+
+
 def _phase_dict_keys(
     path: Path, lang: LangRuntimeContract
 ) -> tuple[list[Issue], dict[str, int]]:
     flow_entries, files_checked = dict_keys_detector_mod.detect_dict_key_flow(path)
     flow_entries = filter_entries(lang.zone_map, flow_entries, "dict_keys")
-
-    results = []
-    for entry in flow_entries:
-        results.append(
-            make_issue(
-                "dict_keys",
-                entry["file"],
-                f"{entry['kind']}::{entry['variable']}::{entry['key']}"
-                if "variable" in entry
-                else f"{entry['kind']}::{entry['key']}",
-                tier=entry["tier"],
-                confidence=entry["confidence"],
-                summary=entry["summary"],
-                detail={
-                    "kind": entry["kind"],
-                    "key": entry.get("key", ""),
-                    "line": entry.get("line"),
-                    "info": entry.get("detail", ""),
-                },
-            )
-        )
-
+    results = [_dict_key_flow_issue(entry) for entry in flow_entries]
     drift_entries, _, semantic_correction_entries = (
         detect_schema_drift_with_semantic_corrections(path)
     )
     drift_entries = filter_entries(lang.zone_map, drift_entries, "dict_keys")
-    for entry in drift_entries:
-        results.append(
-            make_issue(
-                "dict_keys",
-                entry["file"],
-                f"schema_drift::{entry['key']}",
-                tier=entry["tier"],
-                confidence=entry["confidence"],
-                summary=entry["summary"],
-                detail={
-                    "kind": "schema_drift",
-                    "key": entry["key"],
-                    "line": entry["line"],
-                    "info": entry.get("detail", ""),
-                },
-            )
-        )
-
-    semantic_correction_entries = filter_entries(
-        lang.zone_map,
-        semantic_correction_entries,
-        "dict_keys",
-    )
-    semantic_corrections = getattr(lang, "semantic_corrections", None)
-    if isinstance(semantic_corrections, dict):
-        for entry in semantic_correction_entries:
-            correction_issue = make_issue(
-                "dict_keys",
-                entry["file"],
-                f"schema_drift::{entry['key']}",
-                tier=entry["tier"],
-                confidence=entry["confidence"],
-                summary=entry["summary"],
-                detail={"line": entry["line"]},
-            )
-            semantic_corrections[correction_issue["id"]] = {
-                "detector": "dict_keys",
-                "kind": "schema_drift",
-                "file": correction_issue["file"],
-                "key": entry["key"],
-                "line": str(entry["line"]),
-                "rule": entry["rule"],
-                "evidence": (
-                    f"{entry['file']}:{entry['line']} is "
-                    f"{entry['comparison_scope']} and is absent from "
-                    "the scoped schema-drift output"
-                ),
-            }
-
+    results.extend(_schema_drift_issue(entry) for entry in drift_entries)
+    _record_semantic_corrections(lang, semantic_correction_entries)
     log(f"         -> {len(results)} dict key issues")
     return results, {
         "dict_keys": adjust_potential(lang.zone_map, files_checked),

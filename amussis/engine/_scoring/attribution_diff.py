@@ -143,6 +143,80 @@ def _resolution_kind(item: Mapping[str, Any]) -> str | None:
     return kind if isinstance(kind, str) and kind else None
 
 
+def _count_vanished(
+    before: Mapping[str, Any] | None,
+    mode: ScoreMode,
+    scope_by_detector: dict[str, dict[str, int]],
+) -> None:
+    if before is None or not _scores_as_failure(before, mode):
+        return
+    detector = _detector_of(before)
+    bucket = scope_by_detector.setdefault(detector, {})
+    bucket[_LEFT_POPULATION] = bucket.get(_LEFT_POPULATION, 0) + 1
+
+
+def _is_suppressed_transition(
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+) -> bool:
+    return not before.get("suppressed") and bool(after.get("suppressed"))
+
+
+def _is_reopened(before_status: str, after_status: str) -> bool:
+    return before_status != Status.OPEN and after_status == Status.OPEN
+
+
+def _record_status_transition(
+    before_status: str,
+    after_status: str,
+    after: Mapping[str, Any],
+    transitions: dict[tuple[str, str], int],
+) -> None:
+    if before_status == after_status:
+        return
+    target = _transition_target(after)
+    key = (before_status, target)
+    transitions[key] = transitions.get(key, 0) + 1
+
+
+def _record_scope_departure(
+    detector: str,
+    scope_kind: str,
+    scope_by_detector: dict[str, dict[str, int]],
+) -> None:
+    bucket = scope_by_detector.setdefault(detector, {})
+    bucket[scope_kind] = bucket.get(scope_kind, 0) + 1
+
+
+def _classify_existing_pair(
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+    mode: ScoreMode,
+    transitions: dict[tuple[str, str], int],
+    scope_by_detector: dict[str, dict[str, int]],
+    vanished_by_detector: dict[str, int],
+    verified_by_detector: dict[str, int],
+) -> tuple[int, int, int]:
+    before_status = _status_of(before)
+    after_status = _status_of(after)
+    suppressed = int(_is_suppressed_transition(before, after))
+    _record_status_transition(before_status, after_status, after, transitions)
+    reopened = int(_is_reopened(before_status, after_status))
+
+    if not _scores_as_failure(before, mode) or is_failure(after, mode):
+        return 0, reopened, suppressed
+    detector = _detector_of(after)
+    scope_kind = _resolution_kind(after)
+    if scope_kind in SCOPE_RESOLUTION_KINDS:
+        _record_scope_departure(detector, scope_kind, scope_by_detector)
+        return 0, reopened, suppressed
+    if after_status == Status.AUTO_RESOLVED and scope_kind is None:
+        vanished_by_detector[detector] = vanished_by_detector.get(detector, 0) + 1
+    else:
+        verified_by_detector[detector] = verified_by_detector.get(detector, 0) + 1
+    return 1, reopened, suppressed
+
+
 def _classify(
     before_items: Mapping[str, Mapping[str, Any]],
     after_items: Mapping[str, Mapping[str, Any]],
@@ -176,43 +250,25 @@ def _classify(
     for issue_id in set(before_items) | set(after_items):
         after = after_items.get(issue_id)
         if after is None:
-            before = before_items.get(issue_id)
-            if before is not None and _scores_as_failure(before, mode):
-                detector = _detector_of(before)
-                bucket = scope_by_detector.setdefault(detector, {})
-                bucket[_LEFT_POPULATION] = bucket.get(_LEFT_POPULATION, 0) + 1
+            _count_vanished(before_items.get(issue_id), mode, scope_by_detector)
             continue
         before = before_items.get(issue_id)
-        detector = _detector_of(after)
         if before is None:
             if mode != "lenient" or not after.get("suppressed"):
                 new_findings += 1
             continue
-
-        before_status = _status_of(before)
-        after_status = _status_of(after)
-        if not before.get("suppressed") and after.get("suppressed"):
-            suppressed += 1
-        if before_status != after_status:
-            target = _transition_target(after)
-            transitions[(before_status, target)] = (
-                transitions.get((before_status, target), 0) + 1
-            )
-        if before_status != Status.OPEN and after_status == Status.OPEN:
-            reopened += 1
-
-        if not _scores_as_failure(before, mode) or is_failure(after, mode):
-            continue
-        scope_kind = _resolution_kind(after)
-        if scope_kind in SCOPE_RESOLUTION_KINDS:
-            bucket = scope_by_detector.setdefault(detector, {})
-            bucket[scope_kind] = bucket.get(scope_kind, 0) + 1
-            continue
-        resolved_findings += 1
-        if after_status == Status.AUTO_RESOLVED and scope_kind is None:
-            vanished_by_detector[detector] = vanished_by_detector.get(detector, 0) + 1
-        else:
-            verified_by_detector[detector] = verified_by_detector.get(detector, 0) + 1
+        resolved_delta, reopened_delta, suppressed_delta = _classify_existing_pair(
+            before,
+            after,
+            mode,
+            transitions,
+            scope_by_detector,
+            vanished_by_detector,
+            verified_by_detector,
+        )
+        resolved_findings += resolved_delta
+        reopened += reopened_delta
+        suppressed += suppressed_delta
 
     return (
         transitions,

@@ -28,24 +28,32 @@ from amussis.cli import create_parser
 
 
 def _subparser(parser: argparse.ArgumentParser, *path: str) -> argparse.ArgumentParser:
-    current = parser
+    chain = parser
     for name in path:
-        for action in current._actions:
-            if isinstance(action, argparse._SubParsersAction):
-                current = action.choices[name]
-                break
-        else:
+        subcommands = next(
+            (
+                action
+                for action in chain._actions
+                if isinstance(action, argparse._SubParsersAction)
+            ),
+            None,
+        )
+        if subcommands is None or name not in subcommands.choices:
             raise AssertionError(f"no subcommand chain for {path!r}")
-    return current
+        chain = subcommands.choices[name]
+    return chain
 
 
 def _option_action(
     parser: argparse.ArgumentParser, option: str
 ) -> argparse.Action:
-    for action in parser._actions:
-        if option in action.option_strings:
-            return action
-    raise AssertionError(f"{parser.prog} does not define {option}")
+    matched = next(
+        (action for action in parser._actions if option in action.option_strings),
+        None,
+    )
+    if matched is None:
+        raise AssertionError(f"{parser.prog} does not define {option}")
+    return matched
 
 
 def _epilog_examples(parser: argparse.ArgumentParser, prefix: str) -> list[str]:
@@ -56,17 +64,18 @@ def _epilog_examples(parser: argparse.ArgumentParser, prefix: str) -> list[str]:
     backslashes dropped before the caller sees it. Without this, the parse test
     would exercise a truncated command that happens to parse and call it proof.
     """
-    lines = (parser.epilog or "").splitlines()
+    lines = iter((parser.epilog or "").splitlines())
     examples: list[str] = []
-    index = 0
-    while index < len(lines):
-        line = lines[index].strip()
-        index += 1
+    for raw in lines:
+        line = raw.strip()
         if not line.startswith(prefix):
             continue
-        while line.endswith("\\") and index < len(lines):
-            line = line[: -1].rstrip() + " " + lines[index].strip()
-            index += 1
+        while line.endswith("\\"):
+            try:
+                following = next(lines)
+            except StopIteration:
+                break
+            line = line[:-1].rstrip() + " " + following.strip()
         examples.append(line)
     return examples
 

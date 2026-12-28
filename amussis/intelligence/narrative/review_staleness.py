@@ -82,15 +82,7 @@ def parse_review_timestamp(value: object) -> _dt | None:
     return parsed
 
 
-def review_timestamps(review_cache: object) -> list[_dt]:
-    """Return every parseable review timestamp on record.
-
-    Both review paths stamp the cache: holistic and batch imports write
-    ``review_cache["holistic"]["reviewed_at"]``, per-file imports write one
-    ``review_cache["files"][path]["reviewed_at"]`` per reviewed file. A
-    malformed entry is skipped individually and logged once, so one bad value
-    cannot hide the rest of the evidence.
-    """
+def _raw_review_timestamps(review_cache: object) -> list[object]:
     if not isinstance(review_cache, dict):
         return []
     raw: list[object] = []
@@ -104,6 +96,10 @@ def review_timestamps(review_cache: object) -> list[_dt]:
             for entry in files.values()
             if isinstance(entry, dict)
         )
+    return raw
+
+
+def _parse_review_timestamps(raw: list[object]) -> tuple[list[_dt], int]:
     timestamps: list[_dt] = []
     invalid = 0
     for value in raw:
@@ -114,6 +110,21 @@ def review_timestamps(review_cache: object) -> list[_dt]:
             invalid += 1
             continue
         timestamps.append(parsed)
+    return timestamps, invalid
+
+
+def review_timestamps(review_cache: object) -> list[_dt]:
+    """Return every parseable review timestamp on record.
+
+    Both review paths stamp the cache: holistic and batch imports write
+    ``review_cache["holistic"]["reviewed_at"]``, per-file imports write one
+    ``review_cache["files"][path]["reviewed_at"]`` per reviewed file. A
+    malformed entry is skipped individually and logged once, so one bad value
+    cannot hide the rest of the evidence.
+    """
+    timestamps, invalid = _parse_review_timestamps(
+        _raw_review_timestamps(review_cache)
+    )
     if invalid:
         log_best_effort_failure(
             logger,

@@ -44,43 +44,86 @@ def _class_name(name: str, namespace: str, aliases: dict[str, str]) -> str | Non
     return f"{namespace}\\{name}" if namespace else name
 
 
+def _namespace_prefix_text(node: Node) -> str | None:
+    prefix = next(
+        (child for child in node.named_children if child.type == "namespace_name"),
+        None,
+    )
+    return _text(prefix) if prefix is not None else None
+
+
+def _clause_import(clause: Node, prefix_text: str | None) -> tuple[str, str] | None:
+    if clause.type != "namespace_use_clause" or clause.child_by_field_name("type"):
+        return None
+    path = next(
+        (child for child in clause.named_children if child.type in _CLASS_NAMES),
+        None,
+    )
+    if path is None:
+        return None
+    imported = _text(path).lstrip("\\")
+    if prefix_text is not None:
+        imported = f"{prefix_text}\\{imported}"
+    alias = clause.child_by_field_name("alias")
+    alias_name = _text(alias) if alias else imported.rsplit("\\", 1)[-1]
+    return alias_name.lower(), imported
+
+
 def _class_imports(node: Node) -> list[tuple[str, str]]:
     """Class/namespace aliases have a separate table from functions/constants."""
     if node.child_by_field_name("type"):
         return []
     group = node.child_by_field_name("body")
-    prefix = next((child for child in node.named_children if child.type == "namespace_name"), None)
+    prefix_text = _namespace_prefix_text(node)
     clauses = group.named_children if group else node.named_children
     imports: list[tuple[str, str]] = []
     for clause in clauses:
-        if clause.type != "namespace_use_clause" or clause.child_by_field_name("type"):
-            continue
-        path = next((child for child in clause.named_children if child.type in _CLASS_NAMES), None)
-        if not path:
-            continue
-        imported = _text(path).lstrip("\\")
-        if prefix:
-            imported = f"{_text(prefix)}\\{imported}"
-        alias = clause.child_by_field_name("alias")
-        alias_name = _text(alias) if alias else imported.rsplit("\\", 1)[-1]
-        imports.append((alias_name.lower(), imported))
+        entry = _clause_import(clause, prefix_text)
+        if entry is not None:
+            imports.append(entry)
     return imports
+
+
+def _class_name_node(node: Node | None) -> Node | None:
+    if node is not None and node.type in _CLASS_NAMES:
+        return node
+    return None
+
+
+def _field_class_name(node: Node, field_name: str) -> Node | None:
+    return _class_name_node(node.child_by_field_name(field_name))
+
+
+def _first_class_name(named_children: list[Node]) -> Node | None:
+    if not named_children:
+        return None
+    return _class_name_node(named_children[0])
+
+
+def _single_reference(node: Node | None) -> list[Node]:
+    return [node] if node is not None else []
+
+
+def _direct_class_names(node: Node) -> list[Node]:
+    return [child for child in node.named_children if child.type in _CLASS_NAMES]
+
+
+def _instanceof_class_name(node: Node) -> Node | None:
+    operator = node.child_by_field_name("operator")
+    if operator is None or _text(operator) != "instanceof":
+        return None
+    return _field_class_name(node, "right")
 
 
 def _reference_nodes(node: Node) -> list[Node]:
     if node.type in _DIRECT_NAME_CONTEXTS:
-        return [child for child in node.named_children if child.type in _CLASS_NAMES]
+        return _direct_class_names(node)
     if node.type in {"scoped_call_expression", "scoped_property_access_expression"}:
-        scope = node.child_by_field_name("scope")
-        return [scope] if scope and scope.type in _CLASS_NAMES else []
+        return _single_reference(_field_class_name(node, "scope"))
     if node.type == "class_constant_access_expression":
-        scope = node.named_children[0] if node.named_children else None
-        return [scope] if scope and scope.type in _CLASS_NAMES else []
+        return _single_reference(_first_class_name(node.named_children))
     if node.type == "binary_expression":
-        operator = node.child_by_field_name("operator")
-        right = node.child_by_field_name("right")
-        if operator and _text(operator) == "instanceof" and right and right.type in _CLASS_NAMES:
-            return [right]
+        return _single_reference(_instanceof_class_name(node))
     return []
 
 

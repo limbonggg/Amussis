@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from collections.abc import Callable
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel
@@ -23,6 +24,19 @@ from amussis.languages.cxx.detectors.security_results import (
 
 from amussis.languages.cxx.cppcheck_diagnostics import configuration_checked_result
 from amussis.languages.cxx.tool_argv import run_tool_argv
+from amussis.languages.cxx.detectors.security_tools_helpers import (
+    _UNSAFE_C_STRING_APIS,
+    _command_injection_subject,
+    _detail_text,
+    _entry_identity,
+    _fallback_dedupe_subject,
+    _format_diagnostic_summary,
+    _insecure_random_subject,
+    _is_valid_security_entry,
+    _resolve_security_kind,
+    _unsafe_c_string_subject,
+    _weak_crypto_subject,
+)
 
 # Consent declarations for --untrusted-project mode. clang-tidy loads the
 # project's compile database (-p .) and .clang-tidy configuration and runs
@@ -46,10 +60,6 @@ _HEADER_SUFFIXES = frozenset({".h", ".hpp"})
 
 
 _CXX_SUFFIXES = _SOURCE_SUFFIXES | _HEADER_SUFFIXES
-
-
-
-_UNSAFE_C_STRING_APIS = ("strcpy", "strcat", "sprintf", "vsprintf", "gets", "scanf", "sscanf", "fscanf")
 
 
 
@@ -221,30 +231,32 @@ def _normalized_confidence(source: str, raw_severity: str) -> str:
 
 
 
+def _unique_security_token(
+    normalized_kind: str | None, check_id: str, kind: str, message: str
+) -> str:
+    dedupe_subject = normalized_kind and _dedupe_subject(
+        {"kind": kind, "check_id": check_id or kind, "content": message[:200]}
+    )
+    return dedupe_subject or check_id or kind
+
+
 def _normalize_tool_entry(entry: dict) -> dict | None:
-    source = str(entry.get("source", "")).strip()
-    check_id = str(entry.get("check_id", "")).strip()
-    message = str(entry.get("message", "")).strip()
-    filepath = str(entry.get("file", "")).strip()
-    line = int(entry.get("line", 0) or 0)
-    raw_severity = str(entry.get("severity", "warning")).strip().lower()
-    if not filepath or line <= 0 or not message:
+    source, check_id, message, filepath, line, raw_severity = _entry_identity(entry)
+    if not _is_valid_security_entry(filepath, line, message):
         return None
     if not _looks_security_finding(source, check_id, message):
         return None
 
-    kind = _normalize_kind(check_id, message) or check_id or "security_finding"
+    normalized_kind = _normalize_kind(check_id, message)
+    kind = _resolve_security_kind(normalized_kind, check_id)
     severity = _normalized_severity(kind, raw_severity)
     confidence = _normalized_confidence(source, raw_severity)
     remediation = _REMEDIATIONS.get(
         kind,
         "Review the finding in context and replace the unsafe API or pattern with a safer alternative.",
     )
-    summary = f"[{check_id}] {message}" if check_id else message
-    dedupe_subject = _normalize_kind(check_id, message) and _dedupe_subject(
-        {"kind": kind, "check_id": check_id or kind, "content": message[:200]}
-    )
-    unique_token = dedupe_subject or check_id or kind
+    summary = _format_diagnostic_summary(check_id, message)
+    unique_token = _unique_security_token(normalized_kind, check_id, kind, message)
     return {
         "file": filepath,
         "name": f"security::{kind}::{unique_token}",
@@ -342,6 +354,49 @@ def _run_clang_tidy_invocation(
 
 
 
+def _run_batch_entries(
+    tool: str,
+    batch: list[str],
+    run_invocation: Callable[[list[str]], CxxToolScanResult],
+) -> tuple[list[CxxToolScanResult], bool]:
+    batch_result = run_invocation(batch)
+    if batch_result.is_success() or len(batch) == 1:
+        return [batch_result], False
+    entries = [batch_result]
+    for filepath in batch:
+        if _scan_deadline_exhausted():
+            # Remaining retries/batches are not spawned; the one
+            # deadline result replaces the failed batch as the
+            # recorded failure (successful singles already appended
+            # keep their entries and covered files).
+            entries[0] = _scan_deadline_result(tool)
+            return entries, True
+        entries.append(run_invocation([filepath]))
+    return entries, False
+
+
+def _run_batched_invocations(
+    tool: str,
+    files: list[str],
+    batch_size: int,
+    run_invocation: Callable[[list[str]], CxxToolScanResult],
+) -> CxxToolScanResult:
+    results: list[CxxToolScanResult] = []
+    deadline_recorded = False
+    for idx in range(0, len(files), batch_size):
+        if _scan_deadline_exhausted():
+            if not deadline_recorded:
+                results.append(_scan_deadline_result(tool))
+                deadline_recorded = True
+            break
+        batch = files[idx : idx + batch_size]
+        entries, hit_deadline = _run_batch_entries(tool, batch, run_invocation)
+        results.extend(entries)
+        if hit_deadline:
+            deadline_recorded = True
+    return _merge_tool_scan_results(tool, results)
+
+
 def _run_clang_tidy(scan_root: Path, files: list[str]) -> CxxToolScanResult:
     if resolve_tool_path("clang-tidy", scan_root) is None:
         return CxxToolScanResult(tool="clang-tidy", state="missing_tool", entries=[])
@@ -351,34 +406,12 @@ def _run_clang_tidy(scan_root: Path, files: list[str]) -> CxxToolScanResult:
     ]
     if not source_files:
         return CxxToolScanResult(tool="clang-tidy", state="empty", entries=[])
-
-    results: list[CxxToolScanResult] = []
-    deadline_recorded = False
-    for idx in range(0, len(source_files), _CLANG_TIDY_BATCH_SIZE):
-        if _scan_deadline_exhausted():
-            if not deadline_recorded:
-                results.append(_scan_deadline_result("clang-tidy"))
-                deadline_recorded = True
-            break
-        batch = source_files[idx : idx + _CLANG_TIDY_BATCH_SIZE]
-        batch_result = _run_clang_tidy_invocation(scan_root, batch)
-        if batch_result.is_success() or len(batch) == 1:
-            results.append(batch_result)
-            continue
-        batch_pos = len(results)
-        results.append(batch_result)
-        for filepath in batch:
-            if _scan_deadline_exhausted():
-                # Remaining retries/batches are not spawned; the one
-                # deadline result replaces the failed batch as the
-                # recorded failure (successful singles already appended
-                # keep their entries and covered files).
-                results[batch_pos] = _scan_deadline_result("clang-tidy")
-                deadline_recorded = True
-                break
-            results.append(_run_clang_tidy_invocation(scan_root, [filepath]))
-
-    return _merge_tool_scan_results("clang-tidy", results)
+    return _run_batched_invocations(
+        "clang-tidy",
+        source_files,
+        _CLANG_TIDY_BATCH_SIZE,
+        lambda batch: _run_clang_tidy_invocation(scan_root, batch),
+    )
 
 
 
@@ -419,54 +452,29 @@ def _run_cppcheck(scan_root: Path, files: list[str]) -> CxxToolScanResult:
 
     if not files:
         return CxxToolScanResult(tool="cppcheck", state="empty", entries=[])
-
-    results: list[CxxToolScanResult] = []
-    deadline_recorded = False
-    for idx in range(0, len(files), _CPPCHECK_BATCH_SIZE):
-        if _scan_deadline_exhausted():
-            if not deadline_recorded:
-                results.append(_scan_deadline_result("cppcheck"))
-                deadline_recorded = True
-            break
-        batch = files[idx : idx + _CPPCHECK_BATCH_SIZE]
-        batch_result = _run_cppcheck_invocation(scan_root, batch)
-        if batch_result.is_success() or len(batch) == 1:
-            results.append(batch_result)
-            continue
-        batch_pos = len(results)
-        results.append(batch_result)
-        for filepath in batch:
-            if _scan_deadline_exhausted():
-                results[batch_pos] = _scan_deadline_result("cppcheck")
-                deadline_recorded = True
-                break
-            results.append(_run_cppcheck_invocation(scan_root, [filepath]))
-
-    return _merge_tool_scan_results("cppcheck", results)
+    return _run_batched_invocations(
+        "cppcheck",
+        files,
+        _CPPCHECK_BATCH_SIZE,
+        lambda batch: _run_cppcheck_invocation(scan_root, batch),
+    )
 
 
 
 def _dedupe_subject(detail: dict) -> str:
-    kind = str(detail.get("kind") or "")
-    check_id = str(detail.get("check_id") or "")
-    content = str(detail.get("content") or "")
+    kind = _detail_text(detail, "kind")
+    check_id = _detail_text(detail, "check_id")
+    content = _detail_text(detail, "content")
     text = f"{check_id} {content}".lower()
 
+    subject: str | None = None
     if kind == "command_injection":
-        return "system" if "system" in text else (check_id or content or kind)
-    if kind == "unsafe_c_string":
-        for api in _UNSAFE_C_STRING_APIS:
-            if api in text:
-                return api
-        if "buffer" in text:
-            return "buffer"
-    if kind == "insecure_random":
-        if "rand" in text or "msc30" in text:
-            return "rand"
-    if kind == "weak_crypto_hash":
-        if "md5" in text:
-            return "md5"
-        if "sha1" in text or "sha-1" in text:
-            return "sha1"
-    return check_id or content or kind
+        subject = _command_injection_subject(text, check_id, content, kind)
+    elif kind == "unsafe_c_string":
+        subject = _unsafe_c_string_subject(text)
+    elif kind == "insecure_random":
+        subject = _insecure_random_subject(text)
+    elif kind == "weak_crypto_hash":
+        subject = _weak_crypto_subject(text)
+    return subject or _fallback_dedupe_subject(check_id, content, kind)
 

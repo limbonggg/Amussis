@@ -25,6 +25,8 @@ def log_best_effort_failure(
     failing action and the exception type name -- enough to locate the
     failure without reproducing scanned content in CI logs. Callers that
     need the exception object keep it themselves; this helper only reports.
+    Only logging I/O failures (``OSError``/``ValueError``) are tolerated;
+    other exceptions still propagate to the caller.
     """
     try:
         logger.debug(
@@ -32,17 +34,17 @@ def log_best_effort_failure(
             action,
             type(exc).__name__,
         )
-    except Exception:
-        with contextlib.suppress(Exception):
+    except (OSError, ValueError):
+        with contextlib.suppress(OSError, ValueError):
             logger.debug("Best-effort fallback failed")
 
 
 def log_best_effort(logger: logging.Logger, level: int, message: str) -> None:
-    """Log one diagnostic without letting a log handler decide the load."""
+    """Log one diagnostic without letting a log handler's I/O decide the load."""
     try:
         logger.log(level, message)
-    except Exception as exc:
-        with contextlib.suppress(Exception):
+    except (OSError, ValueError) as exc:
+        with contextlib.suppress(OSError, ValueError):
             log_best_effort_failure(logger, "log a diagnostic", exc)
 
 

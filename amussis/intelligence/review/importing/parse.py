@@ -88,20 +88,9 @@ class ImportPayloadLoadError(ValueError):
 
 
 @dataclass(frozen=True)
-class ImportParseOptions:
-    """Import parse policy/options bundle.
+class ImportPolicyOptions:
+    """Policy flags shared by review import and validate flows."""
 
-    ``attested_external`` is typed by the operator (``--attested-external``)
-    and pairs with ``--attest`` and valid blind packet provenance.
-    ``operator_attested`` is the retroactive recovery path: it pairs with
-    ``--attest`` alone, with no provenance requirement.
-    ``drift_state``/``drift_packet``/``drift_project_root`` carry the
-    session-baseline drift context the app door supplies from
-    the loaded state and the retained blind packet; ``None`` disables
-    the drift check for library callers that hold neither.
-    """
-
-    lang_name: str | None = None
     allow_partial: bool = False
     trusted_assessment_source: bool = False
     trusted_assessment_label: str | None = None
@@ -109,6 +98,17 @@ class ImportParseOptions:
     operator_attested: bool = False
     manual_override: bool = False
     manual_attest: str | None = None
+
+
+@dataclass(frozen=True)
+class ImportParseOptions(ImportPolicyOptions):
+    """Import parse target and drift context beyond the shared policy flags.
+
+    ``drift_state``/``drift_packet``/``drift_project_root`` carry session
+    baseline drift context; ``None`` disables the drift check.
+    """
+
+    lang_name: str | None = None
     project_root: str | Path | None = None
     drift_state: object = None
     drift_packet: object = None

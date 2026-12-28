@@ -63,24 +63,51 @@ def group_matches_by_file(matches: list[dict]) -> list[tuple[str, list]]:
     return sorted(by_file.items(), key=lambda item: -len(item[1]))
 
 
+_STATUS_ICONS = {
+    "open": "○",
+    "fixed": "✓",
+    "wontfix": "—",
+    "false_positive": "✗",
+    "auto_resolved": "◌",
+    "deferred": "⏸",
+    "triaged_out": "△",
+}
+
+
+def _status_icon(status: object) -> str:
+    normalized_status = canonical_issue_status(status)
+    return _STATUS_ICONS.get(normalized_status, "?")
+
+
+def _zone_tag(issue: dict) -> str:
+    zone = issue.get("zone", Zone.PRODUCTION.value)
+    if zone == Zone.PRODUCTION.value:
+        return ""
+    return colorize(f" [{safe_display(zone, limit=0)}]", "dim")
+
+
+def _issue_target_line(detail: dict) -> object:
+    return (
+        detail.get("line")
+        or (coerce_line_numbers(detail.get("lines")) or [None])[0]
+    )
+
+
+def _print_issue_code(issue: dict) -> None:
+    detail_raw = coerce_mapping(issue.get("detail"))
+    detail = detail_raw if isinstance(detail_raw, dict) else {}
+    target_line = _issue_target_line(detail)
+    if not target_line or issue["file"] in (".", ""):
+        return
+    snippet = read_contained_code_snippet(issue["file"], target_line)
+    if snippet:
+        print(safe_block(snippet))
+
+
 def _print_single_issue(issue: dict, *, show_code: bool) -> None:
     """Render a single issue to terminal."""
-    normalized_status = canonical_issue_status(issue.get("status"))
-    status_icon = {
-        "open": "○",
-        "fixed": "✓",
-        "wontfix": "—",
-        "false_positive": "✗",
-        "auto_resolved": "◌",
-        "deferred": "⏸",
-        "triaged_out": "△",
-    }.get(normalized_status, "?")
-    zone = issue.get("zone", Zone.PRODUCTION.value)
-    zone_tag = (
-        colorize(f" [{safe_display(zone, limit=0)}]", "dim")
-        if zone != Zone.PRODUCTION.value
-        else ""
-    )
+    status_icon = _status_icon(issue.get("status"))
+    zone_tag = _zone_tag(issue)
     print(
         f"    {status_icon} T{safe_display(issue['tier'], limit=0)} "
         f"[{safe_display(issue['confidence'], limit=0)}] "
@@ -91,16 +118,7 @@ def _print_single_issue(issue: dict, *, show_code: bool) -> None:
     if detail_parts:
         print(colorize(f"      {' · '.join(detail_parts)}", "dim"))
     if show_code:
-        detail_raw = coerce_mapping(issue.get("detail"))
-        detail = detail_raw if isinstance(detail_raw, dict) else {}
-        target_line = (
-            detail.get("line")
-            or (coerce_line_numbers(detail.get("lines")) or [None])[0]
-        )
-        if target_line and issue["file"] not in (".", ""):
-            snippet = read_contained_code_snippet(issue["file"], target_line)
-            if snippet:
-                print(safe_block(snippet))
+        _print_issue_code(issue)
     if issue.get("reopen_count", 0) >= 2:
         print(
             colorize(
@@ -113,27 +131,51 @@ def _print_single_issue(issue: dict, *, show_code: bool) -> None:
     print(colorize(f"      {safe_display(issue['id'], limit=0)}", "dim"))
 
 
-def render_issues(
+def _display_total(
+    total_matches: int | None, matches: list[dict], hidden_total: int
+) -> int:
+    if isinstance(total_matches, int) and total_matches >= len(matches):
+        return total_matches
+    return len(matches) + hidden_total
+
+
+def _print_noise_budget(
+    hidden_by_detector: dict[str, int],
+    hidden_total: int,
+    noise_budget: int,
+    global_noise_budget: int,
+) -> None:
+    global_label = (
+        f", {global_noise_budget} global" if global_noise_budget > 0 else ""
+    )
+    hidden_parts = ", ".join(
+        f"{safe_display(det, limit=0)}: +{count}"
+        for det, count in hidden_by_detector.items()
+    )
+    print(
+        colorize(
+            (
+                "  Noise budget: "
+                f"{noise_budget}/detector{global_label} "
+                f"({hidden_total} hidden: {hidden_parts})\n"
+            ),
+            "dim",
+        )
+    )
+
+
+def _print_issues_header(
     matches: list[dict],
     *,
+    display_total: int,
     pattern: str,
     status_filter: str,
-    show_code: bool,
-    top: int,
     hidden_by_detector: dict[str, int],
     hidden_total: int,
     noise_budget: int,
     global_noise_budget: int,
     budget_warning: str | None,
-    total_matches: int | None = None,
 ) -> None:
-    """Render grouped issues and rollup summary to terminal."""
-    sorted_files = group_matches_by_file(matches)
-    display_total = (
-        total_matches
-        if isinstance(total_matches, int) and total_matches >= len(matches)
-        else len(matches) + hidden_total
-    )
     count_part = (
         f"{len(matches)} of {display_total}" if hidden_total else f"{len(matches)}"
     )
@@ -144,71 +186,72 @@ def render_issues(
     if budget_warning:
         print(colorize(f"  {budget_warning}\n", "yellow"))
     if hidden_total:
-        global_label = (
-            f", {global_noise_budget} global" if global_noise_budget > 0 else ""
-        )
-        hidden_parts = ", ".join(
-            f"{safe_display(det, limit=0)}: +{count}" for det, count in hidden_by_detector.items()
-        )
-        print(
-            colorize(
-                (
-                    "  Noise budget: "
-                    f"{noise_budget}/detector{global_label} "
-                    f"({hidden_total} hidden: {hidden_parts})\n"
-                ),
-                "dim",
-            )
+        _print_noise_budget(
+            hidden_by_detector,
+            hidden_total,
+            noise_budget,
+            global_noise_budget,
         )
 
-    shown_files = sorted_files[:top]
-    remaining_files = sorted_files[top:]
-    remaining_issues = sum(len(files) for _, files in remaining_files)
 
-    for filepath, issues in shown_files:
-        issues.sort(
-            key=lambda issue: (
-                issue["tier"],
-                CONFIDENCE_ORDER.get(issue["confidence"], 9),
-            )
+def _print_file_group(filepath: str, issues: list[dict], *, show_code: bool) -> None:
+    issues.sort(
+        key=lambda issue: (
+            issue["tier"],
+            CONFIDENCE_ORDER.get(issue["confidence"], 9),
         )
-        display_path = (
-            "Codebase-wide" if filepath == "." else safe_display(filepath, limit=0)
-        )
-        print(
-            colorize(f"  {display_path}", "cyan")
-            + colorize(f"  ({len(issues)} issues)", "dim")
-        )
+    )
+    display_path = (
+        "Codebase-wide" if filepath == "." else safe_display(filepath, limit=0)
+    )
+    print(
+        colorize(f"  {display_path}", "cyan")
+        + colorize(f"  ({len(issues)} issues)", "dim")
+    )
+    for issue in issues:
+        _print_single_issue(issue, show_code=show_code)
+    print()
 
-        for issue in issues:
-            _print_single_issue(issue, show_code=show_code)
-        print()
 
-    if remaining_issues:
-        print(
-            colorize(
-                (
-                    f"  ... and {len(remaining_files)} more files "
-                    f"({remaining_issues} issues). "
-                    f"Use --top {top + 20} to see more.\n"
-                ),
-                "dim",
-            )
+def _print_remaining_files(
+    remaining_files: list[tuple[str, list]], remaining_issues: int, top: int
+) -> None:
+    if not remaining_issues:
+        return
+    print(
+        colorize(
+            (
+                f"  ... and {len(remaining_files)} more files "
+                f"({remaining_issues} issues). "
+                f"Use --top {top + 20} to see more.\n"
+            ),
+            "dim",
         )
+    )
 
-    by_detector: dict[str, int] = defaultdict(int)
-    by_tier: dict[int, int] = defaultdict(int)
+
+def _counts_by(matches: list[dict], field: str) -> dict:
+    counts: dict = defaultdict(int)
     for issue in matches:
-        by_detector[issue["detector"]] += 1
-        by_tier[issue["tier"]] += 1
+        counts[issue[field]] += 1
+    return counts
 
+
+def _print_issue_summary(
+    matches: list[dict],
+    hidden_by_detector: dict[str, int],
+    hidden_total: int,
+) -> None:
+    by_detector = _counts_by(matches, "detector")
+    by_tier = _counts_by(matches, "tier")
     print(colorize("  Summary:", "bold"))
     print(
         colorize(
             (
                 "    By tier:     "
                 + ", ".join(
-                    f"T{safe_display(tier, limit=0)}:{count}" for tier, count in sorted(by_tier.items())
+                    f"T{safe_display(tier, limit=0)}:{count}"
+                    for tier, count in sorted(by_tier.items())
                 )
             ),
             "dim",
@@ -244,31 +287,49 @@ def render_issues(
     print()
 
 
-def show_agent_plan(
-    narrative: dict, matches: list[dict], *, plan: dict | None = None
+def render_issues(
+    matches: list[dict],
+    *,
+    pattern: str,
+    status_filter: str,
+    show_code: bool,
+    top: int,
+    hidden_by_detector: dict[str, int],
+    hidden_total: int,
+    noise_budget: int,
+    global_noise_budget: int,
+    budget_warning: str | None,
+    total_matches: int | None = None,
 ) -> None:
-    """Render a compact plan from current issues and narrative actions.
-
-    When a living *plan* is active, renders plan focus/progress instead.
-    """
-    if plan and (plan.get("queue_order") or plan.get("clusters")):
-        render_plan_with_living_plan(
-            [],
-            plan=plan,
-            header="  AGENT PLAN (use `amussis next` to see your next task):",
-        )
-        return
-
-    actions = narrative.get("actions", [])
-    if not actions and not matches:
-        return
-
-    print(
-        colorize(
-            "  AGENT PLAN (use `amussis next --count 20` to inspect more items):",
-            "yellow",
-        )
+    """Render grouped issues and rollup summary to terminal."""
+    sorted_files = group_matches_by_file(matches)
+    display_total = _display_total(total_matches, matches, hidden_total)
+    _print_issues_header(
+        matches,
+        display_total=display_total,
+        pattern=pattern,
+        status_filter=status_filter,
+        hidden_by_detector=hidden_by_detector,
+        hidden_total=hidden_total,
+        noise_budget=noise_budget,
+        global_noise_budget=global_noise_budget,
+        budget_warning=budget_warning,
     )
+
+    shown_files = sorted_files[:top]
+    remaining_files = sorted_files[top:]
+    remaining_issues = sum(len(files) for _, files in remaining_files)
+    for filepath, issues in shown_files:
+        _print_file_group(filepath, issues, show_code=show_code)
+    _print_remaining_files(remaining_files, remaining_issues, top)
+    _print_issue_summary(matches, hidden_by_detector, hidden_total)
+
+
+def _has_living_plan(plan: dict | None) -> bool:
+    return bool(plan and (plan.get("queue_order") or plan.get("clusters")))
+
+
+def _print_agent_focus(actions: list[dict], matches: list[dict]) -> None:
     if actions:
         top = actions[0]
         print(
@@ -287,6 +348,34 @@ def show_agent_plan(
                 "cyan",
             )
         )
+
+
+def show_agent_plan(
+    narrative: dict, matches: list[dict], *, plan: dict | None = None
+) -> None:
+    """Render a compact plan from current issues and narrative actions.
+
+    When a living *plan* is active, renders plan focus/progress instead.
+    """
+    if _has_living_plan(plan):
+        render_plan_with_living_plan(
+            [],
+            plan=plan,
+            header="  AGENT PLAN (use `amussis next` to see your next task):",
+        )
+        return
+
+    actions = narrative.get("actions", [])
+    if not actions and not matches:
+        return
+
+    print(
+        colorize(
+            "  AGENT PLAN (use `amussis next --count 20` to inspect more items):",
+            "yellow",
+        )
+    )
+    _print_agent_focus(actions, matches)
 
     if print_ranked_actions(actions):
         print()

@@ -90,6 +90,44 @@ def _is_pure_division_chain(expr: str) -> bool:
     )
 
 
+def _semicolon_terminated_expression(text: str) -> str | None:
+    scan = mask_code(text)
+    if scan.open_block_comment:
+        # The comment continues onto later lines: dropping the declaration
+        # line would orphan the rest of the comment.
+        return None
+    if scan.tagged_template or scan.template_interpolation:
+        return None
+    code = scan.text.rstrip()
+    if not code.endswith(";"):
+        # Not a complete single-line statement: the initializer continues.
+        return None
+    expr = code[:-1].strip()
+    if not expr or ";" in expr:
+        return None
+    return expr
+
+
+def _has_unsafe_operator(expr: str) -> bool:
+    return (
+        _AWAIT_RE.search(expr) is not None
+        or "++" in expr
+        or "--" in expr
+    )
+
+
+def _has_unsafe_shape(expr: str) -> bool:
+    return "=>" in expr or _has_top_level_comma(expr)
+
+
+def _call_disposition(expr: str) -> InitializerDisposition | None:
+    if not (_CALL_RE.search(expr) or _NEW_RE.search(expr)):
+        return None
+    if _NOT_A_STATEMENT_RE.match(expr):
+        return InitializerDisposition.KEEP
+    return InitializerDisposition.REWRITE_AS_STATEMENT
+
+
 def classify_initializer(text: str) -> InitializerDisposition:
     """Classify a declaration initializer for safe removal of its declaration.
 
@@ -106,38 +144,14 @@ def classify_initializer(text: str) -> InitializerDisposition:
     run), ``await``, arrows, ``++``/``--``, compound expressions and
     parenthesized or mixed-operator division.
     """
-    scan = mask_code(text)
-    if scan.open_block_comment:
-        # The comment continues onto later lines: dropping the declaration
-        # line would orphan the rest of the comment.
+    expr = _semicolon_terminated_expression(text)
+    if expr is None:
         return InitializerDisposition.KEEP
-    if scan.tagged_template or scan.template_interpolation:
+    if _has_unsafe_operator(expr) or _has_unsafe_shape(expr):
         return InitializerDisposition.KEEP
-    masked = scan.text
-    code = masked.rstrip()
-    if not code.endswith(";"):
-        # Not a complete single-line statement: the initializer continues.
-        return InitializerDisposition.KEEP
-    expr = code[:-1].strip()
-    if not expr:
-        return InitializerDisposition.KEEP
-    if ";" in expr:
-        # Another statement shares the declaration's line: removing or
-        # rewriting the declaration would drop that statement or a binding
-        # it still reads.
-        return InitializerDisposition.KEEP
-    if _AWAIT_RE.search(expr) or "++" in expr or "--" in expr:
-        return InitializerDisposition.KEEP
-    if "=>" in expr:
-        # Rewriting an arrow expression as a bare statement is invalid JS.
-        return InitializerDisposition.KEEP
-    if _has_top_level_comma(expr):
-        # Several declarators share the line: rewriting would drop one.
-        return InitializerDisposition.KEEP
-    if _CALL_RE.search(expr) or _NEW_RE.search(expr):
-        if _NOT_A_STATEMENT_RE.match(expr):
-            return InitializerDisposition.KEEP
-        return InitializerDisposition.REWRITE_AS_STATEMENT
+    call_disposition = _call_disposition(expr)
+    if call_disposition is not None:
+        return call_disposition
     if _is_pure_expression(expr) or _is_pure_division_chain(expr):
         return InitializerDisposition.REMOVABLE
     return InitializerDisposition.KEEP

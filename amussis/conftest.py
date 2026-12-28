@@ -99,9 +99,7 @@ _USER_ENVIRONMENT_KEYS = (
 )
 
 _CONFIGURE_ENV_KEYS = tuple(
-    dict.fromkeys(
-        (*_HOSTILE_ENV, "AMUSSIS_OPERATOR_CONFIG", *_USER_ENVIRONMENT_KEYS)
-    )
+    dict.fromkeys((*_HOSTILE_ENV, "AMUSSIS_OPERATOR_CONFIG", *_USER_ENVIRONMENT_KEYS))
 )
 
 
@@ -167,8 +165,10 @@ def _link_toolchain_entry(link: Path, target: Path) -> None:
     try:
         link.symlink_to(target, target_is_directory=is_directory)
         return
-    except (OSError, NotImplementedError):
-        pass
+    except (OSError, NotImplementedError) as exc:
+        logger.debug(
+            "symlink unavailable for rustup toolchain %s -> %s: %s", link, target, exc
+        )
     if is_directory:
         _windows_directory_junction(target, link)
 
@@ -176,15 +176,11 @@ def _link_toolchain_entry(link: Path, target: Path) -> None:
 def _sandbox_rustup_home(home: Path, real_rustup_home: Path | None) -> Path:
     """Create a sandbox ``RUSTUP_HOME`` that discovers real toolchains.
 
-    Rustup proxies resolve installed toolchains through ``RUSTUP_HOME``.
-    Exporting the developer's real directory there would let a test carrying a
-    ``rust-toolchain.toml`` write into the developer's rustup state.  Instead
-    only the installed ``toolchains/*`` directories are linked into the
-    sandbox (symlinks, or directory junctions when symlinks are unavailable),
-    and ``settings.toml`` is copied so settings writes and new installs or
-    toolchain switches land in the sandbox.  The links redirect discovery; they
-    are not a read-only barrier, so tests must not mutate files inside an
-    installed toolchain.  No exported path names the real tree.
+    Only installed ``toolchains/*`` directories are linked (symlinks, or
+    junctions when unavailable) and ``settings.toml`` is copied so settings
+    writes and toolchain switches land in the sandbox. The links redirect
+    discovery but are not a read-only barrier: tests must not mutate files
+    inside an installed toolchain, and no exported path names the real tree.
     """
     rustup_home = home / ".rustup"
     rustup_home.mkdir(parents=True, exist_ok=True)
@@ -194,25 +190,7 @@ def _sandbox_rustup_home(home: Path, real_rustup_home: Path | None) -> Path:
     if _is_directory(real_toolchains):
         sandbox_toolchains = rustup_home / "toolchains"
         sandbox_toolchains.mkdir(exist_ok=True)
-        try:
-            toolchains = sorted(real_toolchains.iterdir())
-        except OSError as exc:
-            logger.debug(
-                "skipping unreadable rustup toolchains directory %s: %s",
-                real_toolchains,
-                exc,
-            )
-            toolchains = []
-        for toolchain in toolchains:
-            link = sandbox_toolchains / toolchain.name
-            try:
-                if link.exists() or link.is_symlink():
-                    continue
-                _link_toolchain_entry(link, toolchain.resolve())
-            except OSError as exc:
-                logger.debug(
-                    "skipping unreadable rustup toolchain %s: %s", toolchain, exc
-                )
+        _link_sandbox_toolchains(real_toolchains, sandbox_toolchains)
     settings = real_rustup_home / "settings.toml"
     try:
         if settings.is_file():
@@ -220,6 +198,28 @@ def _sandbox_rustup_home(home: Path, real_rustup_home: Path | None) -> Path:
     except OSError as exc:
         logger.debug("skipping unreadable rustup settings %s: %s", settings, exc)
     return rustup_home
+
+
+def _link_sandbox_toolchains(real_toolchains: Path, sandbox_toolchains: Path) -> None:
+    try:
+        toolchains = sorted(real_toolchains.iterdir())
+    except OSError as exc:
+        logger.debug(
+            "skipping unreadable rustup toolchains directory %s: %s",
+            real_toolchains,
+            exc,
+        )
+        toolchains = []
+    for toolchain in toolchains:
+        link = sandbox_toolchains / toolchain.name
+        try:
+            if link.exists() or link.is_symlink():
+                continue
+            _link_toolchain_entry(link, toolchain.resolve())
+        except OSError as exc:
+            logger.debug(
+                "skipping unreadable rustup toolchain %s: %s", toolchain, exc
+            )
 
 
 def _sandbox_user_environment(
@@ -280,22 +280,50 @@ _SESSION_SANDBOX: Path | None = None
 _USER_ENV_SNAPSHOT: dict[str, str | None] | None = None
 _REAL_RUSTUP_HOME: Path | None = _discover_rustup_home(os.environ)
 
+
+def _session_is_configured() -> bool:
+    return _SESSION_SANDBOX is not None or _USER_ENV_SNAPSHOT is not None
+
+
+def _prepare_collection_environment(sandbox: Path, real_rustup: Path | None) -> None:
+    os.environ["AMUSSIS_OPERATOR_CONFIG"] = str(sandbox / "operator-config.json")
+    os.environ.update(_sandbox_user_environment(sandbox / "home", real_rustup))
+
+
+def _arm_collection_guard(sandbox: Path) -> None:
+    """Arm the hermetic guard; children still need child_sandbox_env()."""
+    if _hermetic_state is None:
+        if os.environ.get("AMUSSIS_ALLOW_UNGUARDED_TESTS") != "1":
+            raise _unguarded_tests_error()
+        return
+    _hermetic_state.install_state_write_guard()
+    _hermetic_state.set_guard_active(True, test_id="<collection>")
+    _hermetic_state.activate_session_sandbox(sandbox)
+
+
+def _unguarded_tests_error() -> RuntimeError:
+    """Refuse silently unguarded collection when the wheel omits the helper."""
+    return RuntimeError(
+        "amussis.tests._hermetic_state is unavailable: this conftest "
+        "shipped in the wheel but the test helper did not. Refusing to "
+        "run the suite unguarded (real .amussis writes would be "
+        "possible). Install from a source checkout, or set "
+        "AMUSSIS_ALLOW_UNGUARDED_TESTS=1 to opt out explicitly."
+    )
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Isolate state, operator config and user dirs *before* collection starts.
 
-    A fixture body is too late.  Collection imports test modules, and several of
-    them trigger language discovery at module scope; with
-    ``AMUSSIS_TRUST_PLUGINS=1`` exported, a plugin in the developer's real
-    ``.amussis/plugins/`` was executed during ``--collect-only``.  Import-time
-    reads of ``Path.home()``/``XDG_*`` would likewise hit the developer's real
-    profile, so the same throwaway user tree the per-test fixture builds is
-    installed here, before any test module is imported.  The previous
-    environment is restored by ``pytest_unconfigure`` (or rolled back here if
-    setup raises).  Only one session may be configured at a time; a re-entrant
-    call fails before touching state or the environment.
+    Collection imports test modules that trigger language discovery and read
+    ``Path.home()``/``XDG_*`` at module scope, so the throwaway user tree is
+    installed before any test module is imported. ``pytest_unconfigure`` (or
+    the rollback here when setup raises) restores the previous environment.
+    Only one session may be configured at a time; a re-entrant call fails
+    before touching state or the environment.
     """
     global _SESSION_SANDBOX, _USER_ENV_SNAPSHOT, _REAL_RUSTUP_HOME
-    if _SESSION_SANDBOX is not None or _USER_ENV_SNAPSHOT is not None:
+    if _session_is_configured():
         raise RuntimeError(
             "amussis test session is already configured; "
             "pytest_configure is not reentrant"
@@ -310,38 +338,9 @@ def pytest_configure(config: pytest.Config) -> None:
             os.environ.pop(name, None)
         reset_runtime_trust()
         sandbox = Path(tempfile.mkdtemp(prefix="amussis-collection-"))
-        os.environ["AMUSSIS_OPERATOR_CONFIG"] = str(
-            sandbox / "operator-config.json"
-        )
-        os.environ.update(
-            _sandbox_user_environment(sandbox / "home", real_rustup)
-        )
-        if _hermetic_state is not None:
-            state_armed = True
-            _hermetic_state.install_state_write_guard()
-            _hermetic_state.set_guard_active(True, test_id="<collection>")
-            _hermetic_state.activate_session_sandbox(sandbox)
-            # Export the sandbox marker so explicit ``env={**os.environ, ...}``
-            # children inherit a *value* to attest with.  This export alone does
-            # NOT make a child safe: the spawn-time audit check treats implicit
-            # ``env=None`` inheritance as unattested and refuses in-tree Python
-            # children (``-m amussis`` / ``-c`` probes) unless the caller passed
-            # the marker explicitly via ``child_sandbox_env()``.  tmp-rooted
-            # children pass on their root alone.  See ``_hermetic_state``.
-        elif os.environ.get("AMUSSIS_ALLOW_UNGUARDED_TESTS") != "1":
-            # The wheel fallback used to degrade *silently* to a no-op --
-            # plugin execution at collection and real-.amussis writes returned
-            # with no warning.  Fail loudly instead: running this suite against
-            # an installed wheel without the test helper is a broken invocation,
-            # not a supported mode.  ``AMUSSIS_ALLOW_UNGUARDED_TESTS=1`` is the
-            # explicit opt-out for a packager that truly only wants collection.
-            raise RuntimeError(
-                "amussis.tests._hermetic_state is unavailable: this conftest "
-                "shipped in the wheel but the test helper did not. Refusing to "
-                "run the suite unguarded (real .amussis writes would be "
-                "possible). Install from a source checkout, or set "
-                "AMUSSIS_ALLOW_UNGUARDED_TESTS=1 to opt out explicitly."
-            )
+        _prepare_collection_environment(sandbox, real_rustup)
+        state_armed = _hermetic_state is not None
+        _arm_collection_guard(sandbox)
         _SESSION_SANDBOX = sandbox
         _USER_ENV_SNAPSHOT = env_snapshot
         _REAL_RUSTUP_HOME = real_rustup

@@ -8,36 +8,10 @@ from amussis.engine._concerns.generators import (
     generate_concerns,
 )
 from amussis.engine._concerns.utils import _fingerprint
-
-
-def _make_issue(
-    detector: str,
-    file: str,
-    name: str,
-    *,
-    detail: dict | None = None,
-    status: str = "open",
-) -> dict:
-    fid = f"{detector}::{file}::{name}"
-    return {
-        "id": fid,
-        "detector": detector,
-        "file": file,
-        "tier": 3,
-        "confidence": "high",
-        "summary": f"test issue {name}",
-        "detail": detail or {},
-        "status": status,
-        "note": None,
-        "first_seen": "2026-01-01T00:00:00+00:00",
-        "last_seen": "2026-01-01T00:00:00+00:00",
-        "resolved_at": None,
-        "reopen_count": 0,
-    }
-
-
-def _state_with_issues(*issues: dict) -> dict:
-    return {"issues": {f["id"]: f for f in issues}}
+from amussis.tests.detectors._concerns_test_support import (
+    make_issue as _make_issue,
+    state_with_issues as _state_with_issues,
+)
 
 
 class TestElevatedSignals:

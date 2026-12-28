@@ -195,6 +195,60 @@ def _validate_evidence_lines_and_kind(
     return normalized_lines, kind_text
 
 
+def _base_normalized_issue(
+    *,
+    dimension: str | None,
+    identifier: str | None,
+    summary: str | None,
+    confidence_text: str,
+    suggestion: str | None,
+    related_files: list[str] | None,
+    evidence: list[str] | None,
+) -> ReviewIssuePayload:
+    return {
+        "dimension": dimension or "",
+        "identifier": identifier or "",
+        "summary": summary or "",
+        "confidence": confidence_text,
+        "suggestion": suggestion or "",
+        "related_files": related_files or [],
+        "evidence": evidence or [],
+    }
+
+
+def _add_classification_fields(
+    payload: ReviewIssuePayload,
+    *,
+    issue: dict[str, Any],
+    reasoning: str | None,
+    concern_type: str | None,
+) -> None:
+    if issue.get("concern_verdict") == "confirmed":
+        payload["concern_verdict"] = "confirmed"
+    if reasoning is not None:
+        payload["reasoning"] = reasoning
+    if concern_type is not None:
+        payload["concern_type"] = concern_type
+
+
+def _add_location_fields(
+    payload: ReviewIssuePayload,
+    *,
+    contained_concern_file: str | None,
+    contained_file_field: str | None,
+    normalized_lines: list[int],
+    kind_text: str | None,
+) -> None:
+    if contained_concern_file is not None:
+        payload["concern_file"] = contained_concern_file
+    if contained_file_field is not None:
+        payload["file"] = contained_file_field
+    if normalized_lines:
+        payload["evidence_lines"] = normalized_lines
+    if kind_text is not None:
+        payload["kind"] = kind_text.lower()
+
+
 def _build_normalized_issue(
     issue: dict[str, Any],
     *,
@@ -212,30 +266,65 @@ def _build_normalized_issue(
     normalized_lines: list[int],
     kind_text: str | None,
 ) -> ReviewIssuePayload:
-    normalized_payload: ReviewIssuePayload = {
-        "dimension": dimension or "",
-        "identifier": identifier or "",
-        "summary": summary or "",
-        "confidence": confidence_text,
-        "suggestion": suggestion or "",
-        "related_files": related_files or [],
-        "evidence": evidence or [],
-    }
-    if issue.get("concern_verdict") == "confirmed":
-        normalized_payload["concern_verdict"] = "confirmed"
-    if reasoning is not None:
-        normalized_payload["reasoning"] = reasoning
-    if concern_type is not None:
-        normalized_payload["concern_type"] = concern_type
-    if contained_concern_file is not None:
-        normalized_payload["concern_file"] = contained_concern_file
-    if contained_file_field is not None:
-        normalized_payload["file"] = contained_file_field
-    if normalized_lines:
-        normalized_payload["evidence_lines"] = normalized_lines
-    if kind_text is not None:
-        normalized_payload["kind"] = kind_text.lower()
+    normalized_payload = _base_normalized_issue(
+        dimension=dimension,
+        identifier=identifier,
+        summary=summary,
+        confidence_text=confidence_text,
+        suggestion=suggestion,
+        related_files=related_files,
+        evidence=evidence,
+    )
+    _add_classification_fields(
+        normalized_payload,
+        issue=issue,
+        reasoning=reasoning,
+        concern_type=concern_type,
+    )
+    _add_location_fields(
+        normalized_payload,
+        contained_concern_file=contained_concern_file,
+        contained_file_field=contained_file_field,
+        normalized_lines=normalized_lines,
+        kind_text=kind_text,
+    )
     return normalized_payload
+
+
+def _validation_root(
+    label: str, project_root: Path | str | None
+) -> tuple[Path | None, list[str] | None]:
+    if project_root is None:
+        return None, None
+    root = _resolved_project_root(project_root)
+    if root is None:
+        return None, [
+            f"{label}: project root could not be resolved for path validation"
+        ]
+    return root, None
+
+
+def _dismissed_validation_result(
+    issue: dict[str, Any],
+    *,
+    label: str,
+    root: Path | None,
+    allow_dismissed: bool,
+) -> tuple[ReviewIssuePayload | None, list[str]] | None:
+    if issue.get("concern_verdict") != "dismissed":
+        return None
+    if not allow_dismissed:
+        return None, [f"{label}.concern_verdict='dismissed' is not allowed here"]
+    return _validate_dismissed_issue(issue, label=label, root=root)
+
+
+def _missing_required_fields_error(
+    issue: dict[str, Any], label: str
+) -> list[str] | None:
+    missing = [field for field in REVIEW_ISSUE_REQUIRED_FIELDS if field not in issue]
+    if not missing:
+        return None
+    return [f"{label} missing required fields: {', '.join(missing)}"]
 
 
 def validate_review_issue_payload(
@@ -257,26 +346,20 @@ def validate_review_issue_payload(
     if not isinstance(issue, dict):
         return None, [f"{label} must be an object"]
 
-    root: Path | None = None
-    if project_root is not None:
-        root = _resolved_project_root(project_root)
-        if root is None:
-            return None, [
-                f"{label}: project root could not be resolved for path validation"
-            ]
+    root, root_error = _validation_root(label, project_root)
+    if root_error is not None:
+        return None, root_error
 
-    dismissed = issue.get("concern_verdict") == "dismissed"
-    if dismissed and not allow_dismissed:
-        return None, [f"{label}.concern_verdict='dismissed' is not allowed here"]
-
-    if dismissed:
-        return _validate_dismissed_issue(issue, label=label, root=root)
+    dismissed_result = _dismissed_validation_result(
+        issue, label=label, root=root, allow_dismissed=allow_dismissed
+    )
+    if dismissed_result is not None:
+        return dismissed_result
 
     errors: list[str] = []
-    missing = [field for field in REVIEW_ISSUE_REQUIRED_FIELDS if field not in issue]
-    if missing:
-        errors.append(f"{label} missing required fields: {', '.join(missing)}")
-        return None, errors
+    missing_error = _missing_required_fields_error(issue, label)
+    if missing_error is not None:
+        return None, missing_error
 
     dimension, identifier, summary, suggestion, confidence_text = (
         _validate_scalar_fields(

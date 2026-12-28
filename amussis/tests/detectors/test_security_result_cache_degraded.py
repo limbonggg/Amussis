@@ -29,6 +29,7 @@ from amussis.languages._framework.base.types import (
     LangSecurityResult,
 )
 from amussis.languages.python._security import missing_bandit_coverage
+from amussis.tests.detectors._security_phase_helpers import make_security_lang
 
 _LANG_ENTRY = {
     "file": "src/app.py",
@@ -54,15 +55,7 @@ def _lang(review_cache: dict, *, available: dict, calls: dict) -> SimpleNamespac
             )
         return LangSecurityResult(entries=[dict(_LANG_ENTRY)], files_scanned=1)
 
-    return SimpleNamespace(
-        zone_map=None,
-        name="python",
-        file_finder=lambda _path: ["src/app.py"],
-        review_cache=review_cache,
-        runtime_cache={},
-        detector_coverage={},
-        detect_lang_security_detailed=detect,
-    )
+    return make_security_lang(review_cache, detect)
 
 
 def test_degraded_security_result_is_retried_when_tool_becomes_available(tmp_path):

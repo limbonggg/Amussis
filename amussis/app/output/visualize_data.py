@@ -31,6 +31,46 @@ _RECOVERABLE_LANG_RESOLUTION_ERRORS = (
 )
 
 
+def _warn_visualization_fallback(warned: bool, message: str) -> bool:
+    if not warned:
+        warn_best_effort(message)
+    return True
+
+
+def _try_load_visualization_lang(root: Path, warned: bool):
+    """Try one search root; return ``(handled, resolved_lang, warned)``."""
+    try:
+        detected = lang_api.auto_detect_lang(root)
+    except _RECOVERABLE_LANG_RESOLUTION_ERRORS as exc:
+        log_best_effort_failure(
+            logger,
+            f"auto-detect visualization language for {root}",
+            exc,
+        )
+        warned = _warn_visualization_fallback(
+            warned,
+            "Could not auto-detect language plugins for visualization; "
+            f"using fallback source discovery ({type(exc).__name__}: {exc}).",
+        )
+        return False, None, warned
+    if not detected:
+        return False, None, warned
+    try:
+        return True, lang_api.get_lang(detected), warned
+    except _RECOVERABLE_LANG_RESOLUTION_ERRORS as exc:
+        log_best_effort_failure(
+            logger,
+            f"load visualization language plugin '{detected}'",
+            exc,
+        )
+        warned = _warn_visualization_fallback(
+            warned,
+            "Visualization language plugin failed to load; using fallback source discovery "
+            f"({type(exc).__name__}: {exc}).",
+        )
+        return False, None, warned
+
+
 def _resolve_visualization_lang(path: Path, lang):
     """Resolve language config for visualization if not already provided."""
     if lang:
@@ -40,37 +80,9 @@ def _resolve_visualization_lang(path: Path, lang):
     search_roots.extend(search_roots[0].parents)
     warned = False
     for root in search_roots:
-        try:
-            detected = lang_api.auto_detect_lang(root)
-        except _RECOVERABLE_LANG_RESOLUTION_ERRORS as exc:
-            log_best_effort_failure(
-                logger,
-                f"auto-detect visualization language for {root}",
-                exc,
-            )
-            if not warned:
-                warned = True
-                warn_best_effort(
-                    "Could not auto-detect language plugins for visualization; "
-                    f"using fallback source discovery ({type(exc).__name__}: {exc})."
-                )
-            continue
-        if detected:
-            try:
-                return lang_api.get_lang(detected)
-            except _RECOVERABLE_LANG_RESOLUTION_ERRORS as exc:
-                log_best_effort_failure(
-                    logger,
-                    f"load visualization language plugin '{detected}'",
-                    exc,
-                )
-                if not warned:
-                    warned = True
-                    warn_best_effort(
-                        "Visualization language plugin failed to load; using fallback source discovery "
-                        f"({type(exc).__name__}: {exc})."
-                    )
-                continue
+        handled, resolved_lang, warned = _try_load_visualization_lang(root, warned)
+        if handled:
+            return resolved_lang
     return None
 
 
@@ -158,6 +170,62 @@ def _scan_root_name(scan_path: Path | None) -> str:
     return parts[-1] if parts else get_project_root().name
 
 
+def _relative_tree_parts(file_path: str, scan_prefix: list[str]) -> list[str]:
+    parts = file_path.split("/")
+    if (
+        scan_prefix
+        and len(parts) > len(scan_prefix)
+        and parts[: len(scan_prefix)] == scan_prefix
+    ):
+        return parts[len(scan_prefix):]
+    if parts and parts[0] == "src":
+        return parts[1:]
+    return parts
+
+
+def _insert_tree_path(root: dict, parts: list[str]) -> dict:
+    node = root
+    for part in parts[:-1]:
+        if part not in node["children"]:
+            node["children"][part] = {"name": part, "children": {}}
+        node = node["children"][part]
+    return node
+
+
+def _tree_file_node(
+    f: dict,
+    dep_graph: dict,
+    issues_by_file: dict,
+) -> dict:
+    resolved = f["abs_path"]
+    dep_entry = dep_graph.get(resolved, {"import_count": 0, "importer_count": 0})
+    file_issues = issues_by_file.get(f["path"], [])
+    open_issues = [ff for ff in file_issues if ff.get("status") == Status.OPEN]
+    return {
+        "name": f["path"].split("/")[-1],
+        "path": f["path"],
+        "loc": max(f["loc"], 1),
+        "fan_in": dep_entry.get("importer_count", 0),
+        "fan_out": dep_entry.get("import_count", 0),
+        "issues_total": len(file_issues),
+        "issues_open": len(open_issues),
+        "issue_summaries": [ff.get("summary", "") for ff in open_issues[:20]],
+    }
+
+
+def _keep_tree_node(node: dict) -> bool:
+    return "loc" in node or ("children" in node and bool(node["children"]))
+
+
+def _to_children_array(node: dict[str, Any]) -> None:
+    if "children" not in node or not isinstance(node["children"], dict):
+        return
+    children = list(node["children"].values())
+    for child in children:
+        _to_children_array(child)
+    node["children"] = [c for c in children if _keep_tree_node(c)]
+
+
 def _build_tree(
     files: list[dict],
     dep_graph: dict,
@@ -179,51 +247,12 @@ def _build_tree(
     root: dict = {"name": root_name or "src", "children": {}}
 
     for f in files:
-        parts = f["path"].split("/")
-        if (
-            scan_prefix
-            and len(parts) > len(scan_prefix)
-            and parts[: len(scan_prefix)] == scan_prefix
-        ):
-            parts = parts[len(scan_prefix):]
-        elif parts and parts[0] == "src":
-            parts = parts[1:]
-        node = root
-        for part in parts[:-1]:
-            if part not in node["children"]:
-                node["children"][part] = {"name": part, "children": {}}
-            node = node["children"][part]
-
+        parts = _relative_tree_parts(f["path"], scan_prefix)
+        node = _insert_tree_path(root, parts)
         filename = parts[-1]
-        resolved = f["abs_path"]
-        dep_entry = dep_graph.get(resolved, {"import_count": 0, "importer_count": 0})
-        file_issues = issues_by_file.get(f["path"], [])
-        open_issues = [ff for ff in file_issues if ff.get("status") == Status.OPEN]
+        node["children"][filename] = _tree_file_node(f, dep_graph, issues_by_file)
 
-        node["children"][filename] = {
-            "name": filename,
-            "path": f["path"],
-            "loc": max(f["loc"], 1),
-            "fan_in": dep_entry.get("importer_count", 0),
-            "fan_out": dep_entry.get("import_count", 0),
-            "issues_total": len(file_issues),
-            "issues_open": len(open_issues),
-            "issue_summaries": [ff.get("summary", "") for ff in open_issues[:20]],
-        }
-
-    def to_array(node: dict[str, Any]) -> None:
-        if "children" in node and isinstance(node["children"], dict):
-            children = list(node["children"].values())
-            for child in children:
-                to_array(child)
-            node["children"] = children
-            node["children"] = [
-                c
-                for c in node["children"]
-                if "loc" in c or ("children" in c and c["children"])
-            ]
-
-    to_array(root)
+    _to_children_array(root)
     return root
 
 

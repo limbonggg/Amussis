@@ -531,6 +531,16 @@ def _args(**overrides):
     return SimpleNamespace(**base)
 
 
+def _assert_attestation_refusal_left_no_trace(
+    exc_info, state_path, operator_path, saved_project
+) -> None:
+    assert exc_info.value.exit_code == 2
+    assert "valid attestation" in exc_info.value.message
+    assert not operator_path.exists()
+    assert saved_project == []
+    assert _audit_entries(state_path) == []
+
+
 def test_config_set_exclude_without_attestation_refuses_and_writes_nothing(monkeypatch, tmp_path):
     """The hole: this exited 0 and persisted a global scope change silently."""
     _config, state_path, operator_path, saved_project = _lever_scope(monkeypatch, tmp_path)
@@ -1012,11 +1022,9 @@ def test_config_set_target_strict_score_without_attestation_refuses_and_writes_n
         config_cmd._config_set(
             _args(config_key="target_strict_score", config_value="95")
         )
-    assert exc_info.value.exit_code == 2
-    assert "valid attestation" in exc_info.value.message
-    assert not operator_path.exists()
-    assert saved_project == []
-    assert _audit_entries(state_path) == []
+    _assert_attestation_refusal_left_no_trace(
+        exc_info, state_path, operator_path, saved_project
+    )
 
 
 def test_config_set_target_strict_score_refusal_names_its_own_label(
@@ -1078,11 +1086,9 @@ def test_config_set_badge_path_without_attestation_refuses_and_writes_nothing(
 
     with pytest.raises(CommandError) as exc_info:
         config_cmd._config_set(_args(config_key="badge_path", config_value="svg/badge.svg"))
-    assert exc_info.value.exit_code == 2
-    assert "valid attestation" in exc_info.value.message
-    assert not operator_path.exists()
-    assert saved_project == []
-    assert _audit_entries(state_path) == []
+    _assert_attestation_refusal_left_no_trace(
+        exc_info, state_path, operator_path, saved_project
+    )
 
 
 def test_config_set_badge_path_with_attestation_audits_and_marks_stale(

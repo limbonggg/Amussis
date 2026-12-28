@@ -162,6 +162,37 @@ def next_defer_state(
     return updated
 
 
+def _escalated_by_scans(
+    defer_state: dict[str, object],
+    state: StateModel,
+    min_scans: int,
+) -> bool:
+    defer_count = _coerce_non_negative_int(defer_state.get("defer_count"), default=0)
+    if defer_count >= min_scans:
+        return True
+    first_scan = _coerce_non_negative_int(
+        defer_state.get("first_deferred_scan"),
+        default=-1,
+    )
+    current_scan = _scan_count(state)
+    return first_scan >= 0 and current_scan - first_scan + 1 >= min_scans
+
+
+def _escalated_by_days(
+    defer_state: dict[str, object],
+    state: StateModel,
+    options: DeferEscalationOptions,
+    min_days: int,
+) -> bool:
+    first_deferred_at = _parse_timestamp(defer_state.get("first_deferred_at"))
+    current_at = _parse_timestamp(
+        last_scan_for_lang(state) or None
+    ) or _parse_timestamp(options.now)
+    if first_deferred_at is None or current_at is None:
+        return False
+    return (current_at - first_deferred_at).total_seconds() >= min_days * 86400
+
+
 def should_escalate_defer_state(
     defer_state: dict[str, object] | None,
     *,
@@ -182,26 +213,9 @@ def should_escalate_defer_state(
 
     min_scans = max(1, int(resolved_options.min_scans))
     min_days = max(1, int(resolved_options.min_days))
-
-    defer_count = _coerce_non_negative_int(defer_state.get("defer_count"), default=0)
-    if defer_count >= min_scans:
+    if _escalated_by_scans(defer_state, state, min_scans):
         return True
-
-    first_scan = _coerce_non_negative_int(
-        defer_state.get("first_deferred_scan"),
-        default=-1,
-    )
-    current_scan = _scan_count(state)
-    if first_scan >= 0 and current_scan - first_scan + 1 >= min_scans:
-        return True
-
-    first_deferred_at = _parse_timestamp(defer_state.get("first_deferred_at"))
-    current_at = _parse_timestamp(
-        last_scan_for_lang(state) or None
-    ) or _parse_timestamp(resolved_options.now)
-    if first_deferred_at is None or current_at is None:
-        return False
-    return (current_at - first_deferred_at).total_seconds() >= min_days * 86400
+    return _escalated_by_days(defer_state, state, resolved_options, min_days)
 
 
 __all__ = [

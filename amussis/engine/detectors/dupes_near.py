@@ -153,11 +153,11 @@ def _prefix_index(
 def _pair_can_match(
     large_idx: list[tuple[int, FunctionInfo]],
     counts: list[int],
-    left: int,
-    right: int,
+    pair: tuple[int, int],
     threshold: float,
 ) -> bool:
     """Whether the LOC window and length-ratio bound admit one pair."""
+    left, right = pair
     left_fn = large_idx[left][1]
     right_fn = large_idx[right][1]
     if max(left_fn.loc, right_fn.loc) > _DUPES_MAX_LOC_RATIO * min(
@@ -188,7 +188,7 @@ def _probe_pairs(
         pair = (left, right) if left < right else (right, left)
         if pair in emitted:
             continue
-        if not _pair_can_match(large_idx, counts, left, right, threshold):
+        if not _pair_can_match(large_idx, counts, pair, threshold):
             continue
         emitted.add(pair)
         yield pair
@@ -351,9 +351,9 @@ def _print_near_progress_if_due(
     matches: int,
     near_start: float,
 ) -> None:
-    if not (
-        debug and last_left is not None and last_left and last_left % debug_every == 0
-    ):
+    if not debug or last_left is None or not last_left:
+        return
+    if last_left % debug_every != 0:
         return
     elapsed = time.perf_counter() - near_start
     print(

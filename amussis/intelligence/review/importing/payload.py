@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -94,15 +95,9 @@ def extract_reviewed_files(data: object) -> list[str]:
     return reviewed
 
 
-def parse_review_import_payload(
-    data: ReviewImportPayload | dict[str, Any],
-    *,
-    mode_name: str,
-) -> ReviewImportEnvelope:
-    """Parse shared review import payload shape for per-file/holistic flows."""
-    if not isinstance(data, dict):
-        raise ValueError(f"{mode_name} review import payload must be a JSON object")
-
+def _require_issues_list(
+    data: Mapping[str, Any], mode_name: str
+) -> list[Any]:
     issues_list = data.get("issues")
     if issues_list is None:
         raise ValueError(f"{mode_name} review import payload must contain 'issues'")
@@ -113,21 +108,40 @@ def parse_review_import_payload(
             raise ValueError(
                 f"{mode_name} review import payload 'issues[{idx}]' must be an object"
             )
+    return issues_list
 
+
+def _validated_assessments(
+    data: Mapping[str, Any], mode_name: str
+) -> dict[str, Any] | None:
     assessments = data.get("assessments")
     if assessments is not None and not isinstance(assessments, dict):
         raise ValueError(
             f"{mode_name} review import payload 'assessments' must be an object"
         )
-    raw_judgment = data.get("dimension_judgment")
-    dimension_judgment = (
-        raw_judgment if isinstance(raw_judgment, dict) else None
-    )
+    return assessments
 
-    raw_context_updates = data.get("context_updates")
-    context_updates = (
-        raw_context_updates if isinstance(raw_context_updates, dict) else None
-    )
+
+def _optional_mapping_field(
+    data: Mapping[str, Any], key: str
+) -> dict[str, Any] | None:
+    raw = data.get(key)
+    return raw if isinstance(raw, dict) else None
+
+
+def parse_review_import_payload(
+    data: ReviewImportPayload | dict[str, Any],
+    *,
+    mode_name: str,
+) -> ReviewImportEnvelope:
+    """Parse shared review import payload shape for per-file/holistic flows."""
+    if not isinstance(data, dict):
+        raise ValueError(f"{mode_name} review import payload must be a JSON object")
+
+    issues_list = _require_issues_list(data, mode_name)
+    assessments = _validated_assessments(data, mode_name)
+    dimension_judgment = _optional_mapping_field(data, "dimension_judgment")
+    context_updates = _optional_mapping_field(data, "context_updates")
 
     return ReviewImportEnvelope(
         issues=issues_list,

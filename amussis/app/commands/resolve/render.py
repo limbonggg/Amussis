@@ -34,39 +34,21 @@ def _print_resolve_summary(
         print(f"  ... and {len(all_resolved) - 20} more")
 
 
-def _print_subjective_reset_hint(
-    *,
-    args: argparse.Namespace,
-    state: dict,
-    all_resolved: list[str],
-    prev_subjective_scores: dict[str, float],
-) -> None:
-    work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
-    has_review = any(
-        work_items.get(fid, {}).get("detector") == "review"
+def _subjective_stale_dimensions(
+    work_items: dict, state: dict, all_resolved: list[str]
+) -> list[str]:
+    assessments = coerce_mapping(state.get("subjective_assessments"))
+    dims = {
+        str(
+            coerce_mapping(work_items.get(fid, {}).get("detail")).get("dimension", "")
+        ).strip()
         for fid in all_resolved
-    )
-    if not has_review or not state.get("subjective_assessments"):
-        return
+        if work_items.get(fid, {}).get("detector") == "review"
+    }
+    return sorted(dim for dim in dims if dim and dim in assessments)
 
-    stale_dims = sorted(
-        dim
-        for dim in {
-            str(
-                coerce_mapping(work_items.get(fid, {}).get("detail")).get("dimension", "")
-            ).strip()
-            for fid in all_resolved
-            if work_items.get(fid, {}).get("detector") == "review"
-        }
-        if dim and dim in (coerce_mapping(state.get("subjective_assessments")))
-    )
-    if not stale_dims:
-        return
 
-    shown_names = [safe_display(dim) for dim in stale_dims]
-    shown = ", ".join(shown_names[:3])
-    if len(stale_dims) > 3:
-        shown = f"{shown}, +{len(stale_dims) - 3} more"
+def _print_subjective_reset_lines(stale_dims: list[str], shown: str) -> None:
     print(
         colorize(
             f"  Subjective scores unchanged — re-run review for updated scores: {shown}",
@@ -84,6 +66,32 @@ def _print_subjective_reset_hint(
             "dim",
         )
     )
+
+
+def _print_subjective_reset_hint(
+    *,
+    args: argparse.Namespace,
+    state: dict,
+    all_resolved: list[str],
+    prev_subjective_scores: dict[str, float],
+) -> None:
+    work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
+    has_review = any(
+        work_items.get(fid, {}).get("detector") == "review"
+        for fid in all_resolved
+    )
+    if not has_review or not state.get("subjective_assessments"):
+        return
+
+    stale_dims = _subjective_stale_dimensions(work_items, state, all_resolved)
+    if not stale_dims:
+        return
+
+    shown_names = [safe_display(dim) for dim in stale_dims]
+    shown = ", ".join(shown_names[:3])
+    if len(stale_dims) > 3:
+        shown = f"{shown}, +{len(stale_dims) - 3} more"
+    _print_subjective_reset_lines(stale_dims, shown)
 
 
 def _render_uncommitted_block(uncommitted: list[str], just_resolved: list[str]) -> None:
@@ -114,6 +122,35 @@ def _render_committed_block(commit_log: list[dict]) -> None:
         print(f"    {sha}{note_str} ({fc} issue{'s' if fc != 1 else ''})")
 
 
+def _render_commit_tracking(
+    plan: dict,
+    uncommitted: list[str],
+    just_resolved: list[str],
+    config: dict,
+    git,
+) -> None:
+    pr_number = config.get("commit_pr", 0)
+    print(colorize("\n  ── Commit Tracking ──────────────────────────", "dim"))
+    print(f"  Branch: {git.branch or '?'}    HEAD: {git.head_sha or '?'}")
+    if pr_number:
+        print(f"  PR: #{pr_number}")
+
+    _render_uncommitted_block(uncommitted, just_resolved)
+    _render_committed_block(coerce_sequence(plan.get("commit_log")))
+
+    template = config.get(
+        "commit_message_template",
+        "amussis: {status} {count} issue(s) — {summary}",
+    )
+    msg = suggest_commit_message(plan, template)
+    if msg:
+        print("\n  Suggested commit message:")
+        print(colorize(f'    "{msg}"', "cyan"))
+
+    print(colorize("\n  After committing → `amussis plan commit-log record`", "dim"))
+    print(colorize("  ─────────────────────────────────────────────", "dim"))
+
+
 def render_commit_guidance(
     state: dict,
     plan: dict | None,
@@ -137,27 +174,7 @@ def render_commit_guidance(
         if not uncommitted:
             return
 
-        pr_number = config.get("commit_pr", 0)
-
-        print(colorize("\n  ── Commit Tracking ──────────────────────────", "dim"))
-        print(f"  Branch: {git.branch or '?'}    HEAD: {git.head_sha or '?'}")
-        if pr_number:
-            print(f"  PR: #{pr_number}")
-
-        _render_uncommitted_block(uncommitted, just_resolved)
-        _render_committed_block(coerce_sequence(plan.get("commit_log")))
-
-        template = config.get(
-            "commit_message_template",
-            "amussis: {status} {count} issue(s) — {summary}",
-        )
-        msg = suggest_commit_message(plan, template)
-        if msg:
-            print("\n  Suggested commit message:")
-            print(colorize(f'    "{msg}"', "cyan"))
-
-        print(colorize("\n  After committing → `amussis plan commit-log record`", "dim"))
-        print(colorize("  ─────────────────────────────────────────────", "dim"))
+        _render_commit_tracking(plan, uncommitted, just_resolved, config, git)
 
     except PLAN_LOAD_EXCEPTIONS:
         logging.getLogger(__name__).debug(

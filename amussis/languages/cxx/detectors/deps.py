@@ -190,65 +190,134 @@ def _resolve_compile_command_source(
     return _normalize_graph_path(source_file)
 
 
+def _load_compile_commands(path: Path) -> list[Any] | None:
+    compile_commands_path = path / "compile_commands.json"
+    try:
+        payload = json.loads(compile_commands_path.read_text())
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        return None
+    if not isinstance(payload, list):
+        return None
+    return payload
+
+
+def _entry_directory(entry: dict[str, Any], fallback: Path) -> Path:
+    directory_value = entry.get("directory")
+    if isinstance(directory_value, str) and directory_value.strip():
+        return Path(directory_value).resolve()
+    return fallback
+
+
+def _resolve_entry_include(
+    include_spec: str,
+    is_quoted: bool,
+    *,
+    current: str,
+    scan_root: Path,
+    include_dirs: list[Path],
+    file_index: dict[str, str],
+) -> str | None:
+    resolved = _resolve_with_compile_commands(
+        include_spec,
+        is_quoted=is_quoted,
+        source_file=Path(current),
+        scan_root=scan_root,
+        include_dirs=include_dirs,
+        file_index=file_index,
+    )
+    if resolved is None or resolved == current:
+        return None
+    return resolved
+
+
+def _expand_source_includes(
+    source: str,
+    *,
+    scan_root: Path,
+    include_dirs: list[Path],
+    file_index: dict[str, str],
+    expanded: set[tuple[str, tuple[Path, ...]]],
+    include_specs: dict[str, list[tuple[str, bool]]],
+    graph: dict[str, dict[str, Any]],
+) -> None:
+    pending = [source]
+    context = tuple(include_dirs)
+    while pending:
+        current = pending.pop()
+        key = (current, context)
+        if key in expanded:
+            continue
+        expanded.add(key)
+        if current not in include_specs:
+            include_specs[current] = _read_include_specs(current)
+        for include_spec, is_quoted in include_specs[current]:
+            resolved = _resolve_entry_include(
+                include_spec,
+                is_quoted,
+                current=current,
+                scan_root=scan_root,
+                include_dirs=include_dirs,
+                file_index=file_index,
+            )
+            if resolved is None:
+                continue
+            graph[current]["imports"].add(resolved)
+            graph[resolved]["importers"].add(current)
+            pending.append(resolved)
+
+
+def _apply_compile_entry(
+    entry: Any,
+    *,
+    path: Path,
+    graph: dict[str, dict[str, Any]],
+    file_index: dict[str, str],
+    expanded: set[tuple[str, tuple[Path, ...]]],
+    include_specs: dict[str, list[tuple[str, bool]]],
+) -> None:
+    if not isinstance(entry, dict):
+        return
+    source = _resolve_compile_command_source(entry, path)
+    if source is None or source not in graph:
+        return
+    directory = _entry_directory(entry, path)
+    tokens = _parse_command_tokens(entry)
+    if not tokens:
+        return
+    if Path(source).suffix.lower() in _TRANSLATION_UNIT_SUFFIXES:
+        graph[source]["is_entry_point"] = True
+    include_dirs = _extract_include_dirs(tokens, directory)
+    _expand_source_includes(
+        source,
+        scan_root=path,
+        include_dirs=include_dirs,
+        file_index=file_index,
+        expanded=expanded,
+        include_specs=include_specs,
+        graph=graph,
+    )
+
+
 def _build_from_compile_commands(
     path: Path,
     files: list[str],
 ) -> dict[str, dict[str, Any]]:
     graph = _init_graph(files)
+    payload = _load_compile_commands(path)
+    if payload is None:
+        return finalize_graph(graph)
     file_index = _production_file_index(files)
-    compile_commands_path = path / "compile_commands.json"
-    try:
-        payload = json.loads(compile_commands_path.read_text())
-    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-        return finalize_graph(graph)
-    if not isinstance(payload, list):
-        return finalize_graph(graph)
-
     expanded: set[tuple[str, tuple[Path, ...]]] = set()
     include_specs: dict[str, list[tuple[str, bool]]] = {}
     for entry in payload:
-        if not isinstance(entry, dict):
-            continue
-        source = _resolve_compile_command_source(entry, path)
-        if source is None or source not in graph:
-            continue
-        directory_value = entry.get("directory")
-        directory = (
-            Path(directory_value).resolve()
-            if isinstance(directory_value, str) and directory_value.strip()
-            else path
+        _apply_compile_entry(
+            entry,
+            path=path,
+            graph=graph,
+            file_index=file_index,
+            expanded=expanded,
+            include_specs=include_specs,
         )
-        tokens = _parse_command_tokens(entry)
-        if not tokens:
-            continue
-        if Path(source).suffix.lower() in _TRANSLATION_UNIT_SUFFIXES:
-            graph[source]["is_entry_point"] = True
-        include_dirs = _extract_include_dirs(tokens, directory)
-        pending = [source]
-        context = tuple(include_dirs)
-        while pending:
-            current = pending.pop()
-            key = (current, context)
-            if key in expanded:
-                continue
-            expanded.add(key)
-            if current not in include_specs:
-                include_specs[current] = _read_include_specs(current)
-            for include_spec, is_quoted in include_specs[current]:
-                resolved = _resolve_with_compile_commands(
-                    include_spec,
-                    is_quoted=is_quoted,
-                    source_file=Path(current),
-                    scan_root=path,
-                    include_dirs=include_dirs,
-                    file_index=file_index,
-                )
-                if resolved is None or resolved == current:
-                    continue
-                graph[current]["imports"].add(resolved)
-                graph[resolved]["importers"].add(current)
-                pending.append(resolved)
-
     return finalize_graph(graph)
 
 

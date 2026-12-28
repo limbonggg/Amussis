@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 
 from amussis.base.output.terminal import colorize
 from amussis.base.output.agent_guidance import print_agent_guidance
@@ -16,7 +17,7 @@ from amussis.engine.plan_triage import (
 from amussis.base.coercions import coerce_mapping
 
 from ..confirmations import basic as confirmations_basic
-from ..lifecycle import TriageLifecycleDeps, ensure_triage_started
+from ..lifecycle import ensure_triage_started
 from amussis.engine.plan_triage import observe_dimension_breakdown
 from amussis.engine.plan_triage import ensure_triage_meta, require_readable_protection
 from ..services import (
@@ -34,6 +35,7 @@ from ..display.primitives import print_cascade_clear_feedback
 from ..validation.refusals import captured_stdout, refuse_blocked, refuse_usage
 from amussis.engine.plan_triage import record_observe_stage, resolve_reusable_report
 from .rendering import _print_observe_report_requirement
+from .stage_start_helpers import start_triage_if_needed
 
 
 def cmd_stage_observe(
@@ -53,31 +55,40 @@ def cmd_stage_observe(
             inject_triage_stages_fn=inject_triage_stages_fn,
         )
 
+@dataclass
+class _ObserveStageContext:
+    """Shared observe-stage recording targets and inputs."""
+
+    meta: dict
+    plan: dict
+    stages: dict
+    protected_ids: set[str]
+    resolved_services: TriageServices
+    existing_stage: dict
+    is_reuse: bool
+
+
 def _record_observe_without_issues(
-    stages,
-    plan,
-    resolved_services,
-    report,
-    existing_stage,
-    is_reuse,
+    ctx: _ObserveStageContext,
+    report: str | None,
 ) -> None:
     """Record an observe stage that has no review issues to analyse."""
     cleared = record_observe_stage(
-        stages,
+        ctx.stages,
         report=report,
         issue_count=0,
         cited_ids=[],
-        existing_stage=existing_stage,
-        is_reuse=is_reuse,
+        existing_stage=ctx.existing_stage,
+        is_reuse=ctx.is_reuse,
         dimension_names=[],
         dimension_counts={},
     )
-    resolved_services.save_plan(plan)
+    ctx.resolved_services.save_plan(ctx.plan)
     print(colorize("  Observe stage recorded (no issues to analyse).", "green"))
-    if is_reuse:
+    if ctx.is_reuse:
         print(colorize("  Observe data preserved (no changes).", "dim"))
         if cleared:
-            print_cascade_clear_feedback(cleared, stages)
+            print_cascade_clear_feedback(cleared, ctx.stages)
 
 def _parse_observe_evidence(
     report,
@@ -113,33 +124,30 @@ def _parse_observe_evidence(
     return cited, evidence, cluster_verdicts, assessments
 
 def _apply_observe_verdicts(
-    meta,
-    plan,
+    ctx: _ObserveStageContext,
     evidence,
-    protected_ids,
     valid_ids,
     cluster_verdicts,
-    is_reuse,
 ) -> None:
     """Write observe dispositions and cluster verdicts into triage meta."""
-    if not is_reuse:
-        confirmations_basic._undo_observe_auto_skips(plan, meta)
-        cascade_clear_dispositions(meta, "observe")
+    if not ctx.is_reuse:
+        confirmations_basic._undo_observe_auto_skips(ctx.plan, ctx.meta)
+        cascade_clear_dispositions(ctx.meta, "observe")
 
     dispositions: dict[str, dict] = {}
     for entry in evidence.entries:
         full_id = resolve_short_hash_to_full_id(entry.issue_hash, valid_ids)
-        if full_id and full_id not in protected_ids:
+        if full_id and full_id not in ctx.protected_ids:
             dispositions[full_id] = {
                 "verdict": entry.verdict,
                 "verdict_reasoning": entry.verdict_reasoning,
                 "files_read": entry.files_read,
                 "recommendation": entry.recommendation,
             }
-    meta["issue_dispositions"] = dispositions
+    ctx.meta["issue_dispositions"] = dispositions
 
     if cluster_verdicts:
-        meta["cluster_verdicts"] = [
+        ctx.meta["cluster_verdicts"] = [
             {
                 "cluster": v.cluster_name,
                 "verdict": v.verdict,
@@ -150,94 +158,41 @@ def _apply_observe_verdicts(
             for v in cluster_verdicts
         ]
 
-def _observe_stage_locked(
-    args: argparse.Namespace,
+def _start_triage_if_needed(
+    plan,
+    state,
     *,
     resolved_services: TriageServices,
     has_triage_in_queue_fn,
     inject_triage_stages_fn,
+    attestation: str | None,
 ) -> None:
-    report: str | None = getattr(args, "report", None)
-    attestation: str | None = getattr(args, "attestation", None)
+    start_triage_if_needed(
+        plan,
+        state,
+        resolved_services=resolved_services,
+        ensure_triage_started_fn=ensure_triage_started,
+        has_triage_in_queue_fn=has_triage_in_queue_fn,
+        inject_triage_stages_fn=inject_triage_stages_fn,
+        attestation=attestation,
+    )
 
-    runtime = resolved_services.command_runtime(args)
-    state = runtime.state
-    plan = resolved_services.load_plan()
-    require_readable_protection(plan)
 
-    if not has_triage_in_queue_fn(plan):
-        start_outcome, blocked_reason = captured_stdout(
-            ensure_triage_started,
-            plan,
-            services=resolved_services,
-            state=state,
-            attestation=attestation,
-            deps=TriageLifecycleDeps(
-                has_triage_in_queue=has_triage_in_queue_fn,
-                inject_triage_stages=inject_triage_stages_fn,
-            ),
-        )
-        if start_outcome.status == "blocked":
-            raise refuse_blocked(blocked_reason or "Triage cannot start yet.")
-        if start_outcome.status == "started":
-            print(colorize("  Planning mode auto-started (7 stages queued).", "cyan"))
-
-    meta = ensure_triage_meta(plan)
-    protected_ids = protected_review_issue_ids(plan)
-    clear_protected_triage_artifacts(plan, state)
-    stages = coerce_mapping(meta.get("triage_stages"))
-    meta["triage_stages"] = stages
-    existing_stage = coerce_mapping(stages.get("observe"))
-
-    if "strategize" not in stages:
-        raise refuse_blocked(
-            "Cannot observe: strategize stage not complete.\n"
-            'Run: amussis plan triage --stage strategize --report "{...}"'
-        )
-
+def _resolve_observe_report(report, existing_stage) -> tuple[str, bool]:
     report, is_reuse = resolve_reusable_report(report, existing_stage)
     if not report:
         _, requirement = captured_stdout(_print_observe_report_requirement)
         raise refuse_usage(requirement or "--report is required for --stage observe.")
+    return report, is_reuse
 
-    si = resolved_services.collect_triage_input(plan, state)
-    review_issues = si.review_issues
-    issue_count = len(review_issues)
-    if issue_count == 0:
-        _record_observe_without_issues(
-            stages, plan, resolved_services, report, existing_stage, is_reuse
-        )
-        return
 
-    by_dim, dim_names = observe_dimension_breakdown(si)
-
-    valid_ids = set(review_issues.keys())
-    cited, evidence, cluster_verdicts, assessments = _parse_observe_evidence(
-        report, valid_ids, issue_count, services=resolved_services
-    )
-
-    _apply_observe_verdicts(
-        meta, plan, evidence, protected_ids, valid_ids, cluster_verdicts, is_reuse
-    )
-
-    cleared = record_observe_stage(
-        stages,
-        report=report,
-        issue_count=issue_count,
-        cited_ids=sorted(cited),
-        existing_stage=existing_stage,
-        is_reuse=is_reuse,
-        assessments=assessments,
-        dimension_names=dim_names,
-        dimension_counts=by_dim,
-    )
-    save_plan_with_log(
-        resolved_services,
-        plan,
-        "triage_observe",
-        detail={"issue_count": issue_count, "cited_ids": sorted(cited), "reuse": is_reuse},
-    )
-
+def _print_observe_completion(
+    issue_count: int,
+    stages,
+    cleared,
+    *,
+    is_reuse: bool,
+) -> None:
     print(colorize(f"  Observe stage recorded: {issue_count} issues analysed.", "green"))
     if is_reuse:
         print(colorize("  Observe data preserved (no changes).", "dim"))
@@ -255,6 +210,98 @@ def _observe_stage_locked(
         " genuine / false positive / exaggerated / not-worth-it. Don't confirm"
         " until the analysis is backed by actual code evidence."
     )
+
+
+def _observe_with_issues(
+    si,
+    report: str,
+    ctx: _ObserveStageContext,
+) -> None:
+    by_dim, dim_names = observe_dimension_breakdown(si)
+    review_issues = si.review_issues
+    issue_count = len(review_issues)
+    valid_ids = set(review_issues.keys())
+    cited, evidence, cluster_verdicts, assessments = _parse_observe_evidence(
+        report, valid_ids, issue_count, services=ctx.resolved_services
+    )
+    _apply_observe_verdicts(ctx, evidence, valid_ids, cluster_verdicts)
+    cleared = record_observe_stage(
+        ctx.stages,
+        report=report,
+        issue_count=issue_count,
+        cited_ids=sorted(cited),
+        existing_stage=ctx.existing_stage,
+        is_reuse=ctx.is_reuse,
+        assessments=assessments,
+        dimension_names=dim_names,
+        dimension_counts=by_dim,
+    )
+    save_plan_with_log(
+        ctx.resolved_services,
+        ctx.plan,
+        "triage_observe",
+        detail={
+            "issue_count": issue_count,
+            "cited_ids": sorted(cited),
+            "reuse": ctx.is_reuse,
+        },
+    )
+    _print_observe_completion(
+        issue_count, ctx.stages, cleared, is_reuse=ctx.is_reuse
+    )
+
+
+def _observe_stage_locked(
+    args: argparse.Namespace,
+    *,
+    resolved_services: TriageServices,
+    has_triage_in_queue_fn,
+    inject_triage_stages_fn,
+) -> None:
+    report: str | None = getattr(args, "report", None)
+    attestation: str | None = getattr(args, "attestation", None)
+
+    runtime = resolved_services.command_runtime(args)
+    state = runtime.state
+    plan = resolved_services.load_plan()
+    require_readable_protection(plan)
+    _start_triage_if_needed(
+        plan,
+        state,
+        resolved_services=resolved_services,
+        has_triage_in_queue_fn=has_triage_in_queue_fn,
+        inject_triage_stages_fn=inject_triage_stages_fn,
+        attestation=attestation,
+    )
+
+    meta = ensure_triage_meta(plan)
+    protected_ids = protected_review_issue_ids(plan)
+    clear_protected_triage_artifacts(plan, state)
+    stages = coerce_mapping(meta.get("triage_stages"))
+    meta["triage_stages"] = stages
+    existing_stage = coerce_mapping(stages.get("observe"))
+
+    if "strategize" not in stages:
+        raise refuse_blocked(
+            "Cannot observe: strategize stage not complete.\n"
+            'Run: amussis plan triage --stage strategize --report "{...}"'
+        )
+
+    report, is_reuse = _resolve_observe_report(report, existing_stage)
+    ctx = _ObserveStageContext(
+        meta=meta,
+        plan=plan,
+        stages=stages,
+        protected_ids=protected_ids,
+        resolved_services=resolved_services,
+        existing_stage=existing_stage,
+        is_reuse=is_reuse,
+    )
+    si = resolved_services.collect_triage_input(plan, state)
+    if not si.review_issues:
+        _record_observe_without_issues(ctx, report)
+        return
+    _observe_with_issues(si, report, ctx)
 
 _cmd_stage_observe = cmd_stage_observe
 

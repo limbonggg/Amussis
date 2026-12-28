@@ -34,9 +34,15 @@ import pytest
 import amussis.app.commands.helpers.command_runtime as command_runtime_mod
 import amussis.app.commands.status.cmd as status_cmd_mod
 from amussis.app.commands.helpers.by_language import language_score_row
-from amussis.base.config import ConfigView
 from amussis.base.exception_sets import EXIT_BLOCKED, ScanRequiredError
 from amussis.state_io import empty_state
+from amussis.tests.commands._status_test_support import (
+    SCAN_TIME,
+    make_runtime,
+    open_smell_record,
+    scan_entry,
+    scan_metadata,
+)
 
 SCORE_KEYS = (
     "overall_score",
@@ -65,15 +71,6 @@ PLAIN_DETAIL_KEYS = (
 )
 
 
-def _runtime(*, state: dict | None = None) -> SimpleNamespace:
-    return SimpleNamespace(
-        state=state if state is not None else empty_state(),
-        config={},
-        settings=ConfigView.from_mapping({}),
-        state_path=None,
-    )
-
-
 def _reduced_coverage() -> tuple[dict, dict]:
     """The persisted coverage evidence a reduced scan writes."""
     record = {
@@ -100,14 +97,7 @@ def _reduced_coverage() -> tuple[dict, dict]:
 def _scanned_state() -> dict:
     """A state a real scan could have written: measured scores, a timestamp."""
     state = empty_state()
-    state["scan_metadata"] = {
-        "source": "scan",
-        "python": {
-            "scan_count": 3,
-            "last_scan": "2026-01-01T00:00:00+00:00",
-            "scan_path": ".",
-        },
-    }
+    state["scan_metadata"] = scan_metadata("python", scan_count=3)
     state["overall_score"] = 80.0
     state["objective_score"] = 78.0
     state["strict_score"] = 70.0
@@ -115,17 +105,6 @@ def _scanned_state() -> dict:
     state["stats"] = {"open": 4, "total": 9}
     state["scan_coverage"], state["score_confidence"] = _reduced_coverage()
     return state
-
-
-def _record(fid: str, lang: str, file: str) -> dict:
-    return {
-        "id": fid,
-        "detector": "smells",
-        "file": file,
-        "lang": lang,
-        "status": "open",
-        "tier": 3,
-    }
 
 
 def _single_doc_state(overall: float = 80.0, strict: float = 70.0) -> dict:
@@ -136,7 +115,7 @@ def _single_doc_state(overall: float = 80.0, strict: float = 70.0) -> dict:
     evidence, and one whole-document score confidence.
     """
     state = empty_state()
-    ts = "2026-01-01T00:00:00+00:00"
+    ts = SCAN_TIME
     state["last_scan"] = ts
     state["scan_count"] = 2
     state["overall_score"] = overall
@@ -146,18 +125,18 @@ def _single_doc_state(overall: float = 80.0, strict: float = 70.0) -> dict:
     state["stats"] = {"open": 4, "total": 4}
     state["scan_metadata"] = {
         "source": "scan",
-        "python": {"scan_count": 1, "last_scan": ts, "scan_path": "."},
-        "rust": {"scan_count": 1, "last_scan": ts, "scan_path": "."},
+        "python": scan_entry(1),
+        "rust": scan_entry(1),
     }
     state["scan_history"] = [
         {"timestamp": ts, "lang": "python", "open": 2},
         {"timestamp": ts, "lang": "rust", "open": 2},
     ]
     state["work_items"] = {
-        "smells::a.py::x": _record("smells::a.py::x", "python", "a.py"),
-        "smells::b.py::y": _record("smells::b.py::y", "python", "b.py"),
-        "smells::a.rs::x": _record("smells::a.rs::x", "rust", "a.rs"),
-        "smells::b.rs::y": _record("smells::b.rs::y", "rust", "b.rs"),
+        "smells::a.py::x": open_smell_record("smells::a.py::x", "python", "a.py"),
+        "smells::b.py::y": open_smell_record("smells::b.py::y", "python", "b.py"),
+        "smells::a.rs::x": open_smell_record("smells::a.rs::x", "rust", "a.rs"),
+        "smells::b.rs::y": open_smell_record("smells::b.rs::y", "rust", "b.rs"),
     }
     state["potentials"] = {"python": {"smells": 20}, "rust": {"smells": 200}}
     state["scan_coverage"], state["score_confidence"] = _reduced_coverage()
@@ -192,7 +171,7 @@ def test_json_form_refuses_an_unscanned_project_with_exit_3(monkeypatch, capsys)
     tell "nothing has been scanned" from "nothing was found".
     """
     monkeypatch.setattr(
-        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: _runtime()
+        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: make_runtime()
     )
 
     with pytest.raises(ScanRequiredError) as excinfo:
@@ -208,7 +187,7 @@ def test_json_form_refuses_an_unscanned_project_with_exit_3(monkeypatch, capsys)
 def test_plain_form_refuses_an_unscanned_project_with_exit_3(monkeypatch, capsys) -> None:
     """The human form keeps its refusal: exit 3, and nothing on stdout."""
     monkeypatch.setattr(
-        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: _runtime()
+        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: make_runtime()
     )
 
     with pytest.raises(ScanRequiredError) as excinfo:
@@ -223,7 +202,7 @@ def test_both_forms_refuse_with_the_same_condition(monkeypatch, capsys) -> None:
     messages = {}
     for json_mode in (False, True):
         monkeypatch.setattr(
-            status_cmd_mod, "command_runtime", lambda _args, **_kwargs: _runtime()
+            status_cmd_mod, "command_runtime", lambda _args, **_kwargs: make_runtime()
         )
         with pytest.raises(ScanRequiredError) as excinfo:
             status_cmd_mod.cmd_status(SimpleNamespace(json=json_mode))
@@ -278,7 +257,7 @@ def test_both_json_forms_carry_the_same_envelope(monkeypatch, capsys, tmp_path) 
     monkeypatch.setattr(
         status_cmd_mod,
         "command_runtime",
-        lambda _args, **_kwargs: _runtime(state=state),
+        lambda _args, **_kwargs: make_runtime(state=state),
     )
     status_cmd_mod.cmd_status(SimpleNamespace(json=True))
     plain = json.loads(capsys.readouterr().out)
@@ -303,7 +282,7 @@ def test_both_json_forms_expose_the_same_overall_score(monkeypatch, capsys, tmp_
     monkeypatch.setattr(
         status_cmd_mod,
         "command_runtime",
-        lambda _args, **_kwargs: _runtime(state=state),
+        lambda _args, **_kwargs: make_runtime(state=state),
     )
     status_cmd_mod.cmd_status(SimpleNamespace(json=True))
     plain = json.loads(capsys.readouterr().out)
@@ -328,7 +307,7 @@ def test_plain_json_payload_keeps_its_published_keys(monkeypatch, capsys) -> Non
     monkeypatch.setattr(
         status_cmd_mod,
         "command_runtime",
-        lambda _args, **_kwargs: _runtime(state=state),
+        lambda _args, **_kwargs: make_runtime(state=state),
     )
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True))

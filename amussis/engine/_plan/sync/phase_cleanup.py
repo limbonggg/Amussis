@@ -11,6 +11,7 @@ from amussis.engine._plan.schema.constants import (
 )
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.schema import ensure_plan_defaults
+from amussis.engine._plan.schema.cluster_filters import filter_cluster_issue_ids
 
 
 def _phase_prefixes(phase: str) -> tuple[str, ...]:
@@ -66,18 +67,9 @@ def _prune_overrides(plan: PlanModel, prefixes: Iterable[str]) -> None:
 
 
 def _prune_cluster_members(plan: PlanModel, prefixes: Iterable[str]) -> None:
-    clusters: object = plan["clusters"]
-    if not isinstance(clusters, dict):
-        return
-    for cluster in clusters.values():
-        if not isinstance(cluster, dict):
-            continue
-        issue_ids = cluster.get("issue_ids")
-        if not isinstance(issue_ids, list):
-            continue
-        cluster["issue_ids"] = [
-            issue_id for issue_id in issue_ids if not _is_prunable(issue_id, prefixes)
-        ]
+    filter_cluster_issue_ids(
+        plan, lambda issue_id: not _is_prunable(issue_id, prefixes)
+    )
 
 
 def _clear_emptied_active_cluster(plan: PlanModel) -> None:

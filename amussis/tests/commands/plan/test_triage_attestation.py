@@ -2,107 +2,17 @@
 
 from __future__ import annotations
 
-import argparse
-
 import pytest
 
 import amussis.app.commands.plan.triage.cmd as triage_mod
 from amussis.app.commands.plan.triage.confirmations.basic import validate_attestation
-from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.base.exception_sets import TriageValidationError
-from amussis.engine._plan.schema import empty_plan
-from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
-
-
-def _state_with_issues(*ids: str, dimension: str = "naming") -> dict:
-    """Build minimal state with open review issues in a given dimension."""
-    issues = {}
-    for fid in ids:
-        issues[fid] = {
-            "status": "open",
-            "detector": "review",
-            "file": "test.py",
-            "summary": f"Review issue {fid}",
-            "confidence": "medium",
-            "tier": 2,
-            "detail": {"dimension": dimension},
-        }
-    return {"issues": issues, "scan_count": 5, "dimension_scores": {}}
-
-
-def _plan_with_stages(*stage_names: str, confirmed: bool = False) -> dict:
-    plan = empty_plan()
-    plan["queue_order"] = list(TRIAGE_STAGE_IDS)
-    meta = plan.setdefault("epic_triage_meta", {})
-    stages = meta.setdefault("triage_stages", {})
-    for name in stage_names:
-        stages[name] = {
-            "stage": name,
-            "report": f"A sufficiently long report for {name} stage that meets minimum length requirements and more text",
-            "cited_ids": ["r1", "r2", "r3"],
-            "timestamp": "2025-06-01T00:00:00Z",
-            "issue_count": 5,
-        }
-        if name == "observe":
-            stages[name]["dimension_names"] = ["naming"]
-            stages[name]["dimension_counts"] = {"naming": 5}
-        if confirmed:
-            stages[name]["confirmed_at"] = "2025-06-01T00:01:00Z"
-            stages[name]["confirmed_text"] = "I have thoroughly reviewed all the issues in this stage"
-    return plan
-
-
-def _fake_runtime(state: dict):
-    return type("Ctx", (), {"state": state, "config": {}})()
-
-
-def _fake_args(**overrides) -> argparse.Namespace:
-    defaults = {
-        "lang": None,
-        "path": ".",
-        "confirm": None,
-        "attestation": None,
-        "confirmed": None,
-        "stage": None,
-        "report": None,
-        "complete": False,
-        "confirm_existing": False,
-        "strategy": None,
-        "note": None,
-        "start": False,
-        "dry_run": False,
-    }
-    defaults.update(overrides)
-    return argparse.Namespace(**defaults)
-
-
-def _fake_services(plan, state, save_plan_fn=None):
-    """Build a fake TriageServices with test stubs."""
-    return TriageServices(
-        command_runtime=lambda args: _fake_runtime(state),
-        load_plan=lambda *a, **kw: plan,
-        save_plan=save_plan_fn or (lambda p, *a, **kw: None),
-        collect_triage_input=lambda p, s: type("TI", (), {
-            "review_issues": s.get("issues", {}),
-            "resolved_issues": {},
-            "new_since_last": [],
-            "resolved_since_last": [],
-            "existing_clusters": {},
-        })(),
-        detect_recurring_patterns=lambda _a, _b: {},
-        append_log_entry=lambda *a, **kw: None,
-        extract_issue_citations=lambda text, ids: set(),
-        build_triage_prompt=lambda si: "prompt",
-    )
-
-
-def _patch_triage(monkeypatch, plan, state, save_plan_fn=None):
-    """Apply standard triage monkeypatches."""
-    monkeypatch.setattr(
-        triage_mod, "default_triage_services",
-        lambda: _fake_services(plan, state, save_plan_fn),
-    )
-    monkeypatch.setattr(triage_mod, "require_issue_inventory", lambda s: True)
+from amussis.tests.commands.plan._triage_test_helpers import (
+    attestation_plan_with_stages as _plan_with_stages,
+    fake_args as _fake_args,
+    patch_triage as _patch_triage,
+    state_with_issues as _state_with_issues,
+)
 
 
 class TestValidateAttestation:

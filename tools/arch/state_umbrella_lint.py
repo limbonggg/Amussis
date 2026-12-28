@@ -31,6 +31,12 @@ from pathlib import Path
 from typing import cast
 
 from repo_root import repo_root
+from source_scan import (
+    absolute_base as _absolute_base,
+    iter_source_files as _scan_source_files,
+    module_name as _module_name,
+    parse_file as _parse_file,
+)
 
 REPO = repo_root(__file__)
 PKG = REPO / "amussis"
@@ -62,46 +68,16 @@ STEALTH_EXCEPTIONS: dict[str, frozenset[str]] = {
 
 
 def iter_source_files(root: Path = PKG) -> list[Path]:
-    if not root.is_dir():
-        raise SystemExit(f"state_umbrella_lint: package root {root} is missing")
-    out = []
-    for path in root.rglob("*.py"):
-        rel = path.relative_to(root)
-        if any(part in EXCLUDE_DIRS for part in rel.parts):
-            continue
-        out.append(path)
-    if not out:
-        raise SystemExit(
-            f"state_umbrella_lint: no Python files under {root}; refusing an empty scan"
-        )
-    return sorted(out)
+    return _scan_source_files(
+        root,
+        exclude_dirs=frozenset(EXCLUDE_DIRS),
+        tool_name="state_umbrella_lint",
+        empty_refusal="refusing an empty scan",
+    )
 
 
 def module_name(path: Path) -> str:
-    parts = list(path.relative_to(REPO).with_suffix("").parts)
-    if parts[-1] == "__init__":
-        parts.pop()
-    return ".".join(parts)
-
-
-def _parse_file(path: Path) -> ast.Module | None:
-    src = path.read_text(encoding="utf-8", errors="replace")
-    try:
-        return ast.parse(src, filename=str(path))
-    except SyntaxError:
-        return None
-
-
-def _absolute_base(node: ast.ImportFrom, me: str, is_package: bool) -> str:
-    if not node.level:
-        return node.module or ""
-    parts = me.split(".")
-    pkg_parts = parts if is_package else parts[:-1]
-    keep = len(pkg_parts) - (node.level - 1)
-    if keep <= 0:
-        return node.module or ""
-    base = ".".join(pkg_parts[:keep])
-    return f"{base}.{node.module}" if node.module else base
+    return _module_name(path, REPO)
 
 
 def _all_assignment_names(node: ast.stmt) -> list[str] | None:

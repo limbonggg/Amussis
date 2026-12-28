@@ -114,13 +114,15 @@ _POSTGRES_AFFINITY_RE = re.compile(
 )
 
 
+_SQL_IDENT_WRAPPERS = (('"', '"'), ("`", "`"), ("[", "]"))
+
+
 def _normalize_sql_ident(raw: str) -> str:
     """Strip surrounding quotes/brackets from a SQL identifier for comparison."""
     if len(raw) >= 2:
-        if (raw[0] == '"' and raw[-1] == '"') or (raw[0] == '`' and raw[-1] == '`'):
-            return raw[1:-1]
-        if raw[0] == '[' and raw[-1] == ']':
-            return raw[1:-1]
+        for opener, closer in _SQL_IDENT_WRAPPERS:
+            if raw[0] == opener and raw[-1] == closer:
+                return raw[1:-1]
     return raw
 
 
@@ -182,6 +184,108 @@ class AuthorizationSignals:
         return payload
 
 
+@dataclass
+class _AuthScanState:
+    route_auth: dict[str, RouteAuthCoverage] = field(default_factory=dict)
+    rls_tables: set[str] = field(default_factory=set)
+    rls_enabled: set[str] = field(default_factory=set)
+    rls_policy_tables: set[str] = field(default_factory=set)
+    rls_table_files: dict[str, list[str]] = field(default_factory=dict)
+    rls_policy_files: dict[str, list[str]] = field(default_factory=dict)
+    service_role_files: set[str] = field(default_factory=set)
+    auth_patterns: dict[str, int] = field(default_factory=dict)
+    auth_guard_patterns: dict[str, int] = field(default_factory=dict)
+    auth_usage_patterns: dict[str, int] = field(default_factory=dict)
+
+
+def _scan_route_auth(content: str) -> RouteAuthCoverage | None:
+    route_segments = _route_segments(content)
+    if not route_segments:
+        return None
+    handler_count = len(route_segments)
+    auth_count = 0
+    public_count = 0
+    for segment in route_segments:
+        if _segment_has_auth_enforcement(segment):
+            auth_count += 1
+        elif _PUBLIC_ROUTE_RE.search(segment):
+            public_count += 1
+    return RouteAuthCoverage(
+        handlers=handler_count,
+        with_auth=auth_count,
+        without_auth=max(0, handler_count - auth_count - public_count),
+        public_routes=public_count,
+    )
+
+
+def _scan_rls_content(content: str, rpath: str, state: _AuthScanState) -> None:
+    for match in _RLS_TABLE_RE.finditer(content):
+        table = _normalize_sql_ident(match.group(1))
+        state.rls_tables.add(table)
+        state.rls_table_files.setdefault(table, []).append(rpath)
+    for match in _RLS_ENABLE_RE.finditer(content):
+        table = match.group(1)
+        if table:
+            state.rls_enabled.add(_normalize_sql_ident(table))
+    for match in _RLS_POLICY_RE.finditer(content):
+        table = match.group(1)
+        if table:
+            normalized_table = _normalize_sql_ident(table)
+            state.rls_policy_tables.add(normalized_table)
+            state.rls_policy_files.setdefault(normalized_table, []).append(rpath)
+
+
+def _is_service_role_usage(filepath: str, content: str) -> bool:
+    return bool(
+        SERVICE_ROLE_TOKEN_RE.search(content)
+        and _SUPABASE_CLIENT_RE.search(content)
+        and not is_server_only_path(filepath)
+    )
+
+
+def _record_auth_patterns(content: str, rpath: str, state: _AuthScanState) -> None:
+    guard_count = len(_AUTH_GUARD_RE.findall(content))
+    usage_count = len(_AUTH_USAGE_RE.findall(content))
+    if guard_count > 0:
+        state.auth_guard_patterns[rpath] = guard_count
+    if usage_count > 0:
+        state.auth_usage_patterns[rpath] = usage_count
+    total_auth_signals = guard_count + usage_count
+    if total_auth_signals > 0:
+        state.auth_patterns[rpath] = total_auth_signals
+
+
+def _scan_auth_source_file(
+    filepath: str,
+    content: str,
+    rel_fn: Callable[[str], str],
+    state: _AuthScanState,
+) -> None:
+    rpath = rel_fn(filepath)
+    coverage = _scan_route_auth(content)
+    if coverage is not None:
+        state.route_auth[rpath] = coverage
+    _scan_rls_content(content, rpath, state)
+    if _is_service_role_usage(filepath, content):
+        state.service_role_files.add(rpath)
+    _record_auth_patterns(content, rpath, state)
+
+
+def _rls_files_by_table(
+    tables_without_rls: set[str], state: _AuthScanState
+) -> dict[str, list[str]]:
+    return {
+        table: sorted(
+            {
+                *state.rls_table_files.get(table, []),
+                *state.rls_policy_files.get(table, []),
+            }
+        )
+        for table in sorted(tables_without_rls)
+        if table in state.rls_table_files or table in state.rls_policy_files
+    }
+
+
 def gather_auth_context(
     file_contents: dict[str, str],
     *,
@@ -191,17 +295,7 @@ def gather_auth_context(
 
     Returns route auth coverage, RLS coverage, service role usage, and auth patterns.
     """
-    route_auth: dict[str, RouteAuthCoverage] = {}
-    rls_tables: set[str] = set()
-    rls_enabled: set[str] = set()
-    rls_policy_tables: set[str] = set()
-    rls_table_files: dict[str, list[str]] = {}
-    rls_policy_files: dict[str, list[str]] = {}
-    service_role_files: set[str] = set()
-    auth_patterns: dict[str, int] = {}
-    auth_guard_patterns: dict[str, int] = {}
-    auth_usage_patterns: dict[str, int] = {}
-
+    state = _AuthScanState()
     # Affinity evidence counts from ANY scanned file, not only auth-source
     # files: a driver import typically lives in a db/pool module that has no
     # auth markers of its own.
@@ -211,83 +305,25 @@ def gather_auth_context(
     for filepath, content in file_contents.items():
         if not _is_auth_source_file(filepath):
             continue
-        rpath = rel_fn(filepath)
+        _scan_auth_source_file(filepath, content, rel_fn, state)
 
-        route_segments = _route_segments(content)
-        if route_segments:
-            handler_count = len(route_segments)
-            auth_count = 0
-            public_count = 0
-            for segment in route_segments:
-                if _segment_has_auth_enforcement(segment):
-                    auth_count += 1
-                elif _PUBLIC_ROUTE_RE.search(segment):
-                    public_count += 1
-            route_auth[rpath] = RouteAuthCoverage(
-                handlers=handler_count,
-                with_auth=auth_count,
-                without_auth=max(0, handler_count - auth_count - public_count),
-                public_routes=public_count,
-            )
-
-        for match in _RLS_TABLE_RE.finditer(content):
-            table = _normalize_sql_ident(match.group(1))
-            rls_tables.add(table)
-            rls_table_files.setdefault(table, []).append(rpath)
-        for match in _RLS_ENABLE_RE.finditer(content):
-            table = match.group(1)
-            if table:
-                rls_enabled.add(_normalize_sql_ident(table))
-        for match in _RLS_POLICY_RE.finditer(content):
-            table = match.group(1)
-            if table:
-                normalized_table = _normalize_sql_ident(table)
-                rls_policy_tables.add(normalized_table)
-                rls_policy_files.setdefault(normalized_table, []).append(rpath)
-
-        if (
-            SERVICE_ROLE_TOKEN_RE.search(content)
-            and _SUPABASE_CLIENT_RE.search(content)
-            and not is_server_only_path(filepath)
-        ):
-            service_role_files.add(rpath)
-
-        guard_count = len(_AUTH_GUARD_RE.findall(content))
-        usage_count = len(_AUTH_USAGE_RE.findall(content))
-        if guard_count > 0:
-            auth_guard_patterns[rpath] = guard_count
-        if usage_count > 0:
-            auth_usage_patterns[rpath] = usage_count
-        total_auth_signals = guard_count + usage_count
-        if total_auth_signals > 0:
-            auth_patterns[rpath] = total_auth_signals
-
-    if not postgres_affinity:
-        # No Postgres-family evidence anywhere in the scanned corpus: RLS is
-        # not a concept the project's storage can express, so absence of it
-        # is not a finding. Honest silence beats fabricated violations.
-        rls_tables = set()
-    tables_without_rls = rls_tables - rls_enabled
-    rls_files: dict[str, list[str]] = {
-        table: sorted(
-            {
-                *rls_table_files.get(table, []),
-                *rls_policy_files.get(table, []),
-            }
-        )
-        for table in sorted(tables_without_rls)
-        if table in rls_table_files or table in rls_policy_files
-    }
+    # No Postgres-family evidence anywhere in the scanned corpus: RLS is
+    # not a concept the project's storage can express, so absence of it
+    # is not a finding. Honest silence beats fabricated violations.
+    rls_tables = state.rls_tables if postgres_affinity else set()
+    tables_without_rls = rls_tables - state.rls_enabled
     return AuthorizationSignals(
-        route_auth_coverage=route_auth,
-        rls_with=sorted(rls_tables & rls_enabled),
+        route_auth_coverage=state.route_auth,
+        rls_with=sorted(rls_tables & state.rls_enabled),
         rls_without=sorted(tables_without_rls),
-        rls_policy_only=sorted((rls_policy_tables & rls_tables) - rls_enabled),
-        rls_files=rls_files,
-        service_role_usage=sorted(service_role_files),
-        auth_patterns=auth_patterns,
-        auth_guard_patterns=auth_guard_patterns,
-        auth_usage_patterns=auth_usage_patterns,
+        rls_policy_only=sorted(
+            (state.rls_policy_tables & rls_tables) - state.rls_enabled
+        ),
+        rls_files=_rls_files_by_table(tables_without_rls, state),
+        service_role_usage=sorted(state.service_role_files),
+        auth_patterns=state.auth_patterns,
+        auth_guard_patterns=state.auth_guard_patterns,
+        auth_usage_patterns=state.auth_usage_patterns,
     ).as_dict()
 
 

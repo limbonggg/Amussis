@@ -212,6 +212,27 @@ def _echo_tool_version(version: str) -> str:
     return version[: _TOOL_VERSION_ECHO_LIMIT - 1].rstrip() + "…"
 
 
+def _has_scan_history(state: Mapping[str, Any]) -> bool:
+    history = state.get("scan_history")
+    return isinstance(history, (list, tuple)) and bool(history)
+
+
+def _has_lang_scan_markers(state: Mapping[str, Any]) -> bool:
+    return any(
+        entry.get("last_scan") or entry.get("last_deferred_scan")
+        for entry in scan_metadata_by_lang(state).values()
+    )
+
+
+def _has_scan_metadata(state: Mapping[str, Any]) -> bool:
+    metadata = state.get("scan_metadata")
+    if not isinstance(metadata, Mapping):
+        return False
+    if metadata.get("last_measurement_scan") or metadata.get("last_deferred_scan"):
+        return True
+    return _has_lang_scan_markers(state)
+
+
 def _has_scan_provenance(state: Mapping[str, Any]) -> bool:
     """Whether *state* records evidence that a scan produced it.
 
@@ -220,21 +241,13 @@ def _has_scan_provenance(state: Mapping[str, Any]) -> bool:
     a scan-history entry, a non-zero scan count, a per-language ``last_scan``
     or ``last_deferred_scan`` marker, or a measurement-scan timestamp.
     """
-    history = state.get("scan_history")
-    if isinstance(history, (list, tuple)) and history:
+    if _has_scan_history(state):
         return True
     total = scan_count_total(state)
     if total is not None and total > 0:
         return True
-    metadata = state.get("scan_metadata")
-    if isinstance(metadata, Mapping):
-        if metadata.get("last_measurement_scan") or metadata.get("last_deferred_scan"):
-            return True
-        if any(
-            entry.get("last_scan") or entry.get("last_deferred_scan")
-            for entry in scan_metadata_by_lang(state).values()
-        ):
-            return True
+    if _has_scan_metadata(state):
+        return True
     # Legacy v4 spelling, seen only on documents no loader has normalized.
     return bool(state.get("last_scan"))
 
@@ -272,32 +285,30 @@ def state_provenance_warnings(state: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(warnings)
 
 
-def evaluate_gate(
+def _scan_evidence_check(
     snapshot: StateSnapshotView, policy: GatePolicy
-) -> GateEvaluationResult:
-    """Evaluate a frozen state snapshot against a quality gate policy."""
-    open_items = snapshot.open_items()
-    open_count = len(open_items)
-    t1_open_count = sum(1 for item in open_items if item.tier == 1)
-    coverage_warning_count = len(snapshot.coverage_warnings())
-    strict_score = snapshot.strict_score
-    objective_score = snapshot.objective_score
-
-    checks: list[GateCheckResult] = []
+) -> GateCheckResult | None:
     has_scan_evidence = snapshot.scan_count > 0 or bool(snapshot.work_items)
-    if policy.has_rules() and not has_scan_evidence:
-        checks.append(
-            GateCheckResult(
-                rule="scan_evidence",
-                passed=False,
-                actual=0,
-                threshold=1,
-                message=(
-                    "scan_evidence: no completed scan state available; "
-                    "run amussis scan before evaluating the gate"
-                ),
-            )
-        )
+    if not policy.has_rules() or has_scan_evidence:
+        return None
+    return GateCheckResult(
+        rule="scan_evidence",
+        passed=False,
+        actual=0,
+        threshold=1,
+        message=(
+            "scan_evidence: no completed scan state available; "
+            "run amussis scan before evaluating the gate"
+        ),
+    )
+
+
+def _score_gate_checks(
+    policy: GatePolicy,
+    strict_score: float,
+    objective_score: float,
+) -> list[GateCheckResult]:
+    checks: list[GateCheckResult] = []
     if policy.min_strict_score is not None:
         checks.append(
             _check_min("min_strict_score", strict_score, policy.min_strict_score)
@@ -308,6 +319,16 @@ def evaluate_gate(
                 "min_objective_score", objective_score, policy.min_objective_score
             )
         )
+    return checks
+
+
+def _volume_gate_checks(
+    policy: GatePolicy,
+    open_count: int,
+    t1_open_count: int,
+    coverage_warning_count: int,
+) -> list[GateCheckResult]:
+    checks: list[GateCheckResult] = []
     if policy.max_t1_open is not None:
         checks.append(_check_max("max_t1_open", t1_open_count, policy.max_t1_open))
     if policy.max_total_open is not None:
@@ -320,6 +341,30 @@ def evaluate_gate(
                 policy.max_coverage_warnings,
             )
         )
+    return checks
+
+
+def evaluate_gate(
+    snapshot: StateSnapshotView, policy: GatePolicy
+) -> GateEvaluationResult:
+    """Evaluate a frozen state snapshot against a quality gate policy."""
+    open_items = snapshot.open_items()
+    open_count = len(open_items)
+    t1_open_count = sum(1 for item in open_items if item.tier == 1)
+    coverage_warning_count = len(snapshot.coverage_warnings())
+    strict_score = snapshot.strict_score
+    objective_score = snapshot.objective_score
+
+    checks: list[GateCheckResult] = []
+    evidence_check = _scan_evidence_check(snapshot, policy)
+    if evidence_check is not None:
+        checks.append(evidence_check)
+    checks.extend(_score_gate_checks(policy, strict_score, objective_score))
+    checks.extend(
+        _volume_gate_checks(
+            policy, open_count, t1_open_count, coverage_warning_count
+        )
+    )
 
     check_tuple = tuple(checks)
     return GateEvaluationResult(

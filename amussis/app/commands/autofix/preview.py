@@ -28,21 +28,43 @@ def show_fix_dry_run_samples(entries: list[dict], results: list[dict]) -> None:
     print()
 
 
-def _print_fix_file_sample(result: dict, entries: list[dict]) -> None:
-    filepath, removed_set = result["file"], set(result.get("removed", []))
+def _sample_lines(filepath: str) -> list[str] | None:
     try:
         path = Path(filepath) if Path(filepath).is_absolute() else Path(".") / filepath
-        lines = path.read_text().splitlines()
+        return path.read_text().splitlines()
     except (OSError, UnicodeDecodeError) as exc:
         _logger.debug("dry-run sample skipped for %s: %s", filepath, exc)
-        return
+        return None
 
-    file_entries = [
+
+def _sample_file_entries(
+    entries: list[dict],
+    filepath: str,
+    result: dict,
+    removed_set: set[object],
+) -> list[dict]:
+    return [
         entry
         for entry in entries
         if entry["file"] == filepath
         and ("removed" not in result or entry.get("name", "") in removed_set)
     ]
+
+
+def _print_entry_sample(lines: list[str], line_idx: int, name: str) -> None:
+    ctx_s, ctx_e = max(0, line_idx - 1), min(len(lines), line_idx + 2)
+    print(colorize(f"    {name} (line {line_idx + 1}):", "dim"))
+    for idx in range(ctx_s, ctx_e):
+        marker = colorize("  →", "red") if idx == line_idx else "   "
+        print(f"    {marker} {idx+1:4d}  {lines[idx][:90]}")
+
+
+def _print_fix_file_sample(result: dict, entries: list[dict]) -> None:
+    filepath, removed_set = result["file"], set(result.get("removed", []))
+    lines = _sample_lines(filepath)
+    if lines is None:
+        return
+    file_entries = _sample_file_entries(entries, filepath, result, removed_set)
     shown = 0
     for entry in file_entries[:2]:
         line_idx = entry.get("line", coerce_mapping(entry.get("detail")).get("line", 0)) - 1
@@ -51,9 +73,5 @@ def _print_fix_file_sample(result: dict, entries: list[dict]) -> None:
         if shown == 0:
             print(colorize(f"\n  {rel(filepath)}:", "cyan"))
         name = entry.get("name", entry.get("summary", entry.get("message", "?")))
-        ctx_s, ctx_e = max(0, line_idx - 1), min(len(lines), line_idx + 2)
-        print(colorize(f"    {name} (line {line_idx + 1}):", "dim"))
-        for idx in range(ctx_s, ctx_e):
-            marker = colorize("  →", "red") if idx == line_idx else "   "
-            print(f"    {marker} {idx+1:4d}  {lines[idx][:90]}")
+        _print_entry_sample(lines, line_idx, name)
         shown += 1

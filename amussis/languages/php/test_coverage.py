@@ -84,6 +84,15 @@ _PHP_USE_RE = re.compile(
 )
 
 
+def _expand_php_use_group(prefix: str, group: str) -> list[str]:
+    specs: list[str] = []
+    for part in group.split(","):
+        part = part.strip()
+        if part:
+            specs.append(f"{prefix}\\{part}")
+    return specs
+
+
 def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Extract fully-qualified class names from PHP ``use`` statements.
 
@@ -95,10 +104,7 @@ def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
         prefix = m.group(1)
         group = m.group(2)
         if group:
-            for part in group.split(","):
-                part = part.strip()
-                if part:
-                    specs.append(f"{prefix}\\{part}")
+            specs.extend(_expand_php_use_group(prefix, group))
         else:
             specs.append(prefix)
     return specs
@@ -115,6 +121,30 @@ _PHP_CONFIG_RETURN_RE = re.compile(
 )
 
 
+def _is_interface_without_logic(content: str) -> bool:
+    if not _PHP_INTERFACE_ONLY_RE.search(content):
+        return False
+    return not (
+        "function " in content
+        and "{" in content.split("function ", 1)[1][:200]
+    )
+
+
+def _php_function_names(content: str) -> set[str]:
+    names: set[str] = set()
+    for match in _PHP_FUNCTION_RE.finditer(content):
+        name_match = re.search(r"function\s+(\w+)", match.group(0))
+        if name_match:
+            names.add(name_match.group(1))
+    return names
+
+
+def _is_migration_stub(content: str, lowered: str) -> bool:
+    if "/migrations/" not in lowered and "database/migrations" not in lowered:
+        return False
+    return _php_function_names(content) <= {"up", "down"}
+
+
 def has_testable_logic(filepath: str, content: str) -> bool:
     """Return True when a PHP file contains runtime logic worth testing.
 
@@ -125,26 +155,12 @@ def has_testable_logic(filepath: str, content: str) -> bool:
     - Files with no function definitions
     """
     lowered = filepath.replace("\\", "/").lower()
-
     if _PHP_CONFIG_RETURN_RE.search(content):
         return False
-
-    if _PHP_INTERFACE_ONLY_RE.search(content):
-        if "function " in content and "{" in content.split("function ", 1)[1][:200]:
-            pass
-        else:
-            return False
-
-    if "/migrations/" in lowered or "database/migrations" in lowered:
-        funcs = _PHP_FUNCTION_RE.findall(content)
-        func_names = {
-            re.search(r"function\s+(\w+)", f).group(1)  # type: ignore[union-attr]
-            for f in funcs
-            if re.search(r"function\s+(\w+)", f)
-        }
-        if func_names <= {"up", "down"}:
-            return False
-
+    if _is_interface_without_logic(content):
+        return False
+    if _is_migration_stub(content, lowered):
+        return False
     return bool(_PHP_FUNCTION_RE.search(content))
 
 

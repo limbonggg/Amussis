@@ -17,6 +17,7 @@ from amussis.engine.planning.render import (
     _plan_header,
     _plan_item_sections,
 )
+from amussis.tests._state_fixtures import issue_record
 
 
 def _issue(
@@ -32,17 +33,18 @@ def _issue(
     note=None,
 ):
     """Build a minimal issue dict."""
-    return {
-        "id": fid,
-        "detector": detector,
-        "file": file,
-        "tier": tier,
-        "confidence": confidence,
-        "summary": summary,
-        "status": status,
-        "detail": detail or {},
-        "note": note,
-    }
+    issue = issue_record(
+        fid,
+        detector=detector,
+        file=file,
+        tier=tier,
+        confidence=confidence,
+        summary=summary,
+        status=status,
+        detail=detail,
+    )
+    issue["note"] = note
+    return issue
 
 
 def _state(

@@ -47,22 +47,45 @@ class MaterialApp {
 """,
         "support.dart",
     )
-    for index, word in enumerate(("alpha", "beta", "gamma")):
-        parameters = "int value" if index != 1 else "int value, int adjustment"
-        expression = "value" if index != 1 else "value + adjustment"
-        _write(
-            tmp_path,
-            f"""
+    _write(
+        tmp_path,
+        """
 import 'support.dart';
-void main() {{
-  const title{word.title()} = 'Example';
-  test('scenario {word}, valid', () {{ print('done'); }});
-  MaterialApp(title: title{word.title()}, builder: (context) {{ return context; }});
-}}
-int calculate({parameters}) {{ return {expression}; }}
+void main() {
+  const titleAlpha = 'Example';
+  test('scenario alpha, valid', () { print('done'); });
+  MaterialApp(title: titleAlpha, builder: (context) { return context; });
+}
+int calculate(int value) { return value; }
 """,
-            f"example_{index}.dart",
-        )
+        "example_0.dart",
+    )
+    _write(
+        tmp_path,
+        """
+import 'support.dart';
+void main() {
+  const titleBeta = 'Example';
+  test('scenario beta, valid', () { print('done'); });
+  MaterialApp(title: titleBeta, builder: (context) { return context; });
+}
+int calculate(int value, int adjustment) { return value + adjustment; }
+""",
+        "example_1.dart",
+    )
+    _write(
+        tmp_path,
+        """
+import 'support.dart';
+void main() {
+  const titleGamma = 'Example';
+  test('scenario gamma, valid', () { print('done'); });
+  MaterialApp(title: titleGamma, builder: (context) { return context; });
+}
+int calculate(int value) { return value; }
+""",
+        "example_2.dart",
+    )
     legacy = extract_functions(tmp_path)
     legacy_snapshot = [asdict(fn) for fn in legacy]
     legacy_entries, _ = detect_signature_variance(legacy)

@@ -10,10 +10,12 @@ from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.engine.detectors.base import FunctionInfo
 from amussis.languages._framework.base.parse_helpers import (
-    body_digest,
     collapse_body_lines,
+    extract_functions_from_files,
+    extracted_function,
     find_matching_brace,
-    make_function_info,
+    read_source_text,
+    split_params_top_level,
 )
 
 CXX_SOURCE_EXTENSIONS = (".c", ".cc", ".cpp", ".cxx")
@@ -62,28 +64,9 @@ def find_cxx_files(path: Path | str) -> list[str]:
     )
 
 
-def _split_params(param_str: str) -> list[str]:
-    parts: list[str] = []
-    current: list[str] = []
-    depth = 0
-    for ch in param_str:
-        if ch in ("<", "(", "[", "{"):
-            depth += 1
-        elif ch in (">", ")", "]", "}"):
-            depth = max(0, depth - 1)
-        elif ch == "," and depth == 0:
-            parts.append("".join(current))
-            current = []
-            continue
-        current.append(ch)
-    if current:
-        parts.append("".join(current))
-    return parts
-
-
 def _extract_params(param_str: str) -> list[str]:
     params: list[str] = []
-    for raw in _split_params(param_str):
+    for raw in split_params_top_level(param_str):
         token = raw.strip().split("=")[0].strip()
         if not token:
             continue
@@ -106,35 +89,29 @@ def normalize_cxx_body(body: str) -> str:
 
 def extract_cxx_functions(filepath: str) -> list[FunctionInfo]:
     """Extract C/C++ free and qualified function definitions from one file."""
-    try:
-        resolved = resolve_path(filepath)
-        content = Path(resolved).read_text(errors="replace")
-    except OSError:
+    source = read_source_text(filepath, resolve_path)
+    if source is None:
         return []
+    resolved, content = source
 
     functions: list[FunctionInfo] = []
     for match in _FUNC_DECL_RE.finditer(content):
         name = match.group(1).split("::")[-1]
         start = match.start()
-        start_line = content.count("\n", 0, start) + 1
         open_pos = match.end() - 1
         end = find_matching_brace(content, open_pos)
         if end is None:
             continue
-
-        end_line = content.count("\n", 0, end) + 1
-        body = content[start : end + 1]
-        normalized = normalize_cxx_body(body)
         functions.append(
-            make_function_info(
+            extracted_function(
+                content,
+                start,
+                end,
                 name=name,
                 file=resolved,
-                start_line=start_line,
-                end_line=end_line,
-                body=body,
-                normalized=normalized,
-                body_hash=body_digest(normalized, size=None),
                 params=_extract_params(match.group(2)),
+                normalize=normalize_cxx_body,
+                digest_size=None,
             )
         )
 
@@ -149,8 +126,4 @@ def extract_all_cxx_functions(
         file_list = find_cxx_files(Path(path_or_files))
     else:
         file_list = list(path_or_files)
-
-    functions: list[FunctionInfo] = []
-    for filepath in file_list:
-        functions.extend(extract_cxx_functions(filepath))
-    return functions
+    return extract_functions_from_files(file_list, extract_cxx_functions)

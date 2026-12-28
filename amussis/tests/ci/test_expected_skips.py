@@ -623,6 +623,25 @@ def test_module_skip_target_is_valid_only_when_dependency_is_missing(
 
     assert _entry_is_in(entry, set()) is expected
 
+def _entry_matches_module_skip(entry: sm.SkipEntry) -> bool:
+    missing = entry.conditions.get("missing")
+    return bool(entry.is_module and missing and not sm.dist_installed(missing))
+
+
+def _entry_matches_present_sibling(
+    entry: sm.SkipEntry, known: set[str]
+) -> bool:
+    present = entry.conditions.get("present")
+    if not present or not entry.key.endswith("]"):
+        return False
+    if sm.dist_installed(present):
+        return False
+    base = entry.key[: entry.key.rindex("[")]
+    if entry.key in known:
+        return True
+    return any(test_id.startswith(f"{base}[") for test_id in known)
+
+
 def _entry_is_in(entry: sm.SkipEntry, known: set[str]) -> bool:
     """True when ``entry`` names a test this collection produced.
 
@@ -635,27 +654,19 @@ def _entry_is_in(entry: sm.SkipEntry, known: set[str]) -> bool:
     """
     if any(entry.matches(test_id) for test_id in known):
         return True
-    missing = entry.conditions.get("missing")
-    if entry.is_module and missing and not sm.dist_installed(missing):
+    if _entry_matches_module_skip(entry):
         # pytest.importorskip aborts module collection before pytest can emit
         # any child test ID; load_manifest has already proven the key names a
         # real module file. Rejecting it here would make that sanctioned
         # module-level skip impossible to register.
         return True
-
-    present = entry.conditions.get("present")
-    if present and entry.key.endswith("]") and not sm.dist_installed(present):
-        base = entry.key[: entry.key.rindex("[")]
-        if entry.key in known:
-            return True
-        # A sibling param sharing this *function* (recorded excuse):
-        # excuses the entry only on a host without the distribution, and
-        # ``_sibling_excused_params`` records that it did so.  A bare ``base``
-        # without brackets (the unparametrized id) does not excuse a [param]
-        # entry: deleting the parametrization must not pass on the function's
-        # plain id alone.
-        return any(test_id.startswith(f"{base}[") for test_id in known)
-    return False
+    # A sibling param sharing this *function* (recorded excuse): excuses the
+    # entry only on a host without the distribution, and
+    # ``_sibling_excused_params`` records that it did so. A bare ``base``
+    # without brackets (the unparametrized id) does not excuse a [param]
+    # entry: deleting the parametrization must not pass on the function's
+    # plain id alone.
+    return _entry_matches_present_sibling(entry, known)
 
 
 def _sibling_excused_params(

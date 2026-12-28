@@ -16,11 +16,13 @@ import pytest
 
 from amussis.languages._framework import treesitter as treesitter_pkg
 from amussis.languages._framework.generic_parts.plugin import generic_tool_lang
-from amussis.languages._framework.generic_support import capabilities
 from amussis.languages._framework.generic_support import core as core_pkg
 from amussis.languages._framework.generic_support.capabilities import (
     empty_dep_graph,
     noop_extract_functions,
+)
+from amussis.tests.lang.common._capability_registry import (
+    restore_capability_registries as restore_capability_registries,
 )
 
 TOOLS = [
@@ -38,25 +40,6 @@ GENERIC = [
     "javascript", "julia", "kotlin", "lua", "luau", "nim", "ocaml", "perl",
     "php", "powershell", "r", "ruby", "scala", "scss", "swift", "zig",
 ]
-
-
-@pytest.fixture
-def restore_capability_registries(clean_generic_registry):
-    """Restore the module-global tool-label / spec-ownership registries.
-
-    ``generic_lang`` writes ``capabilities._TOOL_LABELS`` and ``_SPEC_OWNERS``
-    keyed on the plugin name.  The shared ``clean_generic_registry`` fixture
-    restores the language/detector/policy/hook registries but not these two,
-    so a test that re-registers a real plugin name would otherwise leak its
-    synthetic tool label into every later test in the process.
-    """
-    labels = dict(capabilities._TOOL_LABELS)
-    owners = dict(capabilities._SPEC_OWNERS)
-    yield
-    capabilities._TOOL_LABELS.clear()
-    capabilities._TOOL_LABELS.update(labels)
-    capabilities._SPEC_OWNERS.clear()
-    capabilities._SPEC_OWNERS.update(owners)
 
 
 def _capture_low_level(monkeypatch: pytest.MonkeyPatch, specs: object) -> dict:

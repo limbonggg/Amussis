@@ -1,22 +1,10 @@
 """Tests for amussis.languages.typescript.detectors.concerns — mixed concern detection."""
 
-from pathlib import Path
-
-import pytest
-
 import amussis.languages.typescript.detectors.concerns as concerns_detector_mod
-
-
-@pytest.fixture(autouse=True)
-def _root(tmp_path, set_project_root):
-    """Point PROJECT_ROOT at the tmp directory via RuntimeContext."""
-
-
-def _write(tmp_path: Path, name: str, content: str) -> Path:
-    p = tmp_path / name
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(content)
-    return p
+from amussis.languages.typescript.tests._ts_test_helpers import (
+    _root,
+    write_fixture as _write,
+)
 
 
 def _pad_lines(content: str, target: int = 110) -> str:

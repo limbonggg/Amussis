@@ -37,36 +37,38 @@ def _to_float(value: object) -> float | None:
     return None
 
 
+def _growth_pair(
+    old: float | None, new: float | None, threshold: float
+) -> dict[str, float] | None:
+    if old is None or new is None or not (new >= old + threshold):
+        return None
+    return {"from": old, "to": new}
+
+
 def _structural_growth_details(
     snapshot: dict[str, Any],
     current: dict[str, Any],
 ) -> dict[str, dict[str, float]]:
     """Return structural drift details for wontfix issues."""
-    snapshot_detail = (
-        coerce_mapping(snapshot.get("detail")) if isinstance(snapshot.get("detail"), dict) else {}
-    )
-    current_detail = (
-        coerce_mapping(current.get("detail")) if isinstance(current.get("detail"), dict) else {}
-    )
+    snapshot_detail = coerce_mapping(snapshot.get("detail"))
+    current_detail = coerce_mapping(current.get("detail"))
     drift: dict[str, dict[str, float]] = {}
 
-    old_complexity = _to_float(snapshot_detail.get("complexity_score"))
-    new_complexity = _to_float(current_detail.get("complexity_score"))
-    if (
-        old_complexity is not None
-        and new_complexity is not None
-        and new_complexity >= old_complexity + _STRUCTURAL_COMPLEXITY_GROWTH_THRESHOLD
-    ):
-        drift["complexity_score"] = {"from": old_complexity, "to": new_complexity}
+    complexity = _growth_pair(
+        _to_float(snapshot_detail.get("complexity_score")),
+        _to_float(current_detail.get("complexity_score")),
+        _STRUCTURAL_COMPLEXITY_GROWTH_THRESHOLD,
+    )
+    if complexity is not None:
+        drift["complexity_score"] = complexity
 
-    old_loc = _to_float(snapshot_detail.get("loc"))
-    new_loc = _to_float(current_detail.get("loc"))
-    if (
-        old_loc is not None
-        and new_loc is not None
-        and new_loc >= old_loc + _STRUCTURAL_LOC_GROWTH_THRESHOLD
-    ):
-        drift["loc"] = {"from": old_loc, "to": new_loc}
+    loc = _growth_pair(
+        _to_float(snapshot_detail.get("loc")),
+        _to_float(current_detail.get("loc")),
+        _STRUCTURAL_LOC_GROWTH_THRESHOLD,
+    )
+    if loc is not None:
+        drift["loc"] = loc
 
     return drift
 
@@ -142,6 +144,60 @@ def _build_stale_wontfix_issue(
     )
 
 
+def _monitored_wontfix(
+    issue_id: str,
+    previous: object,
+    current_by_id: dict[Any, dict[str, Any]],
+    *,
+    scan_path: Path,
+    project_root: Path,
+) -> dict[str, Any] | None:
+    if not isinstance(previous, dict):
+        return None
+    if previous.get("status") != Status.WONTFIX:
+        return None
+    if issue_id not in current_by_id:
+        return None
+    if not _in_scan_scope(
+        str(previous.get("file", "")),
+        scan_path,
+        project_root=project_root,
+    ):
+        return None
+    return previous
+
+
+def _stale_wontfix_for_item(
+    issue_id: str,
+    previous: dict[str, Any],
+    current: dict[str, Any],
+    *,
+    state: state_mod.StateModel,
+    decay_scans: int,
+) -> dict[str, Any] | None:
+    issue_lang = current.get("lang")
+    scan_count = scan_count_for_lang(
+        state, issue_lang if isinstance(issue_lang, str) else None
+    )
+    since_scan = scan_count - int(previous.get("wontfix_scan_count", scan_count) or 0)
+    since_scan = max(since_scan, 0)
+    reasons, drift = _wontfix_staleness_reasons(
+        previous,
+        current,
+        since_scan=since_scan,
+        decay_scans=decay_scans,
+    )
+    if not reasons:
+        return None
+    return _build_stale_wontfix_issue(
+        issue_id,
+        previous,
+        reasons=reasons,
+        drift=drift,
+        since_scan=since_scan,
+    )
+
+
 def augment_with_stale_wontfix_issues(
     issues: list[dict[str, Any]],
     *,
@@ -164,46 +220,25 @@ def augment_with_stale_wontfix_issues(
     monitored = 0
 
     for issue_id, previous in existing.items():
-        if not isinstance(previous, dict):
-            continue
-        if previous.get("status") != Status.WONTFIX:
-            continue
-        if issue_id not in current_by_id:
-            continue
-        if not _in_scan_scope(
-            str(previous.get("file", "")),
-            scan_path,
-            project_root=project_root,
-        ):
-            continue
-
-        monitored += 1
-        issue = current_by_id[issue_id]
-        issue_lang = issue.get("lang")
-        scan_count = scan_count_for_lang(
-            state, issue_lang if isinstance(issue_lang, str) else None
-        )
-        since_scan = scan_count - int(previous.get("wontfix_scan_count", scan_count) or 0)
-        since_scan = max(since_scan, 0)
-
-        reasons, drift = _wontfix_staleness_reasons(
+        eligible = _monitored_wontfix(
+            issue_id,
             previous,
+            current_by_id,
+            scan_path=scan_path,
+            project_root=project_root,
+        )
+        if eligible is None:
+            continue
+        monitored += 1
+        stale = _stale_wontfix_for_item(
+            issue_id,
+            eligible,
             current_by_id[issue_id],
-            since_scan=since_scan,
+            state=state,
             decay_scans=decay_scans,
         )
-        if not reasons:
-            continue
-
-        augmented.append(
-            _build_stale_wontfix_issue(
-                issue_id,
-                previous,
-                reasons=reasons,
-                drift=drift,
-                since_scan=since_scan,
-            )
-        )
+        if stale is not None:
+            augmented.append(stale)
 
     return augmented, monitored
 

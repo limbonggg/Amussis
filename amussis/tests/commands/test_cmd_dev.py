@@ -127,27 +127,26 @@ def test_scaffold_lang_generated_modules_import(tmp_path, monkeypatch):
         languages_pkg, "__path__", [*languages_pkg.__path__, str(package.parent)]
     )
 
-    modules = [
-        "",
-        ".phases",
-        ".commands",
-        ".extractors",
-        ".move",
-        ".review",
-        ".test_coverage",
-        ".detectors.deps",
-    ]
+    def _assert_scaffolded_module(suffix: str) -> None:
+        module = importlib.import_module(f"amussis.languages.scaffoldprobe{suffix}")
+        assert module.__file__, f"{module.__name__} has no source file"
+        module_file = Path(module.__file__).resolve()
+        assert package.resolve() in module_file.parents, (
+            f"{module.__name__} resolved outside the scaffolded package: {module_file}"
+        )
+        assert module_file.read_text(encoding="utf-8").strip(), (
+            f"{module.__name__} was scaffolded empty"
+        )
+
     try:
-        for suffix in modules:
-            module = importlib.import_module(f"amussis.languages.scaffoldprobe{suffix}")
-            assert module.__file__, f"{module.__name__} has no source file"
-            module_file = Path(module.__file__).resolve()
-            assert package.resolve() in module_file.parents, (
-                f"{module.__name__} resolved outside the scaffolded package: {module_file}"
-            )
-            assert module_file.read_text(encoding="utf-8").strip(), (
-                f"{module.__name__} was scaffolded empty"
-            )
+        _assert_scaffolded_module("")
+        _assert_scaffolded_module(".phases")
+        _assert_scaffolded_module(".commands")
+        _assert_scaffolded_module(".extractors")
+        _assert_scaffolded_module(".move")
+        _assert_scaffolded_module(".review")
+        _assert_scaffolded_module(".test_coverage")
+        _assert_scaffolded_module(".detectors.deps")
     finally:
         for name in [
             loaded

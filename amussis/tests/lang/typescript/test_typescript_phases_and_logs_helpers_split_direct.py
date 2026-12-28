@@ -258,7 +258,10 @@ def test_phase_smells_aggregates_smells_and_react_issues(monkeypatch) -> None:
     )
 
     issues, potentials = phases_smells_mod.phase_smells(Path("."), lang)
-    assert len(issues) >= 5
+    assert len(issues) == 5
+    detectors = [issue.get("detector") for issue in issues]
+    assert detectors.count("smells") == 1
+    assert detectors.count("react") == 4
     assert potentials == {"smells": 9, "react": 4}
 
 
@@ -452,8 +455,13 @@ def test_phases_coupling_helpers_and_orchestration(monkeypatch) -> None:
     assert total_shared == 3
 
     issues, potentials = phases_coupling_mod.phase_coupling(Path("."), lang)
-    assert len(issues) >= 7
+    assert len(issues) == 9
     assert lang.dep_graph == graph
+    kinds = [issue.get("kind") for issue in issues]
+    assert {"single", "cycle", "orphaned", "facade"} <= set(kinds)
+    detectors = [issue.get("detector") for issue in issues]
+    assert detectors.count("coupling") == 3
+    assert {"patterns", "naming"} <= set(detectors)
     assert potentials == {
         "single_use": 4,
         "coupling": 11,

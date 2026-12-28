@@ -36,6 +36,25 @@ _JVM_SOURCE_DIR_NAMES = {"java", "kotlin"}
 _JVM_MAX_WALK_DEPTH = 8
 
 
+def _pruned_jvm_dirnames(dirnames: list[str]) -> list[str]:
+    pruned: list[str] = []
+    for name in dirnames:
+        if name in _JVM_PRUNE_DIRS or name.startswith("."):
+            continue
+        pruned.append(name)
+    return sorted(pruned)
+
+
+def _is_jvm_source_root(rel_parts: list[str]) -> bool:
+    if len(rel_parts) < 3:
+        return False
+    return (
+        rel_parts[-3] == "src"
+        and rel_parts[-2] == "main"
+        and rel_parts[-1] in _JVM_SOURCE_DIR_NAMES
+    )
+
+
 @lru_cache(maxsize=32)
 def discover_jvm_source_roots(scan_path: str) -> tuple[str, ...]:
     """Find ``<module>/src/main/java`` and ``<module>/src/main/kotlin`` roots.
@@ -53,17 +72,8 @@ def discover_jvm_source_roots(scan_path: str) -> tuple[str, ...]:
         if len(rel_parts) > _JVM_MAX_WALK_DEPTH:
             dirnames[:] = []
             continue
-        dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if d not in _JVM_PRUNE_DIRS and not d.startswith(".")
-        )
-        if (
-            len(rel_parts) >= 3
-            and rel_parts[-3] == "src"
-            and rel_parts[-2] == "main"
-            and rel_parts[-1] in _JVM_SOURCE_DIR_NAMES
-        ):
+        dirnames[:] = _pruned_jvm_dirnames(dirnames)
+        if _is_jvm_source_root(rel_parts):
             roots.append(dirpath)
             dirnames[:] = []
     return tuple(roots)

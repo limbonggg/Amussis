@@ -7,12 +7,12 @@ way ``scan_blobs`` tests load the gate script.
 
 from __future__ import annotations
 
-import importlib.util
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+
+from amussis.tests.ci._script_loader import load_script_module
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GITUTIL = REPO_ROOT / ".github" / "scripts" / "_gitutil.py"
@@ -20,12 +20,7 @@ GITUTIL = REPO_ROOT / ".github" / "scripts" / "_gitutil.py"
 
 @pytest.fixture()
 def gitutil():
-    spec = importlib.util.spec_from_file_location("ci_gitutil", GITUTIL)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_script_module("ci_gitutil", GITUTIL)
 
 
 def test_git_invokes_the_resolved_absolute_executable(gitutil, tmp_path, monkeypatch):

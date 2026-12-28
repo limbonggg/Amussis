@@ -13,7 +13,7 @@ import os
 import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from amussis.base.exception_sets import (
     StateStorageCorruptError,
@@ -87,6 +87,39 @@ def _prepare_rows(state: Mapping[str, Any], content_sha256: str | None):
     return sqlite_codec.prepare_rows(state, content_sha256)
 
 
+def _empty_file_write_mode(db_path: Path) -> bool:
+    if support.is_in_state_dir(db_path):
+        return True
+    raise StateStorageOwnershipError(f"Refusing to claim empty file at {db_path}")
+
+
+def _raise_unreadable_header(db_path: Path) -> NoReturn:
+    if support.is_in_state_dir(db_path):
+        raise StateStorageCorruptError(
+            f"SQLite state at {db_path} is corrupt (not a SQLite database)"
+        )
+    raise StateStorageOwnershipError(f"Refusing to overwrite unowned file at {db_path}")
+
+
+def _unclaimed_header_is_empty(db_path: Path) -> bool:
+    if not support.is_in_state_dir(db_path):
+        raise StateStorageOwnershipError(
+            f"Refusing to claim unowned SQLite file at {db_path}"
+        )
+    live_header = support.probe_sqlite_header(db_path)
+    if live_header.application_id == 0 and live_header.user_version == 0:
+        with contextlib.closing(
+            _open_connection(db_path, read_only=True)
+        ) as conn:
+            if _table_names(conn):
+                raise StateStorageOwnershipError(
+                    f"Refusing to claim unowned SQLite file with existing "
+                    f"tables at {db_path}"
+                )
+        return True
+    return False
+
+
 def _existing_write_mode(db_path: Path) -> bool:
     """Return True when an existing file is fresh/uninitialized and needs DDL."""
     if not db_path.exists():
@@ -98,33 +131,12 @@ def _existing_write_mode(db_path: Path) -> bool:
             f"Could not inspect SQLite state {db_path}: {exc}"
         ) from exc
     if size == 0:
-        if support.is_in_state_dir(db_path):
-            return True
-        raise StateStorageOwnershipError(f"Refusing to claim empty file at {db_path}")
+        return _empty_file_write_mode(db_path)
     header = support.read_sqlite_header(db_path)
     if header is None:
-        if support.is_in_state_dir(db_path):
-            raise StateStorageCorruptError(
-                f"SQLite state at {db_path} is corrupt (not a SQLite database)"
-            )
-        raise StateStorageOwnershipError(f"Refusing to overwrite unowned file at {db_path}")
+        _raise_unreadable_header(db_path)
     if header.application_id == 0 and header.user_version == 0:
-        if not support.is_in_state_dir(db_path):
-            raise StateStorageOwnershipError(
-                f"Refusing to claim unowned SQLite file at {db_path}"
-            )
-        live_header = support.probe_sqlite_header(db_path)
-        if live_header.application_id == 0 and live_header.user_version == 0:
-            with contextlib.closing(
-                _open_connection(db_path, read_only=True)
-            ) as conn:
-                if _table_names(conn):
-                    raise StateStorageOwnershipError(
-                        f"Refusing to claim unowned SQLite file with existing "
-                        f"tables at {db_path}"
-                    )
-            return True
-        return False
+        return _unclaimed_header_is_empty(db_path)
     support.require_owned_sqlite_header(db_path)
     return False
 
@@ -168,86 +180,94 @@ def _initialize_fresh(conn: sqlite3.Connection, db_path: Path) -> None:
     _ensure_schema(conn)
 
 
+def _cleanup_created_db_if(created: bool, path: Path) -> None:
+    if created:
+        _cleanup_created_db(path)
+
+
+def _insert_row_batch(conn: sqlite3.Connection, sql: str, rows) -> None:
+    if rows:
+        conn.executemany(sql, rows)
+
+
+def _write_state_rows(conn: sqlite3.Connection, rows) -> None:
+    meta_rows, work_item_rows, history_rows, score_rows = rows
+    for table in _ALL_TABLES:
+        conn.execute(f"DELETE FROM {table}")
+    _insert_row_batch(
+        conn,
+        "INSERT INTO state_meta(key, value_json) VALUES (?, ?)",
+        meta_rows,
+    )
+    _insert_row_batch(
+        conn,
+        "INSERT INTO work_items"
+        "(id, status, detector, file, tier, confidence, payload_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        work_item_rows,
+    )
+    _insert_row_batch(
+        conn,
+        "INSERT INTO scan_history(idx, timestamp, payload_json) VALUES (?, ?, ?)",
+        history_rows,
+    )
+    _insert_row_batch(
+        conn,
+        "INSERT INTO dimension_scores(name, score, strict_score, payload_json) "
+        "VALUES (?, ?, ?, ?)",
+        score_rows,
+    )
+
+
+def _write_state_transaction(path: Path, fresh: bool, rows) -> None:
+    conn = _open_connection(path, read_only=False)
+    with contextlib.closing(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if fresh:
+                _initialize_fresh(conn, path)
+            else:
+                support.validate_connection_header(conn, path)
+                support.validate_schema(conn, path)
+            _write_state_rows(conn, rows)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.execute("ROLLBACK")
+            raise
+
+
 def save_state_sqlite(
     db_path: Path, state: Mapping[str, Any], *, content_sha256: str | None = None
 ) -> None:
     """Atomically persist ``state`` to ``db_path`` in WAL mode with FULL sync."""
     path = Path(db_path)
-    meta_rows, work_item_rows, history_rows, score_rows = _prepare_rows(
-        state, content_sha256
-    )
+    rows = _prepare_rows(state, content_sha256)
     support.assert_safe_sqlite_target(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     support.assert_safe_sqlite_target(path)
     fresh = _existing_write_mode(path)
     created = not path.exists()
     try:
-        conn = _open_connection(path, read_only=False)
-        with contextlib.closing(conn):
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                if fresh:
-                    _initialize_fresh(conn, path)
-                else:
-                    support.validate_connection_header(conn, path)
-                    support.validate_schema(conn, path)
-                for table in _ALL_TABLES:
-                    conn.execute(f"DELETE FROM {table}")
-                if meta_rows:
-                    conn.executemany(
-                        "INSERT INTO state_meta(key, value_json) VALUES (?, ?)", meta_rows
-                    )
-                if work_item_rows:
-                    conn.executemany(
-                        "INSERT INTO work_items"
-                        "(id, status, detector, file, tier, confidence, payload_json) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                        work_item_rows,
-                    )
-                if history_rows:
-                    conn.executemany(
-                        "INSERT INTO scan_history(idx, timestamp, payload_json) VALUES (?, ?, ?)",
-                        history_rows,
-                    )
-                if score_rows:
-                    conn.executemany(
-                        "INSERT INTO dimension_scores(name, score, strict_score, payload_json) "
-                        "VALUES (?, ?, ?, ?)",
-                        score_rows,
-                    )
-                conn.execute("COMMIT")
-            except BaseException:
-                if conn.in_transaction:
-                    with contextlib.suppress(sqlite3.Error):
-                        conn.execute("ROLLBACK")
-                raise
-    except StateStorageCorruptError:
-        if created:
-            _cleanup_created_db(path)
-        raise
-    except StateStorageForwardIncompatibleError:
-        if created:
-            _cleanup_created_db(path)
-        raise
-    except StateStorageOwnershipError:
-        if created:
-            _cleanup_created_db(path)
-        raise
-    except StateStorageReadOnlyError:
-        if created:
-            _cleanup_created_db(path)
+        _write_state_transaction(path, fresh, rows)
+    except (
+        StateStorageCorruptError,
+        StateStorageForwardIncompatibleError,
+        StateStorageOwnershipError,
+        StateStorageReadOnlyError,
+    ):
+        _cleanup_created_db_if(created, path)
         raise
     except sqlite3.DatabaseError as exc:
-        if created:
-            _cleanup_created_db(path)
+        _cleanup_created_db_if(created, path)
         if isinstance(exc, sqlite3.OperationalError):
             raise
         raise StateStorageCorruptError(
             f"SQLite state at {path} failed to write: {exc}"
         ) from exc
     except BaseException:
-        if created:
-            _cleanup_created_db(path)
+        _cleanup_created_db_if(created, path)
         raise
 
 
@@ -322,6 +342,50 @@ def read_content_sha256_sqlite(db_path: Path) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _append_file_prefix_filter(
+    file_prefix: str,
+    clauses: list[str],
+    params: list[Any],
+) -> None:
+    encoded_prefix = support.encode_index_text(file_prefix)
+    if not encoded_prefix:
+        clauses.append("file IS NOT NULL")
+        return
+    upper_bound = support.prefix_upper_bound(encoded_prefix)
+    if upper_bound is not None:
+        clauses.append("file >= ? AND file < ?")
+        params.extend((encoded_prefix, upper_bound))
+        return
+    clauses.append("file >= ?")
+    params.append(encoded_prefix)
+
+
+def _work_item_filter_clauses(
+    *,
+    status: str | None,
+    detector: str | None,
+    file_prefix: str | None,
+) -> tuple[list[str], list[Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if status is not None:
+        clauses.append("status = ?")
+        params.append(support.encode_index_text(status))
+    if detector is not None:
+        clauses.append("detector = ?")
+        params.append(support.encode_index_text(detector))
+    if file_prefix is not None:
+        _append_file_prefix_filter(file_prefix, clauses, params)
+    return clauses, params
+
+
+def _work_items_query_sql(clauses: list[str]) -> str:
+    sql = "SELECT payload_json FROM work_items"
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
+    return sql + " ORDER BY rowid ASC"
+
+
 def query_work_items_sqlite(
     db_path: Path,
     *,
@@ -335,30 +399,12 @@ def query_work_items_sqlite(
     if not path.exists():
         raise FileNotFoundError(path)
     support.require_owned_sqlite_header(path)
-    clauses: list[str] = []
-    params: list[Any] = []
-    if status is not None:
-        clauses.append("status = ?")
-        params.append(support.encode_index_text(status))
-    if detector is not None:
-        clauses.append("detector = ?")
-        params.append(support.encode_index_text(detector))
-    if file_prefix is not None:
-        encoded_prefix = support.encode_index_text(file_prefix)
-        if encoded_prefix:
-            upper_bound = support.prefix_upper_bound(encoded_prefix)
-            if upper_bound is not None:
-                clauses.append("file >= ? AND file < ?")
-                params.extend((encoded_prefix, upper_bound))
-            else:
-                clauses.append("file >= ?")
-                params.append(encoded_prefix)
-        else:
-            clauses.append("file IS NOT NULL")
-    sql = "SELECT payload_json FROM work_items"
-    if clauses:
-        sql += " WHERE " + " AND ".join(clauses)
-    sql += " ORDER BY rowid ASC"
+    clauses, params = _work_item_filter_clauses(
+        status=status,
+        detector=detector,
+        file_prefix=file_prefix,
+    )
+    sql = _work_items_query_sql(clauses)
     with _read_connection(path) as conn:
         try:
             support.validate_connection_header(conn, path)

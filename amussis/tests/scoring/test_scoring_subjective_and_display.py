@@ -17,29 +17,7 @@ from amussis.engine._scoring.results.core import (
     compute_score_impact,
 )
 from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
-
-
-def _issue(
-    detector: str,
-    *,
-    status: str = "open",
-    confidence: str = "high",
-    file: str = "a.py",
-    zone: str = "production",
-) -> dict:
-    """Build a minimal issue dict."""
-    return {
-        "detector": detector,
-        "status": status,
-        "confidence": confidence,
-        "file": file,
-        "zone": zone,
-    }
-
-
-def _issues_dict(*issues: dict) -> dict:
-    """Wrap a list of issue dicts into an id-keyed dict."""
-    return {str(i): f for i, f in enumerate(issues)}
+from amussis.tests.scoring.test_scoring import _issue, _issues_dict
 
 
 class TestSubjectiveScoring:

@@ -7,7 +7,12 @@ these helpers; external callers should use ``run_bounded``.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+from amussis.base.log_fallbacks import log_best_effort_failure
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "_capped_stream_value",
@@ -24,8 +29,8 @@ def _close_stream(stream: Any) -> None:
         return
     try:
         stream.close()
-    except (AttributeError, OSError, RuntimeError, ValueError):
-        pass
+    except (OSError, RuntimeError, ValueError) as exc:
+        log_best_effort_failure(logger, "close a child-process stream", exc)
 
 
 def _drain_stream(stream: Any, limit: int, state: dict[str, Any]) -> None:
@@ -48,8 +53,8 @@ def _drain_stream(stream: Any, limit: int, state: dict[str, Any]) -> None:
             # Publish per chunk so an unfinishable drain leaves its bytes.
             state["data"] = kept
             state["truncated"] = truncated
-    except (OSError, ValueError):
-        pass
+    except (OSError, ValueError) as exc:
+        log_best_effort_failure(logger, "drain a child-process stream", exc)
     state["data"] = bytes(kept)
 
 
@@ -76,8 +81,8 @@ def _write_stdin(
         flush = getattr(stream, "flush", None)
         if callable(flush):
             flush()
-    except (AttributeError, OSError, TypeError, ValueError):
-        pass
+    except (OSError, ValueError) as exc:
+        log_best_effort_failure(logger, "write child-process stdin", exc)
     finally:
         _close_stream(stream)
 

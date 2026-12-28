@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import sys
@@ -9,7 +10,10 @@ from collections.abc import Callable
 from typing import Any, TextIO
 
 from amussis.base.exception_sets import EXIT_FAILURE
+from amussis.base.log_fallbacks import log_best_effort_failure
 from amussis.base.output.emit import emit_error
+
+logger = logging.getLogger(__name__)
 
 BROKEN_PIPE_EXIT = 128 + int(getattr(signal, "SIGPIPE", 13))
 _DEVNULL_SINK: TextIO | None = None
@@ -46,17 +50,18 @@ def _silence_stream_after_broken_pipe(stream: Any) -> None:
         else:
             os.dup2(devnull_fd, target_fd)
         return
-    except (OSError, ValueError, AttributeError):
-        pass
+    except (OSError, ValueError, AttributeError) as exc:
+        log_best_effort_failure(logger, "redirect a dead output stream to devnull", exc)
     finally:
         if devnull_fd is not None:
             try:
                 os.close(devnull_fd)
-            except OSError:
-                pass
+            except OSError as exc:
+                log_best_effort_failure(logger, "close the devnull descriptor", exc)
     try:
         replacement = open(os.devnull, "w", encoding="utf-8", errors="replace")
-    except OSError:
+    except OSError as exc:
+        log_best_effort_failure(logger, "open a devnull replacement stream", exc)
         return
     _DEVNULL_SINK = replacement
     if stream is sys.stdout:
@@ -94,8 +99,8 @@ def _exit_after_broken_pipe() -> None:
     # both streams for interpreter shutdown.
     try:
         sys.stdout.flush()
-    except (BrokenPipeError, ValueError):
-        pass
+    except (BrokenPipeError, ValueError) as exc:
+        log_best_effort_failure(logger, "flush stdout before a broken-pipe exit", exc)
     except OSError as exc:
         _exit_after_output_error(exc, EXIT_FAILURE)
     _silence_stream_after_broken_pipe(sys.stdout)
@@ -152,34 +157,48 @@ class _StderrPipeGuard:
         return getattr(self._stream, name)
 
 
+def _run_guarded_command(command: Callable[[], None]) -> None:
+    try:
+        command()
+    except BrokenPipeError:
+        _exit_after_broken_pipe()
+    except SystemExit as exc:
+        exit_code = exc.code if isinstance(exc.code, int) else EXIT_FAILURE
+        _flush_stdout_for_exit(exit_code=exit_code or EXIT_FAILURE)
+        raise
+    _flush_stdout_for_exit()
+
+
+def _flush_stderr_guard(stderr_guard: _StderrPipeGuard) -> None:
+    try:
+        stderr_guard.flush()
+    except (OSError, ValueError):
+        silence_stderr_after_dead_channel()
+
+
+def _finalize_pipe_guard(
+    stderr_guard: _StderrPipeGuard, original_stderr: Any
+) -> None:
+    if sys.stderr is stderr_guard:
+        sys.stderr = original_stderr
+    if not stderr_guard.failed:
+        _flush_stderr_guard(stderr_guard)
+    if stderr_guard.failed:
+        _silence_stream_after_broken_pipe(sys.stderr)
+        if sys.exc_info()[0] is None:
+            _flush_stdout_for_exit(exit_code=BROKEN_PIPE_EXIT)
+            sys.exit(BROKEN_PIPE_EXIT)
+
+
 def run_with_pipe_guard(command: Callable[[], None]) -> None:
     """Run *command* with quiet, conventional broken-pipe termination."""
     original_stderr = sys.stderr
     stderr_guard = _StderrPipeGuard(original_stderr)
     sys.stderr = stderr_guard
     try:
-        try:
-            command()
-        except BrokenPipeError:
-            _exit_after_broken_pipe()
-        except SystemExit as exc:
-            exit_code = exc.code if isinstance(exc.code, int) else EXIT_FAILURE
-            _flush_stdout_for_exit(exit_code=exit_code or EXIT_FAILURE)
-            raise
-        _flush_stdout_for_exit()
+        _run_guarded_command(command)
     finally:
-        if sys.stderr is stderr_guard:
-            sys.stderr = original_stderr
-        if not stderr_guard.failed:
-            try:
-                stderr_guard.flush()
-            except (OSError, ValueError):
-                silence_stderr_after_dead_channel()
-        if stderr_guard.failed:
-            _silence_stream_after_broken_pipe(sys.stderr)
-            if sys.exc_info()[0] is None:
-                _flush_stdout_for_exit(exit_code=BROKEN_PIPE_EXIT)
-                sys.exit(BROKEN_PIPE_EXIT)
+        _finalize_pipe_guard(stderr_guard, original_stderr)
 
 
 __all__ = [

@@ -14,6 +14,7 @@ from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.registry import DETECTORS
+from amussis.engine.contracts import plan_types as _plan_types
 from amussis.engine.contracts.issues import SYNTHETIC_PREFIXES, utc_now
 from amussis.engine.contracts.plan_types import (
     ActionStep,
@@ -134,6 +135,46 @@ def is_judgment_detector(detector_name: str) -> bool:
     return meta.needs_judgment or meta.tier >= 4
 
 
+def _queued_plan_entries(
+    plan: Mapping[str, Any], skipped_ids: set[str]
+) -> set[str]:
+    return {
+        issue_id
+        for issue_id in coerce_sequence(plan.get("queue_order"))
+        if isinstance(issue_id, str) and issue_id and issue_id not in skipped_ids
+    }
+
+
+def _substantive_queued_ids(
+    queued_entries: set[str], suppressed_ids: AbstractSet[str]
+) -> set[str]:
+    # Synthetic exclusion belongs only to the gate below ("is there
+    # substantive queued work?"): a queued ID that is itself a real
+    # objective counts even with a synthetic prefix (e.g. a queued
+    # strategy:: assessment item), while purely synthetic
+    # non-objective IDs (workflow::/triage:: gates) drop out of the
+    # intersection naturally because they are not in all_objective_ids.
+    return {
+        issue_id
+        for issue_id in queued_entries
+        if issue_id not in suppressed_ids
+        and not any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
+    }
+
+
+def _judgment_executable_ids(
+    all_objective_ids: set[str],
+    skipped_ids: set[str],
+    suppressed_ids: AbstractSet[str],
+) -> set[str]:
+    judgment = {
+        issue_id
+        for issue_id in all_objective_ids
+        if is_judgment_detector(issue_id.partition("::")[0])
+    }
+    return judgment - skipped_ids - suppressed_ids
+
+
 def executable_objective_ids(
     all_objective_ids: set[str],
     plan: PlanModel | None,
@@ -180,28 +221,11 @@ def executable_objective_ids(
     if not isinstance(plan, dict):
         return set(all_objective_ids) - suppressed_ids
     skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
-    queued_entries = {
-        issue_id
-        for issue_id in coerce_sequence(plan.get("queue_order"))
-        if isinstance(issue_id, str) and issue_id and issue_id not in skipped_ids
-    }
-    # Synthetic exclusion belongs only to the gate below ("is there
-    # substantive queued work?"): a queued ID that is itself a real
-    # objective counts even with a synthetic prefix (e.g. a queued
-    # strategy:: assessment item), while purely synthetic
-    # non-objective IDs (workflow::/triage:: gates) drop out of the
-    # intersection naturally because they are not in all_objective_ids.
-    substantive_ids = {
-        issue_id
-        for issue_id in queued_entries
-        if issue_id not in suppressed_ids
-        and not any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
-    }
-    judgment = {
-        issue_id
-        for issue_id in all_objective_ids
-        if is_judgment_detector(issue_id.partition("::")[0])
-    } - skipped_ids - suppressed_ids
+    queued_entries = _queued_plan_entries(plan, skipped_ids)
+    substantive_ids = _substantive_queued_ids(queued_entries, suppressed_ids)
+    judgment = _judgment_executable_ids(
+        all_objective_ids, skipped_ids, suppressed_ids
+    )
     always = (
         (set(always_executable_ids) & all_objective_ids) - skipped_ids - suppressed_ids
     )
@@ -243,25 +267,7 @@ def validate_plan(plan: Mapping[str, Any]) -> None:
 
 
 __all__ = [
-    "ActionStep",
-    "EPIC_PREFIX",
-    "EpicTriageMeta",
-    "IssueDisposition",
-    "ExecutionLogEntry",
-    "PLAN_VERSION",
-    "Cluster",
-    "CommitRecord",
-    "ItemOverride",
-    "LastTriageSnapshot",
-    "PlanModel",
-    "PlanPayload",
-    "PlanStartScores",
-    "RefreshState",
-    "SkipEntry",
-    "StrategistBriefing",
-    "SupersededEntry",
-    "TriageStagePayload",
-    "VALID_EPIC_DIRECTIONS",
+    *_plan_types.__all__,
     "VALID_SKIP_KINDS",
     "empty_plan",
     "ensure_plan_defaults",

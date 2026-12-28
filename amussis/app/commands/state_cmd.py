@@ -111,6 +111,47 @@ def _same_state(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
         return False
 
 
+def _migrate_to_sqlite(json_path: Path, db_path: Path, *, force: bool) -> None:
+    if not _path_present(json_path):
+        raise UsageError(f"State JSON file not found: {json_path}")
+    try:
+        before_bytes = json_path.stat().st_size
+        written_db = migrate_json_to_sqlite(json_path, db_path, force=force)
+        after_bytes = written_db.stat().st_size
+    except _STATE_IO_ERRORS as exc:
+        raise CommandError(
+            f"Failed to migrate {json_path} to SQLite: {exc}",
+            exit_code=EXIT_FAILURE,
+        ) from exc
+    print(f"Migrated {json_path} -> {written_db}")
+    print(f"  Size: {_format_savings(before_bytes, after_bytes)}")
+
+
+def _migrate_to_json(
+    json_path: Path, db_path: Path, *, compact: bool, force: bool
+) -> None:
+    if not _path_present(db_path):
+        raise UsageError(f"State SQLite database not found: {db_path}")
+    try:
+        before_bytes = db_path.stat().st_size
+        written_json = export_sqlite_to_json(
+            db_path, json_path, compact=compact, force=force
+        )
+        after_bytes = written_json.stat().st_size
+    except _STATE_IO_ERRORS as exc:
+        raise CommandError(
+            f"Failed to migrate {db_path} to JSON: {exc}",
+            exit_code=EXIT_FAILURE,
+        ) from exc
+    mode = "compact" if compact else "pretty"
+    print(f"Migrated {db_path} -> {written_json} ({mode} JSON)")
+    print(f"  Size: {_format_savings(before_bytes, after_bytes)}")
+    print(
+        f"  Note: {db_path} was preserved on disk; set AMUSSIS_STATE_BACKEND=json "
+        f"or remove {db_path} to switch the active backend to JSON."
+    )
+
+
 def _cmd_migrate(args: argparse.Namespace, json_path: Path, db_path: Path) -> None:
     target = str(getattr(args, "to", "") or "").strip().lower()
     compact = bool(getattr(args, "compact", False))
@@ -120,41 +161,44 @@ def _cmd_migrate(args: argparse.Namespace, json_path: Path, db_path: Path) -> No
 
     with exclusive_file_lock(json_path.with_suffix(".json.lock"), timeout=30.0, label="state"):
         if target == "sqlite":
-            if not _path_present(json_path):
-                raise UsageError(f"State JSON file not found: {json_path}")
-            try:
-                before_bytes = json_path.stat().st_size
-                written_db = migrate_json_to_sqlite(json_path, db_path, force=force)
-                after_bytes = written_db.stat().st_size
-            except _STATE_IO_ERRORS as exc:
-                raise CommandError(
-                    f"Failed to migrate {json_path} to SQLite: {exc}",
-                    exit_code=EXIT_FAILURE,
-                ) from exc
-            print(f"Migrated {json_path} -> {written_db}")
-            print(f"  Size: {_format_savings(before_bytes, after_bytes)}")
+            _migrate_to_sqlite(json_path, db_path, force=force)
             return
+        _migrate_to_json(json_path, db_path, compact=compact, force=force)
 
-        if not _path_present(db_path):
-            raise UsageError(f"State SQLite database not found: {db_path}")
-        try:
-            before_bytes = db_path.stat().st_size
-            written_json = export_sqlite_to_json(
-                db_path, json_path, compact=compact, force=force
-            )
-            after_bytes = written_json.stat().st_size
-        except _STATE_IO_ERRORS as exc:
-            raise CommandError(
-                f"Failed to migrate {db_path} to JSON: {exc}",
-                exit_code=EXIT_FAILURE,
-            ) from exc
-        mode = "compact" if compact else "pretty"
-        print(f"Migrated {db_path} -> {written_json} ({mode} JSON)")
-        print(f"  Size: {_format_savings(before_bytes, after_bytes)}")
-        print(
-            f"  Note: {db_path} was preserved on disk; set AMUSSIS_STATE_BACKEND=json "
-            f"or remove {db_path} to switch the active backend to JSON."
-        )
+
+def _stats_state(
+    backend: str,
+    json_path: Path,
+    db_path: Path,
+    *,
+    json_exists: bool,
+    db_exists: bool,
+) -> Mapping[str, Any] | None:
+    if backend == "sqlite" and db_exists:
+        return _read_sqlite_state(db_path)
+    if json_exists:
+        return _read_json_state(json_path)
+    return None
+
+
+def _state_counts(state: Mapping[str, Any] | None) -> tuple[int, int, int]:
+    if state is None:
+        return 0, 0, 0
+    work_items = state.get("work_items")
+    scan_history = state.get("scan_history")
+    dimension_scores = state.get("dimension_scores")
+    work_item_count = len(work_items) if isinstance(work_items, Mapping) else 0
+    scan_history_count = len(scan_history) if isinstance(scan_history, list) else 0
+    dimension_score_count = (
+        len(dimension_scores) if isinstance(dimension_scores, Mapping) else 0
+    )
+    return work_item_count, scan_history_count, dimension_score_count
+
+
+def _wants_json_output(args: argparse.Namespace) -> bool:
+    if bool(getattr(args, "json", False)):
+        return True
+    return str(getattr(args, "format", "") or "").strip().lower() == "json"
 
 
 def _cmd_stats(args: argparse.Namespace, json_path: Path, db_path: Path) -> None:
@@ -165,22 +209,10 @@ def _cmd_stats(args: argparse.Namespace, json_path: Path, db_path: Path) -> None
     json_bytes = json_size or 0
     db_bytes = db_size or 0
 
-    work_item_count = scan_history_count = dimension_score_count = 0
-    state: Mapping[str, Any] | None = None
-    if backend == "sqlite" and db_exists:
-        state = _read_sqlite_state(db_path)
-    elif json_exists:
-        state = _read_json_state(json_path)
-
-    if state is not None:
-        work_items = state.get("work_items")
-        scan_history = state.get("scan_history")
-        dimension_scores = state.get("dimension_scores")
-        work_item_count = len(work_items) if isinstance(work_items, Mapping) else 0
-        scan_history_count = len(scan_history) if isinstance(scan_history, list) else 0
-        dimension_score_count = (
-            len(dimension_scores) if isinstance(dimension_scores, Mapping) else 0
-        )
+    state = _stats_state(
+        backend, json_path, db_path, json_exists=json_exists, db_exists=db_exists
+    )
+    work_item_count, scan_history_count, dimension_score_count = _state_counts(state)
 
     payload = {
         "backend": backend,
@@ -194,9 +226,7 @@ def _cmd_stats(args: argparse.Namespace, json_path: Path, db_path: Path) -> None
         "scan_history_count": scan_history_count,
         "dimension_score_count": dimension_score_count,
     }
-    if bool(getattr(args, "json", False)) or str(
-        getattr(args, "format", "") or ""
-    ).strip().lower() == "json":
+    if _wants_json_output(args):
         emit_document(payload)
         return
 
@@ -242,43 +272,40 @@ def _raise_round_trip_failure(source: Path, exc: BaseException) -> CommandError:
     ) from exc
 
 
-def _cmd_verify(args: argparse.Namespace, json_path: Path, db_path: Path) -> None:
-    if not _path_present(json_path) and not _path_present(db_path):
-        raise UsageError(f"No state file found at {json_path} or {db_path}")
-    backend = _active_backend(db_path)
-    compare_json = bool(getattr(args, "compare_json", False))
-
-    if backend == "sqlite" and _path_present(db_path):
-        db_state = _read_sqlite_state(db_path, verify_integrity=True)
-        if compare_json:
-            if not _path_present(json_path):
-                raise UsageError(
-                    f"State JSON file not found for comparison: {json_path}"
-                )
-            if not _same_state(db_state, _read_json_state(json_path)):
-                raise CommandError(
-                    f"State mismatch between {db_path} and {json_path}",
-                    exit_code=EXIT_FAILURE,
-                )
-        try:
-            with tempfile.TemporaryDirectory() as tmp_dir:
-                tmp_json = export_sqlite_to_json(
-                    db_path, Path(tmp_dir) / "state.json", compact=True
-                )
-                tmp_db = migrate_json_to_sqlite(tmp_json, Path(tmp_dir) / "state.db")
-                round_tripped = load_state_sqlite(tmp_db)
-        except _STATE_IO_ERRORS as exc:
-            _raise_round_trip_failure(db_path, exc)
-        if not _same_state(round_tripped, db_state):
+def _verify_sqlite_state(
+    db_path: Path, json_path: Path, *, compare_json: bool
+) -> None:
+    db_state = _read_sqlite_state(db_path, verify_integrity=True)
+    if compare_json:
+        if not _path_present(json_path):
+            raise UsageError(
+                f"State JSON file not found for comparison: {json_path}"
+            )
+        if not _same_state(db_state, _read_json_state(json_path)):
             raise CommandError(
-                f"Lossless round-trip verification failed for {db_path}",
+                f"State mismatch between {db_path} and {json_path}",
                 exit_code=EXIT_FAILURE,
             )
-        print(f"OK: {db_path} (PRAGMA integrity_check=ok, lossless round-trip verified)")
-        return
+    try:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_json = export_sqlite_to_json(
+                db_path, Path(tmp_dir) / "state.json", compact=True
+            )
+            tmp_db = migrate_json_to_sqlite(tmp_json, Path(tmp_dir) / "state.db")
+            round_tripped = load_state_sqlite(tmp_db)
+    except _STATE_IO_ERRORS as exc:
+        _raise_round_trip_failure(db_path, exc)
+    if not _same_state(round_tripped, db_state):
+        raise CommandError(
+            f"Lossless round-trip verification failed for {db_path}",
+            exit_code=EXIT_FAILURE,
+        )
+    print(f"OK: {db_path} (PRAGMA integrity_check=ok, lossless round-trip verified)")
 
-    if not _path_present(json_path):
-        raise UsageError(f"State JSON file not found: {json_path}")
+
+def _verify_json_state(
+    json_path: Path, db_path: Path, *, compare_json: bool
+) -> None:
     json_state = _read_json_state(json_path)
     if compare_json:
         if not _path_present(db_path):
@@ -303,6 +330,21 @@ def _cmd_verify(args: argparse.Namespace, json_path: Path, db_path: Path) -> Non
             exit_code=EXIT_FAILURE,
         )
     print(f"OK: {json_path} (lossless round-trip verified)")
+
+
+def _cmd_verify(args: argparse.Namespace, json_path: Path, db_path: Path) -> None:
+    if not _path_present(json_path) and not _path_present(db_path):
+        raise UsageError(f"No state file found at {json_path} or {db_path}")
+    backend = _active_backend(db_path)
+    compare_json = bool(getattr(args, "compare_json", False))
+
+    if backend == "sqlite" and _path_present(db_path):
+        _verify_sqlite_state(db_path, json_path, compare_json=compare_json)
+        return
+
+    if not _path_present(json_path):
+        raise UsageError(f"State JSON file not found: {json_path}")
+    _verify_json_state(json_path, db_path, compare_json=compare_json)
 
 
 def _refuse_symlinked_db(db_path: Path) -> None:

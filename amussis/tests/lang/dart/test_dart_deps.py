@@ -6,13 +6,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from amussis.languages.dart.detectors.deps import build_dep_graph
+from amussis.tests.lang.common._source_writer import write_source
 
 
 def _write(path: Path, relpath: str, content: str) -> Path:
-    file_path = path / relpath
-    file_path.parent.mkdir(parents=True, exist_ok=True)
-    file_path.write_text(content)
-    return file_path
+    """Write fixture source through the shared writer, returning its Path."""
+    return Path(write_source(path, relpath, content))
 
 
 def test_build_dep_graph_resolves_relative_and_package_self_imports(tmp_path):

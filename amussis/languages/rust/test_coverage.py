@@ -79,6 +79,127 @@ def has_testable_logic(filepath: str, content: str) -> bool:
     return bool(_LOGIC_RE.search(stripped_of(content)))
 
 
+def _read_source_text(
+    read_text_fn: Callable[[str], str | None] | None, source: str
+) -> str | None:
+    if read_text_fn is None:
+        return read_text_or_none(source)
+    try:
+        return read_text_fn(source)
+    except OSError:
+        return None
+
+
+def _owner_root_for(owner: str) -> PurePosixPath | None:
+    path = PurePosixPath(owner.replace("\\", "/"))
+    if path.name in {"lib.rs", "main.rs"}:
+        return None
+    return path.parent if path.name == "mod.rs" else path.with_suffix("")
+
+
+def _owner_roots(directly_tested: set[str]) -> list[PurePosixPath]:
+    roots: list[PurePosixPath] = []
+    for owner in directly_tested:
+        root = _owner_root_for(owner)
+        if root is not None:
+            roots.append(root)
+    return roots
+
+
+def _record_mod_declarations(
+    parent: str,
+    content: str,
+    production_files: set[str],
+    production_index: RustProductionFileIndex,
+    declared_owner: dict[str, str],
+    path_declared_owner: dict[str, str],
+) -> None:
+    for module_name, declared_path in iter_mod_targets(content):
+        target = resolve_mod_declaration(
+            module_name,
+            parent,
+            production_files,
+            declared_path=declared_path,
+            production_index=production_index,
+        )
+        if target:
+            declared_owner[target] = parent
+            if declared_path:
+                path_declared_owner[target] = parent
+
+
+def _declared_owner_maps(
+    directly_tested: set[str],
+    production_files: set[str] | None,
+    read_text_fn: Callable[[str], str | None] | None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    declared_owner: dict[str, str] = {}
+    path_declared_owner: dict[str, str] = {}
+    if not production_files:
+        return declared_owner, path_declared_owner
+    production_index = _production_index_for(frozenset(production_files))
+    for parent in production_files:
+        content = _read_source_text(read_text_fn, parent)
+        if content is not None:
+            _record_mod_declarations(
+                parent,
+                content,
+                production_files,
+                production_index,
+                declared_owner,
+                path_declared_owner,
+            )
+    return declared_owner, path_declared_owner
+
+
+def _direct_declaring_owners(
+    directly_tested: set[str], owner_by_target: dict[str, str]
+) -> set[str]:
+    owners: set[str] = set()
+    for target in directly_tested:
+        owner = owner_by_target.get(target)
+        if owner is not None:
+            owners.add(owner)
+    return owners
+
+
+def _is_crate_root(path_str: str) -> bool:
+    return PurePosixPath(path_str.replace("\\", "/")).name in {"lib.rs", "main.rs"}
+
+
+def _promoted_via_declared_owner(
+    candidate: str,
+    declared_owner: dict[str, str],
+    direct_declaring_owners: set[str],
+    path_declared_owner: dict[str, str],
+    direct_path_declaring_owners: set[str],
+) -> bool:
+    declaring = declared_owner.get(candidate)
+    if declaring is None:
+        return False
+    # Plain `mod` siblings keep promotion only under a non-crate-root
+    # declaring parent; a crate root declaring 20-50 top modules must not
+    # promote every sibling because one was tested. `#[path]`-declared
+    # siblings (the bin + path-mod pattern) keep promotion even under a
+    # crate root, scoped to parents that declared a tested file via #[path].
+    if not _is_crate_root(declaring) and declaring in direct_declaring_owners:
+        return True
+    return path_declared_owner.get(candidate) in direct_path_declaring_owners
+
+
+def _under_owner_root(
+    path: PurePosixPath, owner_roots: list[PurePosixPath]
+) -> bool:
+    for owner_root in owner_roots:
+        try:
+            relative = path.relative_to(owner_root)
+        except ValueError:
+            continue
+        if relative.parts:
+            return True
+    return False
+
+
 def promote_owner_covered_files(
     directly_tested: set[str],
     transitively_tested: set[str],
@@ -94,80 +215,34 @@ def promote_owner_covered_files(
     descendants of a directly tested non-crate-root module are promoted;
     unrelated dependencies remain transitive coverage gaps.
     """
-    def _read(source: str) -> str | None:
-        if read_text_fn is not None:
-            try:
-                return read_text_fn(source)
-            except OSError:
-                return None
-        return read_text_or_none(source)
-
-    owner_roots: list[PurePosixPath] = []
-    for owner in directly_tested:
-        path = PurePosixPath(owner.replace("\\", "/"))
-        if path.name in {"lib.rs", "main.rs"}:
-            continue
-        owner_roots.append(path.parent if path.name == "mod.rs" else path.with_suffix(""))
-
-    declared_owner: dict[str, str] = {}
-    path_declared_owner: dict[str, str] = {}
+    owner_roots = _owner_roots(directly_tested)
+    declared_owner, path_declared_owner = _declared_owner_maps(
+        directly_tested, production_files, read_text_fn
+    )
     direct_declaring_owners: set[str] = set()
     direct_path_declaring_owners: set[str] = set()
     if production_files:
-        production_index = _production_index_for(frozenset(production_files))
-        for parent in production_files:
-            content = _read(parent)
-            if content is None:
-                continue
-            for module_name, declared_path in iter_mod_targets(content):
-                target = resolve_mod_declaration(
-                    module_name,
-                    parent,
-                    production_files,
-                    declared_path=declared_path,
-                    production_index=production_index,
-                )
-                if target:
-                    declared_owner[target] = parent
-                    if declared_path:
-                        path_declared_owner[target] = parent
-        direct_declaring_owners = {
-            owner
-            for target in directly_tested
-            if (owner := declared_owner.get(target)) is not None
-        }
-        direct_path_declaring_owners = {
-            owner
-            for target in directly_tested
-            if (owner := path_declared_owner.get(target)) is not None
-        }
-
-    def _is_crate_root(path_str: str) -> bool:
-        return PurePosixPath(path_str.replace("\\", "/")).name in {"lib.rs", "main.rs"}
+        direct_declaring_owners = _direct_declaring_owners(
+            directly_tested, declared_owner
+        )
+        direct_path_declaring_owners = _direct_declaring_owners(
+            directly_tested, path_declared_owner
+        )
 
     promoted: set[str] = set()
     for candidate in transitively_tested:
-        declaring = declared_owner.get(candidate)
-        # Plain `mod` siblings keep promotion only under a non-crate-root
-        # declaring parent; a crate root declaring 20-50 top modules must not
-        # promote every sibling because one was tested. `#[path]`-declared
-        # siblings (the bin + path-mod pattern) keep promotion even under a
-        # crate root, scoped to parents that declared a tested file via #[path].
-        if declaring is not None and (
-            (not _is_crate_root(declaring) and declaring in direct_declaring_owners)
-            or path_declared_owner.get(candidate) in direct_path_declaring_owners
+        if _promoted_via_declared_owner(
+            candidate,
+            declared_owner,
+            direct_declaring_owners,
+            path_declared_owner,
+            direct_path_declaring_owners,
         ):
             promoted.add(candidate)
             continue
         path = PurePosixPath(candidate.replace("\\", "/"))
-        for owner_root in owner_roots:
-            try:
-                relative = path.relative_to(owner_root)
-            except ValueError:
-                continue
-            if relative.parts:
-                promoted.add(candidate)
-                break
+        if _under_owner_root(path, owner_roots):
+            promoted.add(candidate)
     return promoted
 
 
@@ -184,6 +259,27 @@ def has_inline_tests(_filepath: str, content: str) -> bool:
 _MAIN_FN_RE = re.compile(r"(?m)^\s*(?:pub\s+)?(?:async\s+)?fn\s+main\s*\(")
 
 
+def _brace_depth_before(masked: str, index: int) -> int:
+    depth = 0
+    for char in masked[:index]:
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth = max(0, depth - 1)
+    return depth
+
+
+def _main_match_has_body(masked: str, match: re.Match[str]) -> bool:
+    tail = masked[match.end() :]
+    close = tail.find(")")
+    if close == -1:
+        return False
+    rest = tail[close + 1 :]
+    brace = rest.find("{")
+    semi = rest.find(";")
+    return brace != -1 and (semi == -1 or brace < semi)
+
+
 def _has_item_level_main(content: str) -> bool:
     """True when a masked file defines `fn main` at brace depth 0 with a body.
 
@@ -193,22 +289,9 @@ def _has_item_level_main(content: str) -> bool:
     """
     masked = masked_views_of(content)[1]
     for match in _MAIN_FN_RE.finditer(masked):
-        depth = 0
-        for char in masked[: match.start()]:
-            if char == "{":
-                depth += 1
-            elif char == "}":
-                depth = max(0, depth - 1)
-        if depth != 0:
+        if _brace_depth_before(masked, match.start()) != 0:
             continue
-        tail = masked[match.end() :]
-        close = tail.find(")")
-        if close == -1:
-            continue
-        rest = tail[close + 1 :]
-        brace = rest.find("{")
-        semi = rest.find(";")
-        if brace != -1 and (semi == -1 or brace < semi):
+        if _main_match_has_body(masked, match):
             return True
     return False
 

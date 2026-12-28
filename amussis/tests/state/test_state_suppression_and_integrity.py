@@ -11,54 +11,7 @@ from amussis.state import (
     save_state,
     suppression_metrics,
 )
-from amussis.state import merge_scan as _merge_scan
-
-
-def merge_scan(state, current_issues, *args, **kwargs):
-    options = kwargs.pop("options", None)
-    if args:
-        if len(args) != 1:
-            raise TypeError("merge_scan test helper accepts at most one positional option")
-        options = args[0]
-    if options is None:
-        options = MergeScanOptions(**kwargs)
-    return _merge_scan(state, current_issues, options=options)
-
-
-def _make_raw_issue(
-    fid,
-    *,
-    detector="det",
-    file="a.py",
-    tier=3,
-    confidence="medium",
-    summary="s",
-    status="open",
-    lang=None,
-    zone=None,
-):
-    """Build a minimal issue dict with explicit ID (bypasses rel())."""
-    now = "2025-01-01T00:00:00+00:00"
-    f = {
-        "id": fid,
-        "detector": detector,
-        "file": file,
-        "tier": tier,
-        "confidence": confidence,
-        "summary": summary,
-        "detail": {},
-        "status": status,
-        "note": None,
-        "first_seen": now,
-        "last_seen": now,
-        "resolved_at": None,
-        "reopen_count": 0,
-    }
-    if lang:
-        f["lang"] = lang
-    if zone:
-        f["zone"] = zone
-    return f
+from amussis.tests.state.test_state import _make_raw_issue, merge_scan
 
 
 class TestSuppressionAccounting:

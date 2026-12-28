@@ -11,20 +11,19 @@ def test_config_name():
 
 
 def test_config_extensions():
-    cfg = DartConfig()
-    assert cfg.extensions == [".dart"]
+    assert DartConfig().extensions == [".dart"]
 
 
 def test_config_detect_commands_populated():
-    cfg = DartConfig()
-    for name in ("deps", "cycles", "orphaned", "dupes", "large", "complexity"):
-        assert name in cfg.detect_commands
+    commands = DartConfig().detect_commands
+    assert {"deps", "cycles", "orphaned", "dupes", "large", "complexity"} <= set(
+        commands
+    )
 
 
 def test_config_has_core_phases():
-    cfg = DartConfig()
-    labels = [phase.label for phase in cfg.phases]
-    assert "Structural analysis" in labels
+    labels = tuple(phase.label for phase in DartConfig().phases)
+    assert labels[0] == "Structural analysis"
     assert "Coupling + cycles + orphaned" in labels
 
 

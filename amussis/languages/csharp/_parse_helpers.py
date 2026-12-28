@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import re
 
+from amussis.languages._framework.base.parse_helpers import (
+    iter_unquoted_chars,
+    split_params_top_level,
+)
+
 _CSHARP_MODIFIERS = {
     "public",
     "private",
@@ -28,24 +33,8 @@ def find_expression_end(content: str, start_pos: int) -> int | None:
     round_depth = 0
     curly_depth = 0
     square_depth = 0
-    in_string: str | None = None
-    escape = False
 
-    for i in range(start_pos, len(content)):
-        ch = content[i]
-        if in_string:
-            if escape:
-                escape = False
-                continue
-            if ch == "\\":
-                escape = True
-                continue
-            if ch == in_string:
-                in_string = None
-            continue
-        if ch in ("'", '"'):
-            in_string = ch
-            continue
+    for i, ch in iter_unquoted_chars(content, start_pos):
         if ch == "(":
             round_depth += 1
         elif ch == ")":
@@ -65,24 +54,7 @@ def find_expression_end(content: str, start_pos: int) -> int | None:
 
 def split_params(param_str: str) -> list[str]:
     """Split parameter list by comma while respecting nested generic/function syntax."""
-    parts: list[str] = []
-    current: list[str] = []
-    depth = 0
-    for ch in param_str:
-        if ch in ("<", "(", "[", "{"):
-            depth += 1
-            current.append(ch)
-        elif ch in (">", ")", "]", "}"):
-            depth = max(0, depth - 1)
-            current.append(ch)
-        elif ch == "," and depth == 0:
-            parts.append("".join(current))
-            current = []
-        else:
-            current.append(ch)
-    if current:
-        parts.append("".join(current))
-    return parts
+    return split_params_top_level(param_str)
 
 
 def extract_csharp_params(param_str: str) -> list[str]:

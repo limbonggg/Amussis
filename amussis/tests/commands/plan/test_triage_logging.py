@@ -2,105 +2,27 @@
 
 from __future__ import annotations
 
-import argparse
-
 import amussis.app.commands.plan.triage.cmd as triage_mod
-from amussis.app.commands.plan.triage.services import TriageServices
-from amussis.engine._plan.schema import empty_plan
-from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 from amussis.engine.plan_ops import append_log_entry
-
-
-def _state_with_review_issues(*ids: str) -> dict:
-    issues = {}
-    for fid in ids:
-        issues[fid] = {
-            "status": "open",
-            "detector": "review",
-            "file": "test.py",
-            "summary": f"Review issue {fid}",
-            "confidence": "medium",
-            "tier": 2,
-            "detail": {"dimension": "abstraction_fitness"},
-        }
-    return {"issues": issues, "scan_count": 5, "dimension_scores": {}}
-
-
-def _plan_with_stages(*stage_names: str, confirmed: bool = False) -> dict:
-    plan = empty_plan()
-    plan["queue_order"] = list(TRIAGE_STAGE_IDS)
-    meta = plan.setdefault("epic_triage_meta", {})
-    stages = meta.setdefault("triage_stages", {})
-    normalized_stage_names = list(stage_names)
-    if normalized_stage_names and "strategize" not in normalized_stage_names:
-        normalized_stage_names.insert(0, "strategize")
-    for name in normalized_stage_names:
-        stages[name] = {
-            "stage": name,
-            "report": f"A sufficiently long report for {name} stage that meets minimum length requirements and more text — covers r1 r2 r3",
-            "cited_ids": ["r1", "r2", "r3"],
-            "timestamp": "2025-06-01T00:00:00Z",
-            "issue_count": 5,
-        }
-        if name == "strategize":
-            stages[name]["confirmed_text"] = "auto-confirmed"
-        if confirmed:
-            stages[name]["confirmed_at"] = "2025-06-01T00:01:00Z"
-            stages[name]["confirmed_text"] = "I have thoroughly reviewed all the issues in this stage"
-    return plan
-
-
-def _fake_runtime(state: dict):
-    return type("Ctx", (), {"state": state, "config": {}})()
-
-
-def _fake_args(**overrides) -> argparse.Namespace:
-    defaults = {
-        "lang": None,
-        "path": ".",
-        "confirm": None,
-        "attestation": None,
-        "confirmed": None,
-        "stage": None,
-        "report": None,
-        "complete": False,
-        "confirm_existing": False,
-        "strategy": None,
-        "note": None,
-        "start": False,
-        "dry_run": False,
-    }
-    defaults.update(overrides)
-    return argparse.Namespace(**defaults)
-
-
-def _fake_services(plan, state, save_plan_fn=None):
-    """Build a fake TriageServices with test stubs."""
-    return TriageServices(
-        command_runtime=lambda args: _fake_runtime(state),
-        load_plan=lambda *a, **kw: plan,
-        save_plan=save_plan_fn or (lambda p, *a, **kw: None),
-        collect_triage_input=lambda p, s: type("TI", (), {
-            "review_issues": s.get("issues", {}),
-            "resolved_issues": {},
-            "new_since_last": [],
-            "resolved_since_last": [],
-            "existing_clusters": {},
-        })(),
-        detect_recurring_patterns=lambda _a, _b: {},
-        append_log_entry=append_log_entry,
-        extract_issue_citations=lambda text, ids: set(),
-        build_triage_prompt=lambda si: "prompt",
-    )
+from amussis.tests.commands.plan._triage_test_helpers import (
+    TWO_ISSUE_VERDICT_REPORT,
+    add_fix_names_cluster,
+    fake_args as _fake_args,
+    patch_triage,
+    recorded_plan_with_stages as _plan_with_stages,
+    state_with_review_issues as _state_with_review_issues,
+)
 
 
 def _patch_triage(monkeypatch, plan, state, save_plan_fn=None):
-    """Apply standard triage monkeypatches."""
-    monkeypatch.setattr(
-        triage_mod, "default_triage_services",
-        lambda: _fake_services(plan, state, save_plan_fn),
+    """Apply standard triage monkeypatches with real execution-log appends."""
+    patch_triage(
+        monkeypatch,
+        plan,
+        state,
+        save_plan_fn,
+        append_log_entry=append_log_entry,
     )
-    monkeypatch.setattr(triage_mod, "require_issue_inventory", lambda s: True)
 
 
 def _log_actions(plan: dict) -> list[str]:
@@ -115,20 +37,7 @@ class TestObserveLogging:
 
         _patch_triage(monkeypatch, plan, state)
 
-        report = (
-            "- hash: r1\n"
-            "  verdict: genuine\n"
-            "  verdict_reasoning: test.py line 3 has the naming inconsistency.\n"
-            "  files_read: [test.py]\n"
-            "  recommendation: Apply the rename\n"
-            "\n"
-            "- hash: r2\n"
-            "  verdict: genuine\n"
-            "  verdict_reasoning: test.py line 11 duplicates the helper.\n"
-            "  files_read: [test.py]\n"
-            "  recommendation: Extract the helper\n"
-        )
-        args = _fake_args(stage="observe", report=report)
+        args = _fake_args(stage="observe", report=TWO_ISSUE_VERDICT_REPORT)
         triage_mod.cmd_plan_triage(args)
         assert "triage_observe" in _log_actions(plan)
 
@@ -169,12 +78,7 @@ class TestCompleteLogging:
             "sense-check",
             confirmed=True,
         )
-        plan["clusters"]["fix-names"] = {
-            "name": "fix-names",
-            "description": "Fix naming",
-            "issue_ids": ["r1"],
-            "action_steps": ["step 1"],
-        }
+        add_fix_names_cluster(plan)
         state = _state_with_review_issues("r1")
 
         _patch_triage(monkeypatch, plan, state)

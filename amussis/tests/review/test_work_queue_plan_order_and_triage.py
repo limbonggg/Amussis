@@ -7,38 +7,18 @@ import pytest
 from amussis.engine._plan.lifecycle.mode import carry_forward_subjective_review
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine._work_queue.core import build_work_queue as _build_work_queue
 from amussis.engine._work_queue.plan_order import new_item_ids
 from amussis.engine._work_queue.plan_policy import (
     build_backlog_queue,
     build_execution_queue,
 )
-
-
-def build_work_queue(state, **kwargs):
-    return _build_work_queue(state, options=QueueBuildOptions(**kwargs))
-
-
-def _issue(
-    fid: str,
-    *,
-    detector: str = "smells",
-    file: str = "src/a.py",
-    tier: int = 3,
-    confidence: str = "medium",
-    status: str = "open",
-    detail: dict | None = None,
-) -> dict:
-    return {
-        "id": fid,
-        "detector": detector,
-        "file": file,
-        "tier": tier,
-        "confidence": confidence,
-        "summary": fid,
-        "status": status,
-        "detail": detail or {},
-    }
+from amussis.tests.review._queue_case_helpers import (
+    build_work_queue,
+    make_issue as _issue,
+    plan_refresh_state,
+    stale_naming_fixture,
+    subjective_dimension,
+)
 
 
 def _state(issues: list[dict], *, dimension_scores: dict | None = None) -> dict:
@@ -162,30 +142,9 @@ def test_plan_ordered_stale_subjective_gated_with_objective_backlog():
     """
     from amussis.engine._plan.schema import empty_plan
 
-    objective_issues = [
-        _issue(f"smells::src/{c}.py::x", detector="smells", tier=3)
-        for c in "abcd"
-    ]
-    state = _state(
-        objective_issues,
-        dimension_scores={
-            "Naming quality": {
-                "score": 70.0,
-                "strict": 70.0,
-                "failing": 1,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "naming_quality"},
-                },
-            },
-        },
-    )
-    state["subjective_assessments"] = {
-        "naming_quality": {
-            "score": 70.0,
-            "needs_review_refresh": True,
-            "stale_since": "2026-01-01T00:00:00+00:00",
-        }
-    }
+    objective_issues, dimension_scores, assessments = stale_naming_fixture()
+    state = _state(objective_issues, dimension_scores=dimension_scores)
+    state["subjective_assessments"] = assessments
 
     queue_no_plan = build_work_queue(state, count=None, include_subjective=True)
     subj_no_plan = [
@@ -202,10 +161,7 @@ def test_plan_ordered_stale_subjective_gated_with_objective_backlog():
         "smells::src/d.py::x",
     ]
     plan["plan_start_scores"] = {"strict": 75.0}
-    plan["refresh_state"] = {
-        "lifecycle_phase": "execute",
-        "postflight_scan_completed_at_scan_count": 1,
-    }
+    plan["refresh_state"] = plan_refresh_state(lifecycle_phase="execute")
     queue_with_plan = build_work_queue(
         state, count=None, include_subjective=True, plan=plan,
     )
@@ -222,14 +178,9 @@ def test_legacy_force_visible_subjective_is_ignored_during_execute():
     state = _state(
         [_issue("smells::src/a.py::x", detector="smells", tier=3)],
         dimension_scores={
-            "Naming quality": {
-                "score": 70.0,
-                "strict": 70.0,
-                "failing": 1,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "naming_quality"},
-                },
-            },
+            "Naming quality": subjective_dimension(
+                "naming_quality", score=70.0, failing=1
+            ),
         },
     )
     state["subjective_assessments"] = {
@@ -243,10 +194,7 @@ def test_legacy_force_visible_subjective_is_ignored_during_execute():
     plan = empty_plan()
     plan["queue_order"] = ["subjective::naming_quality", "smells::src/a.py::x"]
     plan["plan_start_scores"] = {"strict": 75.0}
-    plan["refresh_state"] = {
-        "lifecycle_phase": "execute",
-        "postflight_scan_completed_at_scan_count": 1,
-    }
+    plan["refresh_state"] = plan_refresh_state(lifecycle_phase="execute")
     plan["subjective_defer_meta"] = {
         "force_visible_ids": ["subjective::naming_quality"],
     }
@@ -266,22 +214,12 @@ def test_triage_pending_does_not_unhide_stale_subjective_items():
             _issue("smells::src/b.py::x", detector="smells", tier=3),
         ],
         dimension_scores={
-            "Naming quality": {
-                "score": 70.0,
-                "strict": 70.0,
-                "failing": 1,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "naming_quality"},
-                },
-            },
-            "Error consistency": {
-                "score": 72.0,
-                "strict": 72.0,
-                "failing": 1,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "error_consistency"},
-                },
-            },
+            "Naming quality": subjective_dimension(
+                "naming_quality", score=70.0, failing=1
+            ),
+            "Error consistency": subjective_dimension(
+                "error_consistency", score=72.0, failing=1
+            ),
         },
     )
     state["subjective_assessments"] = {
@@ -306,10 +244,7 @@ def test_triage_pending_does_not_unhide_stale_subjective_items():
         "smells::src/b.py::x",
     ]
     plan["plan_start_scores"] = {"strict": 75.0}
-    plan["refresh_state"] = {
-        "lifecycle_phase": "execute",
-        "postflight_scan_completed_at_scan_count": 1,
-    }
+    plan["refresh_state"] = plan_refresh_state(lifecycle_phase="execute")
 
     queue = build_work_queue(
         state, count=None, include_subjective=True, plan=plan,
@@ -329,10 +264,7 @@ def test_legacy_force_visible_triage_stage_is_ignored_during_execute():
     plan = empty_plan()
     plan["queue_order"] = ["triage::observe", "smells::src/a.py::x"]
     plan["plan_start_scores"] = {"strict": 75.0}
-    plan["refresh_state"] = {
-        "lifecycle_phase": "execute",
-        "postflight_scan_completed_at_scan_count": 1,
-    }
+    plan["refresh_state"] = plan_refresh_state(lifecycle_phase="execute")
     plan["epic_triage_meta"] = {"triage_force_visible": True}
 
     queue = build_work_queue(state, count=None, include_subjective=True, plan=plan)
@@ -356,10 +288,9 @@ def test_stale_triage_surfaces_observe_instead_of_empty_queue():
 
     plan = empty_plan()
     plan["queue_order"] = [review_issue["id"]]
-    plan["refresh_state"] = {
-        "lifecycle_phase": "plan",
-        "postflight_scan_completed_at_scan_count": 7,
-    }
+    plan["refresh_state"] = plan_refresh_state(
+        scan_count=7, lifecycle_phase="plan"
+    )
     plan["epic_triage_meta"] = {
         "triaged_ids": ["review::.::holistic::older::already_triaged"],
         "triage_stages": {
@@ -393,22 +324,12 @@ def test_postflight_synthetic_queue_surfaces_objective_backlog():
             _issue("smells::src/b.py::x", detector="smells", tier=3),
         ],
         dimension_scores={
-            "Naming quality": {
-                "score": 100.0,
-                "strict": 100.0,
-                "failing": 0,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "naming_quality"},
-                },
-            },
-            "Design coherence": {
-                "score": 73.0,
-                "strict": 73.0,
-                "failing": 1,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "design_coherence"},
-                },
-            },
+            "Naming quality": subjective_dimension(
+                "naming_quality", score=100.0
+            ),
+            "Design coherence": subjective_dimension(
+                "design_coherence", score=73.0, failing=1
+            ),
         },
     )
     state["subjective_assessments"] = {
@@ -539,14 +460,9 @@ def test_postflight_priority_depends_on_scored_review_blockers(
             ),
         ],
         dimension_scores={
-            "Naming quality": {
-                "score": 70.0,
-                "strict": 70.0,
-                "failing": 1,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "naming_quality"},
-                },
-            },
+            "Naming quality": subjective_dimension(
+                "naming_quality", score=70.0, failing=1
+            ),
         },
     )
     state["subjective_assessments"] = {
@@ -636,30 +552,18 @@ def test_policy_queues_honor_configured_subjective_threshold():
     state = _state(
         [],
         dimension_scores={
-            "Init coupling": {
-                "score": 91.0,
-                "strict": 91.0,
-                "failing": 0,
-                "tier": 4,
-                "detectors": {
-                    "subjective_assessment": {
-                        "dimension_key": "initialization_coupling",
-                        "placeholder": False,
-                    },
-                },
-            },
-            "Dep health": {
-                "score": 94.0,
-                "strict": 94.0,
-                "failing": 0,
-                "tier": 4,
-                "detectors": {
-                    "subjective_assessment": {
-                        "dimension_key": "dependency_health",
-                        "placeholder": False,
-                    },
-                },
-            },
+            "Init coupling": subjective_dimension(
+                "initialization_coupling",
+                score=91.0,
+                tier=4,
+                placeholder=False,
+            ),
+            "Dep health": subjective_dimension(
+                "dependency_health",
+                score=94.0,
+                tier=4,
+                placeholder=False,
+            ),
         },
     )
     state["config"] = {"target_strict_score": 85}
@@ -669,11 +573,10 @@ def test_policy_queues_honor_configured_subjective_threshold():
     }
     plan = empty_plan()
     plan["plan_start_scores"] = {"strict": 81.2}
-    plan["refresh_state"] = {
-        "lifecycle_phase": "plan",
-        "postflight_scan_completed_at_scan_count": 1,
-        "subjective_review_completed_at_scan_count": 1,
-    }
+    plan["refresh_state"] = plan_refresh_state(
+        lifecycle_phase="plan",
+        subjective_review_completed_at_scan_count=1,
+    )
     options = QueueBuildOptions(count=None, include_subjective=True, plan=plan)
 
     execution = build_execution_queue(state, options=options)
@@ -701,14 +604,9 @@ def test_unplanned_objective_items_dont_block_postflight():
             _issue("unused::src/b.py::unplanned", detector="unused"),
         ],
         dimension_scores={
-            "Naming quality": {
-                "score": 70.0,
-                "strict": 70.0,
-                "failing": 1,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "naming_quality"},
-                },
-            },
+            "Naming quality": subjective_dimension(
+                "naming_quality", score=70.0, failing=1
+            ),
         },
     )
     state["subjective_assessments"] = {
@@ -722,10 +620,7 @@ def test_unplanned_objective_items_dont_block_postflight():
     plan = empty_plan()
     plan["plan_start_scores"] = {"strict": 75.0}
     plan["queue_order"] = ["unused::src/a.py::planned"]
-    plan["refresh_state"] = {
-        "lifecycle_phase": "execute",
-        "postflight_scan_completed_at_scan_count": 1,
-    }
+    plan["refresh_state"] = plan_refresh_state(lifecycle_phase="execute")
 
     queue = build_execution_queue(
         state,
@@ -746,30 +641,9 @@ def test_skipped_objective_items_dont_block_subjective():
     """
     from amussis.engine._plan.schema import empty_plan
 
-    objective_issues = [
-        _issue(f"smells::src/{c}.py::x", detector="smells", tier=3)
-        for c in "abcd"
-    ]
-    state = _state(
-        objective_issues,
-        dimension_scores={
-            "Naming quality": {
-                "score": 70.0,
-                "strict": 70.0,
-                "failing": 1,
-                "detectors": {
-                    "subjective_assessment": {"dimension_key": "naming_quality"},
-                },
-            },
-        },
-    )
-    state["subjective_assessments"] = {
-        "naming_quality": {
-            "score": 70.0,
-            "needs_review_refresh": True,
-            "stale_since": "2026-01-01T00:00:00+00:00",
-        }
-    }
+    objective_issues, dimension_scores, assessments = stale_naming_fixture()
+    state = _state(objective_issues, dimension_scores=dimension_scores)
+    state["subjective_assessments"] = assessments
 
     plan = empty_plan()
     plan["queue_order"] = [
@@ -785,9 +659,7 @@ def test_skipped_objective_items_dont_block_subjective():
         "smells::src/c.py::x": {"reason": "deferred"},
         "smells::src/d.py::x": {"reason": "deferred"},
     }
-    plan["refresh_state"] = {
-        "postflight_scan_completed_at_scan_count": 1,
-    }
+    plan["refresh_state"] = plan_refresh_state()
 
     queue = build_work_queue(
         state, count=None, include_subjective=True, plan=plan,
@@ -856,17 +728,9 @@ def test_triage_stages_hidden_during_initial_reviews():
     state = _state(
         [],
         dimension_scores={
-            "Naming quality": {
-                "score": 0.0,
-                "strict": 0.0,
-                "failing": 0,
-                "detectors": {
-                    "subjective_assessment": {
-                        "dimension_key": "naming_quality",
-                        "placeholder": True,
-                    },
-                },
-            },
+            "Naming quality": subjective_dimension(
+                "naming_quality", score=0.0, placeholder=True
+            ),
         },
     )
     state["subjective_assessments"] = {
@@ -891,17 +755,9 @@ def test_subjective_phase_precedes_score_and_triage_when_objective_drained():
     state = _state(
         [],
         dimension_scores={
-            "Naming quality": {
-                "score": 80.0,
-                "strict": 80.0,
-                "failing": 0,
-                "detectors": {
-                    "subjective_assessment": {
-                        "dimension_key": "naming_quality",
-                        "placeholder": False,
-                    },
-                },
-            },
+            "Naming quality": subjective_dimension(
+                "naming_quality", score=80.0, placeholder=False
+            ),
         },
     )
     state["subjective_assessments"] = {
@@ -958,18 +814,12 @@ def test_fresh_under_target_postflight_review_preempts_persisted_workflow() -> N
     state = _state(
         [],
         dimension_scores={
-            "Naming quality": {
-                "score": 82.0,
-                "strict": 82.0,
-                "failing": 0,
-                "checks": 1,
-                "detectors": {
-                    "subjective_assessment": {
-                        "dimension_key": "naming_quality",
-                        "placeholder": False,
-                    },
-                },
-            },
+            "Naming quality": subjective_dimension(
+                "naming_quality",
+                score=82.0,
+                checks=1,
+                placeholder=False,
+            ),
         },
     )
     state["scan_count"] = 19
@@ -1010,18 +860,12 @@ def test_force_rescan_carry_forward_keeps_below_target_review_suppressed() -> No
     state = _state(
         [],
         dimension_scores={
-            "Naming quality": {
-                "score": 82.0,
-                "strict": 82.0,
-                "failing": 0,
-                "checks": 1,
-                "detectors": {
-                    "subjective_assessment": {
-                        "dimension_key": "naming_quality",
-                        "placeholder": False,
-                    },
-                },
-            },
+            "Naming quality": subjective_dimension(
+                "naming_quality",
+                score=82.0,
+                checks=1,
+                placeholder=False,
+            ),
         },
     )
     state["scan_count"] = 20

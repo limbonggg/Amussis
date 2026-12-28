@@ -15,41 +15,12 @@ from amussis.app.commands.helpers.guardrails import (
     triage_state_line,
 )
 from amussis.base.exception_sets import CommandError
-from amussis.engine._plan.schema import empty_plan
-
-
-def _pending_triage_plan() -> dict:
-    plan = empty_plan()
-    plan["plan_start_scores"] = {"strict": 72.0}
-    plan["epic_triage_meta"] = {"triaged_ids": ["review::old"]}
-    return plan
-
-
-def _pending_triage_state() -> dict:
-    return {
-        "issues": {
-            "obj::1": {
-                "id": "obj::1",
-                "status": "open",
-                "detector": "complexity",
-                "summary": "Objective work still open",
-            },
-            "review::old": {
-                "id": "review::old",
-                "status": "open",
-                "detector": "review",
-                "summary": "Previously triaged review issue",
-                "detail": {"dimension": "naming"},
-            },
-            "review::new": {
-                "id": "review::new",
-                "status": "open",
-                "detector": "review",
-                "summary": "New review issue",
-                "detail": {"dimension": "naming"},
-            },
-        }
-    }
+from amussis.tests.commands.helpers._triage_fixtures import (
+    first_cycle_plan as _first_cycle_plan,
+    first_cycle_state as _first_cycle_state,
+    pending_triage_plan as _pending_triage_plan,
+    pending_triage_state as _pending_triage_state,
+)
 
 
 def test_triage_guardrail_status_marks_pending_behind_objective_backlog() -> None:
@@ -97,27 +68,6 @@ def test_require_triage_current_blocks_review_resolve_while_pending() -> None:
 
     assert "triage is pending behind the current objective backlog" in str(exc_info.value)
     assert exc_info.value.exit_code == 3
-
-
-def _first_cycle_plan() -> dict:
-    plan = empty_plan()
-    plan["epic_triage_meta"] = {}
-    return plan
-
-
-def _first_cycle_state() -> dict:
-    return {
-        "last_scan": "2026-03-12T10:00:00Z",
-        "issues": {
-            "review::new": {
-                "id": "review::new",
-                "status": "open",
-                "detector": "review",
-                "summary": "Imported review issue",
-                "detail": {"dimension": "naming"},
-            },
-        },
-    }
 
 
 def test_first_cycle_guardrail_status_is_stale_without_baseline() -> None:

@@ -1,22 +1,10 @@
 """Tests for amussis.languages.typescript.detectors.props — prop interface bloat detection."""
 
-from pathlib import Path
-
-import pytest
-
 from amussis.languages.typescript.detectors.props import detect_prop_interface_bloat
-
-
-@pytest.fixture(autouse=True)
-def _root(tmp_path, set_project_root):
-    """Point PROJECT_ROOT at the tmp directory via RuntimeContext."""
-
-
-def _write(tmp_path: Path, name: str, content: str) -> Path:
-    p = tmp_path / name
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(content)
-    return p
+from amussis.languages.typescript.tests._ts_test_helpers import (
+    _root,
+    write_fixture as _write,
+)
 
 
 class TestDetectPropInterfaceBloat:

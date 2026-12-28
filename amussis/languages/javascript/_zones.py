@@ -5,28 +5,8 @@ Zone rules from @claytona500 PR #478.
 
 from __future__ import annotations
 
-from amussis.engine.contracts.zones import COMMON_ZONE_RULES, Zone, ZoneRule
+from amussis.languages._framework.base.js_ts_zones import js_ts_zone_rules
 
-JS_ZONE_RULES = [
-    ZoneRule(
-        Zone.TEST,
-        ["/__tests__/", ".test.", ".spec.", ".stories.", "/__mocks__/", "setupTests."],
-    ),
-    ZoneRule(
-        Zone.CONFIG,
-        [
-            "vite.config",
-            "tailwind.config",
-            "postcss.config",
-            "eslint",
-            "prettier",
-            "jest.config",
-            "vitest.config",
-            "next.config",
-            "webpack.config",
-            "babel.config",
-        ],
-    ),
-] + COMMON_ZONE_RULES
+JS_ZONE_RULES = js_ts_zone_rules(extra_config=("babel.config",))
 
 __all__ = ["JS_ZONE_RULES"]

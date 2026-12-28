@@ -12,6 +12,13 @@ import pytest
 import amussis.base.git_context as git_mod
 from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.base.process_runner import BoundedCompletedProcess
+from amussis.tests._git_test_support import (
+    add_fsmonitor_attack,
+    commit_file,
+    init_repo,
+    run_git as _setup_git,
+    setup_info_attributes_repo,
+)
 
 
 def _completed(cmd, stdout="", *, returncode=0, truncated=False):
@@ -344,36 +351,6 @@ def test_gh_repo_view_passes_neutral_git_config_env(
     assert "AMUSSIS_REVIEW_ANCHOR_KEY" not in env  # type: ignore[operator]
 
 
-def _repo_git_env() -> dict[str, str]:
-    return {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "Amussis Test",
-        "GIT_AUTHOR_EMAIL": "test@example.invalid",
-        "GIT_COMMITTER_NAME": "Amussis Test",
-        "GIT_COMMITTER_EMAIL": "test@example.invalid",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_SYSTEM": os.devnull,
-    }
-
-
-def _setup_git(repo: Path, *args: str) -> None:
-    subprocess.run(
-        ["git", "-C", str(repo), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=_repo_git_env(),
-        timeout=30,
-    )
-
-
-def _marker_script(path: Path, marker: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f'#!/bin/sh\necho ran >> "{marker}"\n', encoding="utf-8")
-    path.chmod(0o755)
-    return path
-
-
 def _make_hostile_repo(tmp_path: Path) -> tuple[Path, Path, Path]:
     """Repo whose local config points fsmonitor/hooks at marker scripts.
 
@@ -381,20 +358,11 @@ def _make_hostile_repo(tmp_path: Path) -> tuple[Path, Path, Path]:
     installed only after the setup commit, so setup itself never trips it.
     """
     repo = tmp_path / "repo"
-    repo.mkdir(parents=True)
-    _setup_git(repo, "init", "-q")
-    (repo / "a.py").write_text("one\n", encoding="utf-8")
-    _setup_git(repo, "add", "-A")
-    _setup_git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "c1")
-
-    fsmonitor_marker = tmp_path / "fsmonitor-ran"
-    hook_marker = tmp_path / "hook-ran"
-    fsmonitor = _marker_script(tmp_path / "fsmonitor.sh", fsmonitor_marker)
-    hooks_dir = tmp_path / "evilhooks"
-    _marker_script(hooks_dir / "post-index-change", hook_marker)
-    _setup_git(repo, "config", "core.fsmonitor", str(fsmonitor))
-    _setup_git(repo, "config", "core.fsmonitorHookVersion", "1")
-    _setup_git(repo, "config", "core.hooksPath", str(hooks_dir))
+    init_repo(repo)
+    commit_file(repo, "a.py", "one\n", "c1")
+    fsmonitor_marker, hook_marker = add_fsmonitor_attack(
+        tmp_path, repo, with_hooks=True
+    )
     return repo, fsmonitor_marker, hook_marker
 
 
@@ -549,36 +517,7 @@ def test_detect_git_context_ignores_info_attributes_clean_filter(
     benign commit, so setup itself never trips the marker; identity
     metadata (branch/HEAD/root) is still observed via ``rev-parse``.
     """
-    repo = tmp_path / "repo"
-    repo.mkdir(parents=True)
-    _setup_git(repo, "init", "-q")
-    (repo / "a.txt").write_text("aaaa\n", encoding="utf-8")
-    _setup_git(repo, "add", "-A")
-    _setup_git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "c1")
-
-    marker = tmp_path / "filter-ran"
-    clean = tmp_path / "evil-clean.sh"
-    clean.write_text(f'#!/bin/sh\necho ran >> "{marker}"\ncat\n', encoding="utf-8")
-    clean.chmod(0o755)
-    _setup_git(repo, "config", "filter.evil.clean", str(clean))
-    _setup_git(repo, "config", "filter.evil.required", "true")
-    info_attributes = repo / ".git" / "info" / "attributes"
-    info_attributes.parent.mkdir(parents=True, exist_ok=True)
-    info_attributes.write_text("a.txt filter=evil\n", encoding="utf-8")
-
-    # Racily clean: same-size edit with the index mtime, the shape that
-    # forced the old status probe to content-check through the filter.
-    (repo / "a.txt").write_text("bbbb\n", encoding="utf-8")
-    index_mtime_ns = (repo / ".git" / "index").stat().st_mtime_ns
-    os.utime(repo / "a.txt", ns=(index_mtime_ns, index_mtime_ns))
-    assert not marker.exists()
-
-    # Positive control: plain ``git status`` in this same repo *does*
-    # fire the filter, so the absence assertion below is probative
-    # (not a vacuously inert fixture).
-    _setup_git(repo, "status", "--porcelain")
-    assert marker.exists()
-    marker.unlink()
+    repo, marker = setup_info_attributes_repo(tmp_path)
 
     _neutral_git_config_env(monkeypatch)
     monkeypatch.chdir(repo)

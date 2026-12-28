@@ -44,21 +44,50 @@ def _is_upper_case(name: str) -> bool:
     return bool(re.match(r"^_?[A-Z][A-Z0-9_]+$", name))
 
 
+def _is_optional_name(node: ast.AST) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id == "Optional"
+    if isinstance(node, ast.Attribute):
+        return node.attr == "Optional"
+    return False
+
+
+def _is_none_constant(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
 def _is_optional_annotation(ann: ast.AST) -> bool:
     """Check if an annotation looks like Optional[...]."""
-    is_optional_subscript = isinstance(ann, ast.Subscript) and (
-        (isinstance(ann.value, ast.Name) and ann.value.id == "Optional")
-        or (isinstance(ann.value, ast.Attribute) and ann.value.attr == "Optional")
-    )
-    is_optional_union = (
-        isinstance(ann, ast.BinOp)
-        and isinstance(ann.op, ast.BitOr)
-        and (
-            (isinstance(ann.right, ast.Constant) and ann.right.value is None)
-            or (isinstance(ann.left, ast.Constant) and ann.left.value is None)
-        )
-    )
-    return is_optional_subscript or is_optional_union
+    if isinstance(ann, ast.Subscript) and _is_optional_name(ann.value):
+        return True
+    if not (isinstance(ann, ast.BinOp) and isinstance(ann.op, ast.BitOr)):
+        return False
+    return _is_none_constant(ann.right) or _is_none_constant(ann.left)
+
+
+def _is_upper_constant(name: str, value: ast.AST) -> bool:
+    return _is_upper_case(name) and isinstance(value, ast.Constant)
+
+
+def _record_assign_targets(stmt: ast.Assign, mutables: dict[str, int]) -> None:
+    for target in stmt.targets:
+        if not isinstance(target, ast.Name) or not _is_mutable_init(stmt.value):
+            continue
+        if _is_upper_constant(target.id, stmt.value):
+            continue
+        mutables[target.id] = stmt.lineno
+
+
+def _record_ann_assign(stmt: ast.AnnAssign, mutables: dict[str, int]) -> None:
+    if not isinstance(stmt.target, ast.Name):
+        return
+    name = stmt.target.id
+    if stmt.value is not None and _is_mutable_init(stmt.value):
+        if not _is_upper_constant(name, stmt.value):
+            mutables[name] = stmt.lineno
+        return
+    if _is_optional_annotation(stmt.annotation) and not _is_upper_case(name):
+        mutables[name] = stmt.lineno
 
 
 def _collect_module_level_mutables(tree: ast.Module) -> dict[str, int]:
@@ -72,25 +101,131 @@ def _collect_module_level_mutables(tree: ast.Module) -> dict[str, int]:
     mutables: dict[str, int] = {}
     for stmt in tree.body:
         if isinstance(stmt, ast.Assign):
-            for target in stmt.targets:
-                if isinstance(target, ast.Name) and _is_mutable_init(stmt.value):
-                    if _is_upper_case(target.id) and isinstance(stmt.value, ast.Constant):
-                        continue
-                    mutables[target.id] = stmt.lineno
-        elif (
-            isinstance(stmt, ast.AnnAssign)
-            and stmt.target
-            and isinstance(stmt.target, ast.Name)
-        ):
-            name = stmt.target.id
-            if stmt.value is not None and _is_mutable_init(stmt.value):
-                if _is_upper_case(name) and isinstance(stmt.value, ast.Constant):
-                    continue
-                mutables[name] = stmt.lineno
-            elif _is_optional_annotation(stmt.annotation):
-                if not _is_upper_case(name):
-                    mutables[name] = stmt.lineno
+            _record_assign_targets(stmt, mutables)
+        elif isinstance(stmt, ast.AnnAssign):
+            _record_ann_assign(stmt, mutables)
     return mutables
+
+
+def _is_local_mutable_ref(
+    name: str, mutables: dict[str, int], param_names: set[str]
+) -> bool:
+    return name in mutables and name not in param_names
+
+
+def _is_global_mutable_name(
+    name: str,
+    mutables: dict[str, int],
+    param_names: set[str],
+    global_names: set[str],
+) -> bool:
+    return (
+        name in mutables and name not in param_names and name in global_names
+    )
+
+
+def _assign_target_mutation_name(
+    target: ast.expr,
+    mutables: dict[str, int],
+    param_names: set[str],
+    global_names: set[str],
+) -> str | None:
+    if isinstance(target, ast.Name):
+        if _is_global_mutable_name(target.id, mutables, param_names, global_names):
+            return target.id
+        return None
+    if isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
+        name = target.value.id
+        if _is_local_mutable_ref(name, mutables, param_names):
+            return name
+    return None
+
+
+def _augassign_mutation_name(
+    child: ast.AugAssign,
+    mutables: dict[str, int],
+    param_names: set[str],
+    global_names: set[str],
+) -> str | None:
+    if not isinstance(child.target, ast.Name):
+        return None
+    name = child.target.id
+    if _is_global_mutable_name(name, mutables, param_names, global_names):
+        return name
+    return None
+
+
+def _call_mutation_name(
+    child: ast.Call,
+    mutables: dict[str, int],
+    param_names: set[str],
+) -> str | None:
+    func = child.func
+    if not isinstance(func, ast.Attribute):
+        return None
+    if func.attr not in _MUTATING_METHODS or not isinstance(func.value, ast.Name):
+        return None
+    name = func.value.id
+    if _is_local_mutable_ref(name, mutables, param_names):
+        return name
+    return None
+
+
+def _maybe_name(name: str | None) -> list[str]:
+    return [] if name is None else [name]
+
+
+def _node_mutation_names(
+    child: ast.AST,
+    mutables: dict[str, int],
+    param_names: set[str],
+    global_names: set[str],
+) -> list[str]:
+    if isinstance(child, ast.Assign):
+        names: list[str] = []
+        for target in child.targets:
+            name = _assign_target_mutation_name(
+                target, mutables, param_names, global_names
+            )
+            if name is not None:
+                names.append(name)
+        return names
+    if isinstance(child, ast.AugAssign):
+        return _maybe_name(
+            _augassign_mutation_name(child, mutables, param_names, global_names)
+        )
+    if isinstance(child, ast.Call):
+        return _maybe_name(_call_mutation_name(child, mutables, param_names))
+    return []
+
+
+def _function_param_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    return {
+        a.arg for a in node.args.args + node.args.posonlyargs + node.args.kwonlyargs
+    }
+
+
+def _function_global_names(children: tuple[ast.AST, ...]) -> set[str]:
+    global_names: set[str] = set()
+    for child in children:
+        if isinstance(child, ast.Global):
+            global_names.update(child.names)
+    return global_names
+
+
+def _collect_function_mutations(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    mutables: dict[str, int],
+    mutations: dict[str, list[int]],
+) -> None:
+    param_names = _function_param_names(node)
+    children = walk_nodes(node)
+    global_names = _function_global_names(children)
+    for child in children:
+        for name in _node_mutation_names(
+            child, mutables, param_names, global_names
+        ):
+            mutations.setdefault(name, []).append(child.lineno)
 
 
 def _find_mutations_in_functions(
@@ -107,54 +242,10 @@ def _find_mutations_in_functions(
     the object reference, not rebind the name.
     """
     mutations: dict[str, list[int]] = {}
-
     for node in walk_nodes(tree):
         if not isinstance(node, FUNCTION_NODES):
             continue
-        param_names = {
-            a.arg for a in node.args.args + node.args.posonlyargs + node.args.kwonlyargs
-        }
-        global_names: set[str] = set()
-        children = walk_nodes(node)
-        for child in children:
-            if isinstance(child, ast.Global):
-                global_names.update(child.names)
-
-        for child in children:
-            if isinstance(child, ast.Assign):
-                for target in child.targets:
-                    if (
-                        isinstance(target, ast.Name)
-                        and target.id in mutables
-                        and target.id not in param_names
-                    ):
-                        if target.id in global_names:
-                            mutations.setdefault(target.id, []).append(child.lineno)
-                    elif isinstance(target, ast.Subscript) and isinstance(
-                        target.value, ast.Name
-                    ):
-                        if (
-                            target.value.id in mutables
-                            and target.value.id not in param_names
-                        ):
-                            mutations.setdefault(target.value.id, []).append(child.lineno)
-            elif isinstance(child, ast.AugAssign):
-                if (
-                    isinstance(child.target, ast.Name)
-                    and child.target.id in mutables
-                    and child.target.id not in param_names
-                    and child.target.id in global_names
-                ):
-                    mutations.setdefault(child.target.id, []).append(child.lineno)
-            elif isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute):
-                if (
-                    child.func.attr in _MUTATING_METHODS
-                    and isinstance(child.func.value, ast.Name)
-                    and child.func.value.id in mutables
-                    and child.func.value.id not in param_names
-                ):
-                    mutations.setdefault(child.func.value.id, []).append(child.lineno)
-
+        _collect_function_mutations(node, mutables, mutations)
     return mutations
 
 

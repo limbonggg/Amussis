@@ -14,11 +14,16 @@ from amussis.intelligence.review.prepare_batches_builders import (
     build_investigation_batches as _build_investigation_batches,
 )
 from amussis.state import empty_state
+from amussis.tests.review.context._investigation_context import (
+    investigation_context,
+    peripheral_root_structure,
+)
 from amussis.tests.review.context.test_holistic_review import (
     _call_import_holistic_issues,
     _call_prepare_holistic_review,
     _make_file,
     _mock_lang,
+    _shared_batch_context_sections,
 )
 
 
@@ -160,17 +165,8 @@ class TestDimensionPromptParity:
 class TestNewInvestigationBatches:
     def test_authorization_batch_generated(self):
         """Batch for authorization_consistency appears in the dimension list."""
-        ctx = {
-            "architecture": {},
-            "coupling": {},
-            "conventions": {},
-            "errors": {"strategy_by_directory": {}},
-            "abstractions": {"util_files": []},
-            "dependencies": {},
-            "testing": {},
-            "api_surface": {},
-            "structure": {},
-            "authorization": {
+        ctx = investigation_context(
+            authorization={
                 "route_auth_coverage": {
                     "routes/admin.py": {
                         "handlers": 5,
@@ -180,7 +176,7 @@ class TestNewInvestigationBatches:
                 },
                 "service_role_usage": ["lib/supabase.ts"],
             },
-        }
+        )
         lang = _mock_lang()
 
         batches = _build_investigation_batches(ctx, lang)
@@ -193,20 +189,11 @@ class TestNewInvestigationBatches:
 
     def test_ai_debt_migration_batch_generated(self):
         """Batch for ai_generated_debt appears in the dimension list."""
-        ctx = {
-            "architecture": {},
-            "coupling": {},
-            "conventions": {},
-            "errors": {"strategy_by_directory": {}},
-            "abstractions": {"util_files": []},
-            "dependencies": {},
-            "testing": {},
-            "api_surface": {},
-            "structure": {},
-            "ai_debt_signals": {
+        ctx = investigation_context(
+            ai_debt_signals={
                 "file_signals": {"bloated.py": {"comment_ratio": 0.5}},
             },
-            "migration_signals": {
+            migration_signals={
                 "deprecated_markers": {
                     "total": 3,
                     "files": {"old_api.py": 2, "legacy.py": 1},
@@ -215,7 +202,7 @@ class TestNewInvestigationBatches:
                     {"file": "service.py", "text": "TODO: remove after migration"},
                 ],
             },
-        }
+        )
         lang = _mock_lang()
 
         batches = _build_investigation_batches(ctx, lang)
@@ -228,17 +215,8 @@ class TestNewInvestigationBatches:
 
     def test_authorization_batch_always_present(self):
         """Authorization batch is always present (one batch per dimension)."""
-        ctx = {
-            "architecture": {},
-            "coupling": {},
-            "conventions": {},
-            "errors": {"strategy_by_directory": {}},
-            "abstractions": {"util_files": []},
-            "dependencies": {},
-            "testing": {},
-            "api_surface": {},
-            "structure": {},
-            "authorization": {
+        ctx = investigation_context(
+            authorization={
                 "route_auth_coverage": {
                     "routes/admin.py": {
                         "handlers": 5,
@@ -247,7 +225,7 @@ class TestNewInvestigationBatches:
                     },
                 },
             },
-        }
+        )
         lang = _mock_lang()
 
         batches = _build_investigation_batches(ctx, lang)
@@ -257,17 +235,7 @@ class TestNewInvestigationBatches:
 
     def test_ai_debt_batch_always_present(self):
         """AI Debt batch is always present (one batch per dimension)."""
-        ctx = {
-            "architecture": {},
-            "coupling": {},
-            "conventions": {},
-            "errors": {"strategy_by_directory": {}},
-            "abstractions": {"util_files": []},
-            "dependencies": {},
-            "testing": {},
-            "api_surface": {},
-            "structure": {},
-        }
+        ctx = investigation_context()
         lang = _mock_lang()
 
         batches = _build_investigation_batches(ctx, lang)
@@ -277,42 +245,15 @@ class TestNewInvestigationBatches:
 
     def test_one_batch_per_dimension(self):
         """With full context, one batch per dimension."""
-        ctx = {
-            "architecture": {
+        ctx = investigation_context(
+            architecture={
                 "god_modules": [{"file": "core.py", "importers": 10, "excerpt": ""}],
             },
-            "coupling": {
-                "module_level_io": [
-                    {"file": "init.py", "line": 5, "code": "open('f')"}
-                ],
-            },
-            "conventions": {
-                "sibling_behavior": {
-                    "commands/": {
-                        "shared_patterns": {
-                            "compute_narrative": {"count": 6, "total": 7}
-                        },
-                        "outliers": [
-                            {"file": "cmd.py", "missing": ["compute_narrative"]}
-                        ],
-                    }
-                },
-            },
-            "errors": {
-                "strategy_by_directory": {
-                    "src/": {"try_catch": 5, "throws": 3, "returns_null": 2}
-                }
-            },
-            "abstractions": {
+            **_shared_batch_context_sections(outlier_file="cmd.py"),
+            abstractions={
                 "util_files": [{"file": "utils.py", "loc": 200, "excerpt": ""}]
             },
-            "dependencies": {
-                "existing_cycles": 1,
-                "cycle_summaries": ["cycle in graph.py"],
-            },
-            "testing": {"critical_untested": [{"file": "scoring.py", "importers": 8}]},
-            "api_surface": {"sync_async_mix": ["api.py"]},
-            "authorization": {
+            authorization={
                 "route_auth_coverage": {
                     "routes/admin.py": {
                         "handlers": 5,
@@ -321,13 +262,13 @@ class TestNewInvestigationBatches:
                     },
                 },
             },
-            "ai_debt_signals": {
+            ai_debt_signals={
                 "file_signals": {"bloated.py": {"comment_ratio": 0.5}},
             },
-            "migration_signals": {
+            migration_signals={
                 "deprecated_markers": {"total": 1, "files": {"old.py": 1}},
             },
-            "structure": {
+            structure={
                 "root_files": [
                     {
                         "file": "viz.py",
@@ -347,7 +288,7 @@ class TestNewInvestigationBatches:
                     },
                 },
             },
-        }
+        )
         lang = _mock_lang()
 
         batches = _build_investigation_batches(ctx, lang)
@@ -366,19 +307,11 @@ class TestNewInvestigationBatches:
 
     def test_each_batch_has_single_dimension(self):
         """Every batch has exactly one dimension matching its name."""
-        ctx = {
-            "architecture": {
+        ctx = investigation_context(
+            architecture={
                 "god_modules": [{"file": "core.py", "importers": 10, "excerpt": "..."}],
             },
-            "coupling": {},
-            "conventions": {},
-            "errors": {"strategy_by_directory": {}},
-            "abstractions": {"util_files": []},
-            "dependencies": {},
-            "testing": {},
-            "api_surface": {},
-            "structure": {},
-        }
+        )
         lang = _mock_lang()
 
         batches = _build_investigation_batches(ctx, lang)
@@ -486,28 +419,7 @@ class TestPackageOrganizationDimension:
 
     def test_investigation_batch_generated(self):
         """Package Organization batch is always present (one batch per dimension)."""
-        ctx = {
-            "architecture": {},
-            "coupling": {},
-            "conventions": {},
-            "errors": {"strategy_by_directory": {}},
-            "abstractions": {"util_files": []},
-            "dependencies": {},
-            "testing": {},
-            "api_surface": {},
-            "structure": {
-                "root_files": [
-                    {
-                        "file": "visualize.py",
-                        "loc": 300,
-                        "fan_in": 1,
-                        "fan_out": 3,
-                        "role": "peripheral",
-                    },
-                ],
-                "directory_profiles": {},
-            },
-        }
+        ctx = investigation_context(structure=peripheral_root_structure())
         lang = _mock_lang()
 
         batches = _build_investigation_batches(ctx, lang)
@@ -520,17 +432,7 @@ class TestPackageOrganizationDimension:
 
     def test_batch_present_even_without_structure(self):
         """Package Organization batch present even when structure context is empty."""
-        ctx = {
-            "architecture": {},
-            "coupling": {},
-            "conventions": {},
-            "errors": {"strategy_by_directory": {}},
-            "abstractions": {"util_files": []},
-            "dependencies": {},
-            "testing": {},
-            "api_surface": {},
-            "structure": {},
-        }
+        ctx = investigation_context()
         lang = _mock_lang()
 
         batches = _build_investigation_batches(ctx, lang)
@@ -539,28 +441,22 @@ class TestPackageOrganizationDimension:
         assert "package_organization" in names
 
     def test_mid_level_elegance_batch_present(self):
-        ctx = {
-            "architecture": {},
-            "coupling": {
+        ctx = investigation_context(
+            coupling={
                 "boundary_violations": [{"file": "app/orchestrator.py"}],
                 "module_level_io": [{"file": "app/handlers.py"}],
             },
-            "conventions": {},
-            "errors": {"strategy_by_directory": {}},
-            "abstractions": {
+            abstractions={
                 "util_files": [],
                 "pass_through_wrappers": [{"file": "app/facade.py"}],
                 "one_impl_interfaces": [
                     {"declared_in": ["app/protocols.py"], "implemented_in": []}
                 ],
             },
-            "dependencies": {},
-            "testing": {},
-            "api_surface": {"sync_async_mix": ["app/api.py"]},
-            "ai_debt_signals": {},
-            "migration_signals": {},
-            "structure": {},
-        }
+            api_surface={"sync_async_mix": ["app/api.py"]},
+            ai_debt_signals={},
+            migration_signals={},
+        )
         lang = _mock_lang()
 
         batches = _build_investigation_batches(ctx, lang)

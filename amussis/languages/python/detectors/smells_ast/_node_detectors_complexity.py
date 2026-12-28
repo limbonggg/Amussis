@@ -42,64 +42,98 @@ def _detect_high_cyclomatic_complexity(
     return []
 
 
-def _detect_lru_cache_mutable(
-    filepath: str,
-    node: ast.AST,
-    tree: ast.Module,
-) -> list[dict]:
-    """Flag cached functions that reference mutable module-level variables."""
-    has_cache = False
-    for dec in node.decorator_list:
-        if isinstance(dec, ast.Name) and dec.id in ("lru_cache", "cache"):
-            has_cache = True
-        elif isinstance(dec, ast.Call) and isinstance(dec.func, ast.Name):
-            if dec.func.id in ("lru_cache", "cache"):
-                has_cache = True
-        elif isinstance(dec, ast.Attribute) and dec.attr in ("lru_cache", "cache"):
-            has_cache = True
-    if not has_cache:
-        return []
+def _is_cache_decorator(dec: ast.AST) -> bool:
+    if isinstance(dec, ast.Name):
+        return dec.id in ("lru_cache", "cache")
+    if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Name):
+        return dec.func.id in ("lru_cache", "cache")
+    if isinstance(dec, ast.Attribute):
+        return dec.attr in ("lru_cache", "cache")
+    return False
 
-    param_names = {
-        arg.arg for arg in node.args.args + node.args.posonlyargs + node.args.kwonlyargs
+
+def _has_cache_decorator(node: ast.AST) -> bool:
+    return any(_is_cache_decorator(dec) for dec in node.decorator_list)
+
+
+def _cached_parameter_names(node: ast.AST) -> set[str]:
+    args = node.args
+    names = {arg.arg for arg in args.args + args.posonlyargs + args.kwonlyargs}
+    if args.vararg:
+        names.add(args.vararg.arg)
+    if args.kwarg:
+        names.add(args.kwarg.arg)
+    return names
+
+
+def _is_mutable_global_value(value: ast.expr | None) -> bool:
+    return isinstance(value, ast.List | ast.Dict | ast.Set | ast.Call)
+
+
+def _assign_target_names(stmt: ast.Assign) -> set[str]:
+    return {
+        target.id for target in stmt.targets if isinstance(target, ast.Name)
     }
-    if node.args.vararg:
-        param_names.add(node.args.vararg.arg)
-    if node.args.kwarg:
-        param_names.add(node.args.kwarg.arg)
 
-    module_mutables: set[str] = set()
+
+def _annotated_global_name(stmt: ast.stmt) -> str | None:
+    if not isinstance(stmt, ast.AnnAssign):
+        return None
+    if not isinstance(stmt.target, ast.Name) or not _is_mutable_global_value(stmt.value):
+        return None
+    return stmt.target.id
+
+
+def _statement_mutable_names(stmt: ast.stmt) -> set[str]:
+    if isinstance(stmt, ast.Assign) and _is_mutable_global_value(stmt.value):
+        return _assign_target_names(stmt)
+    annotated = _annotated_global_name(stmt)
+    return {annotated} if annotated else set()
+
+
+def _module_mutable_names(tree: ast.Module) -> set[str]:
+    names: set[str] = set()
     for stmt in tree.body:
-        if isinstance(stmt, ast.Assign):
-            for target in stmt.targets:
-                if isinstance(target, ast.Name) and isinstance(
-                    stmt.value, ast.List | ast.Dict | ast.Set | ast.Call
-                ):
-                    module_mutables.add(target.id)
-        elif (
-            isinstance(stmt, ast.AnnAssign)
-            and stmt.target
-            and isinstance(stmt.target, ast.Name)
-        ):
-            if stmt.value and isinstance(
-                stmt.value, ast.List | ast.Dict | ast.Set | ast.Call
-            ):
-                module_mutables.add(stmt.target.id)
+        names.update(_statement_mutable_names(stmt))
+    return names
 
+
+def _first_mutable_global_reference(
+    node: ast.AST,
+    module_mutables: set[str],
+    param_names: set[str],
+) -> str | None:
     for child in walk_nodes(node):
         if (
             isinstance(child, ast.Name)
             and child.id in module_mutables
             and child.id not in param_names
         ):
-            return [
-                {
-                    "file": filepath,
-                    "line": node.lineno,
-                    "content": f"@lru_cache on {node.name}() reads mutable global '{child.id}'",
-                }
-            ]
-    return []
+            return child.id
+    return None
+
+
+def _detect_lru_cache_mutable(
+    filepath: str,
+    node: ast.AST,
+    tree: ast.Module,
+) -> list[dict]:
+    """Flag cached functions that reference mutable module-level variables."""
+    if not _has_cache_decorator(node):
+        return []
+
+    param_names = _cached_parameter_names(node)
+    module_mutables = _module_mutable_names(tree)
+    mutable_name = _first_mutable_global_reference(node, module_mutables, param_names)
+    if mutable_name is None:
+        return []
+    return [
+        {
+            "file": filepath,
+            "line": node.lineno,
+            "content": f"@lru_cache on {node.name}() reads mutable global '{mutable_name}'",
+        }
+    ]
 
 
 __all__ = [

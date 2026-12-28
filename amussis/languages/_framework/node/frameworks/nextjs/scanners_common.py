@@ -112,6 +112,26 @@ def _has_use_server_directive_at_top(content: str) -> bool:
     return bool(first and _USE_SERVER_LINE_RE.match(first))
 
 
+def _scan_meaningful_line(
+    s: str, in_block_comment: bool
+) -> tuple[str | None, bool]:
+    """Analyze one non-empty line; return its candidate text and block state."""
+    if in_block_comment:
+        end = s.find("*/")
+        if end == -1:
+            return None, True
+        s = s[end + 2 :].strip()
+        in_block_comment = False
+    if s.startswith("//"):
+        return None, False
+    if s.startswith("/*"):
+        end = s.find("*/", 2)
+        if end == -1:
+            return None, True
+        s = s[end + 2 :].strip()
+    return s, False
+
+
 def _first_meaningful_line(lines: list[str]) -> str | None:
     """Return the first non-empty, non-comment-only line."""
     in_block_comment = False
@@ -119,25 +139,9 @@ def _first_meaningful_line(lines: list[str]) -> str | None:
         s = _directive_line_text(line, at_file_start=index == 0)
         if not s:
             continue
-        if in_block_comment:
-            end = s.find("*/")
-            if end == -1:
-                continue
-            s = s[end + 2 :].strip()
-            in_block_comment = False
-            if not s:
-                continue
-        if s.startswith("//"):
-            continue
-        if s.startswith("/*"):
-            end = s.find("*/", 2)
-            if end == -1:
-                in_block_comment = True
-                continue
-            s = s[end + 2 :].strip()
-            if not s:
-                continue
-        return s
+        candidate, in_block_comment = _scan_meaningful_line(s, in_block_comment)
+        if candidate:
+            return candidate
     return None
 
 
@@ -176,6 +180,28 @@ def _is_node_builtin(module: str) -> bool:
     return base in _NODE_BUILTIN_MODULES
 
 
+def _check_prologue_line(
+    stripped: str,
+    first_directive: str | None,
+    idx: int,
+) -> tuple[bool, str | None, int | None]:
+    """Process one directive-prologue line.
+
+    Returns ``(still_in_prologue, first_directive, violation_index)``.
+    """
+    if not _DIRECTIVE_LINE_RE.match(stripped):
+        return False, first_directive, None
+    if first_directive is None:
+        first_directive = stripped
+    if _USE_SERVER_LINE_RE.match(stripped) and first_directive != stripped:
+        return True, first_directive, idx
+    return True, first_directive, None
+
+
+def _is_module_level_use_server(line: str, stripped: str) -> bool:
+    return line == line.lstrip() and bool(_USE_SERVER_LINE_RE.match(stripped))
+
+
 def _find_misplaced_module_use_server_directive(content: str) -> int | None:
     """Find module-level 'use server' directives that are not first.
 
@@ -191,19 +217,16 @@ def _find_misplaced_module_use_server_directive(content: str) -> int | None:
         if not stripped:
             continue
 
-        is_directive = bool(_DIRECTIVE_LINE_RE.match(stripped))
-        is_use_server = bool(_USE_SERVER_LINE_RE.match(stripped))
-
         if in_prologue:
-            if is_directive:
-                if first_directive is None:
-                    first_directive = stripped
-                if is_use_server and first_directive != stripped:
-                    return idx
+            in_prologue, first_directive, violation = _check_prologue_line(
+                stripped, first_directive, idx
+            )
+            if violation is not None:
+                return violation
+            if in_prologue:
                 continue
-            in_prologue = False
 
-        if line == line.lstrip() and is_use_server:
+        if _is_module_level_use_server(line, stripped):
             return idx
 
     return None

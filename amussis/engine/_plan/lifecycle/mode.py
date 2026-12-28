@@ -27,9 +27,48 @@ from amussis.engine._plan.lifecycle.refresh_markers import (
     carry_forward_subjective_review,
     subjective_review_completed_for_scan,
 )
-from amussis.engine.contracts.plan_types import PlanModel
+from amussis.engine.contracts.plan_types import EpicTriageMeta, PlanModel
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine._plan.schema import live_planned_queue_ids
+
+
+def _has_triage_queue_entry(queue_order: list) -> bool:
+    return any(
+        isinstance(issue_id, str) and issue_id.startswith("triage::")
+        for issue_id in queue_order
+    )
+
+
+def _triaged_id_set(meta: EpicTriageMeta) -> set[str]:
+    return {
+        issue_id
+        for issue_id in meta.get("triaged_ids", [])
+        if isinstance(issue_id, str) and issue_id
+    }
+
+
+def _review_packet_is_open(triaged_ids: set[str], open_ids: set[str]) -> bool:
+    return bool(triaged_ids) and bool(open_ids) and open_ids <= triaged_ids
+
+
+def _is_live_issue_id(issue_id: object, live_ids: set[str]) -> bool:
+    return isinstance(issue_id, str) and issue_id in live_ids
+
+
+def _cluster_references_live_issue(cluster: object, live_ids: set[str]) -> bool:
+    if not isinstance(cluster, dict) or not cluster_is_active(cluster):
+        return False
+    issue_ids = cluster.get("issue_ids")
+    if not isinstance(issue_ids, list):
+        return False
+    return any(_is_live_issue_id(issue_id, live_ids) for issue_id in issue_ids)
+
+
+def _has_active_cluster_with_live_ids(plan: PlanModel, live_ids: set[str]) -> bool:
+    return any(
+        _cluster_references_live_issue(cluster, live_ids)
+        for cluster in coerce_mapping(plan["clusters"]).values()
+    )
 
 
 def has_live_triaged_execution_board(plan: PlanModel, state: StateModel) -> bool:
@@ -41,38 +80,17 @@ def has_live_triaged_execution_board(plan: PlanModel, state: StateModel) -> bool
         return False
     if meta.get("triage_stages"):
         return False
-
-    queue_order = coerce_sequence(plan["queue_order"])
-    if any(
-        isinstance(issue_id, str) and issue_id.startswith("triage::")
-        for issue_id in queue_order
-    ):
+    if _has_triage_queue_entry(coerce_sequence(plan["queue_order"])):
         return False
 
-    triaged_ids = {
-        issue_id
-        for issue_id in meta.get("triaged_ids", [])
-        if isinstance(issue_id, str) and issue_id
-    }
+    triaged_ids = _triaged_id_set(meta)
     open_ids = open_review_ids(state)
-    if not triaged_ids or not open_ids or not open_ids <= triaged_ids:
+    if not _review_packet_is_open(triaged_ids, open_ids):
         return False
     live_ids = triaged_ids & open_ids & live_planned_queue_ids(plan)
     if not live_ids:
         return False
-
-    clusters = coerce_mapping(plan["clusters"])
-    for cluster in clusters.values():
-        if not isinstance(cluster, dict) or not cluster_is_active(cluster):
-            continue
-        issue_ids = cluster.get("issue_ids")
-        if not isinstance(issue_ids, list):
-            continue
-        if any(
-            isinstance(issue_id, str) and issue_id in live_ids for issue_id in issue_ids
-        ):
-            return True
-    return False
+    return _has_active_cluster_with_live_ids(plan, live_ids)
 
 
 

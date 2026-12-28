@@ -16,21 +16,15 @@ Run: python -m pytest tools/arch/test_arch_timing.py -q
 
 from __future__ import annotations
 
-import os
-import subprocess
 import sys
 import time
 from pathlib import Path
 
 import pytest
 
-from amussis.tests._hermetic_state import child_sandbox_env
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from repo_root import repo_root  # noqa: E402
-
-REPO = repo_root(__file__)
+from _probe import run_python_probe
 
 COLD_START_BUDGET_MS = {
     ("-m", "amussis", "--version"): 200.0,
@@ -42,14 +36,7 @@ def _time_min(args: tuple[str, ...], runs: int = 5) -> float:
     timings = []
     for _ in range(runs):
         start = time.perf_counter()
-        proc = subprocess.run(
-            [sys.executable, *args],
-            cwd=REPO,
-            env={**os.environ, **child_sandbox_env()},
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
+        proc = run_python_probe(args)
         timings.append((time.perf_counter() - start) * 1000)
         assert proc.returncode == 0, proc.stderr[:500]
     return min(timings)
@@ -67,14 +54,7 @@ def test_import_cli_stays_lean() -> None:
         "import sys, amussis.cli;"
         "print(sum(1 for m in sys.modules if m.startswith('amussis.languages.')))"
     )
-    proc = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=REPO,
-        env={**os.environ, **child_sandbox_env()},
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    proc = run_python_probe(("-c", code))
     assert proc.returncode == 0, proc.stderr[:500]
     plugin_modules = int(proc.stdout.strip())
     assert plugin_modules < 40, (

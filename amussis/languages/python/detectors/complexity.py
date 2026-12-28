@@ -11,30 +11,37 @@ import tokenize
 from math import gcd
 
 
+def _read_param_list(content: str, start: int) -> str | None:
+    depth = 1
+    i = start
+    while i < len(content) and depth > 0:
+        ch = content[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        i += 1
+    if depth != 0:
+        return None
+    return content[start : i - 1]
+
+
+def _count_real_params(param_str: str) -> int:
+    params = [p.strip() for p in param_str.split(",") if p.strip()]
+    return len(
+        [p for p in params if p not in ("self", "cls") and not p.startswith("*")]
+    )
+
+
 def compute_max_params(content: str, lines: list[str]) -> tuple[int, str] | None:
     """Find the function with the most parameters. Returns (count, label) or None."""
     def_re = re.compile(r"def\s+\w+\s*\(", re.MULTILINE)
     max_params = 0
     for m in def_re.finditer(content):
-        depth = 1
-        start = m.end()
-        i = start
-        while i < len(content) and depth > 0:
-            ch = content[i]
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-            i += 1
-        if depth != 0:
+        param_str = _read_param_list(content, m.end())
+        if param_str is None:
             continue
-        param_str = content[start : i - 1]
-        params = [p.strip() for p in param_str.split(",") if p.strip()]
-        real_params = [
-            p for p in params if p not in ("self", "cls") and not p.startswith("*")
-        ]
-        if len(real_params) > max_params:
-            max_params = len(real_params)
+        max_params = max(max_params, _count_real_params(param_str))
     if max_params > 7:
         return max_params, f"function with {max_params} params"
     return None
@@ -92,6 +99,18 @@ def compute_nesting_depth(content: str, lines: list[str]) -> tuple[int, str] | N
     return None
 
 
+def _function_block_end(lines: list[str], start: int, fn_indent: int) -> int:
+    j = start
+    while j < len(lines):
+        if lines[j].strip() == "":
+            j += 1
+            continue
+        if len(lines[j]) - len(lines[j].lstrip()) <= fn_indent:
+            break
+        j += 1
+    return j
+
+
 def compute_long_functions(content: str, lines: list[str]) -> tuple[int, str] | None:
     """Find functions >80 LOC. Returns (longest_loc, label) or None."""
     results = []
@@ -105,22 +124,10 @@ def compute_long_functions(content: str, lines: list[str]) -> tuple[int, str] | 
             continue
 
         fn_indent = len(m.group(1))
-        fn_name = m.group(2)
-        fn_start = i
-
-        j = i + 1
-        while j < len(lines):
-            if lines[j].strip() == "":
-                j += 1
-                continue
-            line_indent = len(lines[j]) - len(lines[j].lstrip())
-            if line_indent <= fn_indent and lines[j].strip():
-                break
-            j += 1
-
-        fn_loc = j - fn_start
+        j = _function_block_end(lines, i + 1, fn_indent)
+        fn_loc = j - i
         if fn_loc > 80:
-            results.append((fn_name, fn_loc))
+            results.append((m.group(2), fn_loc))
         i = j
 
     if results:

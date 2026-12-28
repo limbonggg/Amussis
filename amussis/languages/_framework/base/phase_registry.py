@@ -23,6 +23,11 @@ from amussis.base.output.fallbacks import log_best_effort_failure
 
 logger = logging.getLogger(__name__)
 
+# Mirrors the tree-sitter package's own init-error set: a broken optional
+# dependency must degrade capability reporting, while programmer bugs in a
+# callback still surface instead of being swallowed.
+_TREESITTER_INIT_ERRORS = (ImportError, OSError, ValueError, RuntimeError)
+
 _SPEC_PHASES: dict[str, tuple[str, ...]] = {}
 
 
@@ -56,7 +61,7 @@ def registered_spec_phase_labels(spec_name: str) -> tuple[str, ...] | None:
     if labels is None and _PUBLISH is not None:
         try:
             _PUBLISH()
-        except Exception as exc:  # pragma: no cover - a broken publisher must not
+        except _TREESITTER_INIT_ERRORS as exc:  # pragma: no cover - a broken publisher must not
             log_best_effort_failure(
                 logger, "publish tree-sitter spec phase labels", exc
             )
@@ -94,7 +99,7 @@ def treesitter_extras_state() -> tuple[bool, str | None] | None:
     if state is None and _PROBE_TREESITTER is not None:
         try:
             _PROBE_TREESITTER()
-        except Exception as exc:  # pragma: no cover - a broken probe must not break reporting
+        except _TREESITTER_INIT_ERRORS as exc:  # pragma: no cover - a broken probe must not break reporting
             log_best_effort_failure(logger, "probe tree-sitter extras state", exc)
         state = _TREESITTER_EXTRAS
     return state

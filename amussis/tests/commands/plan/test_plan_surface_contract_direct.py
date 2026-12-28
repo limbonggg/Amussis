@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+from collections.abc import Callable
 from pathlib import Path
 
 from amussis.tests._import_edges import imports_from_module, offending_files
@@ -13,6 +14,39 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
+def _import_from_targets_engine_plan(node: ast.ImportFrom) -> bool:
+    module = node.module or ""
+    if module == "amussis.engine.plan":
+        return True
+    return module == "amussis.engine" and any(
+        alias.name == "plan" for alias in node.names
+    )
+
+
+def _import_has_name(node: ast.Import, module: str) -> bool:
+    for alias in node.names:
+        if alias.name == module:
+            return True
+    return False
+
+
+def _imports_facade(
+    tree: ast.AST, module: str, from_predicate: Callable[[ast.ImportFrom], bool]
+) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and from_predicate(node):
+            return True
+        if isinstance(node, ast.Import) and _import_has_name(node, module):
+            return True
+    return False
+
+
+def _imports_engine_plan_facade(tree: ast.AST) -> bool:
+    return _imports_facade(
+        tree, "amussis.engine.plan", _import_from_targets_engine_plan
+    )
+
+
 def test_app_command_modules_avoid_engine_plan_compat_facade() -> None:
     root = _repo_root()
     app_cmd_dir = root / "app" / "commands"
@@ -20,24 +54,8 @@ def test_app_command_modules_avoid_engine_plan_compat_facade() -> None:
     for path in app_cmd_dir.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         tree = ast.parse(text)
-        rel = str(path.relative_to(root))
-        has_compat_import = False
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                if (node.module or "") == "amussis.engine.plan":
-                    has_compat_import = True
-                    break
-                if (node.module or "") == "amussis.engine" and any(
-                    alias.name == "plan" for alias in node.names
-                ):
-                    has_compat_import = True
-                    break
-            elif isinstance(node, ast.Import):
-                if any(alias.name == "amussis.engine.plan" for alias in node.names):
-                    has_compat_import = True
-                    break
-        if has_compat_import:
-            offenders.append(rel)
+        if _imports_engine_plan_facade(tree):
+            offenders.append(str(path.relative_to(root)))
     assert offenders == []
 
 
@@ -57,6 +75,16 @@ def test_plan_command_modules_avoid_legacy_plan_api_hub() -> None:
     assert sorted(str(Path(path).relative_to(root)) for path in hits) == []
 
 
+def _import_from_targets_plan_queue(node: ast.ImportFrom) -> bool:
+    return (node.module or "") == "amussis.engine.plan_queue"
+
+
+def _imports_plan_queue_facade(tree: ast.AST) -> bool:
+    return _imports_facade(
+        tree, "amussis.engine.plan_queue", _import_from_targets_plan_queue
+    )
+
+
 def test_plan_command_modules_avoid_legacy_plan_queue_facade() -> None:
     root = _repo_root()
     plan_cmd_dir = root / "app" / "commands" / "plan"
@@ -64,19 +92,8 @@ def test_plan_command_modules_avoid_legacy_plan_queue_facade() -> None:
     for path in plan_cmd_dir.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         tree = ast.parse(text)
-        rel = str(path.relative_to(root))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                mod = node.module or ""
-                if mod == "amussis.engine.plan_queue":
-                    offenders.append(rel)
-                    break
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    mod = alias.name
-                    if mod == "amussis.engine.plan_queue":
-                        offenders.append(rel)
-                        break
+        if _imports_plan_queue_facade(tree):
+            offenders.append(str(path.relative_to(root)))
     assert offenders == []
 
 

@@ -13,12 +13,15 @@ import pytest
 import amussis.languages._framework.registry.discovery as discovery_mod
 import amussis.languages._framework.registry.state as registry_state
 from amussis.languages._framework.registry.discovery import load_all, raise_load_errors
+from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.registry import DETECTORS, DetectorMeta, register_detector
 from amussis.engine._scoring.policy.core import (
     DETECTOR_SCORING_POLICIES,
     DetectorScoringPolicy,
     register_scoring_policy,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @pytest.fixture(autouse=True)
@@ -44,8 +47,10 @@ def _registry_restored_on_failure():
         if not registry_state.all_keys():
             discovery_mod.reset_runtime_state()
             discovery_mod.load_all()
-    except Exception:  # teardown must never mask the test's own failure
-        pass
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        # Teardown must never mask the test's own failure; record the
+        # restore failure without letting it replace the test outcome.
+        log_best_effort_failure(logger, "restore language registry after test teardown", exc)
 
 
 def test_raise_load_errors_includes_module_name_and_exception_type(monkeypatch):

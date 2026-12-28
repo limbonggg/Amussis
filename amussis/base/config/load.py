@@ -89,6 +89,102 @@ def _load_config_json(path: Path) -> dict[str, Any]:
     return payload
 
 
+def _warn_corrupt_config(path: Path, ex: BaseException, *, emit: bool) -> None:
+    if not emit:
+        return
+    logger.warning(
+        "Config file load failed for %s and backup recovery was unavailable. "
+        "Falling back to defaults: %s",
+        path,
+        ex,
+    )
+    print(f"  ⚠ Config file corrupted ({ex}). Using defaults.", file=sys.stderr)
+
+
+def _load_backup_payload(
+    path: Path,
+    backup: Path,
+    ex: BaseException,
+    *,
+    emit: bool,
+) -> dict[str, Any] | None:
+    if not backup.exists():
+        return None
+    if emit:
+        logger.warning(
+            "Primary config load failed for %s; attempting backup %s: %s",
+            path,
+            backup,
+            ex,
+        )
+    try:
+        backup_payload = _load_config_json(backup)
+    except JSON_PARSE_EXCEPTIONS as backup_ex:
+        if emit:
+            logger.warning(
+                "Backup config load failed from %s after corruption in %s: %s",
+                backup,
+                path,
+                backup_ex,
+            )
+            logger.debug(
+                "Backup config load failed from %s: %s",
+                backup,
+                backup_ex,
+            )
+        return None
+    if emit:
+        logger.warning(
+            "Recovered config from backup %s after primary load failure at %s",
+            backup,
+            path,
+        )
+        print(
+            f"  ⚠ Config file corrupted ({ex}), loaded from backup.",
+            file=sys.stderr,
+        )
+    return backup_payload
+
+
+def _preserve_corrupt_config(path: Path, ex: BaseException) -> None:
+    if isinstance(ex, DocumentTooLargeError):
+        # The cap refused the bytes; copying them aside would read
+        # the same oversize file whole. Leave it in place instead.
+        logger.warning(
+            "Config file %s exceeds the %s-byte read cap;"
+            " not preserving a quarantine copy",
+            path,
+            DOCUMENT_MAX_BYTES,
+        )
+        return
+    try:
+        preserved = quarantine_copy(path)
+        logger.debug("Preserved corrupted config bytes at %s", preserved)
+    except OSError as quarantine_ex:
+        logger.debug(
+            "Failed to preserve corrupted config file %s: %s",
+            path,
+            quarantine_ex,
+        )
+
+
+def _handle_corrupt_config(
+    path: Path, ex: BaseException, *, read_only: bool
+) -> dict[str, Any]:
+    warned = _corrupt_config_cache_key(path)
+    emit = warned not in _CORRUPT_CONFIG_WARNED
+    if emit:
+        _CORRUPT_CONFIG_WARNED.add(warned)
+    backup = path.with_suffix(".json.bak")
+    backup_payload = _load_backup_payload(path, backup, ex, emit=emit)
+    if backup_payload is not None:
+        return backup_payload
+    _warn_corrupt_config(path, ex, emit=emit)
+    if not read_only:
+        _preserve_corrupt_config(path, ex)
+    return {}
+
+
 def _load_config_payload(
     path: Path,
     *,
@@ -101,77 +197,10 @@ def _load_config_payload(
         try:
             payload = _load_config_json(path)
         except JSON_PARSE_EXCEPTIONS as ex:
-            warned = _corrupt_config_cache_key(path)
-            emit = warned not in _CORRUPT_CONFIG_WARNED
-            if emit:
-                _CORRUPT_CONFIG_WARNED.add(warned)
-            backup = path.with_suffix(".json.bak")
-            if backup.exists():
-                if emit:
-                    logger.warning(
-                        "Primary config load failed for %s; attempting backup %s: %s",
-                        path,
-                        backup,
-                        ex,
-                    )
-                try:
-                    backup_payload = _load_config_json(backup)
-                    if emit:
-                        logger.warning(
-                            "Recovered config from backup %s after primary load failure at %s",
-                            backup,
-                            path,
-                        )
-                        print(
-                            f"  ⚠ Config file corrupted ({ex}), loaded from backup.",
-                            file=sys.stderr,
-                        )
-                    return backup_payload
-                except JSON_PARSE_EXCEPTIONS as backup_ex:
-                    if emit:
-                        logger.warning(
-                            "Backup config load failed from %s after corruption in %s: %s",
-                            backup,
-                            path,
-                            backup_ex,
-                        )
-                        logger.debug(
-                            "Backup config load failed from %s: %s",
-                            backup,
-                            backup_ex,
-                        )
-            if emit:
-                logger.warning(
-                    "Config file load failed for %s and backup recovery was unavailable. "
-                    "Falling back to defaults: %s",
-                    path,
-                    ex,
-                )
-                print(f"  ⚠ Config file corrupted ({ex}). Using defaults.", file=sys.stderr)
-            if not read_only and isinstance(ex, DocumentTooLargeError):
-                # The cap refused the bytes; copying them aside would read
-                # the same oversize file whole. Leave it in place instead.
-                logger.warning(
-                    "Config file %s exceeds the %s-byte read cap;"
-                    " not preserving a quarantine copy",
-                    path,
-                    DOCUMENT_MAX_BYTES,
-                )
-            elif not read_only:
-                try:
-                    preserved = quarantine_copy(path)
-                    logger.debug("Preserved corrupted config bytes at %s", preserved)
-                except OSError as quarantine_ex:
-                    logger.debug(
-                        "Failed to preserve corrupted config file %s: %s",
-                        path,
-                        quarantine_ex,
-                    )
-            return {}
-        else:
-            if strip_config_fn is not None:
-                _strip_embedded_impl(path, strip_config_fn)
-            return payload
+            return _handle_corrupt_config(path, ex, read_only=read_only)
+        if strip_config_fn is not None:
+            _strip_embedded_impl(path, strip_config_fn)
+        return payload
     if read_only:
         # In-memory migration only: a read-only caller must not create
         # config.json or strip the embedded blocks it reads.

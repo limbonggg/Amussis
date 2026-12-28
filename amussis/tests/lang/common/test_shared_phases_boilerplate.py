@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import concurrent.futures
-import json
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +13,6 @@ import amussis.languages._framework.base.shared_phases_review as review_mod
 import amussis.languages._framework.base.shared_phases_cache as cache_mod
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.engine.contracts.zones import FileZoneMap, Zone
-from amussis.engine.detectors import jscpd_adapter
 from amussis.engine.scan import _build_zone_map
 from amussis.languages._framework.base.shared_phases_helpers import (
     _boilerplate_zone_key,
@@ -24,6 +21,7 @@ from amussis.languages._framework.base.shared_phases_helpers import (
 from amussis.languages._framework.registry.resolution import get_lang
 from amussis.languages._framework.runtime_support.runtime import make_lang_run
 from amussis.languages.python._zones import PY_ZONE_RULES
+from amussis.tests._jscpd_test_support import install_fake_jscpd, write_jscpd_report
 
 _DUP_BODY = "def helper(x):\n    y = x + 1\n    z = y * 2\n    return z\n"
 
@@ -160,12 +158,9 @@ def fake_jscpd(monkeypatch):
         def _run(cmd, *, timeout, env=None):
             del timeout
             calls["count"] += 1
-            output = Path(cmd[cmd.index("--output") + 1])
-            (output / "jscpd-report.json").write_text(json.dumps(report))
-            return subprocess.CompletedProcess(cmd, 0, "", "")
+            return write_jscpd_report(cmd, report)
 
-        monkeypatch.setattr(jscpd_adapter, "_resolve_jscpd_command", lambda *_a, **_k: ["jscpd"])
-        monkeypatch.setattr(jscpd_adapter, "_run_jscpd_command", _run)
+        install_fake_jscpd(monkeypatch, _run)
         return calls
 
     return _install

@@ -6,7 +6,6 @@ import argparse
 import logging
 from datetime import UTC
 from datetime import datetime as _dt
-
 from amussis.app.commands.helpers.guardrails import (
     print_triage_guardrail_info,
     print_triage_state_line,
@@ -17,6 +16,7 @@ from amussis.app.commands.helpers.score_update import (
     score_evidence_qualifiers,
 )
 from amussis.app.commands.helpers.queue_progress import (
+    QueueBreakdown,
     ScoreDisplayMode,
     format_queue_block,
     get_plan_start_strict,
@@ -31,9 +31,10 @@ from amussis.app.output import dimensions as reporting_dimensions_mod
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
+from amussis.base.log_fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_tool_staleness
-from amussis.engine.work_queue import queue_context
+from amussis.engine.work_queue import QueueContext, queue_context
 from amussis.engine.plan_state import load_plan
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
 from amussis.intelligence.narrative.signals import count_blocking_open, scoped_issues
@@ -149,6 +150,69 @@ def _print_review_staleness(state: StateModel, config: ConfigView) -> None:
     print(colorize(f"  Review staleness: {label}", "dim"))
 
 
+def _safe_queue_breakdown(
+    state: StateModel, plan: dict, ctx: object | None
+) -> QueueBreakdown | None:
+    try:
+        return plan_aware_queue_breakdown(
+            state, plan, context=ctx, focus=(plan or {}).get("active_cluster")
+        )
+    except PLAN_LOAD_EXCEPTIONS as exc:
+        _logger.debug("Plan-aware queue count failed: %s", exc)
+        return None
+
+
+def _print_score_sparkline() -> None:
+    try:
+        from amussis.app.commands.status.sparkline import (
+            extract_strict_trend,
+            format_sparkline,
+        )
+        from amussis.state_ops import load_progression
+
+        spark = format_sparkline(extract_strict_trend(load_progression()))
+        if spark:
+            print(colorize(f"  {spark}", "dim"))
+    except (ImportError, OSError, ValueError) as exc:
+        log_best_effort_failure(_logger, "render the score sparkline", exc)
+
+
+def _print_live_score_section(
+    *,
+    state: StateModel,
+    scores: ScoreSnapshot,
+    plan: dict,
+    target_strict_score: float | None,
+    blocking_open: int,
+    breakdown: QueueBreakdown | None,
+    plan_start_strict: float | None,
+    phase_transition: bool,
+) -> None:
+    for line, style in score_summary_lines(
+        overall_score=scores.overall,
+        objective_score=scores.objective,
+        strict_score=scores.strict,
+        verified_strict_score=scores.verified,
+        target_strict=target_strict_score,
+        score_confidence_reduced=is_score_confidence_reduced(state),
+        blocking_open=blocking_open,
+        evidence_qualifiers=score_evidence_qualifiers(state),
+    ):
+        print(colorize(line, style))
+    _print_score_sparkline()
+    if breakdown is not None and breakdown.queue_total > 0:
+        block = format_queue_block(breakdown)
+        for text, style in block:
+            print(colorize(text, style))
+    if phase_transition and breakdown is not None:
+        print_objective_drained_banner(
+            plan_start_strict,
+            breakdown.queue_total,
+            breakdown,
+            frozen_qualification=plan_start_qualification(plan),
+        )
+
+
 def print_score_section(
     state: StateModel,
     scores: ScoreSnapshot,
@@ -161,13 +225,7 @@ def print_score_section(
     if blocking_open is None:
         blocking_open = count_blocking_open(scoped_issues(state))
     plan_start_strict = get_plan_start_strict(plan)
-    breakdown = None
-    try:
-        breakdown = plan_aware_queue_breakdown(
-            state, plan, context=ctx, focus=(plan or {}).get("active_cluster")
-        )
-    except PLAN_LOAD_EXCEPTIONS as exc:
-        _logger.debug("Plan-aware queue count failed: %s", exc)
+    breakdown = _safe_queue_breakdown(state, plan, ctx)
 
     mode = score_display_mode(breakdown, plan_start_strict)
     if mode is ScoreDisplayMode.FROZEN:
@@ -178,41 +236,91 @@ def print_score_section(
             frozen_qualification=plan_start_qualification(plan),
         )
     else:
-        for line, style in score_summary_lines(
+        _print_live_score_section(
+            state=state,
+            scores=scores,
+            plan=plan,
+            target_strict_score=target_strict_score,
+            blocking_open=blocking_open,
+            breakdown=breakdown,
+            plan_start_strict=plan_start_strict,
+            phase_transition=mode is ScoreDisplayMode.PHASE_TRANSITION,
+        )
+    return breakdown
+
+
+def _render_status_details(
+    *,
+    state: dict,
+    config: ConfigView,
+    dim_scores: dict,
+    by_tier: dict,
+    queue_ctx: QueueContext,
+    narrative: dict,
+    ignores: list[str],
+    suppression: dict,
+    plan: dict,
+    active_plan: dict | None,
+    target_strict_score: float,
+) -> None:
+    objective_backlog = queue_ctx.snapshot.objective_in_scope_count
+    _show_status_progress(
+        state=state,
+        dim_scores=dim_scores,
+        by_tier=by_tier,
+        objective_backlog=objective_backlog,
+        plan=active_plan,
+        target_strict_score=target_strict_score,
+    )
+    show_review_summary(state)
+    show_structural_areas(state)
+    try:
+        render_uncommitted_reminder(active_plan)
+    except PLAN_LOAD_EXCEPTIONS:
+        _logger.debug("commit tracking reminder skipped", exc_info=True)
+    show_agent_plan(narrative, plan=active_plan)
+    print_triage_state_line(plan=plan, state=state)
+    if narrative.get("headline"):
+        print(colorize(f"  -> {narrative['headline']}", "cyan"))
+        print()
+    if ignores:
+        show_ignore_summary(ignores, suppression)
+    _print_review_staleness(state, config)
+    print()
+
+
+def _write_status_query(
+    *,
+    state: dict,
+    stats: dict,
+    by_tier: dict,
+    dim_scores: dict,
+    scorecard_dims: list[dict],
+    subjective_measures: list[dict],
+    suppression: dict,
+    narrative: dict,
+    ignores: list[str],
+    scores: ScoreSnapshot,
+    active_plan: dict | None,
+) -> None:
+    write_status_query(
+        StatusQueryRequest(
+            state=state,
+            stats=stats,
+            by_tier=by_tier,
+            dim_scores=dim_scores,
+            scorecard_dims=scorecard_dims,
+            subjective_measures=subjective_measures,
+            suppression=suppression,
+            narrative=narrative,
+            ignores=ignores,
             overall_score=scores.overall,
             objective_score=scores.objective,
             strict_score=scores.strict,
             verified_strict_score=scores.verified,
-            target_strict=target_strict_score,
-            score_confidence_reduced=is_score_confidence_reduced(state),
-            blocking_open=blocking_open,
-            evidence_qualifiers=score_evidence_qualifiers(state),
-        ):
-            print(colorize(line, style))
-        try:
-            from amussis.app.commands.status.sparkline import (
-                extract_strict_trend,
-                format_sparkline,
-            )
-            from amussis.state_ops import load_progression
-
-            spark = format_sparkline(extract_strict_trend(load_progression()))
-            if spark:
-                print(colorize(f"  {spark}", "dim"))
-        except Exception:
-            _logger.debug("Sparkline rendering failed", exc_info=True)
-        if breakdown is not None and breakdown.queue_total > 0:
-            block = format_queue_block(breakdown)
-            for text, style in block:
-                print(colorize(text, style))
-        if mode is ScoreDisplayMode.PHASE_TRANSITION:
-            print_objective_drained_banner(
-                plan_start_strict,
-                breakdown.queue_total,
-                breakdown,
-                frozen_qualification=plan_start_qualification(plan),
-            )
-    return breakdown
+            plan=active_plan,
+        )
+    )
 
 
 def render_terminal_status(
@@ -247,62 +355,37 @@ def render_terminal_status(
     active_plan = _active_plan(plan)
 
     print_triage_guardrail_info(plan=plan, state=state)
-
     print_score_section(
         state, scores, plan, target_strict_score, queue_ctx, blocking_open=blocking_open
     )
     print_scan_metrics(state)
     print_open_scope_breakdown(state)
     print_scan_completeness(state)
-
-    objective_backlog = queue_ctx.snapshot.objective_in_scope_count
-    _show_status_progress(
+    _render_status_details(
         state=state,
+        config=config,
         dim_scores=dim_scores,
         by_tier=by_tier,
-        objective_backlog=objective_backlog,
-        plan=active_plan,
+        queue_ctx=queue_ctx,
+        narrative=narrative,
+        ignores=ignores,
+        suppression=suppression,
+        plan=plan,
+        active_plan=active_plan,
         target_strict_score=target_strict_score,
     )
-
-    show_review_summary(state)
-    show_structural_areas(state)
-
-    try:
-        render_uncommitted_reminder(active_plan)
-    except PLAN_LOAD_EXCEPTIONS:
-        _logger.debug("commit tracking reminder skipped", exc_info=True)
-
-    show_agent_plan(narrative, plan=active_plan)
-    print_triage_state_line(plan=plan, state=state)
-
-    if narrative.get("headline"):
-        print(colorize(f"  -> {narrative['headline']}", "cyan"))
-        print()
-
-    if ignores:
-        show_ignore_summary(ignores, suppression)
-
-    _print_review_staleness(state, config)
-    print()
-
-    write_status_query(
-        StatusQueryRequest(
-            state=state,
-            stats=stats,
-            by_tier=by_tier,
-            dim_scores=dim_scores,
-            scorecard_dims=scorecard_dims,
-            subjective_measures=subjective_measures,
-            suppression=suppression,
-            narrative=narrative,
-            ignores=ignores,
-            overall_score=scores.overall,
-            objective_score=scores.objective,
-            strict_score=scores.strict,
-            verified_strict_score=scores.verified,
-            plan=active_plan,
-        )
+    _write_status_query(
+        state=state,
+        stats=stats,
+        by_tier=by_tier,
+        dim_scores=dim_scores,
+        scorecard_dims=scorecard_dims,
+        subjective_measures=subjective_measures,
+        suppression=suppression,
+        narrative=narrative,
+        ignores=ignores,
+        scores=scores,
+        active_plan=active_plan,
     )
 
 

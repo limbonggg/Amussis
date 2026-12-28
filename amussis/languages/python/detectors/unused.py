@@ -11,7 +11,7 @@ from amussis.base.discovery.source import collect_exclude_dirs as _collect_exclu
 from amussis.base.discovery.source import find_py_files
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exec_resolution import UnsafeToolInvocationError, resolve_tool_path
-from amussis.base.process_runner import run_bounded
+from amussis.base.process_runner import BoundedCompletedProcess, run_bounded
 from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.languages._framework.generic_parts.tool_exclusions import (
     drop_excluded_entries,
@@ -91,6 +91,35 @@ _PYFLAKES_UNUSED_VARIABLE_RE = re.compile(
 )
 
 
+def _pyflakes_import_entry(line: str, category: str) -> dict | None:
+    match = _PYFLAKES_UNUSED_IMPORT_RE.match(line)
+    if match is None or category not in ("all", "imports"):
+        return None
+    filepath = match.group("path")
+    if filepath.endswith("__init__.py"):
+        return None
+    return {
+        "file": filepath,
+        "line": int(match.group("line")),
+        "col": int(match.group("col") or 0),
+        "name": match.group("name"),
+        "category": "imports",
+    }
+
+
+def _pyflakes_variable_entry(line: str, category: str) -> dict | None:
+    match = _PYFLAKES_UNUSED_VARIABLE_RE.match(line)
+    if match is None or category not in ("all", "vars"):
+        return None
+    return {
+        "file": match.group("path"),
+        "line": int(match.group("line")),
+        "col": int(match.group("col") or 0),
+        "name": match.group("name"),
+        "category": "vars",
+    }
+
+
 def _parse_pyflakes_lines(
     lines: list[str],
     *,
@@ -102,37 +131,13 @@ def _parse_pyflakes_lines(
     redefinition, a syntax error) matches neither pattern, so a completed run
     that found only those stays a clean result rather than a refusal.
     """
-    entries = []
+    entries: list[dict] = []
     for line in lines:
-        import_match = _PYFLAKES_UNUSED_IMPORT_RE.match(line)
-        if import_match is not None:
-            if category not in ("all", "imports"):
-                continue
-            filepath = import_match.group("path")
-            if filepath.endswith("__init__.py"):
-                continue
-            entries.append(
-                {
-                    "file": filepath,
-                    "line": int(import_match.group("line")),
-                    "col": int(import_match.group("col") or 0),
-                    "name": import_match.group("name"),
-                    "category": "imports",
-                }
-            )
-            continue
-
-        var_match = _PYFLAKES_UNUSED_VARIABLE_RE.match(line)
-        if var_match is not None and category in ("all", "vars"):
-            entries.append(
-                {
-                    "file": var_match.group("path"),
-                    "line": int(var_match.group("line")),
-                    "col": int(var_match.group("col") or 0),
-                    "name": var_match.group("name"),
-                    "category": "vars",
-                }
-            )
+        entry = _pyflakes_import_entry(line, category)
+        if entry is None:
+            entry = _pyflakes_variable_entry(line, category)
+        if entry is not None:
+            entries.append(entry)
     return entries
 
 
@@ -249,6 +254,61 @@ def _try_ruff(path: Path, category: str) -> list[dict] | None:
     return _parse_ruff_diagnostics(report.diagnostics, category=category)
 
 
+def _pyflakes_unavailable() -> bool:
+    if importlib.util.find_spec("pyflakes") is None:
+        return True
+    return tool_execution_refusal(PYFLAKES_CAPABILITIES) is not None
+
+
+def _run_pyflakes_process(path: Path) -> BoundedCompletedProcess[str] | None:
+    try:
+        return run_bounded(
+            [*python_module_launcher("pyflakes"), str(path)],
+            capture_output=True,
+            text=True,
+            cwd=get_project_root(),
+            timeout=60,
+            scan_root=get_project_root(),
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, UnsafeToolInvocationError):
+        return None
+
+
+def _pyflakes_truncated(result: BoundedCompletedProcess[str]) -> bool:
+    return (
+        getattr(result, "output_truncated", False) is True
+        or getattr(result, "stderr_truncated", False) is True
+        or getattr(result, "truncated", False) is True
+    )
+
+
+def _pyflakes_launch_failed(stderr: str) -> bool:
+    return any(
+        marker in stderr
+        for marker in (
+            "No module named pyflakes",
+            "ModuleNotFoundError",
+            "ImportError",
+            "Traceback (most recent call last)",
+        )
+    )
+
+
+def _pyflakes_output(result: BoundedCompletedProcess[str]) -> str | None:
+    if result.returncode not in (0, 1):
+        return None
+    if _pyflakes_truncated(result):
+        return None
+    stdout = result.stdout or ""
+    stderr = result.stderr or ""
+    if _pyflakes_launch_failed(stderr):
+        return None
+    output = stdout + stderr
+    if result.returncode == 1 and not output.strip():
+        return None
+    return output
+
+
 def _try_pyflakes(path: Path, category: str) -> list[dict] | None:
     """Fallback: try pyflakes for unused detection.
 
@@ -264,44 +324,12 @@ def _try_pyflakes(path: Path, category: str) -> list[dict] | None:
     tree. A capture truncated at the shared runner's cap is likewise a
     refusal: its prefix is not the full report.
     """
-    if importlib.util.find_spec("pyflakes") is None:
+    if _pyflakes_unavailable():
         return None
-    if tool_execution_refusal(PYFLAKES_CAPABILITIES) is not None:
+    result = _run_pyflakes_process(path)
+    if result is None:
         return None
-    try:
-        result = run_bounded(
-            [*python_module_launcher("pyflakes"), str(path)],
-            capture_output=True,
-            text=True,
-            cwd=get_project_root(),
-            timeout=60,
-            scan_root=get_project_root(),
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired, UnsafeToolInvocationError):
-        return None
-    if result.returncode not in (0, 1):
-        return None
-    if (
-        getattr(result, "output_truncated", False) is True
-        or getattr(result, "stderr_truncated", False) is True
-        or getattr(result, "truncated", False) is True
-    ):
-        return None
-
-    stdout = result.stdout or ""
-    stderr = result.stderr or ""
-    launch_failed = any(
-        marker in stderr
-        for marker in (
-            "No module named pyflakes",
-            "ModuleNotFoundError",
-            "ImportError",
-            "Traceback (most recent call last)",
-        )
-    )
-    if launch_failed:
-        return None
-    output = stdout + stderr
-    if result.returncode == 1 and not output.strip():
+    output = _pyflakes_output(result)
+    if output is None:
         return None
     return _parse_pyflakes_lines(output.splitlines(), category=category)

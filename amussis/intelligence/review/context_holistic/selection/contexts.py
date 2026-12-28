@@ -20,10 +20,18 @@ from amussis.intelligence.review._context.patterns import (
 from amussis.intelligence.review._context.patterns import (
     extract_imported_names as _extract_imported_names,
 )
-from amussis.intelligence.review.context import dep_graph_lookup, file_excerpt, importer_count
+from amussis.intelligence.review.context import dep_graph_lookup, importer_count
 
 if TYPE_CHECKING:
     from amussis.languages.framework import LangRuntimeContract
+
+
+def _excerpt_from_content(content: str, *, max_lines: int = 30) -> str:
+    """Return a short leading excerpt from already-read file content."""
+    lines = content.splitlines(keepends=True)
+    if len(lines) <= max_lines:
+        return content
+    return "".join(lines[:max_lines]) + f"\n... ({len(lines) - max_lines} more lines)"
 
 
 def architecture_context(lang: LangRuntimeContract, file_contents: dict[str, str]) -> dict[str, Any]:
@@ -37,8 +45,20 @@ def architecture_context(lang: LangRuntimeContract, file_contents: dict[str, str
         if entry_importer_count > 0:
             importer_counts[rel_to_project(filepath)] = entry_importer_count
     top_imported = sorted(importer_counts.items(), key=lambda item: -item[1])[:10]
+    contents_by_rel = {
+        rel_to_project(filepath): content
+        for filepath, content in file_contents.items()
+    }
     arch["god_modules"] = [
-        {"file": filepath, "importers": count, "excerpt": file_excerpt(filepath) or ""}
+        {
+            "file": filepath,
+            "importers": count,
+            "excerpt": (
+                _excerpt_from_content(contents_by_rel[filepath])
+                if filepath in contents_by_rel
+                else ""
+            ),
+        }
         for filepath, count in top_imported
         if count >= 5
     ]

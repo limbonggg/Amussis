@@ -57,6 +57,13 @@ def _fake_args(**overrides) -> argparse.Namespace:
     return argparse.Namespace(**defaults)
 
 
+def _patch_cluster_update(monkeypatch, plan: dict) -> None:
+    """Stub the plan I/O seams used by ``plan cluster update``."""
+    monkeypatch.setattr(cluster_update_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(cluster_update_mod, "save_plan", lambda p: None)
+    monkeypatch.setattr(cluster_update_mod, "append_log_entry", lambda *a, **kw: None)
+
+
 class TestPatternHints:
     def test_cluster_add_no_match_shows_hints(self, monkeypatch, capsys):
         """When no issues match, pattern format hints are shown."""
@@ -166,9 +173,7 @@ class TestStepCountFeedback:
             "description": "test",
         }
 
-        monkeypatch.setattr(cluster_update_mod, "load_plan", lambda: plan)
-        monkeypatch.setattr(cluster_update_mod, "save_plan", lambda p: None)
-        monkeypatch.setattr(cluster_update_mod, "append_log_entry", lambda *a, **kw: None)
+        _patch_cluster_update(monkeypatch, plan)
 
         args = _fake_args(
             cluster_name="my-cluster",
@@ -189,9 +194,7 @@ class TestStepCountFeedback:
             "action_steps": [{"title": "existing"}],
         }
 
-        monkeypatch.setattr(cluster_update_mod, "load_plan", lambda: plan)
-        monkeypatch.setattr(cluster_update_mod, "save_plan", lambda p: None)
-        monkeypatch.setattr(cluster_update_mod, "append_log_entry", lambda *a, **kw: None)
+        _patch_cluster_update(monkeypatch, plan)
 
         args = _fake_args(cluster_name="my-cluster", add_step="New step", detail="Some detail")
         cluster_mod._cmd_cluster_update(args)
@@ -239,9 +242,7 @@ class TestStepDisplayNumbering:
             "description": "test",
         }
 
-        monkeypatch.setattr(cluster_update_mod, "load_plan", lambda: plan)
-        monkeypatch.setattr(cluster_update_mod, "save_plan", lambda p: None)
-        monkeypatch.setattr(cluster_update_mod, "append_log_entry", lambda *a, **kw: None)
+        _patch_cluster_update(monkeypatch, plan)
 
         args = _fake_args(
             cluster_name="my-cluster",

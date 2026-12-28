@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+from collections.abc import Iterable
 
 from amussis.state_ops import match_issues
 from amussis.engine.work_queue import QueueBuildOptions, build_work_queue
@@ -65,6 +66,78 @@ def _queue_pattern_matches(queue_ids: set[str], pattern: str) -> list[str]:
     return sorted(set(matches))
 
 
+def _append_matches(
+    issue_ids: Iterable[str], seen: set[str], result: list[str]
+) -> None:
+    for issue_id in issue_ids:
+        _append_unique(issue_id, seen, result)
+
+
+def _append_issue_matches(
+    matches: list[dict], seen: set[str], result: list[str]
+) -> bool:
+    if not matches:
+        return False
+    _append_matches((issue["id"] for issue in matches), seen, result)
+    return True
+
+
+def _resolve_direct_pattern(
+    state: StateModel,
+    pattern: str,
+    matches: list[dict],
+    plan_ids: set[str],
+    seen: set[str],
+    result: list[str],
+) -> bool:
+    if pattern in plan_ids and pattern not in state["work_items"]:
+        _append_unique(pattern, seen, result)
+        return True
+    if _append_issue_matches(matches, seen, result):
+        return True
+    if pattern in plan_ids:
+        _append_unique(pattern, seen, result)
+        return True
+    return pattern in state["work_items"]
+
+
+def _resolve_from_plan_or_queue(
+    state: StateModel,
+    pattern: str,
+    *,
+    plan: PlanModel | None,
+    plan_ids: set[str],
+    queue_ids: set[str] | None,
+    seen: set[str],
+    result: list[str],
+) -> tuple[set[str] | None, bool]:
+    plan_matches = _queue_pattern_matches(plan_ids, pattern)
+    if plan_matches:
+        _append_matches(plan_matches, seen, result)
+        return queue_ids, True
+    if queue_ids is None:
+        queue_ids = _collect_queue_ids(state, plan)
+    queue_matches = _queue_pattern_matches(queue_ids, pattern)
+    if queue_matches:
+        _append_matches(queue_matches, seen, result)
+        return queue_ids, True
+    return queue_ids, False
+
+
+def _append_cluster_matches(
+    plan: PlanModel | None,
+    pattern: str,
+    seen: set[str],
+    result: list[str],
+) -> None:
+    if plan is None:
+        return
+    clusters = coerce_mapping(plan.get("clusters"))
+    if pattern not in clusters:
+        return
+    _append_matches(cluster_issue_ids(clusters[pattern]), seen, result)
+
+
 def _resolve_single_pattern(
     state: StateModel,
     pattern: str,
@@ -77,38 +150,20 @@ def _resolve_single_pattern(
     status_filter: str,
 ) -> set[str] | None:
     matches = match_issues(state, pattern, status_filter=status_filter)
-    if pattern in plan_ids and pattern not in state["work_items"]:
-        _append_unique(pattern, seen, result)
+    if _resolve_direct_pattern(state, pattern, matches, plan_ids, seen, result):
         return queue_ids
-    if matches:
-        for issue in matches:
-            _append_unique(issue["id"], seen, result)
+    queue_ids, matched = _resolve_from_plan_or_queue(
+        state,
+        pattern,
+        plan=plan,
+        plan_ids=plan_ids,
+        queue_ids=queue_ids,
+        seen=seen,
+        result=result,
+    )
+    if matched:
         return queue_ids
-
-    if pattern in plan_ids:
-        _append_unique(pattern, seen, result)
-        return queue_ids
-
-    if pattern in state["work_items"]:
-        return queue_ids
-
-    plan_matches = _queue_pattern_matches(plan_ids, pattern)
-    if plan_matches:
-        for issue_id in plan_matches:
-            _append_unique(issue_id, seen, result)
-        return queue_ids
-
-    if queue_ids is None:
-        queue_ids = _collect_queue_ids(state, plan)
-    queue_matches = _queue_pattern_matches(queue_ids, pattern)
-    if queue_matches:
-        for issue_id in queue_matches:
-            _append_unique(issue_id, seen, result)
-        return queue_ids
-
-    if plan is not None and pattern in coerce_mapping(plan.get("clusters")):
-        for issue_id in cluster_issue_ids(plan["clusters"][pattern]):
-            _append_unique(issue_id, seen, result)
+    _append_cluster_matches(plan, pattern, seen, result)
     return queue_ids
 
 

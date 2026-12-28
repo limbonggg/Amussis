@@ -235,6 +235,72 @@ def _encoded_literal(text: str) -> tuple[int, str] | None:
     return None
 
 
+def _registered_asset_findings(
+    path: str,
+    data: bytes,
+    label: str,
+    allowlist: dict[str, str],
+) -> list[Finding]:
+    digest = hashlib.sha256(data).hexdigest()
+    registered = allowlist.get(path)
+    if registered is None:
+        return [
+            Finding(
+                path,
+                f"{label} is not registered in {ALLOWLIST_PATH} "
+                f"(sha256 {digest[:12]}...)",
+            )
+        ]
+    if registered != digest:
+        return [
+            Finding(
+                path,
+                f"changed {label} no longer matches the registered sha256 "
+                f"(registered {registered[:12]}..., now {digest[:12]}...)",
+            )
+        ]
+    size = len(data)
+    if size > MAX_ASSET_BYTES:
+        return [
+            Finding(
+                path,
+                f"registered asset is {size} bytes, above the {MAX_ASSET_BYTES} byte cap",
+            )
+        ]
+    return []
+
+
+def _binary_findings(
+    path: str, data: bytes, allowlist: dict[str, str]
+) -> list[Finding]:
+    signature = _signature(data)
+    label = signature[0] if signature is not None else "binary content"
+    if signature is not None and not signature[1]:
+        return [
+            Finding(
+                path,
+                f"{label} is never accepted, whatever the allowlist says",
+            )
+        ]
+    return _registered_asset_findings(path, data, label, allowlist)
+
+
+def _text_findings(path: str, data: bytes) -> list[Finding]:
+    size = len(data)
+    if size > MAX_TEXT_BYTES:
+        return [
+            Finding(
+                path,
+                f"text file is {size} bytes, above the {MAX_TEXT_BYTES} byte cap",
+            )
+        ]
+    literal = _encoded_literal(data.decode("utf-8"))
+    if literal is None:
+        return []
+    line, kind = literal
+    return [Finding(path, f"oversized {kind}", line=line)]
+
+
 def check_file(
     path: str,
     data: bytes,
@@ -250,56 +316,11 @@ def check_file(
     if blocked is not None:
         return [Finding(path, f"{Path(path).suffix.lower()} is a {blocked}; never accepted")]
 
-    size = len(data)
     # NUL anywhere, not just the sampled prefix: NUL is valid UTF-8, so the
     # decode check alone would call a late-NUL payload text.
-    is_text = b"\0" not in data and _decodes_as_utf8(data)
-
-    if not is_text:
-        signature = _signature(data)
-        label = signature[0] if signature is not None else "binary content"
-        if signature is not None and not signature[1]:
-            return [
-                Finding(
-                    path,
-                    f"{label} is never accepted, whatever the allowlist says",
-                )
-            ]
-        digest = hashlib.sha256(data).hexdigest()
-        registered = allowlist.get(path)
-        if registered is not None and registered == digest:
-            if size > MAX_ASSET_BYTES:
-                return [
-                    Finding(
-                        path,
-                        f"registered asset is {size} bytes, above the {MAX_ASSET_BYTES} byte cap",
-                    )
-                ]
-            return []
-        if registered is not None:
-            return [
-                Finding(
-                    path,
-                    f"changed {label} no longer matches the registered sha256 "
-                    f"(registered {registered[:12]}..., now {digest[:12]}...)",
-                )
-            ]
-        return [
-            Finding(
-                path,
-                f"{label} is not registered in {ALLOWLIST_PATH} "
-                f"(sha256 {digest[:12]}...)",
-            )
-        ]
-
-    if size > MAX_TEXT_BYTES:
-        return [Finding(path, f"text file is {size} bytes, above the {MAX_TEXT_BYTES} byte cap")]
-
-    literal = _encoded_literal(data.decode("utf-8"))
-    if literal is not None:
-        line, kind = literal
-        return [Finding(path, f"oversized {kind}", line=line)]
-    return []
+    if b"\0" not in data and _decodes_as_utf8(data):
+        return _text_findings(path, data)
+    return _binary_findings(path, data, allowlist)
 
 
 def load_allowlist(text: str) -> dict[str, str]:
@@ -347,6 +368,50 @@ def _protected_findings(changes: list[tuple[str, str]]) -> list[Finding]:
     return findings
 
 
+def _entry_specs(entries: list[Entry]) -> list[str]:
+    return [spec for _path, _mode, spec in entries]
+
+
+def _head_ref(rev: str | None) -> str:
+    return rev or "HEAD"
+
+
+def _scan_source(
+    root: Path,
+    *,
+    rev: str | None,
+    base: str | None,
+    staged: bool,
+) -> tuple[list[Entry], list[bytes | None], list[tuple[str, str]]]:
+    if staged:
+        staged_changes = changed_paths(root, "--cached", "--diff-filter=AMR")
+        entries = _entries_for_changes(staged_changes, ":")
+        return entries, read_blobs(root, _entry_specs(entries)), []
+    if base is not None:
+        entries, changes = _diff_entries(root, base, _head_ref(rev))
+        return entries, read_blobs(root, _entry_specs(entries)), changes
+    if rev is not None:
+        entries = tree_entries(root, rev)
+        return entries, read_blobs(root, _entry_specs(entries)), []
+    entries = working_tree_entries(root)
+    contents = read_working_tree(root, [path for path, _mode, _spec in entries])
+    return entries, contents, []
+
+
+def _entry_findings(
+    entries: list[Entry],
+    contents: list[bytes | None],
+    allowlist: dict[str, str],
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for (path, mode, _spec), data in zip(entries, contents, strict=True):
+        if data is None:
+            findings.append(Finding(path, "could not be read"))
+            continue
+        findings.extend(check_file(path, data, mode, allowlist=allowlist))
+    return findings
+
+
 def scan(
     root: Path,
     *,
@@ -361,34 +426,17 @@ def scan(
     except ValueError as exc:
         raise SystemExit(f"scan_blobs: {exc}") from exc
 
-    changes: list[tuple[str, str]] = []
-    if staged:
-        staged_changes = changed_paths(root, "--cached", "--diff-filter=AMR")
-        entries = _entries_for_changes(staged_changes, ":")
-        contents = read_blobs(root, [spec for _path, _mode, spec in entries])
-    elif base is not None:
-        head = rev or "HEAD"
-        entries, changes = _diff_entries(root, base, head)
-        contents = read_blobs(root, [spec for _path, _mode, spec in entries])
-    elif rev is not None:
-        entries = tree_entries(root, rev)
-        contents = read_blobs(root, [spec for _path, _mode, spec in entries])
-    else:
-        entries = working_tree_entries(root)
-        contents = read_working_tree(root, [path for path, _mode, _spec in entries])
-
+    entries, contents, changes = _scan_source(
+        root, rev=rev, base=base, staged=staged
+    )
     findings: list[Finding] = []
     if protect_security_files and changes:
         findings.extend(_protected_findings(changes))
-    for (path, mode, _spec), data in zip(entries, contents, strict=True):
-        if data is None:
-            findings.append(Finding(path, "could not be read"))
-            continue
-        findings.extend(check_file(path, data, mode, allowlist=allowlist))
+    findings.extend(_entry_findings(entries, contents, allowlist))
     return findings
 
 
-def main(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--root", default=".", help="repository root (default: current directory)"
@@ -413,13 +461,30 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="reject changes to the gate, its allowlist or its workflows",
     )
-    args = parser.parse_args(argv)
+    return parser
 
+
+def _validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.staged and (args.base or args.ref):
         parser.error("--staged cannot be combined with --ref or --base")
     if args.base and not args.ref:
         parser.error("--base requires --ref")
 
+
+def _print_findings(findings: list[Finding]) -> None:
+    for finding in findings:
+        print(finding.render())
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            location = f" file={finding.path}"
+            if finding.line:
+                location += f",line={finding.line}"
+            print(f"::error{location}::{finding.reason}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    _validate_args(parser, args)
     root = repo_root(Path(args.root).resolve())
     findings = scan(
         root,
@@ -429,14 +494,7 @@ def main(argv: list[str] | None = None) -> int:
         allowlist_ref=args.allowlist_ref,
         protect_security_files=args.protect_security_files,
     )
-
-    for finding in findings:
-        print(finding.render())
-        if os.environ.get("GITHUB_ACTIONS") == "true":
-            location = f" file={finding.path}"
-            if finding.line:
-                location += f",line={finding.line}"
-            print(f"::error{location}::{finding.reason}")
+    _print_findings(findings)
     if findings:
         print(f"scan_blobs: {len(findings)} blocking finding(s)")
         return 1

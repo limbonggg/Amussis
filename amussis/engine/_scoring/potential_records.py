@@ -75,6 +75,26 @@ def _normalize_scoped(value: object) -> dict[str, object] | None:
     }
 
 
+def _normalize_record(
+    record: Mapping[str, object],
+    *,
+    unit: str,
+    scope: str,
+    scan: str | None,
+) -> dict[str, object]:
+    number = coerce_number(record.get("value"))
+    readable = number is not None and number >= 0
+    normalized_value = int(number) if number is not None and number >= 0 else 0
+    return {
+        "value": normalized_value,
+        "unit": str(record.get("unit") or unit),
+        "scope": str(record.get("scope") or scope),
+        "scan": record.get("scan") if isinstance(record.get("scan"), str) else scan,
+        "complete": record.get("complete") is True and readable,
+        "scoped": _normalize_scoped(record.get("scoped")),
+    }
+
+
 def normalize_potential_record(
     value: object,
     *,
@@ -91,17 +111,9 @@ def normalize_potential_record(
     becoming eligible evidence.
     """
     if _is_potential_record(value):
-        record = cast(Mapping[str, object], value)
-        number = coerce_number(record.get("value"))
-        headline = int(number) if number is not None and number >= 0 else 0
-        return {
-            "value": headline,
-            "unit": str(record.get("unit") or unit),
-            "scope": str(record.get("scope") or scope),
-            "scan": record.get("scan") if isinstance(record.get("scan"), str) else scan,
-            "complete": record.get("complete") is True and number is not None and number >= 0,
-            "scoped": _normalize_scoped(record.get("scoped")),
-        }
+        return _normalize_record(
+            cast(Mapping[str, object], value), unit=unit, scope=scope, scan=scan
+        )
     return {
         "value": potential_value(value),
         "unit": unit,
@@ -274,6 +286,56 @@ def complete_detector_ids(potentials: Mapping[str, object]) -> set[str]:
     }
 
 
+def _declared_map(declared_by_lang: Mapping[str, object] | None) -> dict[str, object]:
+    if declared_by_lang is None:
+        return {}
+    return {str(lang): value for lang, value in coerce_mapping(declared_by_lang).items()}
+
+
+def _score_records(entries: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    return {d: normalize_potential_record(entries[d]) for d in sorted(entries)}
+
+
+def _measure_language(
+    entries: Mapping[str, object],
+    records: Mapping[str, dict[str, object]],
+    incomplete: set[str],
+) -> tuple[list[str], int]:
+    measured: list[str] = []
+    lang_measured = 0
+    for detector in sorted(entries):
+        if is_scoring_excluded_detector(detector):
+            continue
+        if not is_complete_potential(entries[detector]):
+            incomplete.add(detector)
+            continue
+        lang_measured += int(cast(int, records[detector]["value"]))
+        measured.append(detector)
+    return measured, lang_measured
+
+
+def _declared_detectors(declared_raw: object) -> list[str] | None:
+    if not isinstance(declared_raw, (list, tuple, set, frozenset)):
+        return None
+    return sorted(
+        {
+            str(d)
+            for d in declared_raw
+            if isinstance(d, str) and d and not is_scoring_excluded_detector(d)
+        }
+    )
+
+
+def _coverage_totals(
+    declared: list[str] | None, measured: list[str]
+) -> tuple[float | None, int, int]:
+    if not declared:
+        return None, 0, 0
+    measured_set = set(measured)
+    hits = sum(1 for d in declared if d in measured_set)
+    return hits / len(declared), len(declared), hits
+
+
 def build_score_evidence(
     potentials: Mapping[str, object],
     declared_by_lang: Mapping[str, object] | None = None,
@@ -293,11 +355,7 @@ def build_score_evidence(
     (unit/scope/scan of the headline) rides along per language.
     """
     grouped = _index_by_language(potentials)
-    declared_map = (
-        {str(lang): value for lang, value in coerce_mapping(declared_by_lang).items()}
-        if declared_by_lang is not None
-        else {}
-    )
+    declared_map = _declared_map(declared_by_lang)
     by_language: dict[str, object] = {}
     measured_total = 0
     incomplete: set[str] = set()
@@ -306,51 +364,15 @@ def build_score_evidence(
     declared_measured = 0
     for lang in sorted(set(grouped) | set(declared_map)):
         entries = grouped.get(lang, {})
-        records: dict[str, object] = {}
-        measured: list[str] = []
-        lang_measured = 0
-        for detector in sorted(entries):
-            record = normalize_potential_record(entries[detector])
-            # Only a genuinely complete stored record is evidence; the
-            # normalized copy above already encodes that in its flag.
-            records[detector] = {
-                "value": record["value"],
-                "unit": record["unit"],
-                "scope": record["scope"],
-                "scan": record["scan"],
-                "complete": record["complete"],
-                "scoped": record["scoped"],
-            }
-            if is_scoring_excluded_detector(detector):
-                continue
-            if is_complete_potential(entries[detector]):
-                lang_measured += int(cast(int, record["value"]))
-                measured.append(detector)
-                measured_all.add(detector)
-            else:
-                incomplete.add(detector)
-        declared_raw = declared_map.get(lang)
-        declared = (
-            sorted(
-                {
-                    str(d)
-                    for d in declared_raw
-                    if isinstance(d, str)
-                    and d
-                    and not is_scoring_excluded_detector(d)
-                }
-            )
-            if isinstance(declared_raw, (list, tuple, set, frozenset))
-            else None
-        )
+        # Only a complete stored record is evidence; normalization encodes the flag.
+        records = _score_records(entries)
+        measured, lang_measured = _measure_language(entries, records, incomplete)
+        measured_all.update(measured)
+        declared = _declared_detectors(declared_map.get(lang))
+        coverage, declared_count, declared_hits = _coverage_totals(declared, measured)
         measured_total += lang_measured
-        coverage: float | None = None
-        if declared:
-            measured_set = set(measured)
-            hits = sum(1 for d in declared if d in measured_set)
-            declared_total += len(declared)
-            declared_measured += hits
-            coverage = hits / len(declared)
+        declared_total += declared_count
+        declared_measured += declared_hits
         by_language[lang] = {
             "measured_checks": lang_measured,
             "records": records,

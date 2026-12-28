@@ -2,28 +2,14 @@
 
 from pathlib import Path
 
-import pytest
-
-import amussis.base.discovery.source as discovery_source_mod
 from amussis.languages.csharp.extractors import (
     extract_csharp_classes,
     extract_csharp_functions,
     find_csharp_files,
 )
-
-
-@pytest.fixture
-def patch_project_root(monkeypatch):
-    """Patch project root via RuntimeContext so all consumers see the override."""
-    from amussis.base.runtime_state import current_runtime_context
-
-    ctx = current_runtime_context()
-
-    def _patch(tmp_path):
-        monkeypatch.setattr(ctx, "project_root", tmp_path)
-        discovery_source_mod.clear_source_file_cache_for_tests()
-
-    return _patch
+from amussis.tests.lang.csharp._csharp_test_support import (
+    populate_csharp_build_dirs,
+)
 
 
 def test_extract_csharp_functions_block_and_expression(tmp_path):
@@ -74,12 +60,9 @@ public class OrderService : BaseService, IOrderService {
 
 
 def test_find_csharp_files_excludes_build_dirs(tmp_path, patch_project_root):
-    (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "Main.cs").write_text("class MainClass {}")
-    (tmp_path / "obj").mkdir()
-    (tmp_path / "obj" / "Generated.cs").write_text("class Generated {}")
-    (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "Compiled.cs").write_text("class Compiled {}")
+    populate_csharp_build_dirs(
+        tmp_path, main_name="Main.cs", main_source="class MainClass {}"
+    )
     patch_project_root(tmp_path)
     files = find_csharp_files(Path(tmp_path))
     assert files == ["src/Main.cs"]

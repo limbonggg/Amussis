@@ -39,6 +39,32 @@ def _find_signature_end(lines: list[str], start: int) -> int | None:
     return None
 
 
+def _parse_function_header(
+    lines: list[str], start: int
+) -> tuple[str, int, int, list[str]] | None:
+    """Return ``(name, indent, signature_end, params)`` for a def line."""
+    match = _FN_DEF_RE.match(lines[start])
+    if not match:
+        return None
+    signature_end = _find_signature_end(lines, start)
+    if signature_end is None:
+        return None
+    sig_text = "\n".join(lines[start : signature_end + 1])
+    if "(" not in sig_text or ")" not in sig_text:
+        return None
+    open_paren = sig_text.index("(")
+    close_paren = sig_text.rindex(")")
+    params = extract_py_params(sig_text[open_paren + 1 : close_paren])
+    return match.group(2), len(match.group(1)), signature_end, params
+
+
+def _function_end_line(lines: list[str], signature_end: int, fn_indent: int) -> int:
+    end_line = find_block_end(lines, signature_end + 1, fn_indent)
+    while end_line > signature_end + 1 and not lines[end_line - 1].strip():
+        end_line -= 1
+    return end_line
+
+
 def extract_py_functions(filepath: str) -> list[FunctionInfo]:
     """Extract function bodies from a Python file using indentation-based boundaries."""
     content = read_file(filepath)
@@ -48,31 +74,13 @@ def extract_py_functions(filepath: str) -> list[FunctionInfo]:
     functions = []
     i = 0
     while i < len(lines):
-        m = _FN_DEF_RE.match(lines[i])
-        if not m:
+        header = _parse_function_header(lines, i)
+        if header is None:
             i += 1
             continue
-        fn_indent = len(m.group(1))
-        name = m.group(2)
+        name, fn_indent, signature_end, params = header
         start_line = i
-        j = _find_signature_end(lines, i)
-        if j is None:
-            i += 1
-            continue
-
-        sig_text = "\n".join(lines[start_line : j + 1])
-        if "(" not in sig_text or ")" not in sig_text:
-            i += 1
-            continue
-        open_paren = sig_text.index("(")
-        close_paren = sig_text.rindex(")")
-        param_str = sig_text[open_paren + 1 : close_paren]
-        params = extract_py_params(param_str)
-
-        block_end = find_block_end(lines, j + 1, fn_indent)
-        end_line = block_end
-        while end_line > j + 1 and not lines[end_line - 1].strip():
-            end_line -= 1
+        end_line = _function_end_line(lines, signature_end, fn_indent)
         body = "\n".join(lines[start_line:end_line])
         normalized = normalize_py_body(body)
         if len(normalized.splitlines()) >= 3:
@@ -96,10 +104,8 @@ def extract_py_functions(filepath: str) -> list[FunctionInfo]:
     return functions
 
 
-def normalize_py_body(body: str) -> str:
-    """Normalize a Python function body: strip docstrings, comments, print/logging."""
-    lines = body.splitlines()
-    normalized = []
+def _strip_docstrings(lines: list[str]) -> list[str]:
+    result: list[str] = []
     in_docstring = False
     docstring_quote = None
     for line in lines:
@@ -110,20 +116,29 @@ def normalize_py_body(body: str) -> str:
             continue
         if stripped.startswith('"""') or stripped.startswith("'''"):
             docstring_quote = stripped[:3]
-            if stripped.count(docstring_quote) >= 2:
-                continue
-            in_docstring = True
+            in_docstring = stripped.count(docstring_quote) < 2
             continue
-        if not stripped or stripped.startswith("#"):
-            continue
-        cp = stripped.find("  #")
-        if cp > 0:
-            stripped = stripped[:cp].rstrip()
-        if _PRINT_LOGGING_RE.match(stripped):
-            continue
-        if stripped:
-            normalized.append(stripped)
-    return "\n".join(normalized)
+        result.append(line)
+    return result
+
+
+def _clean_body_line(line: str) -> str:
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        return ""
+    comment_at = stripped.find("  #")
+    if comment_at > 0:
+        stripped = stripped[:comment_at].rstrip()
+    if _PRINT_LOGGING_RE.match(stripped):
+        return ""
+    return stripped
+
+
+def normalize_py_body(body: str) -> str:
+    """Normalize a Python function body: strip docstrings, comments, print/logging."""
+    lines = _strip_docstrings(body.splitlines())
+    normalized = [_clean_body_line(line) for line in lines]
+    return "\n".join(line for line in normalized if line)
 
 
 def py_passthrough_pattern(name: str) -> str:
@@ -190,6 +205,26 @@ def _is_direct_call_target(target: ast.expr) -> bool:
     return not any(name[:1].isupper() for name in names)
 
 
+def _sole_summary_statement(node: ast.FunctionDef) -> ast.stmt | None:
+    statements = list(node.body)
+    if statements and _is_docstring_expr(statements[0]):
+        statements = statements[1:]
+    if len(statements) != 1:
+        return None
+    return statements[0]
+
+
+def _is_forwarding_call(call: ast.Call, parameter_names: set[str]) -> bool:
+    if not _is_direct_call_target(call.func):
+        return False
+    values = [*call.args, *(keyword.value for keyword in call.keywords)]
+    if not values:
+        return False
+    return all(
+        _is_direct_parameter_value(value, parameter_names) for value in values
+    )
+
+
 def _passthrough_return_statement(
     node: ast.FunctionDef,
     parameter_names: list[str],
@@ -203,29 +238,84 @@ def _passthrough_return_statement(
 
     if node.decorator_list:
         return None
-    statements = list(node.body)
-    if statements and _is_docstring_expr(statements[0]):
-        statements = statements[1:]
-    if len(statements) != 1 or not isinstance(statements[0], ast.Return):
+    statement = _sole_summary_statement(node)
+    if not isinstance(statement, ast.Return):
         return None
-    statement = statements[0]
     if not isinstance(statement.value, ast.Call):
         return None
-    if not _is_direct_call_target(statement.value.func):
-        return None
-
-    values = [
-        *statement.value.args,
-        *(keyword.value for keyword in statement.value.keywords),
-    ]
-    if not values:
-        return None
-    parameter_name_set = set(parameter_names)
-    if not all(
-        _is_direct_parameter_value(value, parameter_name_set) for value in values
-    ):
+    if not _is_forwarding_call(statement.value, set(parameter_names)):
         return None
     return statement
+
+
+def _passthrough_call_source(
+    node: ast.FunctionDef,
+    params: list[str],
+    content: str,
+) -> tuple[ast.Call, str] | None:
+    return_statement = _passthrough_return_statement(node, params)
+    if return_statement is None:
+        return None
+    body = ast.get_source_segment(content, return_statement)
+    if body is None:
+        return None
+    call = return_statement.value
+    if not isinstance(call, ast.Call):
+        return None
+    return call, body
+
+
+def _classify_passthrough_call(
+    params: list[str],
+    body: str,
+    call: ast.Call,
+) -> tuple[list[str], list[str], float, str, float, bool] | None:
+    has_kwargs_spread = any(keyword.arg is None for keyword in call.keywords)
+    pt, direct = classify_params(
+        params, body, py_passthrough_pattern, occurrences_per_match=2
+    )
+    if len(pt) < 4 and not has_kwargs_spread:
+        return None
+    ratio = len(pt) / len(params)
+    classification = classify_passthrough_tier(
+        len(pt), ratio, has_spread=has_kwargs_spread
+    )
+    if classification is None:
+        return None
+    tier, confidence = classification
+    return pt, direct, ratio, tier, confidence, has_kwargs_spread
+
+
+def _passthrough_entry_for_node(
+    node: ast.FunctionDef,
+    content: str,
+    filepath: str,
+) -> dict | None:
+    params = _function_param_names(node)
+    if len(params) < 4:
+        return None
+    call_source = _passthrough_call_source(node, params, content)
+    if call_source is None:
+        return None
+    call, body = call_source
+    classified = _classify_passthrough_call(params, body, call)
+    if classified is None:
+        return None
+    pt, direct, ratio, tier, confidence, has_kwargs_spread = classified
+    return {
+        "file": filepath,
+        "function": node.name,
+        "total_params": len(params),
+        "passthrough": len(pt),
+        "direct": len(direct),
+        "ratio": round(ratio, 2),
+        "line": node.lineno,
+        "tier": tier,
+        "confidence": confidence,
+        "passthrough_params": sorted(pt),
+        "direct_params": sorted(direct),
+        "has_kwargs_spread": has_kwargs_spread,
+    }
 
 
 def detect_passthrough_functions(path: Path) -> list[dict]:
@@ -247,51 +337,9 @@ def detect_passthrough_functions(path: Path) -> list[dict]:
         for node in tree.body:
             if not isinstance(node, ast.FunctionDef):
                 continue
-            name = node.name
-            params = _function_param_names(node)
-            if len(params) < 4:
-                continue
-            return_statement = _passthrough_return_statement(node, params)
-            if return_statement is None:
-                continue
-            body = ast.get_source_segment(content, return_statement)
-            if body is None:
-                continue
-            call = return_statement.value
-            if not isinstance(call, ast.Call):
-                continue
-
-            has_kwargs_spread = any(keyword.arg is None for keyword in call.keywords)
-            pt, direct = classify_params(
-                params, body, py_passthrough_pattern, occurrences_per_match=2
-            )
-
-            if len(pt) < 4 and not has_kwargs_spread:
-                continue
-            ratio = len(pt) / len(params)
-            classification = classify_passthrough_tier(
-                len(pt), ratio, has_spread=has_kwargs_spread
-            )
-            if classification is None:
-                continue
-            tier, confidence = classification
-
-            entries.append(
-                {
-                    "file": filepath,
-                    "function": name,
-                    "total_params": len(params),
-                    "passthrough": len(pt),
-                    "direct": len(direct),
-                    "ratio": round(ratio, 2),
-                    "line": node.lineno,
-                    "tier": tier,
-                    "confidence": confidence,
-                    "passthrough_params": sorted(pt),
-                    "direct_params": sorted(direct),
-                    "has_kwargs_spread": has_kwargs_spread,
-                }
-            )
+            entry = _passthrough_entry_for_node(node, content, filepath)
+            if entry is not None:
+                entries.append(entry)
 
     return sorted(entries, key=lambda e: (-e["passthrough"], -e["ratio"]))
 

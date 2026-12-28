@@ -91,9 +91,7 @@ class _DegradedScanError(CommandError):
     default_exit_code = EXIT_FAILURE
 
 
-def _degraded_scan_error(
-    failures: list[dict], lang_name: str | None = None
-) -> _DegradedScanError:
+def _degraded_scan_error(failures: list[dict], lang_name: str | None = None) -> _DegradedScanError:
     scope = f" ({lang_name})" if lang_name else ""
     detail = "; ".join(
         str(entry.get("summary") or entry.get("detector") or "unknown phase")
@@ -149,35 +147,35 @@ def _show_scan_visibility(noise, effective_include_slow: bool) -> None:
         )
 
 
+def _print_coverage_warning(entry: object) -> None:
+    if not isinstance(entry, dict):
+        return
+    summary = str(entry.get("summary", "")).strip()
+    impact = str(entry.get("impact", "")).strip()
+    remediation = str(entry.get("remediation", "")).strip()
+    detector = str(entry.get("detector", "")).strip() or "detector"
+    headline = summary or f"Coverage reduced for `{detector}`."
+    print(colorize(f"  * Coverage preflight: {headline}", "yellow"))
+    if impact:
+        print(colorize(f"    Repercussion: {impact}", "dim"))
+    if remediation:
+        print(colorize(f"    Fix: {remediation}", "dim"))
+
+
 def _show_coverage_preflight(runtime) -> None:
     """Print preflight warnings when scan coverage confidence is reduced."""
     warnings = getattr(runtime, "coverage_warnings", []) or []
     if not isinstance(warnings, list) or not warnings:
         return
-
     for entry in warnings:
-        if not isinstance(entry, dict):
-            continue
-        summary = str(entry.get("summary", "")).strip()
-        impact = str(entry.get("impact", "")).strip()
-        remediation = str(entry.get("remediation", "")).strip()
-        detector = str(entry.get("detector", "")).strip() or "detector"
-
-        headline = summary or f"Coverage reduced for `{detector}`."
-        print(colorize(f"  * Coverage preflight: {headline}", "yellow"))
-        if impact:
-            print(colorize(f"    Repercussion: {impact}", "dim"))
-        if remediation:
-            print(colorize(f"    Fix: {remediation}", "dim"))
+        _print_coverage_warning(entry)
 
 
 _COVERAGE_READ_LOSS_DETECTOR = "test_coverage"
 _COVERAGE_READ_LOSS_REASON = "unreadable_files"
 
 
-def _record_coverage_read_loss(
-    lang: object, loss: CoverageReadLoss | None
-) -> None:
+def _record_coverage_read_loss(lang: object, loss: CoverageReadLoss | None) -> None:
     """Report the coverage files a scan could not read as reduced coverage.
 
     ``read_coverage_file`` lives inside the heuristics, which have no channel
@@ -234,10 +232,7 @@ def _print_expired_provisional_overrides(runtime: ScanRuntime) -> None:
     if not keys:
         return
     labels = format_name_list(
-        [
-            DISPLAY_NAMES.get(key, safe_display(key).replace("_", " "))
-            for key in keys
-        ],
+        [DISPLAY_NAMES.get(key, safe_display(key).replace("_", " ")) for key in keys],
         limit=0,
     )
     print(
@@ -247,6 +242,7 @@ def _print_expired_provisional_overrides(runtime: ScanRuntime) -> None:
             "yellow",
         )
     )
+
 
 def _refuse_invalid_lang_runtime_options(args: argparse.Namespace) -> None:
     """Refuse a malformed or unsupported ``--lang-opt`` before anything writes.
@@ -297,37 +293,19 @@ def _validate_scan_target(args: argparse.Namespace) -> None:
     validate_changed_since_arg(args)
 
 
-def cmd_scan(args: argparse.Namespace) -> None:
-    """Run all detectors, update persistent state, show diff."""
-    _validate_scan_target(args)
-    if getattr(args, "by_language", False):
-        if getattr(args, "lang", None):
-            raise UsageError(
-                "--lang cannot be combined with --by-language: the sweep "
-                "scans every language detected under the path and would "
-                "discard the explicit selection. Drop --lang, or run "
-                "`scan --lang <name>` for a single language.",
-            )
-        if getattr(args, "state", None):
-            raise UsageError(
-                "--state cannot be combined with --by-language: the sweep merges "
-                "every detected language into the one project state file "
-                "(.amussis/state.json), so the pinned file would be ignored. "
-                "Drop --state, or run `scan --lang <name> --state <file>` for one language.",
-            )
-        scan_preflight_mod.warn_cargo_build_execution(
-            Path(getattr(args, "path", None) or get_project_root())
-        )
-        args._cargo_build_warned = True
-        _cmd_scan_by_language(args)
-        return
-    if not getattr(args, "_cargo_build_warned", False):
-        scan_preflight_mod.warn_cargo_build_execution(
-            Path(getattr(args, "path", None) or get_project_root())
-        )
-    scan_preflight_mod.scan_queue_preflight(args)
+def _run_scan_by_language(args: argparse.Namespace) -> None:
+    if getattr(args, "lang", None):
+        raise UsageError("--lang cannot be combined with --by-language: the sweep scans every language detected under the path and would discard the explicit selection. Drop --lang, or run `scan --lang <name>` for a single language.")
+    if getattr(args, "state", None):
+        raise UsageError("--state cannot be combined with --by-language: the sweep merges every detected language into the one project state file (.amussis/state.json), so the pinned file would be ignored. Drop --state, or run `scan --lang <name> --state <file>` for one language.")
+    scan_preflight_mod.warn_cargo_build_execution(Path(getattr(args, "path", None) or get_project_root()))
+    args._cargo_build_warned = True
+    _cmd_scan_by_language(args)
+
+
+def _prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime | None:
     try:
-        runtime = prepare_scan_runtime(args)
+        return prepare_scan_runtime(args)
     except LangRuntimeOptionsError as exc:
         lang_cfg = resolve_lang(args)
         lang_name = lang_cfg.name if lang_cfg else "selected"
@@ -338,107 +316,120 @@ def cmd_scan(args: argparse.Namespace) -> None:
         raise CommandError(str(exc), exit_code=exc.exit_code) from exc
     except NoChangedFilesError as exc:
         print_no_changed_files_message(exc.ref)
-        return
+        return None
     except ScanStateContractError as exc:
         raise CommandError(str(exc), exit_code=2) from exc
-    orchestrator = ScanOrchestrator(
-        runtime,
-        run_scan_generation_fn=run_scan_generation,
-        merge_scan_results_fn=merge_scan_results,
-        resolve_noise_snapshot_fn=resolve_noise_snapshot,
-        persist_reminder_history_fn=persist_reminder_history,
+
+
+def _scan_orchestrator(runtime: ScanRuntime) -> ScanOrchestrator:
+    return ScanOrchestrator(
+        runtime, run_scan_generation_fn=run_scan_generation, merge_scan_results_fn=merge_scan_results,
+        resolve_noise_snapshot_fn=resolve_noise_snapshot, persist_reminder_history_fn=persist_reminder_history,
     )
+
+
+def _print_scan_intro(runtime: ScanRuntime) -> None:
     _print_scan_header(runtime.lang_label)
     if runtime.changed_since_ref and runtime.scoped_files:
         print_changed_since_disclosure(runtime.changed_since_ref, runtime.scoped_files)
-    _disclose_unscanned_languages(args, runtime)
+
+
+def _print_scan_reset_and_coverage(runtime: ScanRuntime) -> None:
     if runtime.reset_subjective_count > 0:
-        print(
-            colorize(
-                "  * Subjective reset "
-                f"{runtime.reset_subjective_count} subjective dimensions to 0",
-                "yellow",
-            )
-        )
+        print(colorize(f"  * Subjective reset {runtime.reset_subjective_count} subjective dimensions to 0", "yellow"))
     _show_coverage_preflight(runtime)
 
-    with track_coverage_read_loss() as coverage_read_loss:
-        issues, potentials, codebase_metrics = orchestrator.generate()
-    _record_coverage_read_loss(runtime.lang, coverage_read_loss)
-    pre_scan_work_ids = set(
-        work_items_of(runtime.state) or coerce_mapping(runtime.state.get("issues"))
-    )
+
+def _merge_scan_results(
+    args: argparse.Namespace, runtime: ScanRuntime, orchestrator: ScanOrchestrator,
+    issues, potentials, codebase_metrics,
+):
+    pre_scan_work_ids = set(work_items_of(runtime.state) or coerce_mapping(runtime.state.get("issues")))
     merge = orchestrator.merge(issues, potentials, codebase_metrics)
     # A narrowed re-scan repoints the persisted scope; say so in the scan
     # output itself, with the carried count still in the headline -- not
     # only later in `status`.
     print_scope_narrowing_disclosure(merge.scope_disclosure)
-    new_assessment_requests = count_new_assessment_requests(
-        issues, pre_scan_work_ids
-    )
+    new_assessment_requests = count_new_assessment_requests(issues, pre_scan_work_ids)
     _print_scan_complete_banner()
     runtime_path = getattr(runtime, "path", None) or get_project_root()
     if runtime.scoped_files is None:
         _reconcile_absent_languages(args, Path(runtime_path), rel(str(runtime_path)))
+    return merge, new_assessment_requests
 
-    noise = orchestrator.noise_snapshot()
 
-    target_value = target_strict_score_from_config(runtime.config)
-
-    show_diff_summary(merge.diff)
-    _print_expired_provisional_overrides(runtime)
-    show_score_delta(
-        runtime.state,
-        merge.prev_overall,
-        merge.prev_objective,
-        merge.prev_strict,
-        merge.prev_verified,
-        target_strict=target_value,
-    )
+def _show_post_scan_reports(runtime, merge, *, noise) -> None:
     _print_plan_workflow_nudge(runtime.state)
     _show_scan_visibility(noise, runtime.effective_include_slow)
     show_scorecard_subjective_measures(runtime.state)
     show_score_model_breakdown(runtime.state)
-
     new_dim_scores = coerce_mapping(runtime.state.get("dimension_scores"))
     if new_dim_scores and merge.prev_dim_scores:
         show_dimension_deltas(merge.prev_dim_scores, new_dim_scores)
 
+
+def _publish_scan_outputs(
+    args: argparse.Namespace,
+    runtime: ScanRuntime,
+    orchestrator: ScanOrchestrator,
+    merge,
+    *,
+    noise,
+    target_value: float,
+    new_assessment_requests: int,
+) -> None:
     warnings, narrative = show_post_scan_analysis(
-        merge.diff,
-        runtime.state,
-        runtime.lang,
-        target_strict_score=target_value,
-        config=runtime.settings,
-        new_assessment_requests=new_assessment_requests,
+        merge.diff, runtime.state, runtime.lang, target_strict_score=target_value,
+        config=runtime.settings, new_assessment_requests=new_assessment_requests,
     )
     orchestrator.persist_reminders(narrative)
-
     write_query(
         build_scan_query_payload(
-            runtime.state,
-            runtime.config,
-            runtime.profile,
-            merge.diff,
-            warnings,
-            narrative,
-            merge,
-            noise,
-        ),
-        query_file=query_file_path(),
+            runtime.state, runtime.config, runtime.profile, merge.diff,
+            warnings, narrative, merge, noise,
+        ), query_file=query_file_path(),
     )
-
-    badge_path, badge_result = emit_scorecard_badge(
-        args, runtime.settings, runtime.state
-    )
+    badge_path, badge_result = emit_scorecard_badge(args, runtime.settings, runtime.state)
     print_llm_summary(runtime.state, badge_path, narrative, merge.diff)
     _raise_if_scan_degraded(runtime)
     enforce_explicit_badge_request(args, runtime.settings, badge_result)
 
 
-def _reconcile_absent_languages(
-    args: argparse.Namespace, path: Path, scan_path_rel: str
-) -> None:
+def cmd_scan(args: argparse.Namespace) -> None:
+    """Run all detectors, update persistent state, show diff."""
+    _validate_scan_target(args)
+    if getattr(args, "by_language", False):
+        _run_scan_by_language(args)
+        return
+    if not getattr(args, "_cargo_build_warned", False):
+        scan_preflight_mod.warn_cargo_build_execution(
+            Path(getattr(args, "path", None) or get_project_root())
+        )
+    scan_preflight_mod.scan_queue_preflight(args)
+    runtime = _prepare_scan_runtime(args)
+    if runtime is None:
+        return
+    orchestrator = _scan_orchestrator(runtime)
+    _print_scan_intro(runtime)
+    _disclose_unscanned_languages(args, runtime)
+    _print_scan_reset_and_coverage(runtime)
+    with track_coverage_read_loss() as coverage_read_loss:
+        issues, potentials, codebase_metrics = orchestrator.generate()
+    _record_coverage_read_loss(runtime.lang, coverage_read_loss)
+    merge, new_assessment_requests = _merge_scan_results(args, runtime, orchestrator, issues, potentials, codebase_metrics)
+    noise = orchestrator.noise_snapshot()
+    target_value = target_strict_score_from_config(runtime.config)
+    show_diff_summary(merge.diff)
+    _print_expired_provisional_overrides(runtime)
+    show_score_delta(runtime.state, merge.prev_overall, merge.prev_objective, merge.prev_strict, merge.prev_verified, target_strict=target_value)
+    _show_post_scan_reports(runtime, merge, noise=noise)
+    _publish_scan_outputs(
+        args, runtime, orchestrator, merge, noise=noise, target_value=target_value,
+        new_assessment_requests=new_assessment_requests,
+    )
+
+
+def _reconcile_absent_languages(args: argparse.Namespace, path: Path, scan_path_rel: str) -> None:
     """Resolve deleted-file findings in languages with no sources under *path*.
 
     A language whose files are all gone is never detected again, so its
@@ -463,26 +454,29 @@ def _reconcile_absent_languages(
     for line in summaries:
         print(colorize(f"  * {line}", "yellow"))
 
-def _cmd_scan_by_language(args: argparse.Namespace) -> None:
-    path = Path(getattr(args, "path", None) or get_project_root())
+
+def _detect_languages(args: argparse.Namespace, path: Path) -> tuple[list[str], dict[str, str]]:
     languages, finder_errors = detect_present_languages_detailed(path)
     _warn_finder_errors(finder_errors)
     if not languages:
         _reconcile_absent_languages(args, path, rel(str(path)))
         if finder_errors:
             raise CommandError(
-                "No languages could be detected under scan path; the file "
-                "finder failed for: " + ", ".join(sorted(finder_errors)) + ".",
+                "No languages could be detected under scan path; the file finder failed for: " + ", ".join(sorted(finder_errors)) + ".",
                 exit_code=EXIT_FAILURE,
             )
         raise CommandError("No languages detected under scan path.", exit_code=EXIT_BLOCKED)
+    return languages, finder_errors
+
+
+def _cmd_scan_by_language(args: argparse.Namespace) -> None:
+    path = Path(getattr(args, "path", None) or get_project_root())
+    languages, finder_errors = _detect_languages(args, path)
     print(colorize("\nAmussis Scan by Language\n", "bold"))
-    print(
-        colorize(
-            "  Aggregate policy: every language merges into the one project state file (.amussis/state.json); project scores cover the whole document.",
-            "dim",
-        )
-    )
+    print(colorize("  Aggregate policy: every language merges into the one project state file (.amussis/state.json); project scores cover the whole document.", "dim"))
+    if not getattr(args, "_cargo_build_warned", False):
+        scan_preflight_mod.warn_cargo_build_execution(path)
+        args._cargo_build_warned = True
     failures: list[tuple[str, CommandError]] = []
     for lang_name in languages:
         print(colorize(f"\nLanguage: {lang_name}", "bold"))

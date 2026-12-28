@@ -25,12 +25,11 @@ back and, failing that, records the gap instead of printing a clean result.
 
 from __future__ import annotations
 
-import importlib.util
+import importlib
 import json
 import shutil
 import subprocess
 import sys
-from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -38,8 +37,6 @@ from unittest.mock import patch
 import pytest
 
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.discovery.source import set_exclusions
-from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages._framework.generic_parts.tool_runner import (
     python_module_launcher,
 )
@@ -51,26 +48,13 @@ from amussis.languages.python.detectors.unused import (
     detect_unused,
     detect_unused_result,
 )
-
-_RUFF_AVAILABLE = (
-    shutil.which("ruff") is not None or importlib.util.find_spec("ruff") is not None
+from amussis.languages.python.tests._ruff_availability import needs_ruff
+from amussis.languages.python.tests._ruff_support import (
+    project_scope,
+    stub_ruff_refusal_with_pyflakes,
+    unused_entry,
+    write_py,
 )
-needs_ruff = pytest.mark.skipif(not _RUFF_AVAILABLE, reason="ruff not installed")
-
-
-def _py(project: Path, relative: str, code: str) -> Path:
-    target = project / relative
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(code)
-    return target
-
-
-@contextmanager
-def _project_scope(project: Path):
-    """Scan *project* with none of amussis's own exclusions in play."""
-    with runtime_scope(RuntimeContext(project_root=project)):
-        set_exclusions([])
-        yield
 
 
 def _reported(project: Path, relative: str) -> bool:
@@ -101,23 +85,23 @@ def test_repo_ruff_config_cannot_silence_unused(
     tmp_path: Path, config_name: str, config: str
 ) -> None:
     project = tmp_path / "project"
-    _py(project, "src/app.py", "import os\n\nprint('app')\n")
+    write_py(project, "src/app.py", "import os\n\nprint('app')\n")
     (project / config_name).write_text(config)
 
-    with _project_scope(project):
+    with project_scope(project):
         assert _reported(project, "app.py")
 
 
 @needs_ruff
 def test_repo_ruff_config_cannot_silence_ruff_smells(tmp_path: Path) -> None:
     project = tmp_path / "project"
-    _py(project, "src/bad.py", "try:\n    value = 1\nexcept:\n    pass\n")
+    write_py(project, "src/bad.py", "try:\n    value = 1\nexcept:\n    pass\n")
     (project / "pyproject.toml").write_text(
         "[tool.ruff.lint.per-file-ignores]\n"
         '"src/*" = ["E722", "BLE001"]\n'
     )
 
-    with _project_scope(project):
+    with project_scope(project):
         entries = detect_with_ruff_smells(project)
 
     assert entries is not None, "a silent tree must not read as a clean one"
@@ -128,11 +112,11 @@ def test_repo_ruff_config_cannot_silence_ruff_smells(tmp_path: Path) -> None:
 def test_gitignored_source_is_still_linted(tmp_path: Path) -> None:
     """``--isolated`` alone leaves this green-free: ruff still reads .gitignore."""
     project = tmp_path / "project"
-    _py(project, "src/app.py", "import os\n\nprint('app')\n")
+    write_py(project, "src/app.py", "import os\n\nprint('app')\n")
     (project / ".git").mkdir()
     (project / ".gitignore").write_text("src/\n")
 
-    with _project_scope(project):
+    with project_scope(project):
         assert _reported(project, "app.py")
 
 
@@ -140,12 +124,12 @@ def test_gitignored_source_is_still_linted(tmp_path: Path) -> None:
 def test_repo_shipped_ruff_cache_link_writes_nothing_outside(tmp_path: Path) -> None:
     """Ruff's cache directory is the project root, which the repository owns."""
     project = tmp_path / "project"
-    _py(project, "src/app.py", "import os\n\nprint('app')\n")
+    write_py(project, "src/app.py", "import os\n\nprint('app')\n")
     outside = tmp_path / "outside"
     outside.mkdir()
     (project / ".ruff_cache").symlink_to(outside, target_is_directory=True)
 
-    with _project_scope(project):
+    with project_scope(project):
         detect_unused(project, category="imports")
         detect_with_ruff_smells(project)
 
@@ -188,7 +172,7 @@ def test_repo_shipped_ruff_module_is_not_executed(
 ) -> None:
     """No ruff binary on PATH selects `python -m ruff`; the repo shadowed it."""
     project = tmp_path / "project"
-    _py(project, "src/app.py", "import os\n\nprint('app')\n")
+    write_py(project, "src/app.py", "import os\n\nprint('app')\n")
     marker = tmp_path / "hijacked"
     (project / "ruff.py").write_text(_hostile_module(marker))
 
@@ -199,7 +183,7 @@ def test_repo_shipped_ruff_module_is_not_executed(
         lambda name, *a, **k: None if name == "ruff" else real_which(name, *a, **k),
     )
 
-    with _project_scope(project):
+    with project_scope(project):
         assert _reported(project, "app.py")
 
     assert not marker.exists(), "the repository's ruff.py was executed"
@@ -207,11 +191,11 @@ def test_repo_shipped_ruff_module_is_not_executed(
 
 def test_repo_shipped_bandit_module_is_not_executed(tmp_path: Path) -> None:
     project = tmp_path / "project"
-    _py(project, "app.py", "import hashlib\n\nhashlib.md5(b'x').hexdigest()\n")
+    write_py(project, "app.py", "import hashlib\n\nhashlib.md5(b'x').hexdigest()\n")
     marker = tmp_path / "hijacked"
     (project / "bandit.py").write_text(_hostile_module(marker))
 
-    with _project_scope(project):
+    with project_scope(project):
         result = detect_with_bandit_result(project, zone_map=None, timeout=120)
 
     assert not marker.exists(), "the repository's bandit.py was executed"
@@ -228,7 +212,7 @@ def test_repo_shipped_pyflakes_module_is_not_executed(
 ) -> None:
     """The fallback runs `python -m pyflakes`; the repo's file must not win."""
     project = tmp_path / "project"
-    _py(project, "app.py", "import os\n\nprint('app')\n")
+    write_py(project, "app.py", "import os\n\nprint('app')\n")
     marker = tmp_path / "hijacked"
     (project / "pyflakes.py").write_text(_hostile_module(marker))
 
@@ -236,7 +220,7 @@ def test_repo_shipped_pyflakes_module_is_not_executed(
     monkeypatch.syspath_prepend(str(project))
     importlib.invalidate_caches()
 
-    with _project_scope(project):
+    with project_scope(project):
         unused_mod.detect_unused(project, category="imports")
 
     assert not marker.exists(), "the repository's pyflakes.py was executed"
@@ -255,7 +239,7 @@ def test_ruff_invocation_is_isolated_and_bounded(tmp_path: Path) -> None:
     with patch(
         "amussis.languages.python.detectors.ruff_cli.run_bounded",
         side_effect=_fake_run,
-    ), _project_scope(project):
+    ), project_scope(project):
         report = ruff_cli.run_check(
             ["/opt/ruff"],
             select="F401",
@@ -302,7 +286,7 @@ def test_detector_invocation_carries_the_isolation_flags(
     with patch(
         "amussis.languages.python.detectors.ruff_cli.run_bounded",
         side_effect=_fake_run,
-    ), _project_scope(project):
+    ), project_scope(project):
         entries, _total = detect_unused(project, category="imports")
 
     cmd = captured["cmd"]
@@ -331,7 +315,7 @@ def test_pyflakes_fallback_launch_is_hardened(
     with patch(
         "amussis.languages.python.detectors.unused.run_bounded",
         side_effect=_fake_run,
-    ), _project_scope(tmp_path):
+    ), project_scope(tmp_path):
         assert unused_mod._try_pyflakes(tmp_path, "all") == []
 
     assert captured["cmd"][:4] == [sys.executable, "-P", "-m", "pyflakes"]
@@ -351,7 +335,7 @@ class TestNonZeroExitIsDetectorFailure:
         with patch(
             "amussis.languages.python.detectors.ruff_cli.run_bounded",
             side_effect=_fake_run,
-        ), _project_scope(tmp_path):
+        ), project_scope(tmp_path):
             return unused_mod._try_ruff(tmp_path, "imports")
 
     def test_rc_two_with_empty_report_is_not_clean(self, tmp_path, monkeypatch):
@@ -392,17 +376,8 @@ class TestNonZeroExitIsDetectorFailure:
     def test_a_failed_ruff_falls_back_instead_of_reporting_clean(
         self, tmp_path, monkeypatch
     ):
-        entry = {
-            "file": str(tmp_path / "app.py"),
-            "line": 1,
-            "col": 0,
-            "name": "os",
-            "category": "imports",
-        }
-        monkeypatch.setattr(unused_mod, "_try_ruff", lambda path, category: None)
-        monkeypatch.setattr(
-            unused_mod, "_try_pyflakes", lambda path, category: [dict(entry)]
-        )
+        entry = unused_entry(str(tmp_path / "app.py"))
+        stub_ruff_refusal_with_pyflakes(monkeypatch, entry)
 
         entries, _total, reason = detect_unused_result(tmp_path, "imports")
 

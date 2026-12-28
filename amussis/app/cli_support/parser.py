@@ -223,6 +223,45 @@ def _clone_global_option(
     subparser.add_argument(*action.option_strings, **kwargs)
 
 
+def _subcommand_child_options(child: argparse.ArgumentParser) -> set[str]:
+    return {
+        option
+        for child_action in child._actions
+        for option in child_action.option_strings
+    }
+
+
+def _should_clone_global_option(
+    global_action: argparse.Action,
+    *,
+    name: str,
+    depth: int,
+    defined: set[str],
+) -> bool:
+    if defined.intersection(global_action.option_strings):
+        return False
+    return not (
+        depth == 1
+        and name in _OPERATOR_LEVER_COMMANDS
+        and "--exclude" in global_action.option_strings
+    )
+
+
+def _propagate_global_options_to_child(
+    child: argparse.ArgumentParser,
+    global_actions: list[argparse.Action],
+    *,
+    name: str,
+    depth: int,
+) -> None:
+    defined = _subcommand_child_options(child)
+    for global_action in global_actions:
+        if _should_clone_global_option(
+            global_action, name=name, depth=depth, defined=defined
+        ):
+            _clone_global_option(child, global_action, depth=depth)
+
+
 def _propagate_global_options(parser: argparse.ArgumentParser) -> None:
     """Give every subcommand parser the global flags it does not define.
 
@@ -251,21 +290,9 @@ def _propagate_global_options(parser: argparse.ArgumentParser) -> None:
             if not isinstance(action, argparse._SubParsersAction):
                 continue
             for name, child in action.choices.items():
-                defined = {
-                    option
-                    for child_action in child._actions
-                    for option in child_action.option_strings
-                }
-                for global_action in global_actions:
-                    if defined.intersection(global_action.option_strings):
-                        continue
-                    if (
-                        depth == 1
-                        and name in _OPERATOR_LEVER_COMMANDS
-                        and "--exclude" in global_action.option_strings
-                    ):
-                        continue
-                    _clone_global_option(child, global_action, depth=depth)
+                _propagate_global_options_to_child(
+                    child, global_actions, name=name, depth=depth
+                )
                 walk(child, depth + 1)
 
     walk(parser, 1)

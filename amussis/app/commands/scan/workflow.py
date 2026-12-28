@@ -35,6 +35,17 @@ from amussis.app.commands.scan.state_carry import _ISSUE_STATE_KEYS
 from amussis.app.commands.scan.wontfix import (
     augment_with_stale_wontfix_issues as _augment_stale_wontfix_impl,
 )
+from amussis.app.commands.scan.workflow_helpers import (
+    _attach_coverage_metrics,
+    _load_coverage_metrics,
+    _missing_language_error,
+    _reset_subjective_count,
+    _resolve_changed_inputs,
+    _resolve_changed_scope,
+    _resolve_scan_path,
+    _resolve_scan_profile_settings,
+    _zone_overrides_from_config,
+)
 from amussis.app.commands.scan.workflow_reporting import (
     ScanMergeResult,
     ScanNoiseSnapshot,
@@ -65,7 +76,10 @@ from amussis.app.commands.scan.changed_since import (
     resolve_changed_since_files,
 )
 from amussis.base.runtime_state import current_runtime_context
-from amussis.engine.detectors.coverage_reports import CoverageReportError, load_coverage_report
+from amussis.engine.detectors.coverage_reports import (
+    CoverageReportError,
+    load_coverage_report,
+)
 from amussis.engine.scan import PlanScanOptions, generate_issues as generate_plan_issues
 from amussis.languages.framework import (
     LangRunOverrides,
@@ -219,22 +233,9 @@ def _refuse_when_target_has_no_source_files(
         f"Refusing rather than reporting a score for code that was not read."
     )
 
-def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
-    """Resolve state/config/language and apply scan-time runtime settings."""
-    path = Path(args.path)
-    if not path.is_dir():
-        raise ScanStateContractError(
-            f"scan --path must point to an existing directory: {path}"
-        )
-    refuse_target_outside_state_root(args, path, command="scan")
-    project_root = get_project_root()
-    changed_since_ref, changed_files = resolve_changed_since_files(
-        args, project_root, path
-    )
-    if changed_since_ref is not None and not changed_files:
-        raise NoChangedFilesError(changed_since_ref)
-    _apply_scan_timeout_deadline(args)
-    _apply_untrusted_project_consent(args)
+def _load_scan_runtime(
+    args: argparse.Namespace, path: Path
+) -> tuple[Any, Any, dict[str, Any], dict[str, Any], Any]:
     runtime = command_runtime(args)
     state_file = runtime.state_path
     state = runtime.state if isinstance(runtime.state, dict) else {}
@@ -242,66 +243,52 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
     ensure_state_defaults(state)
     reset_script_import_caches(str(path))
     config = runtime.config if isinstance(runtime.config, dict) else {}
+    return runtime, state_file, state, config, state_baseline
+
+
+def _resolve_scan_change_context(
+    args: argparse.Namespace,
+) -> tuple[Path, Path, str | None, Any]:
+    path = _resolve_scan_path(args, env=globals())
+    project_root = get_project_root()
+    changed_since_ref, changed_files = _resolve_changed_inputs(
+        args, project_root, path, env=globals()
+    )
+    return path, project_root, changed_since_ref, changed_files
+
+
+def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
+    """Resolve state/config/language and apply scan-time runtime settings."""
+    path, project_root, changed_since_ref, changed_files = (
+        _resolve_scan_change_context(args)
+    )
+    _apply_scan_timeout_deadline(args)
+    _apply_untrusted_project_consent(args)
+    runtime, state_file, state, config, state_baseline = _load_scan_runtime(
+        args, path
+    )
     lang_config = resolve_lang(args)
-    scoped_files: frozenset[str] | None = None
-    deleted_since_ref: str | None = None
-    if changed_since_ref is not None and changed_files is not None:
-        if lang_config is not None:
-            try:
-                scoped_files = filter_supported_changed_files(
-                    lang_config, path, changed_files, project_root=project_root
-                )
-            except ChangedSinceDiscoveryError as exc:
-                raise CommandError(str(exc)) from exc
-            if not scoped_files:
-                raise NoChangedFilesError(changed_since_ref)
-            if is_deleted_only_scope(scoped_files, project_root):
-                deleted_since_ref = changed_since_ref
-        elif deleted_files_match_available_language(changed_files, project_root):
-            deleted_since_ref = changed_since_ref
-        elif is_deleted_only_scope(changed_files, project_root):
-            raise NoChangedFilesError(changed_since_ref)
+    scoped_files, deleted_since_ref = _resolve_changed_scope(
+        changed_since_ref=changed_since_ref,
+        changed_files=changed_files,
+        lang_config=lang_config,
+        path=path,
+        project_root=project_root,
+        env=globals(),
+    )
     if lang_config is None:
-        if deleted_since_ref is not None:
-            raise ScanTargetUnscannableError(
-                f"No supported source files remain under {path} after deletions "
-                f"since {safe_display(deleted_since_ref)}.\n"
-                "Deleted-file findings are reconciled; there is no source left to scan.\n"
-                "Refusing rather than reporting a score for code that was not read."
-            )
-        raise ScanTargetUnscannableError(
-            f"Could not detect a language under {path}: no source files of any "
-            "supported language were found.\n"
-            "Pass --lang "
-            f"(amussis scan --lang <name> --path {path}), or run from the "
-            "project root.\n"
-            f"Available: {', '.join(available_langs())}"
-        )
+        raise _missing_language_error(path, deleted_since_ref, env=globals())
     _refuse_when_target_has_no_source_files(
         lang_config, path, deleted_since_ref=deleted_since_ref
     )
-    reset_subjective_count = 0
-    if getattr(args, "reset_subjective", False):
-        reset_subjective_count = _reset_subjective_assessments_for_scan_reset(
-            state,
-            lang_name=getattr(lang_config, "name", None),
-        )
-
-    include_slow = not getattr(args, "skip_slow", False)
-    profile = resolve_scan_profile(getattr(args, "profile", None), lang_config)
-    include_slow_effective = effective_include_slow(include_slow, profile)
-
-    scan_review_cache, detector_cache_fingerprint = _scan_review_cache(
-        state, state_file
+    reset_subjective_count = _reset_subjective_count(
+        args, state, lang_config, env=globals()
     )
-    coverage_report_arg = getattr(args, "coverage_report", None)
-    coverage_metrics = None
-    if coverage_report_arg:
-        try:
-            coverage_metrics = load_coverage_report(coverage_report_arg, get_project_root())
-        except CoverageReportError as exc:
-            raise ScanStateContractError(f"Invalid --coverage-report: {exc}") from exc
-
+    profile, include_slow_effective = _resolve_scan_profile_settings(
+        args, lang_config, env=globals()
+    )
+    scan_review_cache, detector_cache_fingerprint = _scan_review_cache(state, state_file)
+    coverage_metrics = _load_coverage_metrics(args, project_root, env=globals())
     lang = _configure_lang_runtime(
         args,
         runtime.settings,
@@ -309,11 +296,8 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
         lang_config,
         review_cache=scan_review_cache,
     )
-    if lang is not None and coverage_metrics is not None:
-        lang.runtime_cache["coverage_report_metrics"] = coverage_metrics
+    _attach_coverage_metrics(lang, coverage_metrics)
     coverage_warnings = _seed_runtime_coverage_warnings(lang)
-    zone_overrides_raw = config.get("zone_overrides")
-    zone_overrides = zone_overrides_raw if isinstance(zone_overrides_raw, dict) else None
 
     return ScanRuntime(
         args=args,
@@ -326,7 +310,7 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
         lang_label=f" ({lang.name})" if lang else "",
         profile=profile,
         effective_include_slow=include_slow_effective,
-        zone_overrides=zone_overrides,
+        zone_overrides=_zone_overrides_from_config(config),
         reset_subjective_count=reset_subjective_count,
         coverage_warnings=coverage_warnings,
         force_rescan=bool(getattr(args, "force_rescan", False)),

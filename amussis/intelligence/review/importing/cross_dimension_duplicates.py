@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from difflib import SequenceMatcher
-from typing import Any
+from typing import Any, NamedTuple
 
 from amussis.base.coercions import coerce_mapping
 
@@ -101,28 +101,171 @@ def _summary_similarity(
     return max(jaccard, ratio)
 
 
+def _normalized_issue_path(value: object) -> str:
+    raw = str(value or "").strip().replace("\\", "/")
+    while raw.startswith("./"):
+        raw = raw[2:]
+    return raw
+
+
+def _non_empty_issue_path(value: object) -> str:
+    raw = _normalized_issue_path(value)
+    if raw and raw != ".":
+        return raw
+    return ""
+
+
 def _issue_file(issue: Mapping[str, Any]) -> str:
     detail = coerce_mapping(issue.get("detail"))
     for candidate in (issue.get("file"), detail.get("concern_file")):
-        raw = str(candidate or "").strip().replace("\\", "/")
-        while raw.startswith("./"):
-            raw = raw[2:]
-        if raw and raw != ".":
-            return raw
+        path = _non_empty_issue_path(candidate)
+        if path:
+            return path
     related = detail.get("related_files", [])
     if isinstance(related, list):
         for entry in related:
-            raw = str(entry or "").strip().replace("\\", "/")
-            while raw.startswith("./"):
-                raw = raw[2:]
-            if raw and raw != ".":
-                return raw
+            path = _non_empty_issue_path(entry)
+            if path:
+                return path
     return ""
 
 
 def _issue_dimension(issue: Mapping[str, Any]) -> str:
     detail = coerce_mapping(issue.get("detail"))
     return str(detail.get("dimension", "") or "").strip()
+
+
+class _IssueEntry(NamedTuple):
+    issue_index: int
+    words: frozenset[str]
+    dimension: str
+    issue_id: str
+    text: str
+
+
+def _issue_group_entry(
+    index: int, issue: Mapping[str, Any]
+) -> tuple[str, _IssueEntry] | None:
+    target = _issue_file(issue)
+    if not target:
+        return None
+    tokens = _normalized_tokens(str(issue.get("summary", "") or ""))
+    if not tokens:
+        return None
+    return target, _IssueEntry(
+        issue_index=index,
+        words=frozenset(tokens),
+        dimension=_issue_dimension(issue),
+        issue_id=str(issue.get("id", "") or ""),
+        text=" ".join(tokens),
+    )
+
+
+def _index_issues_by_file(
+    review_issues: list[dict[str, Any]],
+) -> dict[str, list[_IssueEntry]]:
+    by_file: dict[str, list[_IssueEntry]] = {}
+    for index, issue in enumerate(review_issues):
+        grouped = _issue_group_entry(index, issue)
+        if grouped is None:
+            continue
+        target, entry = grouped
+        by_file.setdefault(target, []).append(entry)
+    return by_file
+
+
+def _is_duplicate_pair(
+    left: _IssueEntry, right: _IssueEntry, threshold: float
+) -> bool:
+    if not right.dimension or right.dimension == left.dimension:
+        return False
+    similarity = _summary_similarity(
+        left.words,
+        right.words,
+        left_text=left.text,
+        right_text=right.text,
+    )
+    if similarity < threshold:
+        return False
+    return True
+
+
+def _flag_pair(
+    flagged_ids: dict[int, tuple[set[str], list[str]]],
+    left: _IssueEntry,
+    right: _IssueEntry,
+) -> None:
+    for index, other_dim, other_id in (
+        (left.issue_index, right.dimension, right.issue_id),
+        (right.issue_index, left.dimension, left.issue_id),
+    ):
+        dims, ids = flagged_ids.setdefault(index, (set(), []))
+        dims.add(other_dim)
+        if other_id and other_id not in ids:
+            ids.append(other_id)
+
+
+def _record_pairs_for_left(
+    group: list[_IssueEntry],
+    left_pos: int,
+    left: _IssueEntry,
+    threshold: float,
+    flagged_ids: dict[int, tuple[set[str], list[str]]],
+) -> None:
+    if not left.dimension:
+        return
+    for right_pos in range(left_pos + 1, len(group)):
+        right = group[right_pos]
+        if _is_duplicate_pair(left, right, threshold):
+            _flag_pair(flagged_ids, left, right)
+
+
+def _collect_flagged_pairs(
+    by_file: dict[str, list[_IssueEntry]], threshold: float
+) -> dict[int, tuple[set[str], list[str]]]:
+    flagged_ids: dict[int, tuple[set[str], list[str]]] = {}
+    for group in by_file.values():
+        if len(group) < 2:
+            continue
+        for left_pos, left in enumerate(group):
+            _record_pairs_for_left(group, left_pos, left, threshold, flagged_ids)
+    return flagged_ids
+
+
+def _apply_duplicate_annotations(
+    review_issues: list[dict[str, Any]],
+    flagged_ids: dict[int, tuple[set[str], list[str]]],
+) -> None:
+    for index in sorted(flagged_ids):
+        dims, ids = flagged_ids[index]
+        issue = review_issues[index]
+        detail = issue.setdefault("detail", {})
+        if not isinstance(detail, dict):
+            continue
+        detail["cross_dimension_flags"] = sorted(dims)
+        if ids:
+            detail["cross_dimension_duplicate_of"] = sorted(ids)
+
+
+def _duplicate_warning(issue: Mapping[str, Any], dims: set[str]) -> str:
+    detail = coerce_mapping(issue.get("detail"))
+    return (
+        "possible cross-dimension duplicate on "
+        f"{_issue_file(issue) or '?'}: {detail.get('dimension', '?')} finding "
+        f"{str(issue.get('id', '?'))} also filed under "
+        f"{', '.join(sorted(dims))} with a near-identical summary "
+        "(warn-only; no merge or disposition applied)"
+    )
+
+
+def _append_duplicate_warnings(
+    review_issues: list[dict[str, Any]],
+    flagged_ids: dict[int, tuple[set[str], list[str]]],
+    warnings: list[str],
+) -> None:
+    for index in sorted(flagged_ids):
+        dims, _ids = flagged_ids[index]
+        warnings.append(_duplicate_warning(review_issues[index], dims))
 
 
 def annotate_cross_dimension_duplicates(
@@ -143,81 +286,13 @@ def annotate_cross_dimension_duplicates(
     if len(review_issues) < 2:
         return warnings
 
-    by_file: dict[str, list[tuple[int, frozenset[str], str, str, str]]] = {}
-    for index, issue in enumerate(review_issues):
-        target = _issue_file(issue)
-        if not target:
-            continue
-        tokens = _normalized_tokens(str(issue.get("summary", "") or ""))
-        if not tokens:
-            continue
-        by_file.setdefault(target, []).append(
-            (
-                index,
-                frozenset(tokens),
-                _issue_dimension(issue),
-                str(issue.get("id", "") or ""),
-                " ".join(tokens),
-            )
-        )
-
-    flagged_ids: dict[int, tuple[set[str], list[str]]] = {}
-    for target, group in by_file.items():
-        if len(group) < 2:
-            continue
-        for left_pos in range(len(group)):
-            left_index, left_words, left_dim, left_id, left_text = group[left_pos]
-            if not left_dim:
-                continue
-            for right_pos in range(left_pos + 1, len(group)):
-                right_index, right_words, right_dim, right_id, right_text = (
-                    group[right_pos]
-                )
-                if not right_dim or right_dim == left_dim:
-                    continue
-                if (
-                    _summary_similarity(
-                        left_words,
-                        right_words,
-                        left_text=left_text,
-                        right_text=right_text,
-                    )
-                    < threshold
-                ):
-                    continue
-                for index, other_dim, other_id in (
-                    (left_index, right_dim, right_id),
-                    (right_index, left_dim, left_id),
-                ):
-                    dims, ids = flagged_ids.setdefault(index, (set(), []))
-                    dims.add(other_dim)
-                    if other_id and other_id not in ids:
-                        ids.append(other_id)
-
+    by_file = _index_issues_by_file(review_issues)
+    flagged_ids = _collect_flagged_pairs(by_file, threshold)
     if not flagged_ids:
         return warnings
 
-    for index in sorted(flagged_ids):
-        dims, ids = flagged_ids[index]
-        issue = review_issues[index]
-        detail = issue.setdefault("detail", {})
-        if not isinstance(detail, dict):
-            continue
-        detail["cross_dimension_flags"] = sorted(dims)
-        if ids:
-            detail["cross_dimension_duplicate_of"] = sorted(ids)
-
-    for index in sorted(flagged_ids):
-        dims, _ids = flagged_ids[index]
-        issue = review_issues[index]
-        detail = coerce_mapping(issue.get("detail"))
-        warnings.append(
-            "possible cross-dimension duplicate on "
-            f"{_issue_file(issue) or '?'}: {detail.get('dimension', '?')} finding "
-            f"{str(issue.get('id', '?'))} also filed under "
-            f"{', '.join(sorted(dims))} with a near-identical summary "
-            "(warn-only; no merge or disposition applied)"
-        )
+    _apply_duplicate_annotations(review_issues, flagged_ids)
+    _append_duplicate_warnings(review_issues, flagged_ids, warnings)
     return warnings
 
 

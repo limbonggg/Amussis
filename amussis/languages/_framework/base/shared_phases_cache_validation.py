@@ -28,6 +28,52 @@ def _valid_cached_smell_entry(entry: object) -> bool:
     )
 
 
+def _is_positive_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _has_type(value: object, expected: type) -> bool:
+    """True when *value* has *expected* type, rejecting ``bool`` as ``int``."""
+    return isinstance(value, expected) and (
+        expected is not int or not isinstance(value, bool)
+    )
+
+
+def _optional_type_field(entry: dict, key: str, expected: type) -> bool:
+    return key not in entry or _has_type(entry[key], expected)
+
+
+def _optional_positive_int(entry: dict, key: str) -> bool:
+    return key not in entry or _is_positive_int(entry[key])
+
+
+def _is_file_line_record(record: object) -> bool:
+    return (
+        isinstance(record, dict)
+        and isinstance(record.get("file"), str)
+        and _has_type(record.get("line"), int)
+    )
+
+
+def _boilerplate_entry_fields_valid(entry: dict) -> bool:
+    if not isinstance(entry.get("id"), str):
+        return False
+    if not _is_positive_int(entry.get("distinct_files")):
+        return False
+    if not _optional_positive_int(entry, "window_size"):
+        return False
+    return "sample" in entry
+
+
+def _valid_boilerplate_locations(entry: dict) -> bool:
+    locations = entry.get("locations")
+    return (
+        isinstance(locations, list)
+        and bool(locations)
+        and all(_is_file_line_record(location) for location in locations)
+    )
+
+
 def _valid_cached_boilerplate_entry(entry: object) -> bool:
     """Validate the fields the boilerplate phase consumes from one entry.
 
@@ -40,35 +86,9 @@ def _valid_cached_boilerplate_entry(entry: object) -> bool:
     """
     if not isinstance(entry, dict):
         return False
-    if not isinstance(entry.get("id"), str):
-        return False
-    distinct_files = entry.get("distinct_files")
-    if (
-        not isinstance(distinct_files, int)
-        or isinstance(distinct_files, bool)
-        or distinct_files <= 0
-    ):
-        return False
-    if "window_size" in entry:
-        window_size = entry["window_size"]
-        if (
-            not isinstance(window_size, int)
-            or isinstance(window_size, bool)
-            or window_size <= 0
-        ):
-            return False
-    if "sample" not in entry:
-        return False
-    locations = entry.get("locations")
-    if not isinstance(locations, list) or not locations:
-        return False
-    return all(
-        isinstance(location, dict)
-        and isinstance(location.get("file"), str)
-        and isinstance(location.get("line"), int)
-        and not isinstance(location.get("line"), bool)
-        for location in locations
-    )
+    return _boilerplate_entry_fields_valid(
+        entry
+    ) and _valid_boilerplate_locations(entry)
 
 
 def _valid_cached_security_entry(entry: object) -> bool:
@@ -82,21 +102,14 @@ def _valid_cached_security_entry(entry: object) -> bool:
     """
     if not isinstance(entry, dict):
         return False
-    if not isinstance(entry.get("file"), str):
+    if not all(
+        isinstance(entry.get(key), str) for key in ("file", "summary", "confidence")
+    ):
         return False
-    if not isinstance(entry.get("summary"), str):
+    if not _has_type(entry.get("tier"), int):
         return False
-    if not isinstance(entry.get("confidence"), str):
-        return False
-    tier = entry.get("tier")
-    if not isinstance(tier, int) or isinstance(tier, bool):
-        return False
-    if "name" in entry and not isinstance(entry["name"], str):
-        return False
-    if "line" in entry:
-        line = entry["line"]
-        if not isinstance(line, int) or isinstance(line, bool):
-            return False
-    if "detail" in entry and not isinstance(entry["detail"], dict):
-        return False
-    return True
+    return (
+        _optional_type_field(entry, "name", str)
+        and _optional_type_field(entry, "line", int)
+        and _optional_type_field(entry, "detail", dict)
+    )

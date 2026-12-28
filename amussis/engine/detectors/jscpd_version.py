@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
+import subprocess
 
 from amussis.base.process_runner import run_bounded
 
@@ -55,7 +56,8 @@ def _probe_jscpd_version(path: str) -> str | None:
     """Return the installed jscpd version string, or ``None`` when unknown.
 
     Cached per resolved path so repeated scans do not re-spawn the probe.
-    Bounded and never raises: any failure degrades to ``None`` silently.
+    Spawn, invocation and timeout failures degrade to ``None``; cancellation
+    still propagates from the bounded runner.
     """
     if path in _jscpd_version_cache:
         return _jscpd_version_cache[path]
@@ -76,7 +78,7 @@ def _probe_jscpd_version(path: str) -> str | None:
         if not getattr(result, "truncated", False):
             output = (result.stdout or "") + (result.stderr or "")
             version = _parse_jscpd_version_output(output)
-    except Exception:
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         version = None
     _jscpd_version_cache[path] = version
     return version

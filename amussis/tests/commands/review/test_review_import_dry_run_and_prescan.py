@@ -14,10 +14,15 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from amussis import state as state_mod
 from amussis.app.commands.review.importing import cmd as import_cmd_mod
 from amussis.app.commands.review.importing import results as results_mod
 from amussis.app.commands.review.importing.cmd import do_import
+from amussis.tests.commands.review._review_import_test_helpers import (
+    stub_result_rendering,
+)
 
 _LANG = SimpleNamespace(name="python")
 
@@ -149,34 +154,21 @@ def test_real_import_after_dry_run_joins_packet_evidence(
     assert naming["files_expected"] == 4
 
 
-def test_report_outcome_skips_query_write_when_previewing(monkeypatch) -> None:
+@pytest.fixture
+def captured_import_queries(monkeypatch):
+    """Capture query artifact writes while stubbing report rendering."""
     captured: list[dict] = []
-    monkeypatch.setattr(
-        results_mod.narrative_core,
-        "compute_narrative",
-        lambda *_a, **_k: {},
-    )
-    monkeypatch.setattr(
-        results_mod, "print_skipped_validation_details", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(
-        results_mod, "print_assessments_summary", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(
-        results_mod, "print_open_review_summary", lambda *_a, **_k: "amussis next"
-    )
-    monkeypatch.setattr(
+    stub_result_rendering(
+        monkeypatch,
         results_mod,
-        "print_review_import_scores_and_integrity",
-        lambda *_a, **_k: [],
+        write_query=lambda payload: captured.append(payload),
     )
-    monkeypatch.setattr(
-        results_mod, "show_score_with_plan_context", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(
-        results_mod, "write_query", lambda payload: captured.append(payload)
-    )
+    return captured
 
+
+def test_report_outcome_skips_query_write_when_previewing(
+    captured_import_queries,
+) -> None:
     results_mod.report_review_import_outcome(
         state={"issues": {}},
         lang_name="python",
@@ -192,7 +184,7 @@ def test_report_outcome_skips_query_write_when_previewing(monkeypatch) -> None:
         write_query_artifact=False,
     )
 
-    assert captured == []
+    assert captured_import_queries == []
 
 
 def test_coverage_only_prescan_import_survives_concurrent_usage_import(

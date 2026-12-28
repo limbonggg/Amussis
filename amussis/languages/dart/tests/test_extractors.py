@@ -63,14 +63,15 @@ def test_extract_dart_function_after_blank_lines_starts_at_declaration(tmp_path)
     source = tmp_path / "lib" / "app.dart"
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text(
-        "int first() {\n"
-        "  return 1;\n"
-        "}\n"
-        "\n"
-        "\n"
-        "int second() {\n"
-        "  return 2;\n"
-        "}\n"
+        """int first() {
+  return 1;
+}
+
+
+int second() {
+  return 2;
+}
+"""
     )
 
     functions = extract_dart_functions(str(source))

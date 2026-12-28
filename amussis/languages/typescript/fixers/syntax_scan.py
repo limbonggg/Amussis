@@ -30,6 +30,55 @@ def _token_texts(tokens: list[CodeToken]) -> list[str]:
     return [token.text for token in tokens]
 
 
+def _line_offsets(lines: list[str]) -> list[int]:
+    offsets = [0]
+    total = 0
+    for line in lines:
+        total += len(line)
+        offsets.append(total)
+    return offsets
+
+
+def _boundary_inside_token(
+    raw_tokens: list[CodeToken], token_index: int, boundary: int
+) -> bool:
+    if token_index >= len(raw_tokens):
+        return False
+    token = raw_tokens[token_index]
+    return token.start < boundary < token.end
+
+
+def _is_split_comment_opener(
+    text: str, boundary: int, raw_tokens: list[CodeToken], token_index: int
+) -> bool:
+    if not (0 < boundary < len(text)):
+        return False
+    if text[boundary - 1] != "/" or text[boundary] not in "/*":
+        return False
+    return not (
+        token_index > 0
+        and raw_tokens[token_index - 1].end == boundary
+    )
+
+
+def _line_boundary_token_state(
+    text: str, raw_tokens: list[CodeToken], offsets: list[int]
+) -> tuple[list[int], list[bool]]:
+    counts = [0] * len(offsets)
+    spans = [False] * len(offsets)
+    token_index = 0
+    token_count = len(raw_tokens)
+    for boundary_index, boundary in enumerate(offsets):
+        while token_index < token_count and raw_tokens[token_index].end <= boundary:
+            token_index += 1
+        counts[boundary_index] = token_index
+        if _boundary_inside_token(raw_tokens, token_index, boundary):
+            spans[boundary_index] = True
+        if _is_split_comment_opener(text, boundary, raw_tokens, token_index):
+            spans[boundary_index] = True
+    return counts, spans
+
+
 def _is_do_keyword(tokens: Sequence[str], index: int) -> bool:
     """True when ``tokens[index]`` is a ``do`` keyword, not member/JSX text."""
     if tokens[index] != "do":
@@ -184,38 +233,10 @@ class BracelessControlIndex:
         text = "".join(lines)
         raw_tokens = tokenize_code(text)
         self._tokens = _token_texts(raw_tokens)
-        offsets = [0]
-        total = 0
-        for line in lines:
-            total += len(line)
-            offsets.append(total)
-        counts = [0] * len(offsets)
-        spans = [False] * len(offsets)
-        token_index = 0
-        token_count = len(raw_tokens)
-        for boundary_index, boundary in enumerate(offsets):
-            while (
-                token_index < token_count
-                and raw_tokens[token_index].end <= boundary
-            ):
-                token_index += 1
-            counts[boundary_index] = token_index
-            if token_index < token_count:
-                token = raw_tokens[token_index]
-                if token.start < boundary < token.end:
-                    spans[boundary_index] = True
-            if (
-                0 < boundary < len(text)
-                and text[boundary - 1] == "/"
-                and text[boundary] in "/*"
-                and not (
-                    token_index > 0
-                    and raw_tokens[token_index - 1].end == boundary
-                )
-            ):
-                spans[boundary_index] = True
-        self._counts = counts
-        self._spans = spans
+        offsets = _line_offsets(lines)
+        self._counts, self._spans = _line_boundary_token_state(
+            text, raw_tokens, offsets
+        )
 
     def is_braceless(self, index: int) -> bool:
         """True when the statement at line *index* is a braceless body."""
@@ -280,23 +301,14 @@ def find_balanced_end(
     return None
 
 
-def extract_body_between_braces(text: str, search_after: str = "") -> str | None:
-    """Extract content between the first ``{`` and its matching ``}``."""
-    start_pos = 0
-    if search_after:
-        pos = text.find(search_after)
-        if pos == -1:
-            return None
-        start_pos = pos + len(search_after)
-
-    brace_pos = None
-    for i, ch, in_s in iter_code_chars(text, start_pos):
+def _find_code_brace(text: str, start: int) -> int | None:
+    for i, ch, in_s in iter_code_chars(text, start):
         if not in_s and ch == "{":
-            brace_pos = i
-            break
-    if brace_pos is None:
-        return None
+            return i
+    return None
 
+
+def _matching_brace_end(text: str, brace_pos: int) -> int | None:
     depth = 0
     for i, ch, in_s in iter_code_chars(text, brace_pos):
         if in_s:
@@ -306,8 +318,26 @@ def extract_body_between_braces(text: str, search_after: str = "") -> str | None
         elif ch == "}":
             depth -= 1
             if depth == 0:
-                return text[brace_pos + 1 : i]
+                return i
     return None
+
+
+def extract_body_between_braces(text: str, search_after: str = "") -> str | None:
+    """Extract content between the first ``{`` and its matching ``}``."""
+    start_pos = 0
+    if search_after:
+        pos = text.find(search_after)
+        if pos == -1:
+            return None
+        start_pos = pos + len(search_after)
+
+    brace_pos = _find_code_brace(text, start_pos)
+    if brace_pos is None:
+        return None
+    end_pos = _matching_brace_end(text, brace_pos)
+    if end_pos is None:
+        return None
+    return text[brace_pos + 1 : end_pos]
 
 
 def collapse_blank_lines(

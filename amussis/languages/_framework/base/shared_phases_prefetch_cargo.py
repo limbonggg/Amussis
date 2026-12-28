@@ -10,9 +10,12 @@ pre-prefetch scan. No language imports: phases carry their own tool knowledge.
 from __future__ import annotations
 
 import copy as copy_module
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from amussis.base.output.fallbacks import log_best_effort_failure
 
 __all__ = [
     "CargoPrefetchOutcome",
@@ -20,6 +23,8 @@ __all__ = [
     "_make_cargo_proxy_lang",
     "_run_cargo_phases_serialized",
 ]
+
+logger = logging.getLogger(__name__)
 
 # Cargo phase labels in scan order.
 _CARGO_LABELS = ("cargo clippy", "cargo check", "cargo rustdoc")
@@ -42,6 +47,47 @@ class CargoPrefetchOutcome:
     error: BaseException | None = None
 
 
+def _copy_proxy_state(proxy: object, lang: object) -> None:
+    state = getattr(proxy, "state", None)
+    if state is None or getattr(lang, "state", None) is not state:
+        return
+    # Best-effort: partial runtimes are tolerated.
+    try:
+        copied_state = copy_module.copy(state)
+    except Exception as exc:
+        log_best_effort_failure(logger, "copy cargo proxy runtime state", exc)
+        return
+    if copied_state is not None:
+        # Best-effort: frozen runtimes are tolerated.
+        try:
+            object.__setattr__(proxy, "state", copied_state)
+        except Exception as exc:
+            log_best_effort_failure(logger, "install cargo proxy runtime state", exc)
+            return
+
+
+def _reset_proxy_detector_coverage(proxy: object, lang: object) -> None:
+    if not isinstance(getattr(lang, "detector_coverage", None), dict):
+        return
+    # Best-effort: SimpleNamespace-shaped runtimes are tolerated.
+    try:
+        setattr(proxy, "detector_coverage", {})
+    except Exception as exc:
+        log_best_effort_failure(logger, "reset cargo proxy detector coverage", exc)
+        return
+
+
+def _reset_proxy_coverage_warnings(proxy: object, lang: object) -> None:
+    if not isinstance(getattr(lang, "coverage_warnings", None), list):
+        return
+    # Best-effort: partial runtimes are tolerated.
+    try:
+        setattr(proxy, "coverage_warnings", [])
+    except Exception as exc:
+        log_best_effort_failure(logger, "reset cargo proxy coverage warnings", exc)
+        return
+
+
 def _make_cargo_proxy_lang(lang: object) -> object:
     """Copy ``lang`` with fresh coverage channels, isolated from the real run.
 
@@ -55,27 +101,9 @@ def _make_cargo_proxy_lang(lang: object) -> object:
     onto the real lang main-thread.
     """
     proxy = copy_module.copy(lang)
-    state = getattr(proxy, "state", None)
-    if state is not None and getattr(lang, "state", None) is state:
-        try:
-            copied_state = copy_module.copy(state)
-        except Exception:  # noqa: BLE001 - partial runtimes tolerated
-            copied_state = None
-        if copied_state is not None:
-            try:
-                object.__setattr__(proxy, "state", copied_state)
-            except Exception:  # noqa: BLE001 - frozen runtimes tolerated
-                pass
-    if isinstance(getattr(lang, "detector_coverage", None), dict):
-        try:
-            setattr(proxy, "detector_coverage", {})
-        except Exception:  # noqa: BLE001 - SimpleNamespace-shaped runtimes
-            pass
-    if isinstance(getattr(lang, "coverage_warnings", None), list):
-        try:
-            setattr(proxy, "coverage_warnings", [])
-        except Exception:  # noqa: BLE001 - partial runtimes tolerated
-            pass
+    _copy_proxy_state(proxy, lang)
+    _reset_proxy_detector_coverage(proxy, lang)
+    _reset_proxy_coverage_warnings(proxy, lang)
     return proxy
 
 

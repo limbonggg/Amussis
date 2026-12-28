@@ -28,6 +28,82 @@ from amussis.engine._state.merge_history_steps import (
 from amussis.engine.state_lang import resolve_state_lang
 
 
+def _normalize_scan_lang(lang: str | None) -> str | None:
+    if not isinstance(lang, str):
+        return None
+    normalized = lang.strip().lower()
+    return normalized or None
+
+
+def _resolve_scan_lang(state: StateModel, lang: str | None) -> str:
+    normalized = _normalize_scan_lang(lang)
+    resolved = normalized or resolve_state_lang(state) or "unknown"
+    if resolved in SCAN_METADATA_RESERVED_KEYS:
+        return "unknown"
+    return resolved
+
+
+def _scan_metadata_entry(
+    metadata: dict[str, Any], resolved_lang: str
+) -> dict[str, Any]:
+    raw_entry = metadata.get(resolved_lang)
+    if isinstance(raw_entry, dict):
+        return dict(raw_entry)
+    return {
+        "scan_path": None,
+        "last_scan": None,
+        "scan_count": 0,
+        "deferred_scans_since_boundary": 0,
+        "last_deferred_scan": None,
+    }
+
+
+def _next_scan_count(prior_count: object) -> int:
+    if (
+        isinstance(prior_count, int)
+        and not isinstance(prior_count, bool)
+        and prior_count >= 0
+    ):
+        return prior_count + 1
+    return 1
+
+
+def _record_deferred_scan(entry: dict[str, Any], now: str) -> None:
+    entry["last_deferred_scan"] = now
+    prior = entry.get("deferred_scans_since_boundary")
+    if isinstance(prior, int) and not isinstance(prior, bool):
+        entry["deferred_scans_since_boundary"] = int(prior) + 1
+    else:
+        entry["deferred_scans_since_boundary"] = 1
+
+
+def _prepare_scan_entry(
+    metadata: dict[str, Any],
+    *,
+    resolved_lang: str,
+    scan_path: str | None,
+    now: str,
+    deferred: bool,
+    scan_profile: str | None,
+    declared_detectors: frozenset[str] | None,
+) -> dict[str, Any]:
+    entry = _scan_metadata_entry(metadata, resolved_lang)
+    entry["scan_path"] = scan_path
+    entry["scan_count"] = _next_scan_count(entry.get("scan_count"))
+    if deferred:
+        _record_deferred_scan(entry, now)
+    else:
+        _stamp_boundary_scan(
+            entry,
+            metadata,
+            resolved_lang=resolved_lang,
+            now=now,
+            scan_profile=scan_profile,
+            declared_detectors=declared_detectors,
+        )
+    return entry
+
+
 def _record_scan_metadata(
     state: StateModel,
     now: str,
@@ -63,10 +139,7 @@ def _record_scan_metadata(
     cycle's post-plan scan. The next boundary scan clears both deferred
     markers in the entry: its ``last_scan`` then covers them.
     """
-    normalized_lang = lang.strip().lower() if isinstance(lang, str) and lang.strip() else None
-    resolved_lang = normalized_lang or resolve_state_lang(state) or "unknown"
-    if resolved_lang in SCAN_METADATA_RESERVED_KEYS:
-        resolved_lang = "unknown"
+    resolved_lang = _resolve_scan_lang(state, lang)
     state["tool_hash"] = compute_tool_hash()
     state["tool_version"] = current_tool_version()
     if lang:
@@ -77,42 +150,15 @@ def _record_scan_metadata(
     metadata: dict[str, Any] = (
         cast(dict[str, Any], existing) if isinstance(existing, dict) else {}
     )
-    raw_entry = metadata.get(resolved_lang)
-    entry: dict[str, Any] = (
-        dict(raw_entry)
-        if isinstance(raw_entry, dict)
-        else {
-            "scan_path": None,
-            "last_scan": None,
-            "scan_count": 0,
-            "deferred_scans_since_boundary": 0,
-            "last_deferred_scan": None,
-        }
+    entry = _prepare_scan_entry(
+        metadata,
+        resolved_lang=resolved_lang,
+        scan_path=scan_path,
+        now=now,
+        deferred=deferred,
+        scan_profile=scan_profile,
+        declared_detectors=declared_detectors,
     )
-    entry["scan_path"] = scan_path
-    prior_count = entry.get("scan_count")
-    entry["scan_count"] = (
-        prior_count + 1
-        if isinstance(prior_count, int) and not isinstance(prior_count, bool) and prior_count >= 0
-        else 1
-    )
-    if deferred:
-        entry["last_deferred_scan"] = now
-        prior = entry.get("deferred_scans_since_boundary")
-        entry["deferred_scans_since_boundary"] = (
-            int(prior) + 1
-            if isinstance(prior, int) and not isinstance(prior, bool)
-            else 1
-        )
-    else:
-        _stamp_boundary_scan(
-            entry,
-            metadata,
-            resolved_lang=resolved_lang,
-            now=now,
-            scan_profile=scan_profile,
-            declared_detectors=declared_detectors,
-        )
     metadata[resolved_lang] = entry
     state["scan_metadata"] = cast(ScanMetadataModel, metadata)
 

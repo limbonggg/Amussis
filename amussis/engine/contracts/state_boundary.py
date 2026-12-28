@@ -52,29 +52,41 @@ def _coerce_first_float(
     return default
 
 
+def _coerce_bounded_int(value: int | float, default: int) -> int:
+    if not isinstance(value, int):
+        if (
+            not math.isfinite(value)
+            or abs(value) > _MAX_COERCED_INT
+            or not value.is_integer()
+        ):
+            return default
+        value = int(value)
+    return value if abs(value) <= _MAX_COERCED_INT else default
+
+
+def _coerce_int_from_text(value: str, default: int) -> int:
+    stripped = value.strip()
+    try:
+        parsed_int = int(stripped)
+    except ValueError:
+        parsed_float = _coerce_float(stripped, math.nan)
+        if (
+            not math.isfinite(parsed_float)
+            or abs(parsed_float) > _MAX_COERCED_INT
+            or not parsed_float.is_integer()
+        ):
+            return default
+        return int(parsed_float)
+    return parsed_int if abs(parsed_int) <= _MAX_COERCED_INT else default
+
+
 def _coerce_int(value: Any, default: int = 0) -> int:
     if isinstance(value, bool) or value is None:
         return default
-    if isinstance(value, int):
-        return value if abs(value) <= _MAX_COERCED_INT else default
-    if isinstance(value, float):
-        if not math.isfinite(value) or abs(value) > _MAX_COERCED_INT or not value.is_integer():
-            return default
-        return int(value)
+    if isinstance(value, int | float):
+        return _coerce_bounded_int(value, default)
     if isinstance(value, str) and value.strip():
-        stripped = value.strip()
-        try:
-            parsed_int = int(stripped)
-        except ValueError:
-            parsed_float = _coerce_float(stripped, math.nan)
-            if (
-                not math.isfinite(parsed_float)
-                or abs(parsed_float) > _MAX_COERCED_INT
-                or not parsed_float.is_integer()
-            ):
-                return default
-            return int(parsed_float)
-        return parsed_int if abs(parsed_int) <= _MAX_COERCED_INT else default
+        return _coerce_int_from_text(value, default)
     return default
 
 
@@ -198,6 +210,17 @@ def _merge_coverage_record(
         by_detector[candidate.detector] = candidate
 
 
+def _merge_nested_coverage(
+    by_detector: dict[str, ScanCoverageRecord], nested: Mapping[str, Any]
+) -> None:
+    for detector, record in nested.items():
+        if not isinstance(record, Mapping):
+            continue
+        _merge_coverage_record(
+            by_detector, ScanCoverageRecord.from_mapping(str(detector), record)
+        )
+
+
 def _extract_coverage(raw_coverage: Any) -> tuple[ScanCoverageRecord, ...]:
     if not isinstance(raw_coverage, Mapping):
         return ()
@@ -207,13 +230,11 @@ def _extract_coverage(raw_coverage: Any) -> tuple[ScanCoverageRecord, ...]:
             continue
         nested = entry.get("detectors")
         if isinstance(nested, Mapping):
-            for k, v in nested.items():
-                if isinstance(v, Mapping):
-                    _merge_coverage_record(
-                        by_detector, ScanCoverageRecord.from_mapping(str(k), v)
-                    )
+            _merge_nested_coverage(by_detector, nested)
             continue
-        _merge_coverage_record(by_detector, ScanCoverageRecord.from_mapping(str(key), entry))
+        _merge_coverage_record(
+            by_detector, ScanCoverageRecord.from_mapping(str(key), entry)
+        )
     return tuple(by_detector.values())
 
 

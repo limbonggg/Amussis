@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import defaultdict
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..imports.cache import get_or_parse_tree
 from .extractors import (
@@ -35,6 +35,91 @@ logger = logging.getLogger(__name__)
 _MIN_FUNCTIONS = 8
 _MIN_CLUSTERS = 5
 _MIN_NON_SINGLETON_CLUSTERS = 3
+
+
+def _extract_function_bodies(
+    source: bytes, query: Any, root_node: Any
+) -> dict[str, str]:
+    functions: dict[str, str] = {}
+    for _pattern_idx, captures in _run_query(query, root_node):
+        func_node = _unwrap_node(captures.get("func"))
+        name_node = _unwrap_node(captures.get("name"))
+        if not func_node or not name_node:
+            continue
+        name = _node_text(name_node)
+        body_bytes = source[func_node.start_byte:func_node.end_byte]
+        functions[name] = body_bytes.decode("utf-8", errors="replace")
+    return functions
+
+
+def _function_adjacency(
+    functions: dict[str, str], func_names: set[str]
+) -> dict[str, set[str]]:
+    adjacency: dict[str, set[str]] = defaultdict(set)
+    for fn_name, body in functions.items():
+        for other_name in func_names:
+            if other_name == fn_name:
+                continue
+            if re.search(r'\b' + re.escape(other_name) + r'\b', body):
+                adjacency[fn_name].add(other_name)
+                adjacency[other_name].add(fn_name)
+    return adjacency
+
+
+def _enqueue_unvisited(
+    queue: list[str], neighbors: set[str], visited: set[str]
+) -> None:
+    for neighbor in neighbors:
+        if neighbor not in visited:
+            queue.append(neighbor)
+
+
+def _connected_components(
+    func_names: set[str], adjacency: dict[str, set[str]]
+) -> list[list[str]]:
+    visited: set[str] = set()
+    components: list[list[str]] = []
+    for fn_name in func_names:
+        if fn_name in visited:
+            continue
+        component: list[str] = []
+        queue = [fn_name]
+        while queue:
+            current = queue.pop(0)
+            if current in visited:
+                continue
+            visited.add(current)
+            component.append(current)
+            _enqueue_unvisited(
+                queue, adjacency.get(current, set()), visited
+            )
+        components.append(component)
+    return components
+
+
+def _has_enough_clusters(components: list[list[str]]) -> bool:
+    if len(components) < _MIN_CLUSTERS:
+        return False
+    non_singleton_count = sum(1 for c in components if len(c) > 1)
+    return non_singleton_count >= _MIN_NON_SINGLETON_CLUSTERS
+
+
+def _cohesion_entry(
+    filepath: str,
+    loc: int,
+    functions: dict[str, str],
+    components: list[list[str]],
+) -> dict:
+    components.sort(key=len, reverse=True)
+    families = [c[0] for c in components[:8]]
+    return {
+        "file": filepath,
+        "loc": loc,
+        "function_count": len(functions),
+        "component_count": len(components),
+        "component_sizes": [len(c) for c in components],
+        "families": families,
+    }
 
 
 def detect_responsibility_cohesion(
@@ -68,66 +153,17 @@ def detect_responsibility_cohesion(
         if loc < min_loc:
             continue
 
-        matches = _run_query(query, tree.root_node)
-        functions: dict[str, str] = {}
-        for _pattern_idx, captures in matches:
-            func_node = _unwrap_node(captures.get("func"))
-            name_node = _unwrap_node(captures.get("name"))
-            if not func_node or not name_node:
-                continue
-            name = _node_text(name_node)
-            body_bytes = source[func_node.start_byte:func_node.end_byte]
-            functions[name] = body_bytes.decode("utf-8", errors="replace")
-
+        functions = _extract_function_bodies(source, query, tree.root_node)
         if len(functions) < _MIN_FUNCTIONS:
             continue
 
         func_names = set(functions.keys())
-        adjacency: dict[str, set[str]] = defaultdict(set)
+        adjacency = _function_adjacency(functions, func_names)
+        components = _connected_components(func_names, adjacency)
+        if not _has_enough_clusters(components):
+            continue
 
-        for fn_name, body in functions.items():
-            for other_name in func_names:
-                if other_name == fn_name:
-                    continue
-                if re.search(r'\b' + re.escape(other_name) + r'\b', body):
-                    adjacency[fn_name].add(other_name)
-                    adjacency[other_name].add(fn_name)
-
-        visited: set[str] = set()
-        components: list[list[str]] = []
-        for fn_name in func_names:
-            if fn_name in visited:
-                continue
-            component: list[str] = []
-            queue = [fn_name]
-            while queue:
-                current = queue.pop(0)
-                if current in visited:
-                    continue
-                visited.add(current)
-                component.append(current)
-                for neighbor in adjacency.get(current, set()):
-                    if neighbor not in visited:
-                        queue.append(neighbor)
-            components.append(component)
-
-        if len(components) >= _MIN_CLUSTERS:
-            components.sort(key=len, reverse=True)
-
-            non_singleton_count = sum(1 for c in components if len(c) > 1)
-            if non_singleton_count < _MIN_NON_SINGLETON_CLUSTERS:
-                continue
-
-            families = [c[0] for c in components[:8]]
-
-            entries.append({
-                "file": filepath,
-                "loc": loc,
-                "function_count": len(functions),
-                "component_count": len(components),
-                "component_sizes": [len(c) for c in components],
-                "families": families,
-            })
+        entries.append(_cohesion_entry(filepath, loc, functions, components))
 
     entries.sort(key=lambda e: -e["component_count"])
     return entries, checked

@@ -51,6 +51,25 @@ def _is_proc_macro_manifest(manifest: Path) -> bool:
     return isinstance(lib, dict) and lib.get("proc-macro") is True
 
 
+def _scan_cargo_dir(
+    current: Path,
+    *,
+    pruned: set[str],
+    stack: list[Path],
+    candidates: list[Path],
+) -> None:
+    try:
+        entries = sorted(current.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return
+    for entry in entries:
+        if entry.is_dir() and not entry.is_symlink():
+            if entry.name not in pruned:
+                stack.append(entry)
+        elif entry.name in ("build.rs", "Cargo.toml"):
+            candidates.append(entry)
+
+
 def _cargo_build_candidates(root: Path) -> list[Path]:
     """Collect ``build.rs`` and ``Cargo.toml`` files under *root*."""
     pruned = {".git", "target", "node_modules", ".venv", "venv", "__pycache__"}
@@ -58,16 +77,7 @@ def _cargo_build_candidates(root: Path) -> list[Path]:
     stack = [root]
     while stack:
         current = stack.pop()
-        try:
-            entries = sorted(current.iterdir(), key=lambda p: p.name)
-        except OSError:
-            continue
-        for entry in entries:
-            if entry.is_dir() and not entry.is_symlink():
-                if entry.name not in pruned:
-                    stack.append(entry)
-            elif entry.name in ("build.rs", "Cargo.toml"):
-                candidates.append(entry)
+        _scan_cargo_dir(current, pruned=pruned, stack=stack, candidates=candidates)
     return candidates
 
 

@@ -31,18 +31,15 @@ project, so the two commands are compared exactly as a user sees them.
 from __future__ import annotations
 
 import json
-import os
 import re
-from amussis.engine.plan_state import load_plan
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from amussis.engine._state.schema import empty_state
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
+from amussis.engine.plan_state import load_plan
+from amussis.tests._cli_harness import run_cli
 
 _QUEUE_LINE = re.compile(r"^\s*Queue: .*$", re.MULTILINE)
 _IN_SCOPE = re.compile(r"open \(in-scope\): (\d+)")
@@ -126,25 +123,7 @@ def _project(
 
 
 def _run_cli(root: Path, tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    env = dict(os.environ)
-    for key in ("AMUSSIS_ROOT", "AMUSSIS_OPERATOR_CONFIG", "AMUSSIS_TRUST_PLUGINS"):
-        env.pop(key, None)
-    env["AMUSSIS_ROOT"] = str(root)
-    env["AMUSSIS_OPERATOR_CONFIG"] = str(tmp_path / "operator-config.json")
-    env["PYTHONPATH"] = os.pathsep.join(
-        [str(REPO_ROOT)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
-    )
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return subprocess.run(
-        [sys.executable, "-B", "-m", "amussis", *args],
-        cwd=root,
-        env=env,
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-        timeout=180,
-        check=False,
-    )
+    return run_cli(tmp_path, root, *args, timeout=180)
 
 
 def _headlines(output: str) -> list[str]:

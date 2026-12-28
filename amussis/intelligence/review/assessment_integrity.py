@@ -2,13 +2,26 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from amussis.base.coercions import coerce_percent
 
 DimensionScoreRow = dict[str, Any]
 SubjectiveAtTargetFn = Callable[..., list[DimensionScoreRow]]
+
+
+def iter_strict_subjective_entries(
+    entries: Iterable[dict[str, Any]],
+) -> Iterator[tuple[dict[str, Any], float]]:
+    """Yield non-placeholder entries paired with their strict percentage."""
+    for entry in entries:
+        if entry.get("placeholder"):
+            continue
+        strict_raw = entry["strict"] if "strict" in entry else entry.get("score")
+        strict_val = coerce_percent(strict_raw)
+        if strict_val is not None:
+            yield entry, strict_val
 
 
 def subjective_at_target_dimensions(
@@ -26,13 +39,8 @@ def subjective_at_target_dimensions(
         state = {"dimension_scores": dim_scores}
 
     rows: list[dict[str, Any]] = []
-    for entry in scorecard_subjective_entries_fn(state, dim_scores=dim_scores):
-        if entry.get("placeholder"):
-            continue
-        strict_raw = entry["strict"] if "strict" in entry else entry.get("score")
-        strict_val = coerce_percent(strict_raw)
-        if strict_val is None:
-            continue
+    entries = scorecard_subjective_entries_fn(state, dim_scores=dim_scores)
+    for entry, strict_val in iter_strict_subjective_entries(entries):
         if matches_target_score_fn(strict_val, target):
             rows.append(
                 {
@@ -64,5 +72,6 @@ def bind_scorecard_subjective_at_target(
 
 __all__ = [
     "bind_scorecard_subjective_at_target",
+    "iter_strict_subjective_entries",
     "subjective_at_target_dimensions",
 ]

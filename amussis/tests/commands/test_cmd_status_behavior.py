@@ -10,21 +10,18 @@ import pytest
 
 from amussis.app.commands.helpers.lang import LangResolutionError
 from amussis.base.exception_sets import ScanRequiredError
-from amussis.base.config import ConfigView
 from types import SimpleNamespace
 
 from amussis.state_io import empty_state
 import amussis.app.commands.status.cmd as status_cmd_mod
-
-
-def _runtime(*, state: dict | None = None, config: dict | None = None) -> SimpleNamespace:
-    raw_config = config if config is not None else {}
-    return SimpleNamespace(
-        state=state if state is not None else empty_state(),
-        config=raw_config,
-        settings=ConfigView.from_mapping(raw_config),
-        state_path=None,
-    )
+from amussis.tests.commands._status_test_support import (
+    SCAN_TIME,
+    make_runtime,
+    open_smell_record,
+    scan_entry,
+    scan_metadata,
+    stub_status_command,
+)
 
 
 def _outside_operator_config(tmp_path: Path) -> Path:
@@ -54,15 +51,8 @@ def test_cmd_status_json_mode_runs_the_scan_gate(monkeypatch, capsys) -> None:
     recorded, because "the JSON form skips the gate" is the defect.
     """
     state = empty_state()
-    state["scan_metadata"] = {
-        "source": "scan",
-        "python": {
-            "scan_count": 7,
-            "last_scan": "2026-01-01T00:00:00+00:00",
-            "scan_path": ".",
-        },
-    }
-    runtime = _runtime(state=state)
+    state["scan_metadata"] = scan_metadata("python", scan_count=7)
+    runtime = make_runtime(state=state)
 
     monkeypatch.setattr(
         status_cmd_mod, "command_runtime", lambda _args, **_kwargs: runtime
@@ -119,24 +109,17 @@ def test_cmd_status_resolves_persisted_language_read_only_plugins(
     project_root = tmp_path / "project"
     discovery_mod.reset_runtime_state()
     state = empty_state()
-    state["scan_metadata"] = {
-        "source": "scan",
-        "haskell": {
-            "scan_count": 1,
-            "last_scan": "2026-01-01T00:00:00+00:00",
-            "scan_path": ".",
-        },
-    }
+    state["scan_metadata"] = scan_metadata("haskell")
     state_dir = project_root / ".amussis"
     plugin_dir = state_dir / "plugins"
     plugin_dir.mkdir(parents=True)
     legacy_state = dict(state)
     legacy_state["config"] = {"review_max_age_days": 30}
-    (state_dir / "state.json").write_text(
-        json.dumps(legacy_state), encoding="utf-8"
-    )
+    state_file = state_dir / "state.json"
+    state_file.write_text(json.dumps(legacy_state), encoding="utf-8")
     marker = project_root / "plugin-ran.txt"
-    (plugin_dir / "side_effect.py").write_text(
+    plugin_file = plugin_dir / "side_effect.py"
+    plugin_file.write_text(
         "from pathlib import Path\n"
         f"Path({str(marker)!r}).write_text('ran', encoding='utf-8')\n",
         encoding="utf-8",
@@ -147,13 +130,11 @@ def test_cmd_status_resolves_persisted_language_read_only_plugins(
             json.dumps({"trust_plugins": True}), encoding="utf-8"
         )
         monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(operator_config))
-    before = {
-        str(path.relative_to(state_dir)): path.read_bytes()
-        for path in sorted(state_dir.rglob("*"))
-        if path.is_file()
-    }
+    before_state = state_file.read_bytes()
+    before_plugin = plugin_file.read_bytes()
+    before_tree = sorted(path.relative_to(state_dir) for path in state_dir.rglob("*"))
 
-    runtime = _runtime(state=state)
+    runtime = make_runtime(state=state)
     monkeypatch.setattr(
         status_cmd_mod, "command_runtime", lambda _args, **_kwargs: runtime
     )
@@ -179,24 +160,19 @@ def test_cmd_status_resolves_persisted_language_read_only_plugins(
         assert marker.exists() is trusted
 
     assert not (state_dir / "config.json").exists()
-    assert {
-        str(path.relative_to(state_dir)): path.read_bytes()
-        for path in sorted(state_dir.rglob("*"))
-        if path.is_file()
-    } == before
+    assert state_file.read_bytes() == before_state
+    assert plugin_file.read_bytes() == before_plugin
+    assert (
+        sorted(path.relative_to(state_dir) for path in state_dir.rglob("*"))
+        == before_tree
+    )
 
 
 def test_cmd_status_terminal_mode_stops_when_scan_incomplete(monkeypatch) -> None:
-    runtime = _runtime()
-    monkeypatch.setattr(
-        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: runtime
-    )
-    monkeypatch.setattr(status_cmd_mod, "scorecard_dimensions_payload", lambda *_a, **_k: [])
-    monkeypatch.setattr(status_cmd_mod, "suppression_metrics", lambda _state: {})
     def _refuse(_state) -> None:
         raise ScanRequiredError("No scans yet. Run: amussis scan")
 
-    monkeypatch.setattr(status_cmd_mod, "require_issue_inventory", _refuse)
+    stub_status_command(monkeypatch, gate=_refuse)
 
     called = {"rendered": False}
 
@@ -214,7 +190,7 @@ def test_cmd_status_terminal_mode_passes_computed_context(monkeypatch) -> None:
     state = empty_state()
     state["stats"] = {"open": 3}
     state["dimension_scores"] = {"code quality": {"score": 88.0}}
-    runtime = _runtime(state=state, config={"target_strict_score": 95})
+    runtime = make_runtime(state=state, config={"target_strict_score": 95})
 
     scorecard = [
         {"name": "quality", "subjective": False},
@@ -327,17 +303,6 @@ def test_status_cli_repairs_an_embedded_plan_in_memory(
     assert (state_dir / "query.json").exists()
 
 
-def _record(fid: str, lang: str, file: str) -> dict:
-    return {
-        "id": fid,
-        "detector": "smells",
-        "file": file,
-        "lang": lang,
-        "status": "open",
-        "tier": 3,
-    }
-
-
 def _single_doc_state() -> dict:
     """One project doc holding two scanned languages.
 
@@ -347,22 +312,21 @@ def _single_doc_state() -> dict:
     potential, so its record-derived score must read lower.
     """
     state = empty_state()
-    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    state["last_scan"] = SCAN_TIME
     state["scan_count"] = 2
     state["overall_score"] = 70.0
     state["objective_score"] = 70.0
     state["strict_score"] = 60.0
     state["verified_strict_score"] = 60.0
     state["stats"] = {"open": 2, "total": 2}
-    ts = "2026-01-01T00:00:00+00:00"
     state["scan_metadata"] = {
         "source": "scan",
-        "python": {"scan_count": 1, "last_scan": ts, "scan_path": "."},
-        "rust": {"scan_count": 1, "last_scan": ts, "scan_path": "."},
+        "python": scan_entry(1),
+        "rust": scan_entry(1),
     }
     state["work_items"] = {
-        "smells::a.py::x": _record("smells::a.py::x", "python", "a.py"),
-        "smells::b.rs::y": _record("smells::b.rs::y", "rust", "b.rs"),
+        "smells::a.py::x": open_smell_record("smells::a.py::x", "python", "a.py"),
+        "smells::b.rs::y": open_smell_record("smells::b.rs::y", "rust", "b.rs"),
     }
     state["potentials"] = {"python": {"smells": 10}, "rust": {"smells": 100}}
     return state
@@ -421,9 +385,7 @@ def test_cmd_status_by_language_never_fabricates_a_score(
     # no history row, no potentials.
     del doc["scan_metadata"]["rust"]
     del doc["potentials"]["rust"]
-    doc["scan_history"] = [
-        {"timestamp": "2026-01-01T00:00:00+00:00", "lang": "python"}
-    ]
+    doc["scan_history"] = [{"timestamp": SCAN_TIME, "lang": "python"}]
 
     monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: doc)
 
@@ -471,7 +433,7 @@ def test_cmd_status_by_language_reads_unreadable_counts_as_na(
         },
     }
     doc["work_items"] = {
-        "smells::a.py::x": _record("smells::a.py::x", "python", "a.py"),
+        "smells::a.py::x": open_smell_record("smells::a.py::x", "python", "a.py"),
         "junk": "not-a-record",
     }
     doc["potentials"] = {"python": {"smells": 10}}
@@ -509,17 +471,10 @@ def test_cmd_status_by_language_history_only_language_reads_no_score(
         {"timestamp": "2026-01-02T00:00:00+00:00", "lang": "rust"}
     ]
     doc["work_items"] = {
-        "smells::a.py::x": _record("smells::a.py::x", "python", "a.py")
+        "smells::a.py::x": open_smell_record("smells::a.py::x", "python", "a.py")
     }
     doc["potentials"] = {"python": {"smells": 10}}
-    doc["scan_metadata"] = {
-        "source": "scan",
-        "python": {
-            "scan_count": 1,
-            "last_scan": "2026-01-01T00:00:00+00:00",
-            "scan_path": ".",
-        },
-    }
+    doc["scan_metadata"] = scan_metadata("python")
 
     monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: doc)
 

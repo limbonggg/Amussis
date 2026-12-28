@@ -8,16 +8,10 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.app.commands.exclude as exclude_mod
-import amussis.app.commands.scan.workflow as workflow
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
 
-from amussis.base.config import ConfigView
 from amussis.base.exception_sets import UsageError
-from amussis.base.runtime_state import RuntimeContext, runtime_scope
-from amussis.engine.contracts.issues import make_issue
-from amussis.engine._state.schema import empty_state
-from amussis.languages.framework import make_lang_run
-from amussis.languages.python import PythonConfig
+from amussis.tests.commands._scanned_state_helpers import make_scanned_state
 
 ATTEST = "I have actually reviewed the scope and I am not gaming the score"
 
@@ -49,35 +43,7 @@ def _scanned_state(tmp_path):
     root = tmp_path / "root"
     (root / "src").mkdir(parents=True)
     (root / "src" / "owner.py").write_text("def owner():\n    return 1\n")
-    state_dir = root / ".amussis"
-    state_dir.mkdir(parents=True, exist_ok=True)
-    runtime = workflow.ScanRuntime(
-        args=SimpleNamespace(force_resolve=False),
-        state_path=state_dir / "state-python.json",
-        state=empty_state(),
-        path=root,
-        config={"ignore": [], "needs_rescan": False},
-        settings=ConfigView.from_mapping({"ignore": [], "needs_rescan": False}),
-        lang=make_lang_run(PythonConfig()),
-        lang_label="",
-        profile="full",
-        effective_include_slow=True,
-        zone_overrides=None,
-    )
-    issue = make_issue(
-        "test_coverage",
-        "src/owner.py",
-        "untested_module",
-        tier=3,
-        confidence="high",
-        summary="Synthetic owner has no direct mapping",
-        detail={"kind": "untested_module", "loc": 40, "loc_weight": 2.0},
-    )
-    with runtime_scope(RuntimeContext(project_root=root)):
-        workflow.merge_scan_results(
-            runtime, [issue], {"test_coverage": 10}, {"total_files": 1}
-        )
-    return root, runtime.state_path
+    return root, make_scanned_state(root)
 
 
 def test_cmd_exclude_marks_config_stale_without_state_changes(

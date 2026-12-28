@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from amussis.base.optional_deps import (
     TREESITTER_EXTRAS_HINT as _TREESITTER_EXTRAS_HINT,
 )
+from amussis.engine.detectors import complexity as _complexity_detector_mod
+from amussis.engine.detectors import large as _large_detector_mod
 from amussis.engine.detectors.base import ComplexitySignal
 from amussis.engine.detectors.complexity import detect_complexity
 from amussis.engine.detectors.flat_dirs import (
@@ -135,6 +138,91 @@ def _detect_complexity_with_coverage(
         return [], 0
 
 
+def _record_large_signals(structural: dict, large_entries: list[dict]) -> None:
+    for entry in large_entries:
+        add_structural_signal(
+            structural,
+            entry["file"],
+            f"large ({entry['loc']} LOC)",
+            {"loc": entry["loc"]},
+        )
+
+
+def _record_complexity_signals(
+    lang: LangRuntimeContract,
+    structural: dict,
+    entries: list[dict],
+    *,
+    include_measurements: bool = False,
+) -> None:
+    for entry in entries:
+        detail = {
+            "complexity_score": entry["score"],
+            "complexity_signals": entry["signals"],
+        }
+        if include_measurements:
+            detail["complexity_measurements"] = entry.get("signal_measurements", [])
+        add_structural_signal(
+            structural,
+            entry["file"],
+            f"complexity score {entry['score']}",
+            detail,
+        )
+        lang.complexity_map[entry["file"]] = entry["score"]
+
+
+def collect_base_structural_signals(
+    path: Path,
+    lang: LangRuntimeContract,
+    structural: dict,
+    complexity_signals: list[ComplexitySignal],
+) -> int:
+    """Record large-file and complexity signals using *lang* thresholds."""
+    large_entries, file_count = _large_detector_mod.detect_large_files(
+        path,
+        file_finder=lang.file_finder,
+        threshold=lang.large_threshold,
+    )
+    _record_large_signals(structural, large_entries)
+    complexity_entries, _ = _complexity_detector_mod.detect_complexity(
+        path,
+        signals=complexity_signals,
+        file_finder=lang.file_finder,
+        threshold=lang.complexity_threshold,
+    )
+    _record_complexity_signals(lang, structural, complexity_entries)
+    return file_count
+
+
+def _collect_flat_dir_signals(
+    path: Path,
+    lang: LangRuntimeContract,
+    log_fn,
+    detect_flat_dirs_fn=None,
+) -> tuple[list[Issue], int]:
+    detect = detect_flat_dirs_fn or detect_flat_dirs
+    flat_entries, analyzed_dir_count = detect(
+        path,
+        file_finder=lang.file_finder,
+        config=FlatDirDetectionConfig(),
+    )
+    return make_flat_dir_issues(flat_entries, log_fn), analyzed_dir_count
+
+
+def _collect_satd_signals(
+    path: Path,
+    lang: LangRuntimeContract,
+    log_fn,
+    detect_satd_fn=None,
+) -> tuple[list[Issue], int]:
+    finder: Callable[[Path], list[str]] = (
+        lang.file_finder if lang.file_finder is not None else (lambda _p: [])
+    )
+    satd_entries, satd_examined = (detect_satd_fn or detect_satd)(path, finder)
+    satd_entries = filter_entries(lang.zone_map, satd_entries, "satd")
+    return make_satd_issues(satd_entries, log_fn), satd_examined
+
+
 def run_structural_phase(
     path: Path,
     lang: LangRuntimeContract,
@@ -153,29 +241,14 @@ def run_structural_phase(
         file_finder=lang.file_finder,
         threshold=lang.large_threshold,
     )
-    for entry in large_entries:
-        add_structural_signal(
-            structural,
-            entry["file"],
-            f"large ({entry['loc']} LOC)",
-            {"loc": entry["loc"]},
-        )
+    _record_large_signals(structural, large_entries)
 
     complexity_entries, _ = _detect_complexity_with_coverage(
         path, lang, complexity_signals, min_loc
     )
-    for entry in complexity_entries:
-        add_structural_signal(
-            structural,
-            entry["file"],
-            f"complexity score {entry['score']}",
-            {
-                "complexity_score": entry["score"],
-                "complexity_signals": entry["signals"],
-                "complexity_measurements": entry.get("signal_measurements", []),
-            },
-        )
-        lang.complexity_map[entry["file"]] = entry["score"]
+    _record_complexity_signals(
+        lang, structural, complexity_entries, include_measurements=True
+    )
 
     if god_rules and god_extractor_fn:
         from amussis.engine.detectors.gods import detect_gods
@@ -192,18 +265,10 @@ def run_structural_phase(
             log_fn(f"         god classes: {len(god_entries)}")
 
     results = merge_structural_signals(structural, log_fn)
-    flat_entries, analyzed_dir_count = detect_flat_dirs(
-        path,
-        file_finder=lang.file_finder,
-        config=FlatDirDetectionConfig(),
-    )
-    results.extend(make_flat_dir_issues(flat_entries, log_fn))
-
-    satd_entries, satd_examined = detect_satd(
-        path, lang.file_finder if lang.file_finder is not None else (lambda _p: [])
-    )
-    satd_entries = filter_entries(lang.zone_map, satd_entries, "satd")
-    results.extend(make_satd_issues(satd_entries, log_fn))
+    flat_issues, analyzed_dir_count = _collect_flat_dir_signals(path, lang, log_fn)
+    results.extend(flat_issues)
+    satd_issues, satd_examined = _collect_satd_signals(path, lang, log_fn)
+    results.extend(satd_issues)
 
     potentials = {
         "structural": adjust_potential(lang.zone_map, file_count),
@@ -211,6 +276,62 @@ def run_structural_phase(
         "satd": adjust_potential(lang.zone_map, satd_examined),
     }
     return results, potentials
+
+
+@dataclass(frozen=True)
+class _CouplingScan:
+    """Inputs and per-language seams shared by coupling detector helpers."""
+
+    path: Path
+    graph: dict
+    lang: LangRuntimeContract
+    log_fn: Callable[..., Any]
+    post_process_fn: Callable[..., Any] | None = None
+    dynamic_import_finder: Callable[..., Any] | None = None
+    skip_dir_names: set[str] | None = None
+
+
+def _collect_single_use_coupling(scan: _CouplingScan) -> tuple[list[Issue], int]:
+    single_entries, single_candidates = detect_single_use_abstractions(
+        scan.path,
+        scan.graph,
+        barrel_names=scan.lang.barrel_names,
+    )
+    single_entries = filter_entries(
+        scan.lang.zone_map, single_entries, "single_use"
+    )
+    if scan.skip_dir_names is None:
+        single_issues = make_single_use_issues(
+            single_entries, scan.lang.get_area, stderr_fn=scan.log_fn
+        )
+    else:
+        single_issues = make_single_use_issues(
+            single_entries,
+            scan.lang.get_area,
+            skip_dir_names=scan.skip_dir_names,
+            stderr_fn=scan.log_fn,
+        )
+    if scan.post_process_fn:
+        scan.post_process_fn(single_issues, single_entries, scan.lang)
+    return single_issues, single_candidates
+
+
+def _collect_orphaned_coupling(scan: _CouplingScan) -> tuple[list[Issue], int]:
+    orphan_entries, total_graph_files = detect_orphaned_files(
+        scan.path,
+        scan.graph,
+        extensions=scan.lang.extensions,
+        options=OrphanedDetectionOptions(
+            extra_entry_patterns=scan.lang.entry_patterns,
+            extra_barrel_names=scan.lang.barrel_names,
+            dynamic_import_finder=scan.dynamic_import_finder,
+        ),
+    )
+    orphan_entries = filter_entries(scan.lang.zone_map, orphan_entries, "orphaned")
+    orphan_issues = make_orphaned_issues(orphan_entries, scan.log_fn)
+    if scan.post_process_fn:
+        scan.post_process_fn(orphan_issues, orphan_entries, scan.lang)
+    return orphan_issues, total_graph_files
 
 
 def run_coupling_phase(
@@ -226,37 +347,23 @@ def run_coupling_phase(
     graph = build_dep_graph_fn(path)
     lang.dep_graph = graph
     zone_map = lang.zone_map
-    results: list[Issue] = []
-
-    single_entries, single_candidates = detect_single_use_abstractions(
+    scan = _CouplingScan(
         path,
         graph,
-        barrel_names=lang.barrel_names,
+        lang,
+        log_fn,
+        post_process_fn=post_process_fn,
+        dynamic_import_finder=dynamic_import_finder,
     )
-    single_entries = filter_entries(zone_map, single_entries, "single_use")
-    single_issues = make_single_use_issues(single_entries, lang.get_area, stderr_fn=log_fn)
-    if post_process_fn:
-        post_process_fn(single_issues, single_entries, lang)
-    results.extend(single_issues)
+
+    single_issues, single_candidates = _collect_single_use_coupling(scan)
+    results: list[Issue] = list(single_issues)
 
     cycle_entries, _ = detect_cycles(graph)
     cycle_entries = filter_entries(zone_map, cycle_entries, "cycles", file_key="files")
     results.extend(make_cycle_issues(cycle_entries, log_fn))
 
-    orphan_entries, total_graph_files = detect_orphaned_files(
-        path,
-        graph,
-        extensions=lang.extensions,
-        options=OrphanedDetectionOptions(
-            extra_entry_patterns=lang.entry_patterns,
-            extra_barrel_names=lang.barrel_names,
-            dynamic_import_finder=dynamic_import_finder,
-        ),
-    )
-    orphan_entries = filter_entries(zone_map, orphan_entries, "orphaned")
-    orphan_issues = make_orphaned_issues(orphan_entries, log_fn)
-    if post_process_fn:
-        post_process_fn(orphan_issues, orphan_entries, lang)
+    orphan_issues, total_graph_files = _collect_orphaned_coupling(scan)
     results.extend(orphan_issues)
 
     log_fn(f"         -> {len(results)} coupling/structural issues total")

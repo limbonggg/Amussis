@@ -86,6 +86,17 @@ def _forbidden_violations(where: str, mapping: Mapping[str, Any]) -> list[str]:
 _RESERVED_CLUSTER_PREFIXES = ("auto/", "epic/")
 
 
+def _validate_action_entries(actions: list, violations: list[str]) -> int:
+    total_ids = 0
+    for index, entry in enumerate(actions):
+        where = f"actions[{index}]"
+        if not isinstance(entry, dict):
+            violations.append(f"{where} must be an object")
+            continue
+        total_ids += _validate_action_entry(entry, where, violations)
+    return total_ids
+
+
 def validate_apply_payload(payload: Mapping[str, Any]) -> list[str]:
     """Return every schema violation in *payload* (empty when valid).
 
@@ -118,13 +129,7 @@ def validate_apply_payload(payload: Mapping[str, Any]) -> list[str]:
             f"actions must contain at most {MAX_ACTIONS} entries, got {len(actions)}"
         )
 
-    total_ids = 0
-    for index, entry in enumerate(actions):
-        where = f"actions[{index}]"
-        if not isinstance(entry, dict):
-            violations.append(f"{where} must be an object")
-            continue
-        total_ids += _validate_action_entry(entry, where, violations)
+    total_ids = _validate_action_entries(actions, violations)
     if total_ids > MAX_TOTAL_IDS:
         violations.append(
             f"actions must target at most {MAX_TOTAL_IDS} ids in total, got {total_ids}"

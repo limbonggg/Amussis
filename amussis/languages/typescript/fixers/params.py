@@ -39,7 +39,7 @@ def _rewrite_unused_param(lines: list[str], entry: dict) -> str | None:
     if not _line_is_param_context(src, lines, line_idx):
         return None
 
-    if _rewrite_with_column_hint(lines, line_idx, src, name, entry.get("col", 0)):
+    if _rewrite_with_column_hint(lines, line_idx, name, entry.get("col", 0)):
         return name
 
     new_name = f"_{name}"
@@ -64,10 +64,11 @@ def _line_is_param_context(src: str, lines: list[str], line_idx: int) -> bool:
 
 
 def _rewrite_with_column_hint(
-    lines: list[str], line_idx: int, src: str, name: str, col: int
+    lines: list[str], line_idx: int, name: str, col: int
 ) -> bool:
     if col <= 0:
         return False
+    src = lines[line_idx]
     col_idx = col - 1
     if col_idx + len(name) > len(src):
         return False
@@ -78,6 +79,28 @@ def _rewrite_with_column_hint(
     return True
 
 
+def _paren_delta(line: str) -> int:
+    delta = 0
+    for ch in line:
+        if ch == ")":
+            delta += 1
+        elif ch == "(":
+            delta -= 1
+    return delta
+
+
+def _preceding_line_starts_params(lines: list[str], idx: int) -> bool:
+    for check_idx in range(max(0, idx - 1), idx + 1):
+        prev = lines[check_idx].strip()
+        if re.search(r"(?:function\s+\w+|catch|\w+\s*=\s*(?:async\s+)?)\s*$", prev):
+            return True
+        if re.search(r"(?:function|catch)\s*\($", prev):
+            return True
+        if prev.endswith("("):
+            return True
+    return False
+
+
 def _is_param_context(lines: list[str], line_idx: int) -> bool:
     """Check if a line is inside a multi-line function parameter list."""
     paren_depth = 0
@@ -86,23 +109,9 @@ def _is_param_context(lines: list[str], line_idx: int) -> bool:
         if idx < 0:
             break
         line = lines[idx]
-        for ch in reversed(line):
-            if ch == ")":
-                paren_depth += 1
-            elif ch == "(":
-                paren_depth -= 1
+        paren_depth += _paren_delta(line)
         if paren_depth < 0:
-            for check_idx in range(max(0, idx - 1), idx + 1):
-                prev = lines[check_idx].strip()
-                if re.search(
-                    r"(?:function\s+\w+|catch|\w+\s*=\s*(?:async\s+)?)\s*$", prev
-                ):
-                    return True
-                if re.search(r"(?:function|catch)\s*\($", prev):
-                    return True
-                if prev.endswith("("):
-                    return True
-            return False
+            return _preceding_line_starts_params(lines, idx)
         if line.strip().endswith((";", "{")):
             break
     return False

@@ -13,14 +13,15 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _detect(tmp_path, contents: str, libraries: dict[str, str] | None = None):
+def _detect(tmp_path, contents: str, library: tuple[str, str] | None = None):
     from amussis.base.runtime_state import RuntimeContext, runtime_scope
     from amussis.languages._framework.treesitter.analysis.unused_imports import (
         detect_unused_imports,
     )
     from amussis.languages._framework.treesitter.specs.scripting import BASH_SPEC
 
-    for lib_name, lib_contents in (libraries or {}).items():
+    if library is not None:
+        lib_name, lib_contents = library
         (tmp_path / lib_name).write_text(textwrap.dedent(lib_contents).lstrip())
     script = tmp_path / "script.sh"
     script.write_text(textwrap.dedent(contents).lstrip())
@@ -126,7 +127,7 @@ def test_bash_source_calling_library_function_is_not_flagged(tmp_path):
         source ./lib-acceptance.sh
         require_server
         """,
-        libraries={"lib-acceptance.sh": _LIB_ACCEPTANCE},
+        library=("lib-acceptance.sh", _LIB_ACCEPTANCE),
     )
 
     assert findings == []
@@ -140,7 +141,7 @@ def test_bash_source_using_function_keyword_definition_is_not_flagged(tmp_path):
         source ./lib-acceptance.sh
         legacy_helper
         """,
-        libraries={"lib-acceptance.sh": _LIB_ACCEPTANCE},
+        library=("lib-acceptance.sh", _LIB_ACCEPTANCE),
     )
 
     assert findings == []
@@ -154,7 +155,7 @@ def test_bash_source_using_library_variable_is_not_flagged(tmp_path):
         source ./lib-acceptance.sh
         curl -fsS "$API/workflows" >/dev/null
         """,
-        libraries={"lib-acceptance.sh": _LIB_ACCEPTANCE},
+        library=("lib-acceptance.sh", _LIB_ACCEPTANCE),
     )
 
     assert findings == []
@@ -168,7 +169,7 @@ def test_bash_source_using_exported_variable_is_not_flagged(tmp_path):
         source ./lib-acceptance.sh
         echo "token: ${TOKEN}"
         """,
-        libraries={"lib-acceptance.sh": _LIB_ACCEPTANCE},
+        library=("lib-acceptance.sh", _LIB_ACCEPTANCE),
     )
 
     assert findings == []
@@ -182,7 +183,7 @@ def test_bash_source_with_no_library_symbol_used_is_flagged(tmp_path):
         source ./lib-acceptance.sh
         echo body
         """,
-        libraries={"lib-acceptance.sh": _LIB_ACCEPTANCE},
+        library=("lib-acceptance.sh", _LIB_ACCEPTANCE),
     )
 
     assert [entry["name"] for entry in findings] == ["lib-acceptance"]
@@ -197,7 +198,7 @@ def test_bash_source_local_variable_in_library_function_is_not_usage(tmp_path):
         inner=2
         echo "$inner"
         """,
-        libraries={"lib-acceptance.sh": _LIB_ACCEPTANCE},
+        library=("lib-acceptance.sh", _LIB_ACCEPTANCE),
     )
 
     assert [entry["name"] for entry in findings] == ["lib-acceptance"]

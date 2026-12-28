@@ -10,6 +10,7 @@ import amussis.app.output.dimensions as scan_reporting_dimensions_mod
 import amussis.app.commands.scan.reporting.integrity_report as integrity_report_mod
 import amussis.app.commands.scan.reporting.summary as scan_reporting_summary_mod
 import amussis.state as state_mod
+from amussis.tests.scan._subjective_paths_fixtures import show_penalized_reset_paths
 
 _BLIND_PACKET_POINTER = (
     "Use a blind, isolated reviewer on the packet `amussis review --prepare`"
@@ -49,34 +50,7 @@ def test_both_scan_integrity_notices_point_at_the_published_blind_packet(
     )
     score_delta_out = capsys.readouterr().out
 
-    scan_reporting_dimensions_mod.show_subjective_paths_section(
-        {
-            "issues": {},
-            "scan_path": ".",
-            "strict_score": 94.0,
-            "subjective_integrity": {
-                "status": "penalized",
-                "target_score": 95.0,
-                "matched_count": 2,
-                "matched_dimensions": ["naming_quality", "logic_clarity"],
-                "reset_dimensions": ["naming_quality", "logic_clarity"],
-            },
-        },
-        {
-            "Naming quality": {
-                "score": 0.0,
-                "strict": 0.0,
-                "failing": 0,
-                "detectors": {"subjective_assessment": {}},
-            },
-            "Logic clarity": {
-                "score": 0.0,
-                "strict": 0.0,
-                "failing": 0,
-                "detectors": {"subjective_assessment": {}},
-            },
-        },
-    )
+    show_penalized_reset_paths()
     paths_out = capsys.readouterr().out
 
     for out in (score_delta_out, paths_out):
@@ -875,45 +849,66 @@ def test_print_llm_summary_respects_env_and_includes_dimension_table(
     assert "your north star" in out
 
 
-def test_show_scorecard_dimensions_and_dimension_hints(monkeypatch, capsys):
-    import amussis.engine._scoring.policy.core as scoring_policy_mod
-    import amussis.state as state_mod
+def _progress_dimension_rows() -> list[tuple[str, dict]]:
+    return [
+        (
+            "File health",
+            {
+                "score": 92.0,
+                "strict": 90.0,
+                "checks": 100,
+                "failing": 10,
+                "detectors": {},
+            },
+        ),
+        (
+            "Naming quality",
+            {
+                "score": 88.0,
+                "strict": 85.0,
+                "checks": 10,
+                "failing": 3,
+                "detectors": {"subjective_assessment": {}},
+            },
+        ),
+    ]
 
+
+def _elegance_dimension_rows() -> list[tuple[str, dict]]:
+    return [
+        (
+            "High Level Elegance",
+            {
+                "score": 78.0,
+                "strict": 78.0,
+                "failing": 0,
+                "checks": 10,
+                "detectors": {"subjective_assessment": {}},
+            },
+        ),
+        (
+            "Mid Level Elegance",
+            {
+                "score": 72.0,
+                "strict": 72.0,
+                "failing": 0,
+                "checks": 10,
+                "detectors": {"subjective_assessment": {}},
+            },
+        ),
+    ]
+
+
+def _install_scorecard_rows(monkeypatch, rows_fn) -> None:
     monkeypatch.setattr(
         scan_reporting_dimensions_mod,
         "scorecard_dimension_rows",
-        lambda _state, **_kwargs: [
-            (
-                "File health",
-                {
-                    "score": 92.0,
-                    "strict": 90.0,
-                    "checks": 100,
-                    "failing": 10,
-                    "detectors": {},
-                },
-            ),
-            (
-                "Naming quality",
-                {
-                    "score": 88.0,
-                    "strict": 85.0,
-                    "checks": 10,
-                    "failing": 3,
-                    "detectors": {"subjective_assessment": {}},
-                },
-            ),
-        ],
+        lambda _state, **_kwargs: rows_fn(),
     )
-    scan_reporting_dimensions_mod.show_scorecard_subjective_measures({})
-    progress_out = capsys.readouterr().out
-    assert (
-        "Scorecard dimensions (matches scorecard.png)" in progress_out
-        or "Subjective measures (matches scorecard.png)" in progress_out
-    )
-    assert "Naming quality" in progress_out
-    if "Scorecard dimensions (matches scorecard.png)" in progress_out:
-        assert "File health" in progress_out
+
+
+def _assert_dimension_deltas_and_hints(monkeypatch, capsys) -> None:
+    import amussis.engine._scoring.policy.core as scoring_policy_mod
 
     monkeypatch.setattr(
         scoring_policy_mod,
@@ -946,10 +941,10 @@ def test_show_scorecard_dimensions_and_dimension_hints(monkeypatch, capsys):
     assert "run `amussis show structural`" in hint_out
     assert "run `amussis review --prepare`" in hint_out
 
-    monkeypatch.setattr(
-        state_mod,
-        "path_scoped_issues",
-        lambda *_args, **_kwargs: {
+
+def _assert_subjective_paths(monkeypatch, capsys) -> None:
+    def _path_scoped_issues(*_args, **_kwargs) -> dict:
+        return {
             "sr1": {
                 "detector": "subjective_review",
                 "status": "open",
@@ -960,34 +955,10 @@ def test_show_scorecard_dimensions_and_dimension_hints(monkeypatch, capsys):
                 "status": "open",
                 "detail": {"reason": "unreviewed"},
             },
-        },
-    )
-    monkeypatch.setattr(
-        scan_reporting_dimensions_mod,
-        "scorecard_dimension_rows",
-        lambda _state, **_kwargs: [
-            (
-                "High Level Elegance",
-                {
-                    "score": 78.0,
-                    "strict": 78.0,
-                    "failing": 0,
-                    "checks": 10,
-                    "detectors": {"subjective_assessment": {}},
-                },
-            ),
-            (
-                "Mid Level Elegance",
-                {
-                    "score": 72.0,
-                    "strict": 72.0,
-                    "failing": 0,
-                    "checks": 10,
-                    "detectors": {"subjective_assessment": {}},
-                },
-            ),
-        ],
-    )
+        }
+
+    monkeypatch.setattr(state_mod, "path_scoped_issues", _path_scoped_issues)
+    _install_scorecard_rows(monkeypatch, _elegance_dimension_rows)
     scan_reporting_dimensions_mod.show_subjective_paths_section(
         {
             "issues": {
@@ -1042,6 +1013,22 @@ def test_show_scorecard_dimensions_and_dimension_hints(monkeypatch, capsys):
     assert "Subjective:" in subjective_custom_target
     assert "below target (97%)" in subjective_custom_target
     assert "show subjective" in subjective_custom_target
+
+
+def test_show_scorecard_dimensions_and_dimension_hints(monkeypatch, capsys):
+    _install_scorecard_rows(monkeypatch, _progress_dimension_rows)
+    scan_reporting_dimensions_mod.show_scorecard_subjective_measures({})
+    progress_out = capsys.readouterr().out
+    assert (
+        "Scorecard dimensions (matches scorecard.png)" in progress_out
+        or "Subjective measures (matches scorecard.png)" in progress_out
+    )
+    assert "Naming quality" in progress_out
+    if "Scorecard dimensions (matches scorecard.png)" in progress_out:
+        assert "File health" in progress_out
+
+    _assert_dimension_deltas_and_hints(monkeypatch, capsys)
+    _assert_subjective_paths(monkeypatch, capsys)
 
 
 def test_show_scorecard_dimensions_uses_scorecard_rows(monkeypatch, capsys):

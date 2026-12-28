@@ -11,7 +11,7 @@ plus the non-git fallback: no classified set, no threading, tools unchanged.
 from __future__ import annotations
 
 import importlib.util
-import json
+import os
 import shutil
 import subprocess
 from collections.abc import Iterator
@@ -36,6 +36,9 @@ from amussis.engine.detectors.jscpd_adapter import (
 )
 from amussis.languages.python.detectors.ruff_smells import detect_with_ruff_smells
 from amussis.languages.python.detectors.unused import detect_unused
+from amussis.tests._git_test_support import run_git as _git
+from amussis.tests._jscpd_test_support import install_fake_jscpd, write_jscpd_report
+from amussis.tests.lang.common._source_writer import write_source as _write
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
 
@@ -58,7 +61,7 @@ try:
     _JSCPD_AVAILABLE = _resolve_tool("jscpd", ".") is not None or (
         _NPX_ALLOWED and _resolve_tool("npx", ".") is not None
     )
-except Exception:  # pragma: no cover - resolution must never break collection
+except (OSError, ValueError, RuntimeError):  # pragma: no cover - never break collection
     _JSCPD_AVAILABLE = False
 needs_jscpd = pytest.mark.skipif(
     not _JSCPD_AVAILABLE,
@@ -80,22 +83,6 @@ _JS_BLOCK = """function computeTotal(items) {
 """
 
 
-def _git(root: Path, *args: str) -> None:
-    subprocess.run(
-        ["git", "-C", str(root), *args],
-        check=True,
-        capture_output=True,
-        timeout=30,
-    )
-
-
-def _write(root: Path, rel: str, text: str) -> Path:
-    path = root / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
-
-
 @contextmanager
 def _scope(project: Path) -> Iterator[None]:
     """Scan *project* with none of amussis's own exclusions in play."""
@@ -107,9 +94,7 @@ def _scope(project: Path) -> Iterator[None]:
 @pytest.fixture()
 def git_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A hermetic git worktree at tmp_path, also the project root."""
-    empty_global = tmp_path / "gitconfig-empty"
-    empty_global.write_text("", encoding="utf-8")
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty_global))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
         monkeypatch.delenv(name, raising=False)
@@ -210,12 +195,11 @@ def _unused_names(repo: Path) -> set[str]:
 
 
 def _smell_files(entries: list[dict], smell_id: str) -> list[str]:
-    return [
-        Path(match["file"]).name
-        for entry in entries
-        if entry["id"] == smell_id
-        for match in entry["matches"]
-    ]
+    files: list[str] = []
+    for entry in entries:
+        if entry["id"] == smell_id:
+            files.extend(Path(match["file"]).name for match in entry["matches"])
+    return files
 
 
 @needs_ruff
@@ -270,14 +254,9 @@ def _capture_jscpd_cmd(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
     ) -> subprocess.CompletedProcess[str]:
         del timeout, env
         captured["cmd"] = list(cmd)
-        output = Path(cmd[cmd.index("--output") + 1])
-        (output / "jscpd-report.json").write_text(
-            json.dumps({"duplicates": []}), encoding="utf-8"
-        )
-        return subprocess.CompletedProcess(cmd, 0, "", "")
+        return write_jscpd_report(cmd, {"duplicates": []})
 
-    monkeypatch.setattr(jscpd_adapter, "_resolve_jscpd_command", lambda *_a, **_k: ["jscpd"])
-    monkeypatch.setattr(jscpd_adapter, "_run_jscpd_command", _run)
+    install_fake_jscpd(monkeypatch, _run)
     return captured
 
 

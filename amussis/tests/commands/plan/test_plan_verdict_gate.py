@@ -367,6 +367,86 @@ class TestEngineBatchValidation:
         assert state == before
 
 
+def _prepare_verdict_project(tmp_path: Path) -> tuple[Path, Path]:
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    app_py = project / "src" / "app.py"
+    app_py.write_text(
+        '"""Small fixture module."""\n'
+        "import math\n"
+        "\n"
+        "\n"
+        "def compute(value):\n"
+        "    return value + 1\n",
+        encoding="utf-8",
+    )
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "verdict-fixture"\nversion = "0.0.0"\n',
+        encoding="utf-8",
+    )
+    return project, app_py
+
+
+def _run_verdict_scan(project: Path) -> subprocess.CompletedProcess:
+    return _run_cli(
+        project,
+        "scan",
+        "--lang",
+        "python",
+        "--path",
+        ".",
+        "--state",
+        ".amussis/state.json",
+        "--skip-slow",
+        "--no-badge",
+        timeout=240,
+    )
+
+
+def _unused_issue_target(state: dict) -> str:
+    unused_ids = [
+        issue_id
+        for issue_id, issue in state["work_items"].items()
+        if issue.get("detector") == "unused" and issue.get("status") == "open"
+    ]
+    assert unused_ids, "the real scan must publish the unused-import finding"
+    return unused_ids[0]
+
+
+def _resolve_fixed_verdict(
+    project: Path, target: str
+) -> subprocess.CompletedProcess:
+    return _run_cli(
+        project,
+        "--lang",
+        "python",
+        "plan",
+        "resolve",
+        target,
+        "--verdict",
+        "fixed",
+        "--verdict-reason",
+        "strict-is-corroborated",
+        "--note",
+        "Removed the unused import.",
+        "--attest",
+        "I removed the unused import from the module.",
+        "--force-resolve",
+        timeout=120,
+    )
+
+
+def _remove_unused_import(app_py: Path) -> None:
+    app_py.write_text(
+        '"""Small fixture module."""\n'
+        "\n"
+        "\n"
+        "def compute(value):\n"
+        "    return value + 1\n",
+        encoding="utf-8",
+    )
+
+
 class TestRealScanCorroboration:
     """End to end on a tmp project: verdict first, corroboration later.
 
@@ -377,67 +457,17 @@ class TestRealScanCorroboration:
     """
 
     def test_fixed_verdict_waits_for_covering_rescan(self, tmp_path):
-        project = tmp_path / "project"
-        (project / "src").mkdir(parents=True)
-        app_py = project / "src" / "app.py"
-        app_py.write_text(
-            '"""Small fixture module."""\n'
-            "import math\n"
-            "\n"
-            "\n"
-            "def compute(value):\n"
-            "    return value + 1\n",
-            encoding="utf-8",
-        )
-        (project / "pyproject.toml").write_text(
-            '[project]\nname = "verdict-fixture"\nversion = "0.0.0"\n',
-            encoding="utf-8",
-        )
+        project, app_py = _prepare_verdict_project(tmp_path)
         state_path = project / ".amussis" / "state.json"
 
-        scan = _run_cli(
-            project,
-            "scan",
-            "--lang",
-            "python",
-            "--path",
-            ".",
-            "--state",
-            ".amussis/state.json",
-            "--skip-slow",
-            "--no-badge",
-            timeout=240,
-        )
+        scan = _run_verdict_scan(project)
         assert scan.returncode == 0, scan.stdout + scan.stderr
         state = state_mod.load_state(state_path)
-        unused_ids = [
-            issue_id
-            for issue_id, issue in state["work_items"].items()
-            if issue.get("detector") == "unused" and issue.get("status") == "open"
-        ]
-        assert unused_ids, "the real scan must publish the unused-import finding"
-        target = unused_ids[0]
+        target = _unused_issue_target(state)
         before = state_mod.score_snapshot(state)
         assert before.strict < 100.0
 
-        resolved = _run_cli(
-            project,
-            "--lang",
-            "python",
-            "plan",
-            "resolve",
-            target,
-            "--verdict",
-            "fixed",
-            "--verdict-reason",
-            "strict-is-corroborated",
-            "--note",
-            "Removed the unused import.",
-            "--attest",
-            "I removed the unused import from the module.",
-            "--force-resolve",
-            timeout=120,
-        )
+        resolved = _resolve_fixed_verdict(project, target)
         assert resolved.returncode == 0, resolved.stdout + resolved.stderr
         state = state_mod.load_state(state_path)
         item = state["work_items"][target]
@@ -450,27 +480,8 @@ class TestRealScanCorroboration:
         assert after_verdict.strict == after_verdict.verified
         assert after_verdict.strict == pytest.approx(before.strict)
 
-        app_py.write_text(
-            '"""Small fixture module."""\n'
-            "\n"
-            "\n"
-            "def compute(value):\n"
-            "    return value + 1\n",
-            encoding="utf-8",
-        )
-        rescan = _run_cli(
-            project,
-            "scan",
-            "--lang",
-            "python",
-            "--path",
-            ".",
-            "--state",
-            ".amussis/state.json",
-            "--skip-slow",
-            "--no-badge",
-            timeout=240,
-        )
+        _remove_unused_import(app_py)
+        rescan = _run_verdict_scan(project)
         assert rescan.returncode == 0, rescan.stdout + rescan.stderr
         state = state_mod.load_state(state_path)
         item = state["work_items"][target]

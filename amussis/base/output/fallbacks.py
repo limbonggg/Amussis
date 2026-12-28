@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import sys
 from collections.abc import Callable, Mapping
@@ -27,9 +26,8 @@ def stderr_best_effort(message: str) -> None:
     """
     try:
         print(message, file=sys.stderr)
-    except Exception as exc:
-        with contextlib.suppress(Exception):
-            log_best_effort_failure(logger, "write a diagnostic to stderr", exc)
+    except (OSError, ValueError) as exc:
+        log_best_effort_failure(logger, "write a diagnostic to stderr", exc)
 
 
 def print_error(message: str) -> None:

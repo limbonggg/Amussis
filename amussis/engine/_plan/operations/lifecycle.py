@@ -93,6 +93,27 @@ def reset_plan(plan: PlanModel) -> None:
         view["_forward_incompatible"] = forward_incompatible
 
 
+def _remove_from_clusters(
+    plan: PlanModel, fid: str, removed_by_cluster: dict[str, list[str]]
+) -> bool:
+    removed = False
+    for cluster_name, cluster in coerce_mapping(plan["clusters"]).items():
+        ids = coerce_sequence(coerce_mapping(cluster).get("issue_ids"))
+        if fid not in ids:
+            continue
+        ids.remove(fid)
+        removed_by_cluster.setdefault(cluster_name, []).append(fid)
+        removed = True
+    return removed
+
+
+def _clear_override_cluster(plan: PlanModel, fid: str) -> None:
+    override = coerce_mapping(plan["overrides"]).get(fid)
+    if override and override.get("cluster"):
+        override["cluster"] = None
+        override["updated_at"] = utc_now()
+
+
 def purge_ids(plan: PlanModel, issue_ids: list[str]) -> int:
     """Remove issue IDs from the plan entirely.
 
@@ -101,14 +122,13 @@ def purge_ids(plan: PlanModel, issue_ids: list[str]) -> int:
     Returns count of IDs that were actually present somewhere.
     """
     ensure_plan_defaults(plan)
-    found = 0
-
     purge_set = set(issue_ids)
     prune_promoted_ids(plan, purge_set)
 
     order: list[str] = plan["queue_order"]
     skipped: dict[str, SkipEntry] = plan["skipped"]
     removed_by_cluster: dict[str, list[str]] = {}
+    found = 0
     for fid in issue_ids:
         was_present = False
         if fid in order:
@@ -117,16 +137,9 @@ def purge_ids(plan: PlanModel, issue_ids: list[str]) -> int:
         if fid in skipped:
             skipped.pop(fid)
             was_present = True
-        for cluster_name, cluster in coerce_mapping(plan["clusters"]).items():
-            ids = coerce_sequence(coerce_mapping(cluster).get("issue_ids"))
-            if fid in ids:
-                ids.remove(fid)
-                removed_by_cluster.setdefault(cluster_name, []).append(fid)
-                was_present = True
-        override = coerce_mapping(plan["overrides"]).get(fid)
-        if override and override.get("cluster"):
-            override["cluster"] = None
-            override["updated_at"] = utc_now()
+        if _remove_from_clusters(plan, fid, removed_by_cluster):
+            was_present = True
+        _clear_override_cluster(plan, fid)
         if was_present:
             found += 1
 

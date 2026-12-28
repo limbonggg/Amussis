@@ -183,7 +183,7 @@ def operator_config_in_project(path: Path | None = None) -> bool:
         from amussis.base.discovery.paths import get_project_root
 
         candidates.append(get_project_root().resolve())
-    except Exception as exc:  # pragma: no cover - root resolution must never break a scan
+    except (OSError, ValueError, RuntimeError, ImportError) as exc:  # pragma: no cover
         log_best_effort_failure(
             logger, "resolve project root for operator-config containment", exc
         )

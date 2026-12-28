@@ -99,14 +99,9 @@ def _validate_optional_string_list(value: object, *, context: str) -> list[str]:
     return out
 
 
-def _apply_dimensions_override(
-    base_payload: dict,
-    override_payload: object,
-    *,
-    dims_key: str,
-    context: str,
+def _validate_override_payload(
+    override_payload: object, *, dims_key: str, context: str
 ) -> dict:
-    """Apply a language or project-local override payload to a base payload."""
     if not isinstance(override_payload, dict):
         raise ValueError(f"{context} must be a JSON object")
 
@@ -119,13 +114,15 @@ def _apply_dimensions_override(
         "system_prompt",
         "system_prompt_append",
     }
-    actual = set(override_payload)
-    extra = sorted(actual - allowed)
+    extra = sorted(set(override_payload) - allowed)
     if extra:
         raise ValueError(f"{context} has unsupported keys: {extra}")
+    return override_payload
 
-    out = copy.deepcopy(base_payload)
 
+def _apply_dimension_list_override(
+    out: dict, override_payload: dict, *, dims_key: str, context: str
+) -> None:
     if dims_key in override_payload:
         out[dims_key] = override_payload[dims_key]
 
@@ -149,13 +146,16 @@ def _apply_dimensions_override(
         dims = [dim for dim in dims if dim not in remove_dims]
     out[dims_key] = dims
 
+
+def _apply_prompt_override(
+    out: dict, override_payload: dict, *, context: str
+) -> None:
     if "dimension_prompts" in override_payload:
         prompt_overrides = override_payload["dimension_prompts"]
         if not isinstance(prompt_overrides, dict):
             raise ValueError(f"{context}.dimension_prompts must be an object")
         prompts = dict(out.get("dimension_prompts", {}))
-        for dim_name, prompt in prompt_overrides.items():
-            prompts[dim_name] = prompt
+        prompts.update(prompt_overrides)
         out["dimension_prompts"] = prompts
 
     remove_prompts = _validate_optional_string_list(
@@ -168,6 +168,10 @@ def _apply_dimensions_override(
             prompts.pop(dim_name, None)
         out["dimension_prompts"] = prompts
 
+
+def _apply_system_prompt_override(
+    out: dict, override_payload: dict, *, context: str
+) -> None:
     if "system_prompt" in override_payload:
         out["system_prompt"] = override_payload["system_prompt"]
     if "system_prompt_append" in override_payload:
@@ -178,6 +182,24 @@ def _apply_dimensions_override(
         sep = "\n\n" if current and suffix else ""
         out["system_prompt"] = f"{current}{sep}{suffix}"
 
+
+def _apply_dimensions_override(
+    base_payload: dict,
+    override_payload: object,
+    *,
+    dims_key: str,
+    context: str,
+) -> dict:
+    """Apply a language or project-local override payload to a base payload."""
+    validated = _validate_override_payload(
+        override_payload, dims_key=dims_key, context=context
+    )
+    out = copy.deepcopy(base_payload)
+    _apply_dimension_list_override(
+        out, validated, dims_key=dims_key, context=context
+    )
+    _apply_prompt_override(out, validated, context=context)
+    _apply_system_prompt_override(out, validated, context=context)
     return out
 
 
@@ -224,7 +246,7 @@ def _resolve_trusted_project_overlay(
     """
     try:
         root = project_root if project_root is not None else get_project_root()
-    except Exception:
+    except (OSError, RuntimeError):
         return "", "", b""
     overlay_path = project_dimensions_path(Path(root))
     if not os.path.lexists(overlay_path):

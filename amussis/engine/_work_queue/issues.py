@@ -58,22 +58,27 @@ def impact_label(weight: float) -> str:
     return "+"
 
 
+def _is_open_review_issue(issue: dict) -> bool:
+    """Whether *issue* is an unsuppressed, open review entry.
+
+    Suppressed rows stay ``open`` but are permanently silenced; admitting one
+    lets merge ranking keep the hidden row as primary and close the active
+    duplicate. Both dry-run and persisted merge list through this predicate
+    (via ``list_open_review_issues``, whose sole production caller is
+    ``review --merge``).
+    """
+    if issue.get("status") != Status.OPEN or issue.get("suppressed"):
+        return False
+    return is_review_defect_work_item(issue) or is_imported_confirmed_concern(issue)
+
+
 def list_open_review_issues(state: dict) -> list[dict]:
     """Return open review work items sorted by impact (highest first)."""
     issues = _state_work_items(state)
-    # Suppressed rows stay ``open`` but are permanently silenced; admitting
-    # one here lets merge ranking keep the hidden row as primary and close
-    # the active duplicate. Both dry-run and persisted merge list through
-    # this helper (its sole production caller is ``review --merge``).
     review = [
         issue
         for issue in issues.values()
-        if issue.get("status") == Status.OPEN
-        and not issue.get("suppressed")
-        and (
-            is_review_defect_work_item(issue)
-            or is_imported_confirmed_concern(issue)
-        )
+        if _is_open_review_issue(issue)
     ]
 
     def _sort_key(issue: dict) -> tuple[float, str]:
@@ -116,40 +121,52 @@ def update_investigation(state: dict, issue_id: str, text: str) -> bool:
     return True
 
 
+def _is_holistic_candidate(issue: dict) -> bool:
+    if not (
+        is_review_defect_work_item(issue)
+        or is_imported_confirmed_concern(issue)
+    ):
+        return False
+    if issue.get("status") != Status.OPEN:
+        return False
+    return bool(detail_dict(issue).get("holistic"))
+
+
+def _annotate_stale_holistic_issue(
+    issue_id: str,
+    issue: dict,
+    now: datetime,
+    max_age_days: int,
+) -> bool:
+    if not _is_holistic_candidate(issue):
+        return False
+
+    last_seen = issue.get("last_seen")
+    if not last_seen:
+        return False
+
+    try:
+        seen_dt = datetime.fromisoformat(last_seen)
+    except (ValueError, TypeError) as exc:
+        logger.debug(
+            "Skipping holistic issue %s with invalid last_seen %r: %s",
+            issue_id,
+            last_seen,
+            exc,
+        )
+        return False
+
+    if (now - seen_dt).days > max_age_days:
+        issue["note"] = "holistic review stale — re-run review to re-evaluate"
+        return True
+    return False
+
+
 def mark_stale_holistic(state: dict, max_age_days: int = 30) -> list[str]:
     """Annotate stale holistic review issues without auto-resolving them."""
     now = datetime.now(UTC)
     expired: list[str] = []
-
     for issue_id, issue in _state_work_items(state).items():
-        if not (
-            is_review_defect_work_item(issue)
-            or is_imported_confirmed_concern(issue)
-        ):
-            continue
-        if issue.get("status") != Status.OPEN:
-            continue
-        if not detail_dict(issue).get("holistic"):
-            continue
-
-        last_seen = issue.get("last_seen")
-        if not last_seen:
-            continue
-
-        try:
-            seen_dt = datetime.fromisoformat(last_seen)
-        except (ValueError, TypeError) as exc:
-            logger.debug(
-                "Skipping holistic issue %s with invalid last_seen %r: %s",
-                issue_id,
-                last_seen,
-                exc,
-            )
-            continue
-
-        age_days = (now - seen_dt).days
-        if age_days > max_age_days:
-            issue["note"] = "holistic review stale — re-run review to re-evaluate"
+        if _annotate_stale_holistic_issue(issue_id, issue, now, max_age_days):
             expired.append(issue_id)
-
     return expired

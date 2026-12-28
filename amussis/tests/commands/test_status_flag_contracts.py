@@ -15,28 +15,22 @@ Two contracts:
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-import amussis.cli as cli_mod
 import amussis.app.commands.status.cmd as status_cmd_mod
 from amussis.base.exception_sets import EXIT_USAGE, UsageError
 from amussis.state_io import empty_state
+from amussis.tests.commands._exit_code_cli_probe import invoke_main_exit_code
 
 
 def _run_cli(monkeypatch, project: Path, argv: list[str]) -> int:
     """Run the real CLI in-process and return its exit code."""
-    monkeypatch.chdir(project)
-    monkeypatch.setenv("AMUSSIS_ROOT", str(project))
-    monkeypatch.setattr(sys, "argv", ["amussis", *argv])
-    try:
-        cli_mod.main()
-    except SystemExit as exc:
-        return int(exc.code or 0)
-    return 0
+    return invoke_main_exit_code(
+        monkeypatch, cwd=project, project=project, argv=argv
+    )
 
 
 @pytest.mark.parametrize(

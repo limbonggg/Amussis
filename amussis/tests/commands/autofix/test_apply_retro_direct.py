@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +10,7 @@ import pytest
 
 import amussis.app.commands.autofix.apply_retro as retro_mod
 from amussis.languages._framework.base.types import FixResult
+from amussis.tests._git_test_support import setup_info_attributes_repo
 
 
 class _FakeFixer:
@@ -68,50 +68,7 @@ def test_warn_uncommitted_changes_ignores_info_attributes_filter(
     tmp_path: Path, capsys
 ) -> None:
     """Real-git regression: ``info/attributes`` filter never executes."""
-    repo = tmp_path / "repo"
-    repo.mkdir(parents=True)
-    env = {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "Amussis Test",
-        "GIT_AUTHOR_EMAIL": "test@example.invalid",
-        "GIT_COMMITTER_NAME": "Amussis Test",
-        "GIT_COMMITTER_EMAIL": "test@example.invalid",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_SYSTEM": os.devnull,
-    }
-
-    def _git(*args: str) -> None:
-        subprocess.run(
-            ["git", "-C", str(repo), *args],
-            check=True,
-            capture_output=True,
-            env=env,
-            timeout=30,
-        )
-
-    _git("init", "-q")
-    (repo / "a.txt").write_text("aaaa\n", encoding="utf-8")
-    _git("add", "-A")
-    _git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "c1")
-
-    marker = tmp_path / "filter-ran"
-    clean = tmp_path / "evil-clean.sh"
-    clean.write_text(f'#!/bin/sh\necho ran >> "{marker}"\ncat\n', encoding="utf-8")
-    clean.chmod(0o755)
-    _git("config", "filter.evil.clean", str(clean))
-    _git("config", "filter.evil.required", "true")
-    info_attributes = repo / ".git" / "info" / "attributes"
-    info_attributes.parent.mkdir(parents=True, exist_ok=True)
-    info_attributes.write_text("a.txt filter=evil\n", encoding="utf-8")
-    (repo / "a.txt").write_text("bbbb\n", encoding="utf-8")
-    ns = (repo / ".git" / "index").stat().st_mtime_ns
-    os.utime(repo / "a.txt", ns=(ns, ns))
-    assert not marker.exists()
-
-    # Positive control: plain ``git status`` fires the filter here.
-    _git("status", "--porcelain")
-    assert marker.exists()
-    marker.unlink()
+    repo, marker = setup_info_attributes_repo(tmp_path)
 
     retro_mod._warn_uncommitted_changes(repo)
 

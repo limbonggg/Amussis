@@ -15,23 +15,10 @@ document a wiring that does not exist.
 
 from __future__ import annotations
 
-import io
-from contextlib import redirect_stdout
-from pathlib import Path
-
 import amussis.app.commands.review.prepare as prepare_mod
-
-
-def _print(data: dict) -> str:
-    out = io.StringIO()
-    with redirect_stdout(out):
-        prepare_mod._print_prepare_summary(
-            data,
-            next_command="amussis review --import issues.json",
-            retrospective=False,
-            blind_path=Path(".amussis/blind.json"),
-        )
-    return out.getvalue()
+from amussis.tests.commands.review._prepare_summary_capture import (
+    capture_prepare_summary,
+)
 
 
 def test_warning_lists_each_nonempty_invalid_dimension_source() -> None:
@@ -45,7 +32,7 @@ def test_warning_lists_each_nonempty_invalid_dimension_source() -> None:
         "workflow": [],
     }
 
-    output = _print(data)
+    output = capture_prepare_summary(data)
 
     assert (
         "WARNING: no review rubric is defined for these dimensions;"
@@ -65,7 +52,7 @@ def test_config_source_is_ignored() -> None:
         "workflow": [],
     }
 
-    output = _print(data)
+    output = capture_prepare_summary(data)
 
     assert "WARNING" not in output
     assert "authorization_coherence" not in output
@@ -79,13 +66,13 @@ def test_no_warning_block_when_invalid_dimensions_empty() -> None:
         "workflow": [],
     }
 
-    output = _print(data)
+    output = capture_prepare_summary(data)
 
     assert "WARNING" not in output
 
 
 def test_no_warning_block_when_field_missing() -> None:
-    output = _print({"total_files": 1, "investigation_batches": [], "workflow": []})
+    output = capture_prepare_summary({"total_files": 1, "investigation_batches": [], "workflow": []})
 
     assert "WARNING" not in output
 
