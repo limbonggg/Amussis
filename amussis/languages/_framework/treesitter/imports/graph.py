@@ -14,6 +14,7 @@ from amussis.base.discovery.source import find_source_files, read_file_text
 
 from ..analysis.extractors import _get_parser, _make_query, _run_query, _unwrap_node
 from .cache import get_or_parse_tree
+from .graph_counts import finalize_graph_counts
 from .php_references import (
     PhpClassSymbols,
     add_php_class_reference_edges,
@@ -163,13 +164,6 @@ def _index_host_files(
             file_keys_by_path,
         )
     return php_symbols
-
-
-def finalize_graph_counts(graph: dict[str, dict[str, Any]]) -> None:
-    """Populate dependency-graph node counts from their edge sets."""
-    for data in graph.values():
-        data["import_count"] = len(data["imports"])
-        data["importer_count"] = len(data["importers"])
 
 
 def ts_build_dep_graph(

@@ -13,7 +13,7 @@ from collections import defaultdict
 from typing import Any
 
 from .cache import get_or_parse_tree
-from .graph import finalize_graph_counts
+from .graph_counts import finalize_graph_counts
 from .kotlin_syntax import KotlinFile, parse_kotlin_file
 
 
