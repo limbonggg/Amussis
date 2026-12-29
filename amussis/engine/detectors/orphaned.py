@@ -245,8 +245,7 @@ def _target_matches_name(resolved: str, name_no_ext: str, r: str) -> bool:
     return name_no_ext.endswith("/" + resolved) or name_no_ext.endswith(resolved)
 
 
-def _target_matches_suffix(resolved: str, basename: str) -> bool:
-    stem = Path(basename).stem
+def _target_matches_suffix(resolved: str, stem: str, basename: str) -> bool:
     if resolved.endswith("/" + stem) or resolved == stem:
         return True
     return resolved.endswith("/" + basename)
@@ -261,12 +260,13 @@ def _is_dynamically_imported(
     r = rel(filepath)
     name_no_ext = str(Path(r).with_suffix(""))
     basename = Path(filepath).name
+    stem = Path(basename).stem
 
     for target in dynamic_targets:
         resolved = _resolve_dynamic_target(target, alias_resolver)
         if _target_matches_name(resolved, name_no_ext, r):
             return True
-        if _target_matches_suffix(resolved, basename):
+        if _target_matches_suffix(resolved, stem, basename):
             return True
 
     return False

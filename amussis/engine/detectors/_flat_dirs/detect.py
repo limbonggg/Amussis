@@ -112,18 +112,19 @@ def _resolved_thin_names(settings: FlatDirDetectionConfig) -> set[str]:
 
 
 def _overload_entry(
+    *,
     dir_path: str,
     file_count: int,
     direct_child_count: int,
     combined_score: int,
 ) -> dict[str, str | int]:
-    overload_entry: dict[str, str | int] = {}
-    overload_entry["directory"] = dir_path
-    overload_entry["file_count"] = file_count
-    overload_entry["child_dir_count"] = direct_child_count
-    overload_entry["combined_score"] = combined_score
-    overload_entry["kind"] = "overload"
-    return overload_entry
+    return {
+        "directory": dir_path,
+        "file_count": file_count,
+        "child_dir_count": direct_child_count,
+        "combined_score": combined_score,
+        "kind": "overload",
+    }
 
 
 def _directory_entry(
@@ -135,7 +136,7 @@ def _directory_entry(
     combined_score: int,
     settings: FlatDirDetectionConfig,
     dir_counts: Counter[str],
-    child_dirs: dict,
+    child_dirs: dict[str, set[str]],
     thin_names: set[str],
 ) -> dict | None:
     if dir_path in dir_counts:
@@ -146,10 +147,10 @@ def _directory_entry(
             settings=settings,
         ):
             return _overload_entry(
-                dir_path,
-                file_count,
-                direct_child_count,
-                combined_score,
+                dir_path=dir_path,
+                file_count=file_count,
+                direct_child_count=direct_child_count,
+                combined_score=combined_score,
             )
         fragmented = fragmentation_entry(
             dir_path=dir_path,

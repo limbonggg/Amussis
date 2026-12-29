@@ -107,21 +107,18 @@ def _open_review_and_resolved_review_issues(
 
 
 def _scan_history(state: StateModel) -> list[Any]:
-    value = state.get("scan_history", [])
-    return value if isinstance(value, list) else []
+    return coerce_sequence(state.get("scan_history"))
 
 
 def _dimension_scores(state: StateModel) -> dict[str, Any]:
-    value = state.get("dimension_scores")
-    return coerce_mapping(value) if isinstance(value, dict) else {}
+    return coerce_mapping(state.get("dimension_scores"))
 
 
 def _plan_sequence(plan: PlanModel, key: str) -> list[Any]:
-    value = plan.get(key)
-    return coerce_sequence(value) if isinstance(value, list) else []
+    return coerce_sequence(plan.get(key))
 
 
-def _open_issue_count(work_items: Any) -> int:
+def _open_issue_count(work_items: dict[str, Any] | None) -> int:
     count = 0
     for issue in (work_items or {}).values():
         if isinstance(issue, dict) and str(issue.get("status", "")) == Status.OPEN:
@@ -134,7 +131,10 @@ def _cycle_start_score(plan: PlanModel) -> float | None:
     prev_start = coerce_mapping(plan.get("previous_plan_start_scores"))
     start_strict = _as_float(plan_start.get("strict")) if plan_start else None
     prev_strict = _as_float(prev_start.get("strict")) if prev_start else None
-    return max(filter(None, [start_strict, prev_strict]), default=None)
+    candidates = [
+        value for value in (start_strict, prev_strict) if value is not None
+    ]
+    return max(candidates, default=None)
 
 
 def _scan_count(state: StateModel, scan_history: list[Any]) -> int:
@@ -151,7 +151,7 @@ def collect_strategist_input(
 ) -> StrategistInput:
     scan_history = _scan_history(state)
     work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
-    work_items_map = work_items if isinstance(work_items, dict) else {}
+    work_items_map = work_items
     dimension_scores = _dimension_scores(state)
     open_review, resolved_review = _open_review_and_resolved_review_issues(state)
     recurring = detect_recurring_patterns(open_review, resolved_review)

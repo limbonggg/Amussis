@@ -79,10 +79,15 @@ def report_repair(
     """Tell the operator that a load-path repair happened.
 
     Both persistence layers emit the same disclosure: a stderr line for the
-    person at the terminal and a WARNING log record, carrying counts only
-    (see :meth:`RepairReport.summary`). *label* names the document in the
+    person at the terminal and a WARNING log record. The repair detail itself
+    carries counts only (see :meth:`RepairReport.summary`); the document path
+    and quarantine location are appended. *label* names the document in the
     stderr line ("Plan"/"State"); *noun* names it in the log line
     ("plan"/"state").
+
+    Both injected sinks are called sequentially and must be exception-safe:
+    the callers pass the best-effort wrappers, and an exception from one sink
+    would skip the other and could fail the load path.
     """
     preserved = f"; original preserved at {quarantine}" if quarantine else ""
     summary = report.summary()

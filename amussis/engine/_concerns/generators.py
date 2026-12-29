@@ -44,7 +44,7 @@ def _try_make_concern(
     )
 
 
-def _judgment_findings(issues: list[dict]) -> list[dict]:
+def _judgment_findings(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         finding
         for finding in issues
@@ -62,8 +62,8 @@ def _has_file_signal(
 
 def _file_concern(
     file: str,
-    judgment: list[dict],
-    all_issues: list[dict],
+    judgment: list[dict[str, Any]],
+    all_issues: list[dict[str, Any]],
     dismissals: dict[str, Any],
 ) -> Concern | None:
     judgment_dets = {finding.get("detector", "") for finding in judgment}
@@ -157,9 +157,9 @@ def _cross_file_patterns(state: StateModel, dismissals: dict[str, Any]) -> list[
     return concerns
 
 
-def _smell_finding_identity(finding: dict) -> tuple[str, str]:
+def _smell_finding_identity(finding: dict[str, Any]) -> tuple[str, str]:
     detail = coerce_mapping(finding.get("detail"))
-    smell_id = detail.get("smell_id", "") if isinstance(detail, dict) else ""
+    smell_id = detail.get("smell_id", "")
     return smell_id, finding.get("file", "")
 
 

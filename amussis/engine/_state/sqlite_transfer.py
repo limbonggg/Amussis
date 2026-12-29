@@ -107,11 +107,7 @@ def _backup_sqlite(target: Path, backup: Path) -> None:
         os.replace(staged, backup)
         support.fsync_directory(parent)
     finally:
-        for child in temp_dir.glob("*"):
-            with contextlib.suppress(OSError):
-                child.unlink()
-        with contextlib.suppress(OSError):
-            temp_dir.rmdir()
+        _cleanup_temp_dir(temp_dir)
 
 
 def _backup_json(target: Path) -> Path:

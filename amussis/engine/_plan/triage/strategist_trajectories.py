@@ -219,8 +219,8 @@ def _dimension_trend(scores: list[float]) -> str:
     return trend
 
 
-def _dimension_headroom(scores: list[float], strict: float | None) -> float:
-    baseline = scores[-1] if scores else (strict or 100.0)
+def _dimension_headroom(scores: list[float]) -> float:
+    baseline = scores[-1] if scores else 100.0
     return max(0.0, round(100.0 - baseline, 2))
 
 
@@ -242,7 +242,7 @@ def _dimension_trajectory(
         name=name,
         strict_scores=scores,
         trend=_dimension_trend(scores),
-        headroom=_dimension_headroom(scores, strict),
+        headroom=_dimension_headroom(scores),
         recent_investment=investment_by_dim.get(name, 0),
     )
 
@@ -264,7 +264,7 @@ def dimension_trajectories(
     return trajectories
 
 
-def _record_churn(bucket: dict[str, Any], issue: dict) -> None:
+def _record_churn(bucket: dict[str, Any], issue: Mapping[str, Any]) -> None:
     bucket["detectors"].add(str(issue.get("detector", "")))
     status = str(issue.get("status", ""))
     if status == Status.OPEN:
@@ -308,7 +308,7 @@ def file_churn_hotspots(work_items: Mapping[str, object]) -> list[FileChurnEntry
     return hotspots
 
 
-def _accumulate_rework(bucket: dict[str, Any], issue: dict) -> None:
+def _accumulate_rework(bucket: dict[str, Any], issue: Mapping[str, Any]) -> None:
     file_path = str(issue.get("file", "")).strip()
     if file_path:
         bucket["files"].add(file_path)

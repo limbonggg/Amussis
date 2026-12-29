@@ -13,7 +13,11 @@ from amussis.engine._scoring.attribution_diff import (
     _delta_rows,
     _failing_counts,
 )
-from amussis.engine._scoring.attribution_math import _EPSILON, _detector_rows
+from amussis.engine._scoring.attribution_math import (
+    _DetectorRow,
+    _EPSILON,
+    _detector_rows,
+)
 from amussis.engine._scoring.policy.core import ScoreMode
 
 
@@ -81,7 +85,7 @@ class _Signal:
     verified: int = 0
 
 
-def _row_weighted(row: Any) -> float:
+def _row_weighted(row: _DetectorRow | None) -> float:
     if row is not None:
         return row.weighted
     return 0.0
@@ -92,8 +96,8 @@ def _detector_signal(
     effects: Mapping[str, float],
     failing_rows: Mapping[str, DetectorDelta],
     denominator_rows: Mapping[str, DetectorDelta],
-    before_rows: Mapping[str, Any],
-    after_rows: Mapping[str, Any],
+    before_rows: Mapping[str, _DetectorRow],
+    after_rows: Mapping[str, _DetectorRow],
     before_potentials: Mapping[str, int],
     after_potentials: Mapping[str, int],
     scope_by_detector: Mapping[str, Mapping[str, int]],
@@ -196,7 +200,7 @@ def _scope_reason(scope_kinds: Mapping[str, int]) -> str:
     return f"{count} finding(s) left scan scope ({kind})"
 
 
-def _resolution_evidence(signal: Any) -> list[str]:
+def _resolution_evidence(signal: _Signal) -> list[str]:
     evidence: list[str] = []
     if signal.verified:
         evidence.append(f"{signal.verified} verified resolution(s)")
@@ -205,7 +209,7 @@ def _resolution_evidence(signal: Any) -> list[str]:
     return evidence
 
 
-def _failing_delta_reason(signal: Any) -> str | None:
+def _failing_delta_reason(signal: _Signal) -> str | None:
     delta = signal.failing_after - signal.failing_before
     if delta != 0:
         if delta < 0:
@@ -221,7 +225,7 @@ def _failing_delta_reason(signal: Any) -> str | None:
     return None
 
 
-def _denominator_reason(signal: Any) -> str | None:
+def _denominator_reason(signal: _Signal) -> str | None:
     if signal.potential_after != signal.potential_before:
         return f"denominator {signal.potential_before} -> {signal.potential_after}"
     return None
