@@ -157,7 +157,11 @@ root-edge ceiling did not move.
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | budget (ceiling) | 1 | 10 | 13 | 7 | 16 | — | — |
-| measured now | 0 | 0 | 0 | 7 | 15 | 186 | 7 |
+| measured now (integrated stack) | 0 | 0 | 0 | 7 | 15 | 186 | 7 |
+
+On this branch alone the same runtime measurement has L6 app = 175 root
+edges; the integrated stack adds the engine, intelligence, app, and language
+branches and measures 186.
 
 The name-level surface behind those edges is pinned separately:
 `tools/arch/test_state_umbrella_ratchet.py` freezes every shim's `__all__`
@@ -172,11 +176,12 @@ make every new command a policy edit. `"root"` is in
 `UNBUDGETED_ROOT_SOURCES` for the same reason — a shim importing a shim is not a
 layering decision.
 
-Cycles, measured on this tree (`arch_graph.py --show-sccs`): **runtime**
+Cycles, measured on the integrated stack (`arch_graph.py --show-sccs`): **runtime**
 scope holds 1 SCC of 3 modules (the `_framework` frameworks trio) against
 the budget of 3 (`MAX_RUNTIME_MODULES_IN_CYCLES` / `MAX_RUNTIME_LARGEST_SCC`),
 with **0** cross-layer modules. The **all** scope (annotations included)
-holds 12 intra-layer SCCs totalling 61 modules (largest 30, engine state/plan boundary cluster),
+holds 12 intra-layer SCCs totalling 61 modules (largest 30, engine state/plan boundary cluster)
+(this branch alone: 10 SCCs totalling 55 modules, largest 29),
 still **0 cross-layer**. The former large annotation-only cross-layer
 cycle — it ran through `TYPE_CHECKING` imports of the scan-coverage record
 from the language framework, which is persisted data, not framework
@@ -187,9 +192,10 @@ cross-layer cycle budget is therefore **0**
 runtime or type-only, fails `test_all_scope_cycle_ratchet`. The remaining
 intra-layer cycles are layer-local, but the all-scope cycle set did change
 with this refactor: the pre-refactor base measured 7 SCCs totalling 42 modules
-(largest 23), while HEAD measures 12 SCCs totalling 61 modules (largest 30).
-`module+tc` scope shows 9 intra-layer SCCs totalling 20 modules
-(largest 3) with no engine (`_state`/`_plan`/`_scoring`) participation.
+(largest 23), while the integrated stack measures 12 SCCs totalling 61 modules
+(largest 30). `module+tc` scope shows 9 intra-layer SCCs totalling 20 modules
+(largest 3) with no engine (`_state`/`_plan`/`_scoring`) participation
+(this branch alone: 7 SCCs totalling 15 modules, largest 3).
 
 ---
 
