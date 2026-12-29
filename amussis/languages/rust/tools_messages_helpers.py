@@ -67,10 +67,6 @@ def _rust_zone(filename: str) -> Zone:
     return classify_file(filename, _rust_zone_rules)
 
 
-def _is_test_zone_file(filename: str) -> bool:
-    return _rust_zone(filename) is Zone.TEST
-
-
 def _is_non_production_zone_file(filename: str) -> bool:
     return _rust_zone(filename) is not Zone.PRODUCTION
 
@@ -480,7 +476,10 @@ def _failed_package_id(raw_line: str) -> str | None:
     data = _parse_json_object_line(raw_line.strip())
     if data is None or data.get("reason") != "compiler-message":
         return None
-    level = str((data.get("message") or {}).get("level") or "").lower()
+    message = data.get("message") or {}
+    if not isinstance(message, dict):
+        return None
+    level = str(message.get("level") or "").lower()
     if level != "error":
         return None
     package_id = data.get("package_id")

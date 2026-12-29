@@ -102,7 +102,7 @@ def _check_service_role(
     )
 
 
-def _append_markup_injection_issues(
+def _append_injection_issues(
     line_issues: list[dict[str, object]],
     *,
     filepath: str,
@@ -219,7 +219,7 @@ def _line_security_issues(
         line=line,
         is_server_only=is_server_only,
     )
-    _append_markup_injection_issues(
+    _append_injection_issues(
         line_issues, filepath=filepath, line_num=line_num, line=line
     )
     _check_dev_credentials(

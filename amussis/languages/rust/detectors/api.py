@@ -31,7 +31,6 @@ from .api_helpers import (
     _has_doc_comments,
     _has_non_exhaustive_attr,
     _has_unstable_preamble,
-    _is_scalar_public_field_type as _is_scalar_public_field_type_impl,
     _looks_like_public_error_type,
     _looks_like_small_scalar_record,
 )
@@ -454,10 +453,6 @@ def _has_public_panic_path(body: str) -> bool:
             r"\bwrite!\s*\([^)]*\)\s*\.\s*(?:unwrap|expect)\s*\([^)]*\)", "write!()", stripped
         )
     return bool(re.search(r"\.\s*(?:unwrap|expect)\s*\(", stripped))
-
-
-def _is_scalar_public_field_type(field_type: str) -> bool:
-    return _is_scalar_public_field_type_impl(field_type)
 
 
 def _should_skip_future_proofing(content: str, block: PublicTypeBlock) -> bool:

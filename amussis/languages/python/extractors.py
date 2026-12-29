@@ -269,7 +269,7 @@ def _classify_passthrough_call(
     params: list[str],
     body: str,
     call: ast.Call,
-) -> tuple[list[str], list[str], float, str, float, bool] | None:
+) -> tuple[list[str], list[str], float, int, str, bool] | None:
     has_kwargs_spread = any(keyword.arg is None for keyword in call.keywords)
     pt, direct = classify_params(
         params, body, py_passthrough_pattern, occurrences_per_match=2

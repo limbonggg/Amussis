@@ -813,3 +813,19 @@ def test_rule_middleware_misuse_scans_only_conventional_middleware_paths(tmp_pat
     assert sorted(e["file"] for e in entries) == ["middleware.ts", "src/middleware.js"]
     assert scanned == 2
 
+
+def test_rule_edge_runtime_route_handler_reports_node_builtin_import(tmp_path: Path):
+    _write(
+        tmp_path,
+        "app/api/route.ts",
+        "export const runtime = 'edge'\n"
+        "import fs from 'node:fs'\n"
+        "export async function GET() { return new Response('ok') }\n",
+    )
+    info = _info_for(tmp_path, ["app"])
+    entries, scanned = scan_nextjs_route_handlers_and_middleware_misuse(tmp_path, info)
+    assert scanned == 1
+    assert len(entries) == 1
+    kinds = [finding["kind"] for finding in entries[0]["findings"]]
+    assert "edge_runtime_node_builtin_import::node:fs" in kinds
+

@@ -94,7 +94,7 @@ def _collect_unreachable(
 ) -> None:
     for i, stmt in enumerate(stmts):
         next_stmt = stmts[i + 1] if i + 1 < len(stmts) else None
-        if _is_unreachable_stmt(stmt, next_stmt):
+        if next_stmt is not None and _is_unreachable_stmt(stmt, next_stmt):
             results.append(_unreachable_entry(filepath, stmt, next_stmt))
         for child_block in _attr_statement_blocks(stmt) + _handler_statement_blocks(stmt):
             _collect_unreachable(filepath, child_block, results)
@@ -231,12 +231,8 @@ def _detect_unreachable_code(
     any statement that follows an unconditional flow-control statement.
     """
     results: list[dict] = []
-
-    def _check_block(stmts: list[ast.stmt]) -> None:
-        _collect_unreachable(filepath, stmts, results)
-
     for node in _iter_nodes(tree, all_nodes, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        _check_block(node.body)
+        _collect_unreachable(filepath, node.body, results)
     return results
 
 

@@ -194,9 +194,7 @@ def _is_trait_impl_header(header: str) -> bool:
 
 
 def _split_top_level(body: str) -> list[str]:
-    return _split_top_level_rust(
-        body, openers="<([{", closers=">)]}"
-    )
+    return _split_top_level_rust(body)
 
 
 def _struct_body_boundary(text: str, match: re.Match[str]) -> int:

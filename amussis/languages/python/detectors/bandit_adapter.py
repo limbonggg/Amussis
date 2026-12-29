@@ -39,8 +39,6 @@ from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, UnsafeToolInvoca
 from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.engine.contracts.zones import FileZoneMap
 from amussis.languages.python.detectors.bandit_adapter_helpers import (
-    _SEVERITY_TO_CONFIDENCE,
-    _SEVERITY_TO_TIER,
     BanditRunStatus,
     BanditScanResult,
     _batch_failure_result,

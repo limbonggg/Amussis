@@ -15,8 +15,10 @@ from amussis.languages.typescript.fixers.syntax_tokens_core import (
     CodeMask,
     LITERAL_SENTINEL,
     _iter_code_tokens,
+    _skip_block_comment,
     _skip_line_comment,
 )
+from amussis.languages.typescript.fixers.syntax_tokens_helpers import mask_code_impl
 
 _QUOTE_CHARS = frozenset({"'", '"', "`"})
 
@@ -30,13 +32,7 @@ class CodeToken(NamedTuple):
 
 
 def _skip_block_comment_inline(text: str, start: int) -> int:
-    i = start + 2
-    length = len(text)
-    while i + 1 < length:
-        if text[i] == "*" and text[i + 1] == "/":
-            return i + 2
-        i += 1
-    return i
+    return _skip_block_comment(text, start + 2)
 
 
 def _comment_end(text: str, i: int, ch: str) -> int | None:
@@ -82,7 +78,7 @@ def iter_code_chars(
             result.append((i, ch, True))
             i += 1
             continue
-        comment_end = _comment_end(text, i, ch)
+        comment_end = _comment_end(text, i, ch) if ch == "/" else None
         if comment_end is not None:
             i = comment_end
             continue
@@ -102,10 +98,6 @@ def mask_code(text: str) -> CodeMask:
     past *text*, a tagged template and a template substitution so callers can
     keep the enclosing declaration.
     """
-    from amussis.languages.typescript.fixers.syntax_tokens_helpers import (
-        mask_code_impl,
-    )
-
     return mask_code_impl(text)
 
 

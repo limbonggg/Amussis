@@ -135,7 +135,7 @@ def _node_builtin_findings(imports: list[dict], *, prefix: str) -> list[dict]:
 
 def _route_handler_import_findings(
     imports: list[dict],
-    code_text: str,
+    search_text: str,
     *,
     is_middleware: bool,
     is_route_handler: bool,
@@ -143,7 +143,7 @@ def _route_handler_import_findings(
     findings = _invalid_route_import_findings(imports)
     if is_middleware:
         findings.extend(_node_builtin_findings(imports, prefix="node_builtin_import"))
-    elif is_route_handler and _RUNTIME_EDGE_RE.search(code_text):
+    elif is_route_handler and _RUNTIME_EDGE_RE.search(search_text):
         findings.extend(_node_builtin_findings(imports, prefix="edge_runtime_node_builtin_import"))
     return findings
 
@@ -164,7 +164,7 @@ def _scan_route_handler_file(
     findings.extend(
         _route_handler_import_findings(
             imports,
-            code_text,
+            search_text,
             is_middleware=is_middleware,
             is_route_handler=is_route_handler,
         )

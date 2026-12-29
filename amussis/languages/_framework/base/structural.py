@@ -26,11 +26,9 @@ def _ensure_structural_loc(filepath: str, detail: dict) -> None:
     if "loc" in detail:
         return
     try:
-        path = (
-            Path(filepath)
-            if Path(filepath).is_absolute()
-            else get_project_root() / filepath
-        )
+        path = Path(filepath)
+        if not path.is_absolute():
+            path = get_project_root() / path
         detail["loc"] = count_lines(path)
     except (OSError, UnicodeDecodeError):
         detail["loc"] = 0

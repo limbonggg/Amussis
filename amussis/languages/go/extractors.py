@@ -231,10 +231,7 @@ def _param_name(chunk: str) -> str | None:
     token = chunk.strip()
     if not token:
         return None
-    parts = token.split()
-    if not parts:
-        return None
-    param_name = parts[0]
+    param_name = token.split(maxsplit=1)[0]
     if not re.fullmatch(r"[A-Za-z_]\w*", param_name):
         return None
     return param_name

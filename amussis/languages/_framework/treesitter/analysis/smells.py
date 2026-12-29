@@ -60,14 +60,18 @@ def _iter_tree_nodes(root):
             stack.append(node.children[i])
 
 
+def _record_empty_catch(node, filepath: str, entries: list[dict]) -> None:
+    if node.type in _CATCH_NODE_TYPES and _is_empty_handler(node):
+        entries.append({
+            "file": filepath,
+            "line": node.start_point[0] + 1,
+            "type": node.type,
+        })
+
+
 def _walk_empty_catches(tree, filepath: str, entries: list[dict]) -> None:
     for node in _iter_tree_nodes(tree.root_node):
-        if node.type in _CATCH_NODE_TYPES and _is_empty_handler(node):
-            entries.append({
-                "file": filepath,
-                "line": node.start_point[0] + 1,
-                "type": node.type,
-            })
+        _record_empty_catch(node, filepath, entries)
 
 
 def detect_empty_catches(
@@ -205,21 +209,11 @@ def detect_unreachable_code(
 
     entries: list[dict] = []
     checked = 0
-    for filepath in file_list:
-        cached = get_or_parse_tree(filepath, parser, spec.grammar)
-        if cached is None:
-            continue
-        _source, tree = cached
+    for filepath, tree in _iter_parsed_trees(file_list, parser, spec.grammar):
         checked += 1
-
-        stack = [tree.root_node]
-        while stack:
-            node = stack.pop()
+        for node in _iter_tree_nodes(tree.root_node):
             if node.type in _SEQUENCE_NODE_TYPES:
                 _check_sequence_for_unreachable(node, filepath, entries)
-
-            for i in range(node.child_count - 1, -1, -1):
-                stack.append(node.children[i])
 
     return entries, checked
 
@@ -303,12 +297,7 @@ def _walk_smells(
     unreachable_entries: list[dict],
 ) -> None:
     for node in _iter_tree_nodes(tree.root_node):
-        if node.type in _CATCH_NODE_TYPES and _is_empty_handler(node):
-            catch_entries.append({
-                "file": filepath,
-                "line": node.start_point[0] + 1,
-                "type": node.type,
-            })
+        _record_empty_catch(node, filepath, catch_entries)
         if node.type in _SEQUENCE_NODE_TYPES:
             _check_sequence_for_unreachable(node, filepath, unreachable_entries)
 

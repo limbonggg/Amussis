@@ -5,73 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from amussis.engine.contracts.zones import Zone
 from amussis.languages.rust import tools_messages_helpers as _impl
-from amussis.languages.rust.tools_messages_helpers import (
-    _DEPENDENCY_RE as _DEPENDENCY_RE,
-    _DEPENDENCY_VERSIONS_RE as _DEPENDENCY_VERSIONS_RE,
-    _MISSING_FIELD_RE as _MISSING_FIELD_RE,
-    _MISSING_PACKAGE_METADATA_RE as _MISSING_PACKAGE_METADATA_RE,
-    _SNIPPET_LIMIT as _SNIPPET_LIMIT,
-    _SUGGESTION_LIMIT as _SUGGESTION_LIMIT,
-    _TEST_ZONE_EXEMPT_LINTS as _TEST_ZONE_EXEMPT_LINTS,
-    _WORKSPACE_DEDUP_LINTS as _WORKSPACE_DEDUP_LINTS,
-)
-
-
-def _workspace_fact_slug(
-    code: str, message: dict[str, Any]
-) -> str:
-    return _impl.workspace_fact_slug(code, message)
-
-
-def _rust_zone(filename: str) -> Zone:
-    return _impl._rust_zone(filename)
-
-
-def _is_test_zone_file(filename: str) -> bool:
-    return _impl._is_test_zone_file(filename)
-
-
-def _is_non_production_zone_file(filename: str) -> bool:
-    return _impl._is_non_production_zone_file(filename)
-
-
-def _span_text(span: dict[str, Any]) -> str:
-    return _impl._span_text(span)
-
-
-def _help_suggestion(
-    message: dict[str, Any], span: dict[str, Any]
-) -> str:
-    return _impl.help_suggestion(message, span)
-
-
-def _diagnostic_detail(
-    message: dict[str, Any],
-    span: dict[str, Any],
-    code: str,
-    line_no: int,
-) -> dict[str, Any]:
-    return _impl.diagnostic_detail(message, span, code, line_no)
-
-
-def _workspace_lint_file(
-    code: str,
-    message: dict[str, Any],
-    data: dict[str, Any],
-    workspace_root: Path,
-    package_index: dict[str, Path] | None,
-    scan_root: Path | None = None,
-) -> Path | None:
-    return _impl.workspace_lint_file(
-        code,
-        message,
-        data,
-        workspace_root,
-        package_index,
-        scan_root,
-    )
 
 
 def _parse_cargo_messages(
@@ -127,27 +61,6 @@ def parse_clippy_backlog_messages(
         skip_inline_cfg_test_modules=True,
         code_filter="clippy",
     )
-
-
-def _should_skip_inline_cfg_test_module_diagnostic(
-    scan_path: Path,
-    filename: str,
-    line_no: int,
-    inline_test_cache: dict[str, tuple[tuple[int, int], ...]],
-) -> bool:
-    return _impl.should_skip_inline_cfg_test_module_diagnostic(
-        scan_path, filename, line_no, inline_test_cache
-    )
-
-
-def _resolve_rust_source_file(
-    scan_path: Path, filename: str
-) -> Path | None:
-    return _impl.resolve_rust_source_file(scan_path, filename)
-
-
-def _read_source_text(path: Path) -> str | None:
-    return _impl.read_source_text(path)
 
 
 def parse_cargo_errors(

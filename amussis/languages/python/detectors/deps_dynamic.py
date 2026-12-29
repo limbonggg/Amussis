@@ -14,6 +14,7 @@ from amussis.languages.python._ast_cache import (
     parse_python_ast,
     walk_nodes,
 )
+from amussis.languages.python._ast_literals import string_constant
 
 from .deps_resolution import ResolutionCacheScope, resolve_python_import, try_resolve_path
 
@@ -24,10 +25,7 @@ _TUPLE_OR_LIST_NODES: tuple[type[ast.Tuple], type[ast.List]] = (ast.Tuple, ast.L
 
 def _string_literal(node: ast.AST) -> str | None:
     """Return a string constant without evaluating arbitrary source expressions."""
-
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    return None
+    return string_constant(node)
 
 
 def _import_module_aliases(node: ast.AST) -> set[str]:

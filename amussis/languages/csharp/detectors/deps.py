@@ -62,6 +62,12 @@ def _edge_limit_detail(max_edges: int) -> str:
     return f"{ROSLYN_EDGE_LIMIT_PREFIX} ({_ROSLYN_MAX_EDGES_ENV}={max_edges})"
 
 
+def _edge_limit_failure(count: int, max_edges: int) -> str | None:
+    if count > max_edges:
+        return _edge_limit_detail(max_edges)
+    return None
+
+
 class _EdgeBudget(NamedTuple):
     """Maximum edge count and the count already added before this file."""
 
@@ -82,8 +88,9 @@ def _add_import_edges(
             continue
         edge_map[source_resolved].add(_safe_resolve_graph_path(target_path))
         added += 1
-        if budget.edge_count + added > budget.max_edges:
-            return added, _edge_limit_detail(budget.max_edges)
+        failure = _edge_limit_failure(budget.edge_count + added, budget.max_edges)
+        if failure is not None:
+            return added, failure
     return added, None
 
 
@@ -126,8 +133,9 @@ def _parse_edge_entries(
             _safe_resolve_graph_path(target)
         )
         edge_count += 1
-        if edge_count > max_edges:
-            return _edge_limit_detail(max_edges)
+        failure = _edge_limit_failure(edge_count, max_edges)
+        if failure is not None:
+            return failure
     return None
 
 

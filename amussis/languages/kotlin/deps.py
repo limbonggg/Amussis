@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.discovery.source import read_file_text
-from amussis.languages._framework.treesitter.imports.kotlin import (
+from amussis.languages._framework.treesitter.imports.graph import (
     finalize_graph_counts,
 )
 

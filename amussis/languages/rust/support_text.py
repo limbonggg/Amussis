@@ -205,20 +205,14 @@ def _expand_use_tree(spec: str) -> list[str]:
     return _expand_leaf_use_spec(spec)
 
 
-def _split_top_level(
-    text: str,
-    delimiter: str = ",",
-    *,
-    openers: str = "{([",
-    closers: str = "})]",
-) -> list[str]:
+def _split_top_level(text: str, delimiter: str = ",") -> list[str]:
     parts: list[str] = []
     current: list[str] = []
     depth = 0
     for char in text:
-        if char in openers:
+        if char in "<([{":
             depth += 1
-        elif char in closers:
+        elif char in ">)]}":
             depth = max(0, depth - 1)
         if char == delimiter and depth == 0:
             part = "".join(current).strip()

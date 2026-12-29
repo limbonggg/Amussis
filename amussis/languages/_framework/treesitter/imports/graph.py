@@ -165,7 +165,8 @@ def _index_host_files(
     return php_symbols
 
 
-def _finalize_graph(graph: dict[str, dict[str, Any]]) -> None:
+def finalize_graph_counts(graph: dict[str, dict[str, Any]]) -> None:
+    """Populate dependency-graph node counts from their edge sets."""
     for data in graph.values():
         data["import_count"] = len(data["imports"])
         data["importer_count"] = len(data["importers"])
@@ -255,8 +256,9 @@ def ts_build_dep_graph(
             path=path,
         )
 
-    _finalize_graph(graph)
+    finalize_graph_counts(graph)
     return graph
+
 
 def _framework_files(
     path: Path,

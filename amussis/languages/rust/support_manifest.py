@@ -97,7 +97,10 @@ def is_publishable_package(manifest_dir: Path) -> bool:
 def _workspace_package(manifest_dir: Path) -> dict[str, Any] | None:
     workspace_data = _read_manifest_data(find_workspace_root(manifest_dir))
     workspace = workspace_data.get("workspace")
-    return workspace.get("package") if isinstance(workspace, dict) else None
+    if not isinstance(workspace, dict):
+        return None
+    package = workspace.get("package")
+    return package if isinstance(package, dict) else None
 
 
 def _version_from_workspace(manifest_dir: Path, version: object) -> bool:

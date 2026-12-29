@@ -130,7 +130,7 @@ def _skip_block_comment(content: str, index: int) -> int:
             cursor += 2
             continue
         cursor += 1
-    return cursor + 1 if depth == 0 else length
+    return cursor if depth == 0 else length
 
 
 def _skip_comment(content: str, index: int) -> int | None:

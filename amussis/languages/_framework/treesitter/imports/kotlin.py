@@ -13,6 +13,7 @@ from collections import defaultdict
 from typing import Any
 
 from .cache import get_or_parse_tree
+from .graph import finalize_graph_counts
 from .kotlin_syntax import KotlinFile, parse_kotlin_file
 
 
@@ -23,7 +24,7 @@ def _qualify(package: str, name: str) -> str:
 def _load_kotlin_declarations(
     file_list: list[str],
     parser: Any,
-    declarations: dict[str, dict[str, bool]],
+    declarations: defaultdict[str, dict[str, bool]],
 ) -> dict[str, KotlinFile]:
     files: dict[str, KotlinFile] = {}
     for file in file_list:
@@ -102,17 +103,8 @@ def _connect_kotlin_graph(
             graph[imported]["importers"].add(file)
 
 
-def finalize_graph_counts(graph: dict[str, dict[str, Any]]) -> None:
-    """Populate dependency-graph node counts from their edge sets."""
-    for data in graph.values():
-        data.update(
-            import_count=len(data["imports"]),
-            importer_count=len(data["importers"]),
-        )
-
-
 def build_kotlin_graph(file_list: list[str], parser) -> dict[str, dict[str, Any]]:
-    declarations: dict[str, dict[str, bool]] = defaultdict(dict)
+    declarations: defaultdict[str, dict[str, bool]] = defaultdict(dict)
     graph: dict[str, dict[str, Any]] = {
         file: {"imports": set(), "importers": set()} for file in file_list
     }

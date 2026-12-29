@@ -86,7 +86,8 @@ def extract_ts_components(path: Path) -> list[ClassInfo]:
 
 def _prop_name_from_token(token: str) -> str | None:
     if token.startswith("..."):
-        return token[3:].strip()
+        rest = token[3:].strip()
+        return rest if rest and rest.isidentifier() else None
     if ":" in token:
         _, alias = token.split(":", 1)
         alias = alias.split("=")[0].strip()

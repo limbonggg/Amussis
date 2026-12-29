@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from amussis.languages._framework.base.types import DetectorPhase, LangConfig
@@ -113,3 +115,24 @@ def test_validate_lang_contract_rejects_non_callable_detect_command():
 
     with pytest.raises(ValueError, match="detect command 'deps' is not callable"):
         validate_lang_contract("dummy", cfg)
+
+
+def test_expected_treesitter_capability_keeps_complexity_for_empty_spec_labels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "review-probe-empty-spec"
+    cfg = SimpleNamespace(name=name, integration_depth="shallow")
+    monkeypatch.setitem(
+        capabilities._SPEC_OWNERS,
+        name,
+        (SimpleNamespace(function_query=None),),
+    )
+
+    declaration = capabilities._expected_treesitter_capability(cfg)
+
+    assert declaration.phases == ()
+    assert declaration.complexity_signals is True
+
+    monkeypatch.setitem(capabilities._SPEC_OWNERS, name, ())
+    opt_out = capabilities._expected_treesitter_capability(cfg)
+    assert opt_out.complexity_signals is False

@@ -27,12 +27,10 @@ from amussis.languages._framework.base.shared_phases_cache_helpers import (
     _all_security_entries_valid,
     _cache_header_matches,
     _cached_security_coverage,
-    _decode_coverage_record,
     _valid_cache_scanned_count,
 )
 from amussis.languages._framework.base.shared_phases_helpers import _coverage_to_dict
 from amussis.languages._framework.base.types import (
-    DetectorCoverageStatus,
     DetectorEntry,
     LangSecurityResult,
     LangRuntimeContract,
@@ -389,11 +387,6 @@ def _store_cached_boilerplate_entries(
     )
 
 
-def _coverage_from_record(payload: object) -> DetectorCoverageStatus | None:
-    """Rebuild coverage dataclass from serialized cache payload."""
-    return _decode_coverage_record(payload)
-
-
 def _security_result_is_complete(result: LangSecurityResult) -> bool:
     """Whether a language security result represents a finished analysis.
 
@@ -445,17 +438,18 @@ def _store_cached_security_result(
     *,
     fingerprint: str,
     result: LangSecurityResult,
+    extra: dict[str, object] | None = None,
 ) -> None:
     """Persist language-specific security results for unchanged scans.
 
     A degraded result is dropped instead of stored, so the next scan retries
     the skipped detector and picks up a tool installed in the meantime.
     """
-    cache.clear()
-    if not _security_result_is_complete(result):
-        return
-    cache.update(
-        {
+    with _CACHE_LOCK:
+        cache.clear()
+        if not _security_result_is_complete(result):
+            return
+        payload: dict[str, object] = {
             "version": _DETECTOR_CACHE_VERSION,
             "fingerprint": fingerprint,
             "entries": [entry for entry in result.entries if isinstance(entry, dict)],
@@ -464,4 +458,6 @@ def _store_cached_security_result(
                 _coverage_to_dict(result.coverage) if result.coverage is not None else None
             ),
         }
-    )
+        if extra:
+            payload.update(extra)
+        cache.update(payload)

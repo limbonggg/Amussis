@@ -341,7 +341,7 @@ def _expected_treesitter_capability(cfg: Any) -> TreesitterDeclaration:
 
     owned_phases = _owned_spec_phases(name)
     if owned_phases is not None:
-        if not owned_phases:
+        if not _SPEC_OWNERS[name]:
             return TreesitterDeclaration()
         return _derived_declaration(owned_phases, cfg)
 

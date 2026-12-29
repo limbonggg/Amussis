@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 from amussis.base.discovery.source import find_js_ts_and_tsx_files
 from amussis.languages._framework.node.js_text import (
@@ -99,15 +100,17 @@ def scan_router_files(
     path: Path,
     info: NextjsFrameworkInfo,
     *,
-    router: str,
+    router: Literal["app", "pages"],
     probe: Callable[[str, str], dict | None],
     accept: Callable[[str], bool] | None = None,
 ) -> tuple[list[dict], int]:
     """Scan files under the requested Next.js router tree when it is present."""
     if router == "app":
         enabled, roots = info.uses_app_router, info.app_roots
-    else:
+    elif router == "pages":
         enabled, roots = info.uses_pages_router, info.pages_roots
+    else:
+        raise ValueError(f"unsupported Next.js router: {router!r}")
     if not enabled:
         return [], 0
 

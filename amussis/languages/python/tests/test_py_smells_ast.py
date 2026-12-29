@@ -918,3 +918,20 @@ class TestBoundaryPurity:
         )
         entries, _ = detect_smells(path)
         assert "import_path_mutation" not in _smell_ids(entries)
+
+
+class TestSilentExceptTupleLabels:
+    def test_tuple_except_keeps_placeholder_for_attribute_error(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            try:
+                risky()
+            except (ValueError, pkg.Error):
+                pass
+        """,
+        )
+        entries, _ = detect_smells(path)
+        matches = _smell_matches(entries, "silent_except")
+        assert len(matches) == 1
+        assert "except (ValueError, ...): pass" in matches[0]["content"]

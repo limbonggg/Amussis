@@ -60,8 +60,9 @@ def max_nested_node_depth(tree: Any, node_types: frozenset[str]) -> int:
             depth += 1
             if depth > max_depth:
                 max_depth = depth
-        for index in range(node.child_count - 1, -1, -1):
-            stack.append((node.children[index], depth))
+        children = node.children
+        for child in reversed(children):
+            stack.append((child, depth))
     return max_depth
 
 

@@ -285,6 +285,7 @@ def _detect_marker_exists(project_root: Path, marker: str) -> bool:
         return any(project_root.glob(marker_text))
     return False
 
+
 def _has_user_plugin_context(project_root: Path) -> bool:
     return user_plugins_present() or user_plugins_present(project_root)
 

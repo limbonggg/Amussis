@@ -200,9 +200,14 @@ def _node_mutation_names(
 
 
 def _function_param_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
-    return {
+    names = {
         a.arg for a in node.args.args + node.args.posonlyargs + node.args.kwonlyargs
     }
+    if node.args.vararg is not None:
+        names.add(node.args.vararg.arg)
+    if node.args.kwarg is not None:
+        names.add(node.args.kwarg.arg)
+    return names
 
 
 def _function_global_names(children: tuple[ast.AST, ...]) -> set[str]:

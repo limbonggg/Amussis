@@ -75,9 +75,11 @@ def _read_package_readme(
 
 def _record_docs_scripts_drift(
     readme_text: str,
-    package_payload: Any,
+    package_payload: object,
     smell_counts: dict[str, list[dict]],
 ) -> None:
+    if not isinstance(package_payload, dict):
+        return
     scripts = package_payload.get("scripts")
     if not isinstance(scripts, dict):
         return

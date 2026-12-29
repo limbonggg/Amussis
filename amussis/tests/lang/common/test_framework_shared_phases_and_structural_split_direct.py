@@ -1221,3 +1221,32 @@ def test_extract_ts_classes_populates_methods_and_handles_errors(monkeypatch) ->
         )
         == []
     )
+
+
+def test_security_cache_store_keeps_extra_metadata_in_same_payload() -> None:
+    cache: dict[str, object] = {"stale": True}
+    result = LangSecurityResult(entries=[], files_scanned=2)
+
+    cache_mod._store_cached_security_result(
+        cache,
+        fingerprint="fp",
+        result=result,
+        extra={"skipped": 2},
+    )
+
+    assert "stale" not in cache
+    assert cache["skipped"] == 2
+    assert cache_mod._load_cached_security_result(cache, fingerprint="fp") == result
+
+    degraded = LangSecurityResult(
+        entries=[],
+        files_scanned=2,
+        coverage=SimpleNamespace(status="reduced"),
+    )
+    cache_mod._store_cached_security_result(
+        cache,
+        fingerprint="fp-degraded",
+        result=degraded,
+        extra={"skipped": 3},
+    )
+    assert cache == {}

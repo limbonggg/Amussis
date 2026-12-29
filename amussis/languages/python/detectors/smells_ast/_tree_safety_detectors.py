@@ -193,10 +193,7 @@ def _is_regex_call(func: ast.expr, re_funcs: set[str]) -> bool:
 def _regex_pattern_arg(node: ast.Call) -> str | None:
     if not node.args:
         return None
-    pat_node = node.args[0]
-    if not isinstance(pat_node, ast.Constant) or not isinstance(pat_node.value, str):
-        return None
-    return pat_node.value
+    return string_constant(node.args[0])
 
 
 def _is_backtracking_pattern(

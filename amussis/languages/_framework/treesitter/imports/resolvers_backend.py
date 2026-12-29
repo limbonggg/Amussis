@@ -12,7 +12,9 @@ def _go_local_import_path(import_text: str, scan_path: str) -> str | None:
     if not import_text or "/" not in import_text:
         return None
     module_path = read_go_module_path(os.path.join(scan_path, "go.mod"))
-    if not module_path or not import_text.startswith(module_path):
+    if not module_path or not (
+        import_text == module_path or import_text.startswith(module_path + "/")
+    ):
         return None
     return import_text[len(module_path) :].lstrip("/")
 

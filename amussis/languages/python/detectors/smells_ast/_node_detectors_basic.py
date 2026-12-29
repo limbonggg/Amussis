@@ -131,7 +131,7 @@ def _detect_dead_functions(
 
 def _first_deferred_import(
     node: ast.AST, skip_modules: tuple[str, ...]
-) -> tuple[ast.AST, str] | None:
+) -> tuple[ast.Import | ast.ImportFrom, str] | None:
     for child in walk_nodes(node):
         if not isinstance(child, IMPORT_NODES):
             continue
@@ -144,7 +144,7 @@ def _first_deferred_import(
     return None
 
 
-def _deferred_import_names(child: ast.AST) -> str:
+def _deferred_import_names(child: ast.Import | ast.ImportFrom) -> str:
     names = ", ".join(a.name for a in child.names[:3])
     if len(child.names) > 3:
         names += f", +{len(child.names) - 3}"

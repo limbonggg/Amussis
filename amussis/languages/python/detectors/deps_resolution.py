@@ -68,7 +68,11 @@ def _scan_root_path(scan_root: Path) -> Path:
 
 
 def _split_import_names(import_names: str) -> list[str]:
-    return [name.strip().split()[0] for name in import_names.split(",")]
+    return [
+        tokens[0]
+        for tokens in (raw.strip().split() for raw in import_names.split(","))
+        if tokens
+    ]
 
 
 def _clean_dot_import_name(name: str) -> str:
@@ -256,10 +260,7 @@ def _append_declared_source_roots(
 
 
 def _try_resolve_parts(base: Path, parts: list[str]) -> str | None:
-    target_base = base
-    for part in parts:
-        target_base = target_base / part
-    return try_resolve_path(target_base)
+    return try_resolve_path(base.joinpath(*parts))
 
 
 def resolve_absolute_import(

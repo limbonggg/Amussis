@@ -210,9 +210,9 @@ def _is_destr_member_line(stripped: str, name: str) -> bool:
 
 
 def _should_break_destr_search(stripped: str) -> bool:
-    if not stripped or stripped.endswith(",") or "{" in stripped:
+    if not stripped or stripped.endswith(","):
         return False
-    return "=" not in stripped and "=>" not in stripped and "(" not in stripped
+    return "=" not in stripped and "(" not in stripped
 
 
 def _find_destr_open_brace(lines: list[str], member_idx: int) -> int | None:

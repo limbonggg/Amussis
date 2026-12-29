@@ -91,10 +91,11 @@ def _find_php_file(filename: str, scan_path: str) -> str | None:
     return None
 
 
-def _read_composer_psr4(scan_path: str) -> dict[str, str]:
+def _read_composer_psr4(scan_path: str) -> dict[str, str | list[str]]:
     """Read PSR-4 autoload mappings from composer.json, cached per scan_path.
 
-    Returns ``{namespace_prefix: directory}`` e.g. ``{"App\\\\": "app/"}``.
+    Returns ``{namespace_prefix: directory_or_directories}`` e.g.
+    ``{"App\\\\": "app/"}``.
     """
     normalized_scan_path = os.path.normpath(scan_path)
     if normalized_scan_path in _PHP_COMPOSER_CACHE:

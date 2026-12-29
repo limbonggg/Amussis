@@ -217,7 +217,8 @@ def scan_nextjs_use_server_in_client(
     return scan_candidate_files(path, probe=probe)
 
 
-def _hook_call_entry(code: str, filepath: str) -> dict | None:
+def _hook_call_entry(filepath: str, content: str) -> dict | None:
+    code = _code_text(content)
     match = _CLIENT_HOOK_CALL_RE.search(code) or _REACT_NAMESPACE_HOOK_CALL_RE.search(
         code
     )
@@ -242,7 +243,7 @@ def scan_rsc_missing_use_client(path: Path, info: NextjsFrameworkInfo) -> tuple[
             return None
         if _find_use_client_directive_anywhere(content) is not None:
             return None
-        return _hook_call_entry(_code_text(content), filepath)
+        return _hook_call_entry(filepath, content)
 
     return scan_candidate_files(path, accept=accept, probe=probe)
 

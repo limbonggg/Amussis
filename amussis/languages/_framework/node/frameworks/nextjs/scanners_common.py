@@ -121,7 +121,6 @@ def _scan_meaningful_line(
         if end == -1:
             return None, True
         s = s[end + 2 :].strip()
-        in_block_comment = False
     if s.startswith("//"):
         return None, False
     if s.startswith("/*"):

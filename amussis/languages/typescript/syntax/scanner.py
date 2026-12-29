@@ -5,18 +5,6 @@ from __future__ import annotations
 from collections.abc import Generator
 
 
-def _scan_string_step(
-    text: str, index: int, limit: int, in_str: str
-) -> tuple[list[tuple[int, str, bool]], int, str | None]:
-    """Advance one character inside a string literal."""
-    ch = text[index]
-    if ch == "\\" and index + 1 < limit:
-        return [(index, ch, True), (index + 1, text[index + 1], True)], index + 2, in_str
-    if ch == in_str:
-        return [(index, ch, False)], index + 1, None
-    return [(index, ch, True)], index + 1, in_str
-
-
 def _comment_marker(text: str, index: int, limit: int) -> str | None:
     if text[index] != "/" or index + 1 >= limit:
         return None
@@ -26,8 +14,8 @@ def _comment_marker(text: str, index: int, limit: int) -> str | None:
     return None
 
 
-def _comment_stop(text: str, index: int, limit: int) -> int:
-    close = "\n" if text[index + 1] == "/" else "*/"
+def _comment_stop(text: str, index: int, limit: int, marker: str) -> int:
+    close = "\n" if marker == "/" else "*/"
     found = text.find(close, index + 2, limit)
     if found == -1:
         return limit
@@ -51,17 +39,28 @@ def scan_code(
     in_str = None
     while i < limit:
         if in_str:
-            events, i, in_str = _scan_string_step(text, i, limit, in_str)
-            yield from events
+            ch = text[i]
+            if ch == "\\" and i + 1 < limit:
+                yield (i, ch, True)
+                yield (i + 1, text[i + 1], True)
+                i += 2
+                continue
+            if ch == in_str:
+                yield (i, ch, False)
+                in_str = None
+                i += 1
+                continue
+            yield (i, ch, True)
+            i += 1
             continue
-        comment = _comment_marker(text, i, limit)
+        ch = text[i]
+        comment = _comment_marker(text, i, limit) if ch == "/" else None
         if comment is not None:
-            stop = _comment_stop(text, i, limit)
+            stop = _comment_stop(text, i, limit, comment)
             while i < stop:
                 yield (i, text[i], True)
                 i += 1
             continue
-        ch = text[i]
         if ch in ("'", '"', "`"):
             in_str = ch
             yield (i, ch, True)

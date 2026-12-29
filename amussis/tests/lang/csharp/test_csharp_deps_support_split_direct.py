@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import amussis.languages.csharp._helpers as csharp_helpers_mod
 import amussis.languages.csharp.detectors.deps_support_metadata as metadata_mod
+import amussis.languages.csharp.detectors.deps_support_projects as projects_mod
 import amussis.languages.csharp.detectors.deps_support_render as render_mod
 from amussis.tests.lang._split_direct_support import (
     capture_printed_output,
@@ -132,3 +133,10 @@ def test_render_cycles_for_graph_handles_json_and_clean_paths(monkeypatch, tmp_p
     monkeypatch.setattr(render_mod, "detect_cycles", lambda _graph: ([], 0))
     render_mod.render_cycles_for_graph(SimpleNamespace(json=False, top=5), graph=graph)
     assert any("No import cycles found" in line for line in printed)
+
+
+def test_listed_dependency_refs_skips_blank_entries(tmp_path) -> None:
+    refs = projects_mod._listed_dependency_refs(
+        ["", "   ", "Other/App.csproj"], (tmp_path,)
+    )
+    assert refs == {(tmp_path / "Other" / "App.csproj").resolve()}

@@ -6,18 +6,43 @@ import json
 import os
 
 
-def _load_composer_mappings(composer_path: str) -> tuple[dict[str, str], bool]:
-    mappings: dict[str, str] = {}
+def _composer_directories(dirs: object) -> list[str] | None:
+    if isinstance(dirs, str):
+        return [dirs]
+    if isinstance(dirs, list):
+        return [directory for directory in dirs if isinstance(directory, str)]
+    return None
+
+
+def _load_composer_mappings(
+    composer_path: str,
+) -> tuple[dict[str, str | list[str]], bool]:
+    mappings: dict[str, str | list[str]] = {}
     try:
         with open(composer_path) as f:
             data = json.load(f)
+        if not isinstance(data, dict):
+            return mappings, False
         for section in ("autoload", "autoload-dev"):
-            psr4 = data.get(section, {}).get("psr-4", {})
+            section_data = data.get(section)
+            if not isinstance(section_data, dict):
+                continue
+            psr4 = section_data.get("psr-4")
+            if not isinstance(psr4, dict):
+                continue
             for prefix, dirs in psr4.items():
-                if isinstance(dirs, str):
-                    mappings[prefix] = dirs
-                elif isinstance(dirs, list) and dirs:
-                    mappings[prefix] = dirs[0]
+                valid = _composer_directories(dirs)
+                if not valid:
+                    continue
+                existing = mappings.get(prefix)
+                if existing is None:
+                    combined = valid
+                elif isinstance(existing, str):
+                    combined = [existing, *valid]
+                else:
+                    combined = [*existing, *valid]
+                unique = list(dict.fromkeys(combined))
+                mappings[prefix] = unique[0] if len(unique) == 1 else unique
     except (OSError, ValueError, TypeError, AttributeError):
         return mappings, False
     return mappings, True
@@ -26,10 +51,13 @@ def _load_composer_mappings(composer_path: str) -> tuple[dict[str, str], bool]:
 def _php_psr4_candidate(
     ns_lookup: str, prefix: str, directory: str, scan_path: str
 ) -> str | None:
-    norm_prefix = prefix.rstrip("\\") + "\\"
-    if not (ns_lookup.startswith(norm_prefix) or ns_lookup + "\\" == norm_prefix):
-        return None
-    remainder = ns_lookup[len(norm_prefix):]
+    if prefix:
+        norm_prefix = prefix.rstrip("\\") + "\\"
+        if not (ns_lookup.startswith(norm_prefix) or ns_lookup + "\\" == norm_prefix):
+            return None
+        remainder = ns_lookup[len(norm_prefix):]
+    else:
+        remainder = ns_lookup
     if not remainder:
         return None
     rel_path = remainder.replace("\\", os.sep) + ".php"
@@ -40,15 +68,15 @@ def _php_psr4_candidate(
 
 
 def _resolve_php_psr4(
-    import_text: str, scan_path: str, psr4: dict[str, str]
+    import_text: str, scan_path: str, psr4: dict[str, str | list[str]]
 ) -> str | None:
     ns_lookup = import_text.replace("/", "\\")
-    for prefix, directory in sorted(psr4.items(), key=lambda x: -len(x[0])):
-        candidate = _php_psr4_candidate(
-            ns_lookup, prefix, directory, scan_path
-        )
-        if candidate is not None:
-            return candidate
+    for prefix, dirs in sorted(psr4.items(), key=lambda x: -len(x[0])):
+        candidates = [dirs] if isinstance(dirs, str) else dirs
+        for directory in candidates:
+            candidate = _php_psr4_candidate(ns_lookup, prefix, directory, scan_path)
+            if candidate is not None:
+                return candidate
     return None
 
 

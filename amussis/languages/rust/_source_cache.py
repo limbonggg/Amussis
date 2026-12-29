@@ -83,6 +83,9 @@ def _store_cache_entry(key: str, entry: _RustTextEntry) -> None:
     global _cache_bytes
     if entry.cost > _MAX_BYTES:
         return
+    previous = _cache.pop(key, None)
+    if previous is not None:
+        _cache_bytes -= previous.cost
     _cache[key] = entry
     _cache_bytes += entry.cost
     while _cache_bytes > _MAX_BYTES and _cache:

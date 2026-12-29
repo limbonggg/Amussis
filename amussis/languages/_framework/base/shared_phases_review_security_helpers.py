@@ -85,8 +85,8 @@ def _generic_security_entries(
                 entries=list(entries),
                 files_scanned=max(0, int(cross_lang_scanned)),
             ),
+            extra={_SECURITY_GENERIC_SKIPPED_KEY: skipped_files},
         )
-        generic_cache[_SECURITY_GENERIC_SKIPPED_KEY] = skipped_files
     return entries, cross_lang_scanned, skipped_files
 
 

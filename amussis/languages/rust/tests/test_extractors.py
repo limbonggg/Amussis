@@ -143,3 +143,18 @@ def test_extract_rust_functions_accepts_non_newline_vertical_whitespace(tmp_path
 
     assert [function.name for function in functions] == ["indented"]
     assert functions[0].line == 1
+
+
+def test_extract_rust_functions_handles_block_comment_adjacent_to_brace(tmp_path):
+    filepath = _write(
+        tmp_path,
+        "src/lib.rs",
+        "pub fn adjacent() {\n"
+        "    let value = 1;\n"
+        "    /* note */}\n",
+    )
+
+    functions = extract_rust_functions(filepath)
+
+    assert [function.name for function in functions] == ["adjacent"]
+    assert "let value = 1;" in functions[0].body

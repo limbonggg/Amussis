@@ -325,7 +325,10 @@ def _listed_dependency_refs(
     for dep in deps:
         if not isinstance(dep, str):
             continue
-        dep_token = dep.split(maxsplit=1)[0]
+        tokens = dep.split(maxsplit=1)
+        if not tokens:
+            continue
+        dep_token = tokens[0]
         resolved = resolve_project_ref_path(dep_token, base_dirs)
         if resolved is not None:
             refs.add(resolved)

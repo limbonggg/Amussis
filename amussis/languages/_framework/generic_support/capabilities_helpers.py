@@ -144,6 +144,7 @@ def shallow_capability_lists(
     has_function_extraction: bool,
     shared_phase_labels: frozenset[str],
 ) -> tuple[list[str], list[str]]:
+    phases = tuple(phases)
     phase_labels = {p.label for p in phases}
     present: list[str] = []
     missing: list[str] = []

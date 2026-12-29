@@ -18,15 +18,15 @@ def _open_providers_on_line(
     provider_stack: list[str],
     depth: int,
     max_depth: int,
-    providers_at_max: list[str],
-) -> tuple[int, int, list[str]]:
+) -> tuple[int, int, list[str] | None]:
+    snapshot: list[str] | None = None
     for match in pattern.finditer(line):
         depth += 1
         provider_stack.append(match.group(1))
         if depth > max_depth:
             max_depth = depth
-            providers_at_max = list(provider_stack)
-    return depth, max_depth, providers_at_max
+            snapshot = list(provider_stack)
+    return depth, max_depth, snapshot
 
 
 def _close_providers_on_line(
@@ -52,14 +52,15 @@ def _max_provider_depth(
     providers_at_max: list[str] = []
     provider_stack: list[str] = []
     for line in lines:
-        depth, max_depth, providers_at_max = _open_providers_on_line(
+        depth, max_depth, snapshot = _open_providers_on_line(
             line,
             provider_open,
             provider_stack,
             depth,
             max_depth,
-            providers_at_max,
         )
+        if snapshot is not None:
+            providers_at_max = snapshot
         depth = _close_providers_on_line(line, provider_close, provider_stack, depth)
     return max_depth, providers_at_max
 

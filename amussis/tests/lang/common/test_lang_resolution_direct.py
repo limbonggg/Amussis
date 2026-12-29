@@ -604,3 +604,38 @@ def test_available_langs_returns_sorted_list(monkeypatch):
     assert langs[0] < langs[1]
 
 
+def test_php_psr4_resolves_empty_prefix_and_all_composer_directories(tmp_path):
+    import amussis.languages._framework.treesitter.imports.resolvers_scripts as scripts_mod
+
+    scripts_mod.reset_script_import_caches()
+    try:
+        backup_file = tmp_path / "backup" / "Foo" / "Bar.php"
+        backup_file.parent.mkdir(parents=True)
+        backup_file.write_text("<?php\n", encoding="utf-8")
+        dev_file = tmp_path / "dev" / "Model.php"
+        dev_file.parent.mkdir(parents=True)
+        dev_file.write_text("<?php\n", encoding="utf-8")
+        (tmp_path / "composer.json").write_text(
+            json.dumps(
+                {
+                    "autoload": {
+                        "psr-4": {"": ["src/"], "App\\": "app/"},
+                    },
+                    "autoload-dev": {
+                        "psr-4": {"": ["backup/"], "App\\": ["dev/"]},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        assert scripts_mod.resolve_php_import("Foo\\Bar", "", str(tmp_path)) == str(
+            backup_file
+        )
+        assert scripts_mod.resolve_php_import("App\\Model", "", str(tmp_path)) == str(
+            dev_file
+        )
+    finally:
+        scripts_mod.reset_script_import_caches()
+
+
