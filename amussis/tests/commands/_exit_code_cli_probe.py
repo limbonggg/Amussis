@@ -26,6 +26,8 @@ def invoke_main_exit_code(
     monkeypatch.chdir(cwd)
     if project is not None:
         monkeypatch.setenv("AMUSSIS_ROOT", str(project))
+    else:
+        monkeypatch.delenv("AMUSSIS_ROOT", raising=False)
     monkeypatch.setattr(sys, "argv", ["amussis", *argv])
     try:
         cli_mod.main()

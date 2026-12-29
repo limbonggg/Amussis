@@ -16,6 +16,9 @@ def make_scanned_state(root: Path) -> Path:
     """Merge one synthetic untested-module issue into *root* and return its state path."""
     state_dir = root / ".amussis"
     state_dir.mkdir(parents=True, exist_ok=True)
+    source = root / "src" / "owner.py"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("def owner():\n    return 1\n", encoding="utf-8")
     state_path = state_dir / "state-python.json"
     runtime = synthetic_scan_runtime(state_path, root)
     issue = synthetic_scan_issue("owner", 2.0)

@@ -37,12 +37,14 @@ def assert_valid_plan_loads_without_repair(
     capsys,
     payload: dict,
     expected_ids: list[str],
+    *,
+    key: str = "triaged_ids",
 ) -> dict:
     """Load *payload*, then assert it is neither rewritten nor reported."""
     path = tmp_path / "plan.json"
     write_plan(path, payload)
     plan = load_plan(path)
-    assert plan["epic_triage_meta"]["triaged_ids"] == expected_ids
+    assert plan["epic_triage_meta"][key] == expected_ids
     assert "repaired" not in capsys.readouterr().err.lower()
     assert not list(tmp_path.glob("plan.json.corrupted*"))
     return plan

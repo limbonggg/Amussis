@@ -53,8 +53,19 @@ def patch_workflow_resolution(
     monkeypatch.setattr(resolve_workflow_mod, "append_log_entry", recorder)
     monkeypatch.setattr(workflow_resolution_mod, "append_log_entry", recorder)
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
+    monkeypatch.setattr(resolve_workflow_mod, "state_path", lambda _args: None)
+    monkeypatch.setattr(
+        resolve_workflow_mod.state_mod, "load_state", lambda *_a, **_k: {}
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod, "collect_known_issue_ids", lambda *_a, **_k: set()
+    )
     if patch_queue_boundary_ready:
-        monkeypatch.setattr(resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False)
+        monkeypatch.setattr(
+            resolve_workflow_mod,
+            "queue_boundary_ready",
+            lambda *_a, **_k: False,
+        )
 
 
 def resolve_workflow_case(
@@ -101,7 +112,7 @@ def patch_workflow_plan_refusal(
         monkeypatch.setattr(
             resolve_workflow_mod, "blocked_triage_stages", lambda _plan: blocked
         )
-    elif blocked_triage:
+    else:
         monkeypatch.setattr(
             resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {}
         )

@@ -17,8 +17,10 @@ def make_issue(
     status: str = "open",
 ) -> dict:
     if file is None:
-        file_name = issue_id.split("::")[1] if "::" in issue_id else f"{issue_id}.py"
-        file = f"src/{file_name}"
+        parts = issue_id.split("::")
+        file = parts[1] if len(parts) >= 2 else f"{parts[0]}.py"
+        if not file.startswith("src/"):
+            file = f"src/{file}"
     return {
         "id": issue_id,
         "detector": detector,

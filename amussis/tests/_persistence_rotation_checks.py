@@ -32,8 +32,10 @@ def assert_rotation_failure_warns_and_preserves_primary(
 
     monkeypatch.setattr(persistence_mod, "_take_backup_once", _unreadable_primary)
 
+    second = empty_model()
+    second["created"] = "2000-01-01T00:00:00+00:00"
     with pytest.raises(OSError, match="synthetic rotation failure"):
-        save(empty_model(), target_path)
+        save(second, target_path)
 
     captured = capsys.readouterr()
     assert warning in captured.err

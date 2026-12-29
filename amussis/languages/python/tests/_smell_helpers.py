@@ -6,7 +6,7 @@ import textwrap
 from pathlib import Path
 
 
-def write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
+def write_smell_source(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
     """Write a dedented Python file and return the directory containing it."""
     target = tmp_path / filename
     target.write_text(textwrap.dedent(code), encoding="utf-8")

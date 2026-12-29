@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
+import subprocess  # nosec B404
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -74,5 +74,11 @@ def run_json_under_hash_seeds(
             check=False,
         )
         assert result.returncode == 0, result.stdout + result.stderr
-        outputs.append((seed, json.loads(result.stdout)))
+        try:
+            payload = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise AssertionError(
+                f"probe output for seed {seed} is not JSON:\n{result.stdout}"
+            ) from exc
+        outputs.append((seed, payload))
     return outputs

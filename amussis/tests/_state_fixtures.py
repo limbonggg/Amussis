@@ -56,7 +56,7 @@ def prepare_state_path(
     *,
     explicit_backend: bool = False,
 ) -> Path:
-    """Create ``tmp_path/.amussis/state.json`` and optionally enable SQLite."""
+    """Create the ``tmp_path/.amussis`` parent directory and return its state path."""
     state_path = tmp_path / ".amussis" / "state.json"
     state_path.parent.mkdir(parents=True, exist_ok=True)
     if explicit_backend:

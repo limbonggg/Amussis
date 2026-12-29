@@ -62,6 +62,8 @@ def stub_status_command(
     gate: Any = None,
 ) -> SimpleNamespace:
     """Stub the status command's runtime and reporting collaborators."""
+    if runtime is not None and (state is not None or config is not None):
+        raise ValueError("runtime cannot be combined with state or config")
     resolved = (
         runtime if runtime is not None else make_runtime(state=state, config=config)
     )

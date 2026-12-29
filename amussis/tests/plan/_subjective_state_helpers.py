@@ -15,6 +15,7 @@ def dimension_state(
     scan_count: int = 5,
 ) -> dict:
     state: dict = {
+        "work_items": {},
         "issues": {},
         "scan_count": scan_count,
         "dimension_scores": dim_scores,

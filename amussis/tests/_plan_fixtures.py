@@ -25,4 +25,9 @@ def _state_with_issues(*ids: str, status: str = "open") -> dict:
             "confidence": "high",
             "summary": f"Issue {fid}",
         }
-    return {"issues": issues, "scan_count": 5}
+    return {
+        "work_items": issues,
+        "issues": issues,
+        "scan_count": 5,
+        "last_scan": "2026-01-01T00:00:00+00:00",
+    }

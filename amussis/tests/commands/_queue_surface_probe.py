@@ -26,13 +26,19 @@ def capture_queue_surfaces(
     tmp_path: Path,
 ) -> tuple[str, str, str, dict]:
     """Capture status, plan queue, next and next-JSON queue views."""
-    status_out = run(root, tmp_path, "status").stdout
-    plan_queue_out = run(root, tmp_path, "plan", "queue").stdout
-    next_out = run(root, tmp_path, "next", "--count", "50").stdout
-    payload = json.loads(
-        run(root, tmp_path, "next", "--format", "json", "--count", "50").stdout
+    results = (
+        run(root, tmp_path, "status"),
+        run(root, tmp_path, "plan", "queue"),
+        run(root, tmp_path, "next", "--count", "50"),
+        run(root, tmp_path, "next", "--format", "json", "--count", "50"),
     )
-    return status_out, plan_queue_out, next_out, payload
+    for result in results:
+        assert result.returncode == 0, (
+            f"queue surface failed ({result.returncode}):\n"
+            f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        )
+    status_out, plan_queue_out, next_out, next_json = (r.stdout for r in results)
+    return status_out, plan_queue_out, next_out, json.loads(next_json)
 
 
 __all__ = ["capture_queue_surfaces", "run_surface_cli"]
