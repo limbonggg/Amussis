@@ -108,7 +108,6 @@ def _index_member(
         pointers[token] = len(postings)
 
 
-
 def _shares_similar_member(
     candidate_idx: int,
     literals: list[dict],
