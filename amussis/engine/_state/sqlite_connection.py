@@ -52,13 +52,17 @@ def _is_readonly_failure(exc: sqlite3.Error) -> bool:
     return code is not None and code & 0xFF == _SQLITE_READONLY
 
 
-def _open_immutable_read_only(path: Path) -> sqlite3.Connection:
+def _connect_read_only_or_raise(path: Path, *, immutable: bool) -> sqlite3.Connection:
     try:
-        conn = _connect_read_only(path, immutable=True)
+        return _connect_read_only(path, immutable=immutable)
     except (sqlite3.Error, OSError) as exc:
         raise StateStorageReadOnlyError(
             f"Could not open SQLite state {path} read-only: {exc}"
         ) from exc
+
+
+def _open_immutable_read_only(path: Path) -> sqlite3.Connection:
+    conn = _connect_read_only_or_raise(path, immutable=True)
     try:
         _configure_read_only(conn)
     except BaseException:
@@ -68,12 +72,7 @@ def _open_immutable_read_only(path: Path) -> sqlite3.Connection:
 
 
 def _open_read_only_connection(path: Path) -> sqlite3.Connection:
-    try:
-        conn = _connect_read_only(path, immutable=False)
-    except (sqlite3.Error, OSError) as exc:
-        raise StateStorageReadOnlyError(
-            f"Could not open SQLite state {path} read-only: {exc}"
-        ) from exc
+    conn = _connect_read_only_or_raise(path, immutable=False)
     try:
         _configure_read_only(conn)
         conn.execute(_READ_PROBE_SQL).fetchone()

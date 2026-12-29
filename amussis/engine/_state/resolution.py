@@ -134,7 +134,6 @@ from amussis.engine._state.resolution_helpers import (
     _mark_stale_assessment,
     _should_skip_resolution,
     _touched_review_dimensions,
-    _VERIFIED_AUTO_RESOLVED_KINDS,
 )
 
 

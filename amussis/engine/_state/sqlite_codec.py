@@ -62,7 +62,12 @@ def _dimension_score_row(
         )
     else:
         score = strict = None
-    return (support.encode_index_text(str(name)), score, strict, support.dump_compact(entry))
+    return (
+        support.encode_index_text(str(name)),
+        score,
+        strict,
+        support.dump_compact(entry),
+    )
 
 
 def _work_item_rows_for(value: object) -> list[tuple[Any, ...]] | None:
@@ -105,15 +110,10 @@ def prepare_rows(
     if content_sha256 is not None and content_sha256 != digest:
         raise ValueError("content_sha256 must match the canonical state digest")
     meta_rows: list[tuple[str, str]] = []
-    work_item_rows: list[tuple[Any, ...]] = []
-    history_rows: list[tuple[int, str | None, str]] = []
-    score_rows: list[tuple[str, float | None, float | None, str]] = []
     present_tables: list[str] = []
     all_tables = support.ALL_NORMALIZED_TABLES
     rows_by_table: dict[str, list[Any]] = {
-        "work_items": work_item_rows,
-        "scan_history": history_rows,
-        "dimension_scores": score_rows,
+        key: [] for key in _SECTION_ROW_BUILDERS
     }
 
     for key, value in state.items():
@@ -131,7 +131,12 @@ def prepare_rows(
         (support.PRESENT_TABLES_META_KEY, support.dump_compact(present_tables))
     )
     meta_rows.append((support.CONTENT_SHA256_META_KEY, support.dump_compact(digest)))
-    return meta_rows, work_item_rows, history_rows, score_rows
+    return (
+        meta_rows,
+        rows_by_table["work_items"],
+        rows_by_table["scan_history"],
+        rows_by_table["dimension_scores"],
+    )
 
 
 def verify_integrity(conn: sqlite3.Connection, db_path: Path) -> None:

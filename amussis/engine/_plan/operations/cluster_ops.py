@@ -14,7 +14,6 @@ from amussis.engine._plan.operations.cluster.semantics import (
 )
 from amussis.engine._plan.operations.cluster_ops_helpers import (
     _filter_cluster_step_refs,
-    _has_durable_skip as _has_durable_skip_impl,
     _remove_member_ids,
     _sync_one_manual_cluster,
 )
@@ -321,10 +320,6 @@ def clusters_holding(plan: PlanModel, issue_ids: list[str]) -> set[str]:
         for name, cluster in coerce_mapping(plan.get("clusters")).items()
         if targets & set(cluster_issue_ids(coerce_mapping(cluster)))
     }
-
-
-def _has_durable_skip(plan: PlanModel, issue_id: str) -> bool:
-    return _has_durable_skip_impl(plan, issue_id)
 
 
 def sync_manual_cluster_statuses(

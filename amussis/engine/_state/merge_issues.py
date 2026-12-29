@@ -29,11 +29,8 @@ from amussis.engine._state.merge_disappear import (
 from amussis.engine._state.merge_issues_helpers import (
     _apply_semantic_correction,
     _copied_ignore_metadata,
-    _correction_matches_issue as _correction_matches_issue_impl,
-    _semantic_correction_applies as _semantic_correction_applies_impl,
     _semantic_correction_target,
     _suppression_metadata_core,
-    _suppression_pattern_for as _suppression_pattern_for_impl,
 )
 from amussis.engine._state.merge_issues_rows import (
     _absent_row_eligible,
@@ -154,37 +151,6 @@ def apply_semantic_corrections(
         ):
             corrected_issue_ids.add(issue_id)
     return corrected_issue_ids
-
-
-def _semantic_correction_applies(
-    previous: dict,
-    correction: Mapping[str, str],
-    *,
-    lang: str | None,
-    confirmed_detectors: set[str],
-    suspect_detectors: set[str],
-) -> tuple[str, str] | None:
-    """Return (rule, evidence) when the correction applies to this issue."""
-    return _semantic_correction_applies_impl(
-        previous,
-        correction,
-        lang=lang,
-        confirmed_detectors=confirmed_detectors,
-        suspect_detectors=suspect_detectors,
-    )
-
-
-def _correction_matches_issue(
-    previous: dict,
-    detector: str,
-    correction: Mapping[str, str],
-    confirmed_detectors: set[str],
-    suspect_detectors: set[str],
-) -> bool:
-    """True when a correction targets this confirmed, matching issue row."""
-    return _correction_matches_issue_impl(
-        previous, detector, correction, confirmed_detectors, suspect_detectors
-    )
 
 
 class _RowIdentity(NamedTuple):
@@ -632,11 +598,6 @@ def upsert_issues(
         changed_detectors.update(deferred_detectors)
 
     return current_ids, new_count, reopened_count, by_detector, ignored_count, changed_detectors
-
-
-def _suppression_pattern_for(issue: Any) -> str | None:
-    """Return the issue's ``::`` suppression pattern when fingerprinted."""
-    return _suppression_pattern_for_impl(issue)
 
 
 def _suppression_metadata_from_state(

@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, cast
 
-from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._work_queue.snapshot_partitions import (
     _is_fresh_boundary,
     _option_value,
@@ -120,16 +119,6 @@ def _resolve_effective_scan_path(
     return effective
 
 
-def _plan_queued_ids(plan: PlanModel) -> set[str]:
-    queue_order = coerce_sequence(plan.get("queue_order"))
-    skipped_ids = set(coerce_mapping(plan.get("skipped")))
-    return {
-        issue_id
-        for issue_id in queue_order
-        if isinstance(issue_id, str) and issue_id not in skipped_ids
-    }
-
-
 def _fresh_boundary_with_plan(
     effective_plan: PlanModel | None,
     initial_review_items: list[WorkQueueItem],
@@ -137,10 +126,6 @@ def _fresh_boundary_with_plan(
     fresh_boundary = _is_fresh_boundary(effective_plan)
     if effective_plan is None:
         return fresh_boundary
-    queued_ids = _plan_queued_ids(effective_plan)
-    fresh_boundary = fresh_boundary or any(
-        item.get("id", "") in queued_ids for item in initial_review_items
-    )
     return fresh_boundary or bool(initial_review_items)
 
 

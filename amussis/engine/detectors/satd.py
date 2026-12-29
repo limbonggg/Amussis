@@ -63,10 +63,10 @@ def _read_marker_text(filepath: str, path: Path) -> str | None:
 
 def _line_marker_hits(
     line: str,
-    stripped: str,
     patterns: dict[str, re.Pattern[str]],
     markers: tuple[str, ...],
 ) -> dict[str, int] | None:
+    stripped = line.lstrip()
     starts_with_marker = any(
         patterns[marker].match(stripped) is not None for marker in markers
     )
@@ -92,7 +92,7 @@ def _scan_file_markers(
     first_line: int | None = None
     markers = tuple(patterns)
     for line_number, line in enumerate(text.splitlines(), start=1):
-        hits = _line_marker_hits(line, line.lstrip(), patterns, markers)
+        hits = _line_marker_hits(line, patterns, markers)
         if hits is None:
             continue
         for marker, count in hits.items():

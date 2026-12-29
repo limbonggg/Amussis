@@ -12,7 +12,7 @@ def filter_cluster_issue_ids(
 ) -> None:
     """Filter every cluster's ``issue_ids`` through *keep* in place.
 
-    Malformed shapes (a non-mapping ``clusters`` or cluster entry, a non-list
+    Malformed shapes (a non-dict ``clusters`` or cluster entry, a non-list
     ``issue_ids``) are left untouched, the same tolerant rule the load repair
     and phase cleanup passes use everywhere else.
     """

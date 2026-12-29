@@ -83,18 +83,18 @@ def postflight_review_items(
     executable_review_items: list[WorkQueueItem],
     objective_items: list[WorkQueueItem],
 ) -> list[WorkQueueItem]:
-    postflight_review_items = list(executable_review_items)
+    items = list(executable_review_items)
     triage_in_queue = bool(
         isinstance(plan, dict)
         and build_triage_snapshot(plan, state).has_triage_in_queue
     )
     if not triage_in_queue:
-        postflight_review_items += [
+        items += [
             item for item in objective_items
             if isinstance(item.get("detail"), dict)
             and str(item["detail"].get("dimension", "")).strip()
         ]
-    return postflight_review_items
+    return items
 
 
 def postflight_review_and_assessment(

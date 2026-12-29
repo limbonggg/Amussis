@@ -264,30 +264,83 @@ def reconcile_plan_after_scan(
     pre_normalize_members = pre_normalize_cluster_members(plan, raw_members)
     ensure_plan_defaults(plan)
     ensure_state_defaults(state)
-    seed_superseded_origin_members(plan, state, pre_normalize_members, known_ids=known_ids, has_unreadable_sibling=has_unreadable_sibling)
+    seed_superseded_origin_members(
+        plan,
+        state,
+        pre_normalize_members,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
+    )
     clear_protected_triage_artifacts(plan, state)
     result = ReconcileResult()
     now = utc_now()
     now_dt = datetime.now(UTC)
-    _prune_existing_superseded_references(plan, state, result=result, known_ids=known_ids, has_unreadable_sibling=has_unreadable_sibling)
-    _restore_sibling_kept_memberships(plan, state, snapshot=pre_normalize_members, known_ids=known_ids, has_unreadable_sibling=has_unreadable_sibling, result=result)
+    _prune_existing_superseded_references(
+        plan,
+        state,
+        result=result,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
+    )
+    _restore_sibling_kept_memberships(
+        plan,
+        state,
+        snapshot=pre_normalize_members,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
+        result=result,
+    )
     referenced_ids = _referenced_plan_issue_ids(plan)
     pre_members = cluster_pre_members(plan)
     _sync_skipped_issue_statuses(plan, state)
     _purge_semantic_correction_uncommitted(plan, state, result=result)
-    _supersede_dead_references(plan, state, referenced_ids=referenced_ids, now=now, result=result, known_ids=known_ids, has_unreadable_sibling=has_unreadable_sibling)
+    _supersede_dead_references(
+        plan,
+        state,
+        referenced_ids=referenced_ids,
+        now=now,
+        result=result,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
+    )
     _supersede_nonactionable_action_references(plan, state, now=now, result=result)
     _restore_reappeared_superseded_ids(plan, state, result=result)
     resurface_stale_skips_into_state(plan, state, result=result)
-    _complete_empty_manual_clusters(plan, state, pre_members=pre_members, known_ids=known_ids, has_unreadable_sibling=has_unreadable_sibling, result=result)
-    _reconcile_epic_clusters(plan, state, result=result, known_ids=known_ids, has_unreadable_sibling=has_unreadable_sibling)
+    _complete_empty_manual_clusters(
+        plan,
+        state,
+        pre_members=pre_members,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
+        result=result,
+    )
+    _reconcile_epic_clusters(
+        plan,
+        state,
+        result=result,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
+    )
     _sync_cluster_statuses(plan, state, result=result)
     clear_focus_if_cluster_empty(plan)
     pruned = _prune_old_superseded(plan, now_dt)
     result.pruned = pruned
     result.changes += len(pruned)
     if result.changes > 0:
-        append_log_entry(plan, "reconcile", issue_ids=result.superseded, actor="system", detail={"superseded_count": len(result.superseded), "pruned_count": len(result.pruned), "resurfaced_count": len(result.resurfaced), "clusters_completed_count": len(result.clusters_completed), "clusters_reactivated_count": len(result.clusters_reactivated), "restored_count": len(result.restored_ids)})
+        append_log_entry(
+            plan,
+            "reconcile",
+            issue_ids=result.superseded,
+            actor="system",
+            detail={
+                "superseded_count": len(result.superseded),
+                "pruned_count": len(result.pruned),
+                "resurfaced_count": len(result.resurfaced),
+                "clusters_completed_count": len(result.clusters_completed),
+                "clusters_reactivated_count": len(result.clusters_reactivated),
+                "restored_count": len(result.restored_ids),
+            },
+        )
     return result
 
 __all__ = [

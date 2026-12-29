@@ -58,7 +58,7 @@ from amussis.base.text_utils import is_numeric
 from amussis.engine.plan_state import PlanLoadStatus, PlanModel
 from amussis.engine.plan_state import empty_plan, ensure_plan_defaults
 from amussis.engine.plan_state import load_plan as load_plan_state
-from amussis.engine.plan_state import resolve_plan_load_status, validate_plan
+from amussis.engine.plan_state import validate_plan
 from amussis.engine._state.recovery import (
     has_saved_plan_without_scan,
     reconstruct_state_from_saved_plan,
@@ -79,24 +79,20 @@ from amussis.engine._state.schema import (
     normalize_and_repair,
     validate_state_invariants,
 )
-from amussis.engine.plan_state import rewrite_plan_refs
 from amussis.engine._state import persistence_io, state_consolidation
 from amussis.engine._state.persistence_io import load_state_json
 from amussis.engine._state.detector_cache import load_detector_cache, save_detector_cache
-from amussis.engine._state.plan_fold import _archive_legacy_plan, _fold_legacy_plan
+from amussis.engine._state.plan_fold import _archive_legacy_plan
 from amussis.engine._state.plan_fold import (
     _legacy_plan_source,
     _normalize_plan_subdocument,
     forward_incompatible_refusal,
 )
-from amussis.engine._state.plan_fold import _plan_has_content
-from amussis.engine._state.rename_map import v4_rename_for
 from amussis.engine._state.persistence_paths import _is_tool_owned_state_file
 from amussis.engine._state.persistence_paths import detector_cache_path, is_addressable_state_path
 from amussis.engine._state.persistence_paths import is_in_state_dir, is_state_artifact_name
 from amussis.engine._state.persistence_paths import resolve_state_path, state_dir_anchor
 from amussis.engine._state.persistence_validation import declared_version as _declared_version
-from amussis.engine._state.versioning import coerce_declared_version
 from amussis.engine._state.persistence_helpers import (
     _RecoveryHooks,
     _fold_loaded_plan,

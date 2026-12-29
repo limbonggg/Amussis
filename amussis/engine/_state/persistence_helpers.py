@@ -24,7 +24,6 @@ from amussis.engine._state.versioning import coerce_declared_version
 from amussis.engine.contracts.state_reads import scan_source
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.plan_state import (
-    PlanModel,
     resolve_plan_load_status,
     rewrite_plan_refs,
 )
@@ -89,6 +88,9 @@ def _plan_needs_saved_plan(plan: object, explicit_empty: bool) -> bool:
 
 
 def _is_failed_forward_fresh(state: StateModel) -> bool:
+    """True only for _load_forward_incompatible's failed-normalize fresh
+    return: flagged empty_state at CURRENT_VERSION. A genuine future
+    payload keeps its declared future version, so valid forward loads pass."""
     return state.get("_forward_incompatible") is True and (
         state.get("version") == CURRENT_VERSION and not state.get("work_items")
     )

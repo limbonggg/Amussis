@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from amussis.engine._scoring.detection import detector_stats_by_mode, potential_value
 from amussis.engine._scoring.policy.core import (
     DIMENSIONS,
     SCORING_MODES,
+    Dimension,
     ScoreMode,
     is_failure,
 )
@@ -90,7 +91,7 @@ def _accumulate_detector_totals(
 
 def _record_dimension_score(
     results: dict[ScoreMode, dict[str, dict]],
-    dim: Any,
+    dim: Dimension,
     totals: dict[ScoreMode, _ModeTotals],
 ) -> None:
     for mode in SCORING_MODES:

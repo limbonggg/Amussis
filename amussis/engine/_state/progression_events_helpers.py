@@ -72,6 +72,8 @@ def _dimension_deltas(
     deltas: dict[str, float] = {}
     for dim_key, cur in current_dims.items():
         prev_dim = prev_dimension_scores.get(dim_key, {})
+        if not isinstance(prev_dim, Mapping):
+            prev_dim = {}
         cur_strict = coerce_number(cur.get("strict"))
         prev_strict = coerce_number(prev_dim.get("strict"))
         if cur_strict is not None and prev_strict is not None:

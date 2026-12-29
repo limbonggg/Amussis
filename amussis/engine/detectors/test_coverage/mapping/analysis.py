@@ -53,9 +53,19 @@ def _pattern_list(mod: object, attr: str) -> list:
     return list(getattr(mod, attr, None) or [])
 
 
+@dataclass(frozen=True)
+class _QualityLangHooks:
+    assert_pats: list
+    mock_pats: list
+    snapshot_pats: list
+    test_func_re: Any
+    strip_comments: Callable[..., str]
+    placeholder_classifier: Callable[..., bool]
+
+
 def _quality_lang_hooks(
     load_lang_module: Callable[[str], object], lang_name: str
-) -> tuple[list, list, list, Any, Callable[..., str], Callable[..., bool]]:
+) -> _QualityLangHooks:
     mod = load_lang_module(lang_name)
     assert_pats = _pattern_list(mod, "ASSERT_PATTERNS")
     mock_pats = _pattern_list(mod, "MOCK_PATTERNS")
@@ -69,13 +79,13 @@ def _quality_lang_hooks(
     placeholder_classifier = getattr(mod, "is_placeholder_test", None)
     if not callable(placeholder_classifier):
         placeholder_classifier = _never_placeholder
-    return (
-        assert_pats,
-        mock_pats,
-        snapshot_pats,
-        test_func_re,
-        strip_comments,
-        placeholder_classifier,
+    return _QualityLangHooks(
+        assert_pats=assert_pats,
+        mock_pats=mock_pats,
+        snapshot_pats=snapshot_pats,
+        test_func_re=test_func_re,
+        strip_comments=strip_comments,
+        placeholder_classifier=placeholder_classifier,
     )
 
 
@@ -145,35 +155,27 @@ def _classify_test_quality(stats: _TestFileStats, is_placeholder: bool) -> str:
 
 def _analyze_test_file(
     test_path: str,
-    hooks: tuple[list, list, list, Any, Callable[..., str], Callable[..., bool]],
+    hooks: _QualityLangHooks,
     read_coverage_file_fn: Callable[..., Any],
     logger: logging.Logger,
 ) -> dict | None:
-    (
-        assert_pats,
-        mock_pats,
-        snapshot_pats,
-        test_func_re,
-        strip_comments,
-        placeholder_classifier,
-    ) = hooks
     read_result = read_coverage_file_fn(
         test_path,
         context="coverage_quality_analysis",
     )
     if not read_result.ok:
         return None
-    stripped = strip_comments(read_result.content)
+    stripped = hooks.strip_comments(read_result.content)
     lines = stripped.splitlines()
     stats = _TestFileStats(
         stripped=stripped,
-        assertions=_count_pattern_lines(lines, assert_pats),
-        mocks=_count_pattern_lines(lines, mock_pats),
-        snapshots=_count_pattern_lines(lines, snapshot_pats),
-        test_functions=len(test_func_re.findall(stripped)),
+        assertions=_count_pattern_lines(lines, hooks.assert_pats),
+        mocks=_count_pattern_lines(lines, hooks.mock_pats),
+        snapshots=_count_pattern_lines(lines, hooks.snapshot_pats),
+        test_functions=len(hooks.test_func_re.findall(stripped)),
     )
     is_placeholder = _classify_placeholder(
-        placeholder_classifier,
+        hooks.placeholder_classifier,
         stats,
         test_path,
         logger,
@@ -243,28 +245,12 @@ def _build_prod_by_module(
         assign_alias(module_name, prod_file)
         if module_name.endswith(".__init__"):
             assign_alias(module_name[: -len(".__init__")], prod_file)
-        parts = module_name.split(".")
-        if parts:
-            assign_alias(parts[-1], prod_file)
+        assign_alias(module_name.split(".")[-1], prod_file)
     return prod_by_module
-
-
-def _prod_module_name(prod_file: str, project_root: str) -> str:
-    root_str = project_root + os.sep
-    rel_prod = prod_file[len(root_str):] if prod_file.startswith(root_str) else prod_file
-    module_name = rel_prod.replace("/", ".").replace("\\", ".")
-    if "." in module_name:
-        module_name = module_name.rsplit(".", 1)[0]
-    return module_name
 
 
 def _prod_module_map(prod_file: str, project_root: str) -> dict[str, str]:
-    module_name = _prod_module_name(prod_file, project_root)
-    prod_by_module: dict[str, str] = {module_name: prod_file}
-    parts = module_name.split(".")
-    if parts:
-        prod_by_module[parts[-1]] = prod_file
-    return prod_by_module
+    return _build_prod_by_module({prod_file}, project_root=project_root)
 
 
 def _test_covers_prod(

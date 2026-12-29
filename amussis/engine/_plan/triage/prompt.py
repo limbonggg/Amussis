@@ -54,7 +54,6 @@ from amussis.engine._plan.triage.prompt_helpers import (
     cluster_stats_counts,
     cluster_stats_samples,
     clustered_backlog_ids,
-    confidence_sort_key,
     rendered_auto_clusters,
     unclustered_backlog,
 )
@@ -482,10 +481,6 @@ def _cluster_backlog_summary(name: str, cluster: dict[str, Any], member_count: i
     if title:
         return f"Address {member_count} {title} findings"
     return f"Address {member_count} detector findings"
-
-
-def _confidence_sort_key(issue: dict[str, Any]) -> int:
-    return confidence_sort_key(issue)
 
 
 def _append_previously_dismissed_section(parts: list[str], dismissed_ids: list[str]) -> None:

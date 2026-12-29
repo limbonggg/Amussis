@@ -22,7 +22,7 @@ from amussis.engine._plan.triage.protection import (
 from amussis.engine.contracts.issues import utc_now
 
 
-def _normalize_skip_kind(kind: str) -> str:
+def _normalize_skip_kind(kind: str | None) -> str:
     return "temporary" if kind is None else str(kind)
 
 
