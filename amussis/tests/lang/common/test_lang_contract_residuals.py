@@ -34,6 +34,9 @@ from amussis.languages._framework.treesitter import (
     analysis as ts_analysis,
 )
 from amussis.languages.rust import extractors as rust_extractors
+from amussis.tests.lang.common._capability_registry import (
+    restore_capability_registries as restore_capability_registries,
+)
 
 
 def _raiser(exc: BaseException):
@@ -55,23 +58,7 @@ def _tool(label: str) -> list[dict[str, object]]:
     ]
 
 
-@pytest.fixture
-def clean_contract_registries():
-    """Restore the spec-ownership and tool-label registries around a test."""
-    owners = dict(getattr(cap, "_SPEC_OWNERS", {}))
-    tools = dict(getattr(cap, "_TOOL_LABELS", {}))
-    yield
-    spec_owners = getattr(cap, "_SPEC_OWNERS", None)
-    if spec_owners is not None:
-        spec_owners.clear()
-        spec_owners.update(owners)
-    tool_labels = getattr(cap, "_TOOL_LABELS", None)
-    if tool_labels is not None:
-        tool_labels.clear()
-        tool_labels.update(tools)
-
-
-@pytest.mark.usefixtures("clean_generic_registry", "clean_contract_registries")
+@pytest.mark.usefixtures("clean_generic_registry", "restore_capability_registries")
 def test_borrowed_spec_plugin_reports_its_phases_on_a_bare_host(monkeypatch):
     """A plugin named ``myrust`` borrowing ``RUST_SPEC`` must not look clean."""
     from amussis.languages._framework import treesitter as ts
@@ -99,7 +86,7 @@ def test_borrowed_spec_plugin_reports_its_phases_on_a_bare_host(monkeypatch):
     assert cap.COMPLEXITY_SIGNALS_LABEL in missing
 
 
-@pytest.mark.usefixtures("clean_generic_registry", "clean_contract_registries")
+@pytest.mark.usefixtures("clean_generic_registry", "restore_capability_registries")
 def test_plugin_without_a_spec_has_no_treesitter_surface(monkeypatch):
     from amussis.languages._framework import treesitter as ts
 
@@ -117,7 +104,7 @@ def test_plugin_without_a_spec_has_no_treesitter_surface(monkeypatch):
     assert not (set(cap.TREESITTER_PHASE_LABELS) & set(missing))
 
 
-@pytest.mark.usefixtures("clean_generic_registry", "clean_contract_registries")
+@pytest.mark.usefixtures("clean_generic_registry", "restore_capability_registries")
 def test_explicit_spec_opt_out_is_not_overridden_by_the_name_lookup(monkeypatch):
     """A plugin that refused a spec keeps refusing it if a spec appears."""
     cfg = generic_lang(
@@ -154,7 +141,7 @@ def test_cxx_declares_its_surface_by_spec_identity():
     )
 
 
-@pytest.mark.usefixtures("clean_generic_registry", "clean_contract_registries")
+@pytest.mark.usefixtures("clean_generic_registry", "restore_capability_registries")
 def test_depth_is_never_promoted_by_runtime_capabilities():
     dep_only = generic_lang(
         name="_probe_dep",
@@ -188,7 +175,7 @@ def test_depth_is_never_promoted_by_runtime_capabilities():
     assert "custom detectors" not in dep_missing
 
 
-@pytest.mark.usefixtures("clean_generic_registry", "clean_contract_registries")
+@pytest.mark.usefixtures("clean_generic_registry", "restore_capability_registries")
 def test_report_separates_external_tools_from_custom_detectors():
     cfg = generic_lang(
         name="_probe_mixed",
