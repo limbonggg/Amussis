@@ -21,7 +21,7 @@ from amussis.base.output.terminal import (
     format_percent_cell,
     safe_display,
 )
-from amussis.base.rounding import display_delta, display_score
+from amussis.base.rounding import display_score
 from amussis.base.discovery.paths import get_project_root
 from amussis.state_scoring import DISPLAY_NAMES
 from amussis.state_io import StateModel
@@ -33,7 +33,6 @@ from amussis.engine.state_api import partial_scope_qualification
 from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
 from amussis.engine.scorecard import projection as scorecard_projection_mod
-from amussis.intelligence.narrative.served_queue import subjective_review_head
 
 from amussis.app.output import presentation as presentation_mod
 from .agent_context_helpers import (

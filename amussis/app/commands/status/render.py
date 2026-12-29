@@ -23,7 +23,6 @@ from amussis.base.rounding import display_score
 from amussis.state_scoring import DIMENSIONS, merge_potentials
 from amussis.state_scoring import (
     channel_scoring_view,
-    compute_score_impact,
 )
 from amussis.state_scoring import (
     rebuild_strict_dimension_payload,

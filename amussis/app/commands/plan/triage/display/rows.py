@@ -55,7 +55,7 @@ def unclustered_issue_rows(
     for issue_id in unclustered[:10]:
         issue = open_issues[issue_id]
         detail = issue.get("detail")
-        dim = coerce_mapping(detail).get("dimension", "") if isinstance(detail, dict) else ""
+        dim = coerce_mapping(detail).get("dimension", "")
         short = safe_display(short_issue_id(issue_id), limit=0)
         rows.append(
             f"    [{short}] [{safe_display(dim, limit=0)}] "

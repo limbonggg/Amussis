@@ -165,7 +165,7 @@ def _plugin_scope_prunes(name: str, plugin_scope: bool, plugin_only: bool) -> bo
 
 
 def _schedule_symlink_entry(
-    item,
+    item: os.DirEntry[str],
     *,
     root: Path,
     depth: int,
@@ -199,7 +199,7 @@ def _schedule_symlink_entry(
 
 
 def _schedule_directory_entry(
-    item,
+    item: os.DirEntry[str],
     *,
     depth: int,
     via: Path | None,
@@ -219,7 +219,7 @@ def _schedule_directory_entry(
 
 
 def _process_scanned_item(
-    item,
+    item: os.DirEntry[str],
     *,
     root: Path,
     directory: Path,

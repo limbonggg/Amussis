@@ -158,25 +158,6 @@ def _apply_observe_verdicts(
             for v in cluster_verdicts
         ]
 
-def _start_triage_if_needed(
-    plan,
-    state,
-    *,
-    resolved_services: TriageServices,
-    has_triage_in_queue_fn,
-    inject_triage_stages_fn,
-    attestation: str | None,
-) -> None:
-    start_triage_if_needed(
-        plan,
-        state,
-        resolved_services=resolved_services,
-        ensure_triage_started_fn=ensure_triage_started,
-        has_triage_in_queue_fn=has_triage_in_queue_fn,
-        inject_triage_stages_fn=inject_triage_stages_fn,
-        attestation=attestation,
-    )
-
 
 def _resolve_observe_report(report, existing_stage) -> tuple[str, bool]:
     report, is_reuse = resolve_reusable_report(report, existing_stage)
@@ -265,10 +246,11 @@ def _observe_stage_locked(
     state = runtime.state
     plan = resolved_services.load_plan()
     require_readable_protection(plan)
-    _start_triage_if_needed(
+    start_triage_if_needed(
         plan,
         state,
         resolved_services=resolved_services,
+        ensure_triage_started_fn=ensure_triage_started,
         has_triage_in_queue_fn=has_triage_in_queue_fn,
         inject_triage_stages_fn=inject_triage_stages_fn,
         attestation=attestation,

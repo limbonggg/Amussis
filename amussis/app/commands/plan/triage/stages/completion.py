@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import cast
+from typing import NoReturn, cast
 from amussis.base.output.terminal import colorize, safe_block, safe_display
 from amussis.base.output.agent_guidance import print_agent_guidance
 
@@ -83,7 +83,7 @@ def _raise_readiness_refusal(
     state: dict,
     services: TriageServices,
     captured: str,
-) -> None:
+) -> NoReturn:
     if readiness.stage_gate_failed:
         raise refuse_blocked(readiness.message)
     _record_incomplete_recovery(

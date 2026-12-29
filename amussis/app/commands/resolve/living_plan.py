@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from amussis.app.commands.resolve.living_plan_helpers import (
     _blocks_step,
@@ -21,7 +21,7 @@ from amussis.app.commands.resolve.plan_load import warn_plan_load_degraded_once
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import target_strict_for_state
 from amussis.base.enums import Status
-from amussis.base.exception_sets import CommandError, PLAN_LOAD_EXCEPTIONS
+from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import EXECUTION_STATUS_DONE
 from amussis.state_io import work_items_of
@@ -33,7 +33,6 @@ from amussis.engine.plan_ops import (
 from amussis.engine.plan_ops import (
     append_log_entry,
     auto_complete_steps,
-    collect_known_issue_ids,
     purge_ids,
     reconcile_plan,
     sync_manual_cluster_statuses,
@@ -304,7 +303,7 @@ def _complete_clusters(
 
 def _prepare_plan_for_resolve(
     plan_path: Path | None, state: dict | None, all_resolved: list[str]
-) -> tuple[dict, ClusterContext, list[str], Any, object]:
+) -> tuple[dict, ClusterContext, list[str], str, int]:
     plan = load_plan(plan_path)
     if state is not None:
         _restore_resolved_cluster_members(plan, all_resolved)
@@ -339,7 +338,7 @@ def _auto_complete_plan_steps(
     plan: dict,
     state: dict | None,
     all_resolved: list[str],
-    status: object,
+    status: Status,
 ) -> None:
     if status == Status.FIXED:
         resolved_refs, open_refs = _step_ref_sets(state, all_resolved)
@@ -366,7 +365,7 @@ def _refocus_cluster_after_complete(
 
 
 def _update_uncommitted_for_status(
-    plan: dict, all_resolved: list[str], status: object
+    plan: dict, all_resolved: list[str], status: Status
 ) -> None:
     if status == Status.FIXED:
         add_uncommitted_issues(plan, all_resolved)
@@ -379,7 +378,7 @@ def _append_resolve_progressions(
     state: dict | None,
     ctx: ClusterContext,
     all_resolved: list[str],
-    phase_before: object,
+    phase_before: str,
 ) -> None:
     try:
         maybe_append_execution_drain(

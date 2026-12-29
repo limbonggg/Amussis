@@ -33,6 +33,7 @@ class _TtyMirror(io.StringIO):
     @property
     def encoding(self) -> str:
         return self._encoding
+
     @encoding.setter
     def encoding(self, value: str) -> None:
         self._encoding = value

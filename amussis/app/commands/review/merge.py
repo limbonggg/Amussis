@@ -18,6 +18,7 @@ from amussis.state_io import StateModel, utc_now
 from amussis.state_score_snapshot import ScoreSnapshot, score_snapshot
 from amussis.engine.work_queue import list_open_review_issues
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
+from amussis.intelligence.narrative.types import NarrativeResult
 from amussis.intelligence.review.merge_decision import ReviewIssueStatePayload
 import amussis.intelligence.review.merge_decision as merge_decision
 
@@ -148,7 +149,7 @@ def _merge_and_report(
     similarity: float,
     timestamp: str,
     prev: ScoreSnapshot,
-    narrative: object,
+    narrative: NarrativeResult,
 ) -> None:
     merge_groups, merged_pairs, merged_state = mutate_state(
         lambda current: _merge_in_place(

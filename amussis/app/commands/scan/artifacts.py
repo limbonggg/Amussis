@@ -179,6 +179,8 @@ REVIEW_BADGE_REMEDIES: tuple[str, str] = (
     "AMUSSIS_NO_BADGE=true",
     "AMUSSIS_BADGE_PATH=<path>",
 )
+
+
 def _badge_remedy_hint(args) -> str:
     """Return the disable/move hint for the caller's real badge routes."""
     disable, move = getattr(args, "badge_remedies", DEFAULT_BADGE_REMEDIES)
@@ -312,6 +314,7 @@ def emit_scorecard_badge(
     return _generate_badge(
         args, config, state, generate_scorecard, get_badge_config
     )
+
 
 def enforce_explicit_badge_request(
     args, config: ConfigView, result: OutputResult | None

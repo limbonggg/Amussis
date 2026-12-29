@@ -196,13 +196,14 @@ def _tree_file_node(
     f: dict,
     dep_graph: dict,
     issues_by_file: dict,
+    filename: str,
 ) -> dict:
     resolved = f["abs_path"]
     dep_entry = dep_graph.get(resolved, {"import_count": 0, "importer_count": 0})
     file_issues = issues_by_file.get(f["path"], [])
     open_issues = [ff for ff in file_issues if ff.get("status") == Status.OPEN]
     return {
-        "name": f["path"].split("/")[-1],
+        "name": filename,
         "path": f["path"],
         "loc": max(f["loc"], 1),
         "fan_in": dep_entry.get("importer_count", 0),
@@ -250,7 +251,9 @@ def _build_tree(
         parts = _relative_tree_parts(f["path"], scan_prefix)
         node = _insert_tree_path(root, parts)
         filename = parts[-1]
-        node["children"][filename] = _tree_file_node(f, dep_graph, issues_by_file)
+        node["children"][filename] = _tree_file_node(
+            f, dep_graph, issues_by_file, filename
+        )
 
     _to_children_array(root)
     return root

@@ -26,7 +26,6 @@ from amussis.app.commands.scan.plan_reconcile import (
 from amussis.app.commands.scan.state_carry import (
     _carry_scan_accumulated_state as _carry_scan_accumulated_state,
 )
-from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView, save_config as _save_config, target_strict_score_from_config
 from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root

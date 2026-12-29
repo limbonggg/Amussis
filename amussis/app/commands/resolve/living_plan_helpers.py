@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from amussis.base.coercions import coerce_sequence
 from amussis.base.config import operator_scope_overrides
@@ -12,11 +12,6 @@ from amussis.base.enums import Status
 from amussis.base.exception_sets import CommandError
 from amussis.engine.plan_ops import collect_known_issue_ids
 from amussis.engine.plan_state import EXECUTION_STATUS_DONE
-
-
-class _ClusterContextLike(Protocol):
-    @property
-    def cluster_name(self) -> str | None: ...
 
 
 def _issue_refs(issue_id: str, issue: dict) -> set[str]:
@@ -100,8 +95,10 @@ def _history_cluster_candidates(
         name
         for name, members in history.items()
         if resolved_id in members
-        and not (clusters.get(name) or {}).get("execution_status")
-        == EXECUTION_STATUS_DONE
+        and not (
+            isinstance(clusters.get(name), dict)
+            and clusters[name].get("execution_status") == EXECUTION_STATUS_DONE
+        )
     ]
 
 

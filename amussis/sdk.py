@@ -221,11 +221,11 @@ def _trusted_name_set(trusted_names: Collection[str] | None) -> frozenset[str]:
 
 def _enumerate_entry_points(
     group: str,
-) -> list[EntryPoint] | dict[str, object]:
+) -> tuple[list[EntryPoint], dict[str, object] | None]:
     try:
-        return list(importlib.metadata.entry_points(group=group))
+        return list(importlib.metadata.entry_points(group=group)), None
     except Exception as exc:  # noqa: BLE001 — malformed metadata must not crash discovery
-        return _discovery_error_descriptor(
+        return [], _discovery_error_descriptor(
             group,
             exc,
             context="entry-point enumeration",
@@ -357,9 +357,9 @@ def discover_entrypoint_plugins(
     error descriptor; duplicate entry-point names are never trusted or loaded.
     """
     trusted_set = _trusted_name_set(trusted_names)
-    raw = _enumerate_entry_points(group)
-    if isinstance(raw, dict):
-        return [raw]
+    raw, enum_error = _enumerate_entry_points(group)
+    if enum_error is not None:
+        return [enum_error]
     descriptors: list[dict[str, object]] = []
     discovered = _collect_discovered_entry_points(
         raw, group, descriptors

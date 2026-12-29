@@ -7,7 +7,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
-from uuid import uuid4
 
 from amussis.app.commands.scan.artifacts import (
     REVIEW_BADGE_REMEDIES,
@@ -15,7 +14,7 @@ from amussis.app.commands.scan.artifacts import (
     enforce_explicit_badge_request,
 )
 from amussis.app.output import dimensions as reporting_dimensions_mod
-from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
+from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import ConfigView
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import (
@@ -66,9 +65,6 @@ from .flags import (
     mark_manual_override_assessments_provisional,
 )
 from .output import (
-    print_assessment_mode_banner,
-    print_assessment_policy_notice,
-    print_coverage_warnings,
     print_import_load_errors,
 )
 from amussis.intelligence.review.importing.parse import (
@@ -85,9 +81,6 @@ from .cmd_helpers import (
 )
 from .plan_sync import PlanImportSyncRequest, sync_plan_after_import
 from .protection import _protected_review_issue_ids_for_import
-from amussis.intelligence.review.importing.policy import (
-    assessment_policy_model_from_payload,
-)
 from .results import report_review_import_outcome
 
 if TYPE_CHECKING:

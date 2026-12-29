@@ -21,8 +21,6 @@ from __future__ import annotations
 import importlib
 
 from amussis.app.output.scorecard_parts.dimension_tables import (
-    draw_dimension_tables,
-    draw_empty_dimensions,
     layout_dimension_tables,
 )
 from amussis.app.output.scorecard_parts.draw_helpers import (

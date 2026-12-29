@@ -72,7 +72,6 @@ def _queue_focus_banner(breakdown) -> list[tuple[str, str]]:
 
 
 def _queue_score_lines(
-    breakdown,
     frozen_score: float | None,
     live_score: float | None,
     frozen_qualification: str | None,
@@ -155,9 +154,7 @@ def format_queue_block(
     lines: list[tuple[str, str]] = []
     lines.extend(_queue_focus_banner(breakdown))
     lines.extend(
-        _queue_score_lines(
-            breakdown, frozen_score, live_score, frozen_qualification
-        )
+        _queue_score_lines(frozen_score, live_score, frozen_qualification)
     )
     lines.append((f"  {format_queue_headline(breakdown)}", "bold"))
     lines.extend(_queue_stale_note_lines(breakdown))

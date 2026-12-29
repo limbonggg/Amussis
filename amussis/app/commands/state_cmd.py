@@ -273,7 +273,7 @@ def _raise_round_trip_failure(source: Path, exc: BaseException) -> CommandError:
 
 
 def _verify_sqlite_state(
-    db_path: Path, json_path: Path, *, compare_json: bool
+    json_path: Path, db_path: Path, *, compare_json: bool
 ) -> None:
     db_state = _read_sqlite_state(db_path, verify_integrity=True)
     if compare_json:
@@ -339,7 +339,7 @@ def _cmd_verify(args: argparse.Namespace, json_path: Path, db_path: Path) -> Non
     compare_json = bool(getattr(args, "compare_json", False))
 
     if backend == "sqlite" and _path_present(db_path):
-        _verify_sqlite_state(db_path, json_path, compare_json=compare_json)
+        _verify_sqlite_state(json_path, db_path, compare_json=compare_json)
         return
 
     if not _path_present(json_path):

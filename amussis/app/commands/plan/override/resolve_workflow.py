@@ -414,6 +414,7 @@ def resolve_workflow_patterns(
         )
     return replace(outcome, save_transaction=save_once)
 
+
 def _blocked_triage_outcome(
     plan: PlanModel, synthetic_ids: list[str], *, force: bool
 ) -> WorkflowResolveOutcome | None:
@@ -424,16 +425,30 @@ def _blocked_triage_outcome(
         blocked_text = ", ".join(
             dep.replace("triage::", "") for dep in blocked_map[synthetic_id]
         )
-        print(colorize(f"  Cannot resolve {synthetic_id} — blocked by: {blocked_text}", "red"))
-        print(colorize("  Complete those stages first, or use --force-resolve to override.", "dim"))
+        print(
+            colorize(
+                f"  Cannot resolve {synthetic_id} — blocked by: {blocked_text}",
+                "red",
+            )
+        )
+        print(
+            colorize(
+                "  Complete those stages first, or use --force-resolve to override.",
+                "dim",
+            )
+        )
         if not force:
             return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
     return None
 
 
 def _run_workflow_gates(
-    args: argparse.Namespace, plan: PlanModel, gated_ids: list[str],
-    note: str | None, force: bool, save: PlanSaveTransaction,
+    args: argparse.Namespace,
+    plan: PlanModel,
+    gated_ids: list[str],
+    note: str | None,
+    force: bool,
+    save: PlanSaveTransaction,
 ) -> WorkflowResolveOutcome | None:
     blocked = _handle_missing_triage_stages(
         plan, gated_ids=gated_ids, note=note, force=force, save=save
@@ -446,8 +461,12 @@ def _run_workflow_gates(
 
 
 def _workflow_blocker_outcome(
-    args: argparse.Namespace, plan: PlanModel, synthetic_ids: list[str],
-    note: str | None, force: bool, save: PlanSaveTransaction,
+    args: argparse.Namespace,
+    plan: PlanModel,
+    synthetic_ids: list[str],
+    note: str | None,
+    force: bool,
+    save: PlanSaveTransaction,
 ) -> WorkflowResolveOutcome | None:
     blocked = _blocked_triage_outcome(plan, synthetic_ids, force=force)
     if blocked is not None:
@@ -455,9 +474,7 @@ def _workflow_blocker_outcome(
     gated_ids = [sid for sid in synthetic_ids if sid in WORKFLOW_GATE_IDS]
     if not gated_ids:
         return None
-    return _run_workflow_gates(
-        args, plan, gated_ids, note, force, save
-    )
+    return _run_workflow_gates(args, plan, gated_ids, note, force, save)
 
 
 def _resolve_workflow_patterns_locked(

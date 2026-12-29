@@ -143,6 +143,7 @@ def print_triage_guardrail_info(
         print(colorize(f"  {msg}", "yellow", stream=stream), file=stream)
     return bool(messages)
 
+
 def _triage_state_phase(result: TriageGuardrailResult, snapshot: TriageSnapshot) -> str:
     refresh = coerce_mapping(coerce_mapping(result._plan).get("refresh_state"))
     phase = refresh.get("lifecycle_phase")

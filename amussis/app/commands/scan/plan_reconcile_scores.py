@@ -20,6 +20,7 @@ from amussis.engine.plan_triage import current_unscored_ids
 from amussis.engine.state_api import partial_scope_qualification
 from amussis.engine.work_queue import build_deferred_disposition_item
 from amussis.state_score_snapshot import (
+    ScoreSnapshot,
     incomplete_scope_qualification,
     measured_score_snapshot,
 )
@@ -55,7 +56,7 @@ def _carry_previous_plan_start_scores(plan: dict[str, object], existing: object)
 
 
 def _plan_start_score_snapshot(
-    scores,
+    scores: ScoreSnapshot,
     state: state_mod.StateModel,
 ) -> dict[str, object]:
     return {
@@ -107,15 +108,8 @@ def _refresh_plan_start_baseline(
     scores = measured_score_snapshot(state)
     if scores.strict is None:
         return False
-    if existing and isinstance(existing, dict) and not plan.get("previous_plan_start_scores"):
-        plan["previous_plan_start_scores"] = dict(existing)
-    plan["plan_start_scores"] = {
-        "strict": scores.strict,
-        "overall": scores.overall,
-        "objective": scores.objective,
-        "verified": scores.verified,
-        **_baseline_qualification(state),
-    }
+    _carry_previous_plan_start_scores(plan, existing)
+    plan["plan_start_scores"] = _plan_start_score_snapshot(scores, state)
     plan.pop("scan_gate_skipped", None)
     plan["scan_count_at_plan_start"] = lifecycle_scan_count(state)
     return True

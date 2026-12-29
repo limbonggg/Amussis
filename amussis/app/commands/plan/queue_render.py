@@ -400,14 +400,41 @@ def _render_plan_queue(args: argparse.Namespace) -> None:
         items = sorted(items, key=lambda it: coerce_text(it.get("first_seen")), reverse=True)
     display_items = _queue_display_items(items, top=top)
     if json_mode:
-        emit_queue_json(args=args, state=state, settings=settings, plan=plan, queue=queue, items=items, display_items=display_items, effective_cluster=effective_cluster, include_skipped=include_skipped, sort_by=sort_by, top=top, payload_builder=_build_queue_payload)
+        emit_queue_json(
+            args=args,
+            state=state,
+            settings=settings,
+            plan=plan,
+            queue=queue,
+            items=items,
+            display_items=display_items,
+            effective_cluster=effective_cluster,
+            include_skipped=include_skipped,
+            sort_by=sort_by,
+            top=top,
+            payload_builder=_build_queue_payload,
+        )
         print_triage_state_line(plan=plan, state=state, stream=sys.stderr)
         return
-    _print_queue_header(items=items, include_skipped=include_skipped, plan=plan, new_count=len(new_ids), focus=effective_cluster)
+    _print_queue_header(
+        items=items,
+        include_skipped=include_skipped,
+        plan=plan,
+        new_count=len(new_ids),
+        focus=effective_cluster,
+    )
     if not items:
         _print_empty_queue(plan, state, effective_cluster, stream=error_stream)
         return
-    _print_queue_overview(display_items, items, new_ids, plan, state, top=top, stream=error_stream)
+    _print_queue_overview(
+        display_items,
+        items,
+        new_ids,
+        plan,
+        state,
+        top=top,
+        stream=error_stream,
+    )
 
 
 def cmd_plan_queue(args: argparse.Namespace) -> None:

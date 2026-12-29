@@ -224,7 +224,7 @@ def _print_stored_scope_summary(
     )
 
 
-def _print_other_projects_summary(other_buckets: dict) -> None:
+def _print_other_projects_summary(other_buckets: dict[str, dict[str, str]]) -> None:
     other_count = sum(len(bucket) for bucket in other_buckets.values())
     if not other_count:
         return

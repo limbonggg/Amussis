@@ -7,6 +7,9 @@ import argparse
 import pytest
 
 import amussis.app.commands.resolve.living_plan as living_plan_mod
+from amussis.app.commands.resolve.living_plan_helpers import (
+    _resolved_id_cluster_candidates,
+)
 from amussis.engine.plan_ops import skip_items
 
 
@@ -49,6 +52,15 @@ def test_completed_cluster_names_returns_all_empty_clusters() -> None:
     assert living_plan_mod._completed_cluster_names(plan, ["a", "b", "c", "d"]) == [
         "epic/x",
         "epic/y",
+    ]
+
+
+def test_history_cluster_candidates_ignore_non_dict_cluster_entry() -> None:
+    clusters = {"epic/legacy": "corrupt"}
+    history = {"epic/legacy": ["a"]}
+
+    assert _resolved_id_cluster_candidates({}, clusters, history, "a") == [
+        "epic/legacy"
     ]
 
 
