@@ -2,35 +2,19 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from types import SimpleNamespace
 
 import pytest
 
 import amussis.app.commands.next.queue_flow as queue_flow_mod
+from amussis.tests._next_args_support import next_command_args as _args
 from amussis.base.config import ConfigView
 from amussis.engine._plan.schema.constants import WORKFLOW_RUN_SCAN_ID
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.models import QueueBuildOptions
 from amussis.engine._work_queue.plan_policy import build_execution_queue
 from amussis.engine.work_queue import cluster_dependency_warnings
-
-
-def _args(**overrides):
-    base = {
-        "count": 1,
-        "scope": None,
-        "status": "open",
-        "group": "item",
-        "explain": False,
-        "cluster": None,
-        "include_skipped": False,
-        "output": None,
-        "format": "terminal",
-    }
-    base.update(overrides)
-    return argparse.Namespace(**base)
 
 
 def _issue(

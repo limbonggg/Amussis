@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory, state_path
@@ -140,6 +141,66 @@ def cmd_plan_note(args: argparse.Namespace) -> None:
     print(colorize(f"  Set note on {len(issue_ids)} issue(s).", "green"))
 
 
+def _resolve_reopened_ids(state: StateModel, patterns: list[str]) -> list[str]:
+    reopened: list[str] = []
+    for pattern in patterns:
+        reopened.extend(resolve_issues(state, pattern, Status.OPEN))
+    return reopened
+
+
+def _require_reopen_protected_ids(plan: PlanModel) -> set[str]:
+    try:
+        return require_protected_review_issue_ids(plan)
+    except ProtectedIdsCorrupt as exc:
+        raise PlanGateBlockedError(
+            "Protected review holds are unreadable; nothing was "
+            f"reopened. {protection_refusal_detail(exc.detail)}"
+        ) from exc
+
+
+def _requeue_reopened_issues(
+    plan: PlanModel,
+    reopened: list[str],
+    protected_ids: set[str],
+) -> int:
+    skipped = plan.get("skipped", {})
+    count = 0
+    order = set(plan.get("queue_order", []))
+    for fid in reopened:
+        if fid in protected_ids:
+            continue
+        if fid in skipped:
+            skipped.pop(fid)
+            count += 1
+        if fid not in order:
+            plan["queue_order"].append(fid)
+            order.add(fid)
+            count += 1
+    return count
+
+
+def _refresh_postflight_after_reopen(
+    plan: PlanModel,
+    state: StateModel,
+    reopened: list[str],
+    protected_ids: set[str],
+    operator_config: Any,
+) -> None:
+    executable_reopened = [fid for fid in reopened if fid not in protected_ids]
+    if not executable_reopened:
+        return
+    if invalidate_postflight_scan(
+        plan,
+        issue_ids=executable_reopened,
+        state=state,
+    ):
+        reconcile_plan(
+            plan,
+            state,
+            target_strict=target_strict_for_state(state, config=operator_config),
+        )
+
+
 def cmd_plan_reopen(args: argparse.Namespace) -> None:
     """Reopen resolved issues from plan context."""
     patterns: list[str] = getattr(args, "patterns", [])
@@ -155,9 +216,7 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
     state_data = load_state(state_file)
     plan_file = _plan_file_for_state(state_file)
 
-    reopened: list[str] = []
-    for pattern in patterns:
-        reopened.extend(resolve_issues(state_data, pattern, Status.OPEN))
+    reopened = _resolve_reopened_ids(state_data, patterns)
 
     if not reopened:
         raise UsageError("No resolved issues matching: " + " ".join(patterns))
@@ -171,37 +230,16 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
         state: StateModel,
         plan: PlanModel,
     ) -> tuple[list[str], int]:
-        reopened: list[str] = []
-        for pattern in patterns:
-            reopened.extend(resolve_issues(state, pattern, Status.OPEN))
+        reopened = _resolve_reopened_ids(state, patterns)
         if not reopened:
             raise UsageError(
                 "No resolved issues matching: " + " ".join(patterns)
             )
 
-        try:
-            protected_ids = require_protected_review_issue_ids(plan)
-        except ProtectedIdsCorrupt as exc:
-            raise PlanGateBlockedError(
-                "Protected review holds are unreadable; nothing was "
-                f"reopened. {protection_refusal_detail(exc.detail)}"
-            ) from exc
+        protected_ids = _require_reopen_protected_ids(plan)
         clear_protected_triage_artifacts(plan, state)
         purge_uncommitted_ids(plan, reopened)
-
-        skipped = plan.get("skipped", {})
-        count = 0
-        order = set(plan.get("queue_order", []))
-        for fid in reopened:
-            if fid in protected_ids:
-                continue
-            if fid in skipped:
-                skipped.pop(fid)
-                count += 1
-            if fid not in order:
-                plan["queue_order"].append(fid)
-                order.add(fid)
-                count += 1
+        count = _requeue_reopened_issues(plan, reopened, protected_ids)
 
         append_log_entry(plan, "reopen", issue_ids=reopened, actor="user")
         # Reopened members are open in state above; sync reactivates any
@@ -213,17 +251,13 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
             actor="user",
             only_names=clusters_holding(plan, reopened),
         )
-        executable_reopened = [fid for fid in reopened if fid not in protected_ids]
-        if executable_reopened and invalidate_postflight_scan(
+        _refresh_postflight_after_reopen(
             plan,
-            issue_ids=executable_reopened,
-            state=state,
-        ):
-            reconcile_plan(
-                plan,
-                state,
-                target_strict=target_strict_for_state(state, config=operator_config),
-            )
+            state,
+            reopened,
+            protected_ids,
+            operator_config,
+        )
         return reopened, count
 
     reopened, count = plan_state_transaction(
@@ -281,6 +315,69 @@ def cmd_plan_scan_gate(args: argparse.Namespace) -> None:
     with plan_lock():
         _scan_gate_locked(args)
 
+def _scan_lifecycle_counts(
+    args: argparse.Namespace, scan_count_at_start: int
+) -> tuple[int, int, bool]:
+    resolved_state_path = state_path(args)
+    state_data = load_state(resolved_state_path)
+    # Folded lifecycle count (see ``scan_gate_status``).
+    lifecycle_current = lifecycle_scan_count(state_data)
+    lifecycle_start = scan_count_at_start if scan_count_at_start > 0 else 0
+    if lifecycle_start > lifecycle_current:
+        lifecycle_start = lifecycle_current
+    return lifecycle_start, lifecycle_current, lifecycle_current > lifecycle_start
+
+
+def _report_scan_gate_status(
+    *,
+    scan_ran: bool,
+    scan_skipped: bool,
+    scan_count_at_start: int,
+    current_scan_count: int,
+) -> None:
+    if scan_ran:
+        print(colorize("  Scan gate: PASSED", "green"))
+        print(
+            colorize(
+                f"  Scans at cycle start: {scan_count_at_start}  Current: {current_scan_count}",
+                "dim",
+            )
+        )
+        return
+    if scan_skipped:
+        print(colorize("  Scan gate: SKIPPED (manually)", "yellow"))
+        return
+    raise PlanGateBlockedError(
+        "Scan gate: BLOCKED.\n"
+        f"  Scans at cycle start: {scan_count_at_start}  Current: {current_scan_count}\n"
+        "  Run: amussis scan\n"
+        '  Or:  amussis plan scan-gate --skip --note "reason"'
+    )
+
+
+def _skip_scan_gate(
+    plan: PlanModel,
+    note: str | None,
+    scan_count_at_start: int,
+    current_scan_count: int,
+) -> None:
+    if not note or not note.strip():
+        raise UsageError("--skip requires --note explaining why.")
+    plan["scan_gate_skipped"] = True
+    append_log_entry(
+        plan,
+        "scan_gate_skip",
+        actor="user",
+        note=note,
+        detail={
+            "scan_count_at_start": scan_count_at_start,
+            "current_scan_count": current_scan_count,
+        },
+    )
+    save_plan(plan)
+    print(colorize("  Scan requirement marked as satisfied (logged).", "yellow"))
+
+
 def _scan_gate_locked(args: argparse.Namespace) -> None:
     skip = getattr(args, "skip", False)
     note: str | None = getattr(args, "note", None)
@@ -297,58 +394,25 @@ def _scan_gate_locked(args: argparse.Namespace) -> None:
         )
         return
 
-    resolved_state_path = state_path(args)
-    state_data = load_state(resolved_state_path)
-    # Folded lifecycle count (see ``scan_gate_status``).
-    lifecycle_current = lifecycle_scan_count(state_data)
-    lifecycle_start = scan_count_at_start if scan_count_at_start > 0 else 0
-    if lifecycle_start > lifecycle_current:
-        lifecycle_start = lifecycle_current
-    current_scan_count = lifecycle_current
-    scan_ran = lifecycle_current > lifecycle_start
-    scan_count_at_start = lifecycle_start
+    scan_count_at_start, current_scan_count, scan_ran = _scan_lifecycle_counts(
+        args, scan_count_at_start
+    )
     scan_skipped = plan.get("scan_gate_skipped", False)
 
     if not skip:
-        if scan_ran:
-            print(colorize("  Scan gate: PASSED", "green"))
-            print(
-                colorize(
-                    f"  Scans at cycle start: {scan_count_at_start}  Current: {current_scan_count}",
-                    "dim",
-                )
-            )
-        elif scan_skipped:
-            print(colorize("  Scan gate: SKIPPED (manually)", "yellow"))
-        else:
-            raise PlanGateBlockedError(
-                "Scan gate: BLOCKED.\n"
-                f"  Scans at cycle start: {scan_count_at_start}  Current: {current_scan_count}\n"
-                "  Run: amussis scan\n"
-                '  Or:  amussis plan scan-gate --skip --note "reason"'
-            )
+        _report_scan_gate_status(
+            scan_ran=scan_ran,
+            scan_skipped=scan_skipped,
+            scan_count_at_start=scan_count_at_start,
+            current_scan_count=current_scan_count,
+        )
         return
 
     if scan_ran:
         print(colorize("  Scan already ran this cycle — no skip needed.", "green"))
         return
 
-    if not note or not note.strip():
-        raise UsageError("--skip requires --note explaining why.")
-
-    plan["scan_gate_skipped"] = True
-    append_log_entry(
-        plan,
-        "scan_gate_skip",
-        actor="user",
-        note=note,
-        detail={
-            "scan_count_at_start": scan_count_at_start,
-            "current_scan_count": current_scan_count,
-        },
-    )
-    save_plan(plan)
-    print(colorize("  Scan requirement marked as satisfied (logged).", "yellow"))
+    _skip_scan_gate(plan, note, scan_count_at_start, current_scan_count)
 
 
 __all__ = [

@@ -182,6 +182,143 @@ def _show_error_payload(exc: CommandError) -> dict[str, object]:
     }
 
 
+def _emit_staleness_warning(runtime) -> None:
+    config_warning = check_config_staleness(runtime.config)
+    if config_warning:
+        emit_warning(config_warning)
+
+
+def _resolve_show_lang_name(args: argparse.Namespace) -> str | None:
+    lang = resolve_lang(args)
+    return lang.name if lang else None
+
+
+def _reject_payloadless_view(opts: ShowOptions, entity) -> None:
+    if not ((opts.output_file or opts.json_mode) and _view_has_no_payload(entity)):
+        return
+    trigger = "--output" if opts.output_file else "--format json"
+    raise CommandError(
+        f"show {trigger} is not available for '{entity.pattern}': "
+        "this view has no JSON payload",
+        exit_code=EXIT_USAGE,
+    )
+
+
+def _zero_match_query(pattern: str, entity, status_filter: str) -> str:
+    if (
+        not pattern
+        and entity.kind == "file_or_pattern"
+        and status_filter == Status.OPEN
+    ):
+        return "chronic"
+    return pattern
+
+
+def _write_show_payload(
+    opts: ShowOptions, document: dict, surfaced_count: int
+) -> bool:
+    write_query(document)
+    if opts.output_file:
+        if write_show_output_file(opts.output_file, document, surfaced_count):
+            return True
+        raise CommandError("Failed to write output file")
+    if opts.json_mode:
+        emit_document(document)
+        return True
+    return False
+
+
+def _handle_show_zero_matches(
+    *,
+    opts: ShowOptions,
+    entity,
+    pattern: str,
+    status_filter: str,
+    state: dict,
+    config: ConfigView,
+    narrative: dict,
+) -> None:
+    _, _, zero_noise_budget, zero_global_noise_budget, _ = resolve_noise(
+        config,
+        [],
+        no_budget=opts.no_budget,
+    )
+    zero_query = _zero_match_query(pattern, entity, status_filter)
+    zero_document = build_show_document(
+        [],
+        zero_query,
+        status_filter,
+        narrative=narrative,
+        meta=ShowPayloadMeta(
+            total_matches=0,
+            noise_budget=zero_noise_budget,
+            global_noise_budget=zero_global_noise_budget,
+        ),
+    )
+    if _write_show_payload(opts, zero_document, 0):
+        return
+    _render_no_matches(entity, pattern, status_filter, state, config)
+
+
+def _render_show_matches(
+    *,
+    opts: ShowOptions,
+    state: dict,
+    config: ConfigView,
+    entity,
+    pattern: str,
+    status_filter: str,
+    narrative: dict,
+    matches: list[dict],
+) -> None:
+    (
+        surfaced_matches,
+        hidden_by_detector,
+        noise_budget,
+        global_noise_budget,
+        budget_warning,
+    ) = resolve_noise(
+        config,
+        matches,
+        no_budget=opts.no_budget,
+    )
+    hidden_total = sum(hidden_by_detector.values())
+    document = build_show_document(
+        surfaced_matches,
+        pattern,
+        status_filter,
+        narrative=narrative,
+        meta=ShowPayloadMeta(
+            total_matches=len(matches),
+            hidden_by_detector=hidden_by_detector,
+            noise_budget=noise_budget,
+            global_noise_budget=global_noise_budget,
+        ),
+    )
+    if _write_show_payload(opts, document, len(surfaced_matches)):
+        return
+    render_issues(
+        surfaced_matches,
+        pattern=pattern,
+        status_filter=status_filter,
+        show_code=opts.show_code,
+        top=opts.top,
+        hidden_by_detector=hidden_by_detector,
+        hidden_total=hidden_total,
+        noise_budget=noise_budget,
+        global_noise_budget=global_noise_budget,
+        budget_warning=budget_warning,
+        total_matches=len(matches),
+    )
+    plan_active = _active_plan_or_none()
+    show_agent_plan(narrative, surfaced_matches, plan=plan_active)
+    show_subjective_followup(
+        state,
+        target_strict_score_from_config(config),
+    )
+    _render_subjective_views_guide(entity)
+
+
 def _render_show(args: argparse.Namespace) -> None:
     """The show render itself, with no error-document handling."""
     pattern, status_filter, scope = resolve_show_scope(args)
@@ -193,31 +330,20 @@ def _render_show(args: argparse.Namespace) -> None:
     require_issue_inventory(state)
 
     opts = ShowOptions.from_args(args)
-
-    config_warning = check_config_staleness(runtime.config)
-    if config_warning:
-        emit_warning(config_warning)
-
+    _emit_staleness_warning(runtime)
     print_triage_guardrail_info(
         state=state,
         stream=sys.stderr if (opts.output_file or opts.json_mode) else None,
     )
 
-    lang = resolve_lang(args)
-    lang_name = lang.name if lang else None
+    lang_name = _resolve_show_lang_name(args)
     narrative = compute_narrative(
         state,
         context=NarrativeContext(lang=lang_name, command="show"),
     )
 
     entity = resolve_entity(pattern, state)
-    if (opts.output_file or opts.json_mode) and _view_has_no_payload(entity):
-        trigger = "--output" if opts.output_file else "--format json"
-        raise CommandError(
-            f"show {trigger} is not available for '{entity.pattern}': "
-            "this view has no JSON payload",
-            exit_code=EXIT_USAGE,
-        )
+    _reject_payloadless_view(opts, entity)
     if _handle_special_entity_views(
         entity=entity,
         state=state,
@@ -241,97 +367,27 @@ def _render_show(args: argparse.Namespace) -> None:
     pattern, matches = match_result
 
     if not matches:
-        _, _, zero_noise_budget, zero_global_noise_budget, _ = resolve_noise(
-            config,
-            [],
-            no_budget=opts.no_budget,
-        )
-        zero_query = (
-            "chronic"
-            if not pattern
-            and entity.kind == "file_or_pattern"
-            and status_filter == Status.OPEN
-            else pattern
-        )
-        zero_document = build_show_document(
-            [],
-            zero_query,
-            status_filter,
+        _handle_show_zero_matches(
+            opts=opts,
+            entity=entity,
+            pattern=pattern,
+            status_filter=status_filter,
+            state=state,
+            config=config,
             narrative=narrative,
-            meta=ShowPayloadMeta(
-                total_matches=0,
-                noise_budget=zero_noise_budget,
-                global_noise_budget=zero_global_noise_budget,
-            ),
         )
-        write_query(zero_document)
-        if opts.output_file:
-            if write_show_output_file(opts.output_file, zero_document, 0):
-                return
-            raise CommandError("Failed to write output file")
-        if opts.json_mode:
-            emit_document(zero_document)
-            return
-        _render_no_matches(entity, pattern, status_filter, state, config)
         return
 
-    (
-        surfaced_matches,
-        hidden_by_detector,
-        noise_budget,
-        global_noise_budget,
-        budget_warning,
-    ) = resolve_noise(
-        config,
-        matches,
-        no_budget=opts.no_budget,
-    )
-    hidden_total = sum(hidden_by_detector.values())
-
-    document = build_show_document(
-        surfaced_matches,
-        pattern,
-        status_filter,
-        narrative=narrative,
-        meta=ShowPayloadMeta(
-            total_matches=len(matches),
-            hidden_by_detector=hidden_by_detector,
-            noise_budget=noise_budget,
-            global_noise_budget=global_noise_budget,
-        ),
-    )
-    write_query(document)
-
-    if opts.output_file:
-        if write_show_output_file(opts.output_file, document, len(surfaced_matches)):
-            return
-        raise CommandError("Failed to write output file")
-
-    if opts.json_mode:
-        emit_document(document)
-        return
-
-    render_issues(
-        surfaced_matches,
+    _render_show_matches(
+        opts=opts,
+        state=state,
+        config=config,
+        entity=entity,
         pattern=pattern,
         status_filter=status_filter,
-        show_code=opts.show_code,
-        top=opts.top,
-        hidden_by_detector=hidden_by_detector,
-        hidden_total=hidden_total,
-        noise_budget=noise_budget,
-        global_noise_budget=global_noise_budget,
-        budget_warning=budget_warning,
-        total_matches=len(matches),
+        narrative=narrative,
+        matches=matches,
     )
-    plan_active = _active_plan_or_none()
-    show_agent_plan(narrative, surfaced_matches, plan=plan_active)
-    show_subjective_followup(
-        state,
-        target_strict_score_from_config(config),
-    )
-
-    _render_subjective_views_guide(entity)
 
 
 __all__ = ["cmd_show"]

@@ -37,6 +37,28 @@ class TriageGuardrailResult:
     _snapshot: TriageSnapshot | None = field(default=None, repr=False)
 
 
+def _load_guardrail_plan(plan: dict | None) -> dict | None:
+    if isinstance(plan, dict):
+        return plan
+    try:
+        return load_plan()
+    except PLAN_LOAD_EXCEPTIONS as exc:
+        logger.debug("Triage guardrail status skipped: plan could not be loaded.", exc_info=exc)
+        return None
+
+
+def _pending_behind_objective_backlog(
+    plan: dict, state: dict, snapshot: TriageSnapshot
+) -> bool:
+    if snapshot.has_triage_in_queue:
+        return False
+    if not state:
+        return False
+    if not is_mid_cycle(plan):
+        return False
+    return has_objective_backlog(state, None)
+
+
 def triage_guardrail_status(
     *,
     plan: dict | None = None,
@@ -45,13 +67,9 @@ def triage_guardrail_status(
     """Pure detection: is triage stale? Returns structured result, no side effects."""
     if resolve_workflow_mode() == "direct":
         return TriageGuardrailResult()
-
-    try:
-        resolved_plan = plan if isinstance(plan, dict) else load_plan()
-    except PLAN_LOAD_EXCEPTIONS as exc:
-        logger.debug("Triage guardrail status skipped: plan could not be loaded.", exc_info=exc)
+    resolved_plan = _load_guardrail_plan(plan)
+    if resolved_plan is None:
         return TriageGuardrailResult()
-
     resolved_state = state or {}
 
     try:
@@ -64,16 +82,11 @@ def triage_guardrail_status(
     if not snapshot.is_triage_stale:
         return TriageGuardrailResult(_plan=resolved_plan, _snapshot=snapshot)
 
-    pending_behind_objective_backlog = (
-        not snapshot.has_triage_in_queue
-        and bool(resolved_state)
-        and is_mid_cycle(resolved_plan)
-        and has_objective_backlog(resolved_state, None)
-    )
-
     return TriageGuardrailResult(
         is_stale=True,
-        pending_behind_objective_backlog=pending_behind_objective_backlog,
+        pending_behind_objective_backlog=_pending_behind_objective_backlog(
+            resolved_plan, resolved_state, snapshot
+        ),
         new_ids=set(snapshot.new_since_triage_ids),
         _plan=resolved_plan,
         _snapshot=snapshot,
@@ -130,6 +143,40 @@ def print_triage_guardrail_info(
         print(colorize(f"  {msg}", "yellow", stream=stream), file=stream)
     return bool(messages)
 
+
+def _triage_state_phase(result: TriageGuardrailResult, snapshot: TriageSnapshot) -> str:
+    refresh = coerce_mapping(coerce_mapping(result._plan).get("refresh_state"))
+    phase = refresh.get("lifecycle_phase")
+    if phase in ("plan", "execute"):
+        return phase
+    if snapshot.has_triage_in_queue or snapshot.cycle_active:
+        return "plan"
+    return "execute"
+
+
+def _stale_triage_detail(
+    result: TriageGuardrailResult, snapshot: TriageSnapshot
+) -> str:
+    count = len(result.new_ids)
+    noun = "review item" if count == 1 else "review items"
+    if result.pending_behind_objective_backlog:
+        return f"pending behind objective backlog ({count} new {noun})"
+    if (
+        not snapshot.triage_has_run
+        and not snapshot.cycle_active
+        and not snapshot.has_triage_in_queue
+    ):
+        return f"not run this cycle ({count} {noun})"
+    return f"{count} new {noun} since last triage"
+
+
+def _current_triage_detail(snapshot: TriageSnapshot) -> str:
+    remaining = len(snapshot.undispositioned_ids)
+    if remaining:
+        return f"in progress ({remaining} item(s) to disposition)"
+    return "current step"
+
+
 def triage_state_line(
     *,
     plan: dict | None = None,
@@ -148,35 +195,12 @@ def triage_state_line(
     snapshot = result._snapshot
     if snapshot is None:
         return ""
-    refresh = coerce_mapping(coerce_mapping(result._plan).get("refresh_state"))
-    phase = refresh.get("lifecycle_phase")
-    if phase not in ("plan", "execute"):
-        phase = (
-            "plan"
-            if (snapshot.has_triage_in_queue or snapshot.cycle_active)
-            else "execute"
-        )
+    phase = _triage_state_phase(result, snapshot)
     if result.is_stale and result.new_ids:
-        count = len(result.new_ids)
-        noun = "review item" if count == 1 else "review items"
-        if result.pending_behind_objective_backlog:
-            detail = f"pending behind objective backlog ({count} new {noun})"
-        elif (
-            not snapshot.triage_has_run
-            and not snapshot.cycle_active
-            and not snapshot.has_triage_in_queue
-        ):
-            detail = f"not run this cycle ({count} {noun})"
-        else:
-            detail = f"{count} new {noun} since last triage"
+        detail = _stale_triage_detail(result, snapshot)
         return f"Phase: {phase} \u00b7 triage: {detail} \u2014 amussis plan triage"
     if snapshot.has_triage_in_queue or snapshot.cycle_active:
-        remaining = len(snapshot.undispositioned_ids)
-        detail = (
-            f"in progress ({remaining} item(s) to disposition)"
-            if remaining
-            else "current step"
-        )
+        detail = _current_triage_detail(snapshot)
         return f"Phase: {phase} \u00b7 triage: {detail} \u2014 amussis plan triage"
     return ""
 
@@ -212,6 +236,59 @@ def _bypass_attestation_ok(note: str, attest: str) -> bool:
     return bool(note and note.strip() and attest and attest.strip())
 
 
+def _matches_objective_backlog_targets(
+    result: TriageGuardrailResult,
+    state: dict,
+    patterns: list[str] | None,
+) -> bool:
+    if not result.pending_behind_objective_backlog or not patterns:
+        return False
+    matched_targets = _matched_open_targets(state, patterns)
+    if not matched_targets:
+        return False
+    return not _targets_include_review_work(matched_targets)
+
+
+def _pending_backlog_block_message() -> str:
+    lines = [
+        "BLOCKED: review issues changed since the last triage, but triage is pending"
+        " behind the current objective backlog.",
+        "",
+        "  Finish current objective work first; triage will activate after the backlog clears.",
+        f"  To bypass: {_BYPASS_SPELLING} (or set AMUSSIS_WORKFLOW_MODE=direct)",
+    ]
+    return "\n".join(lines)
+
+
+def _append_untriaged_ids(lines: list[str], state: dict, new_ids: set[str]) -> None:
+    if not new_ids:
+        return
+    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+    for fid in sorted(new_ids)[:5]:
+        issue = issues.get(fid, {})
+        lines.append(f"    * [{short_issue_id(fid)}] {issue.get('summary', '')}")
+    if len(new_ids) > 5:
+        lines.append(f"    ... and {len(new_ids) - 5} more")
+
+
+def _untriaged_block_message(state: dict, new_ids: set[str]) -> str:
+    lines = [
+        f"BLOCKED: {len(new_ids) or 'some'} new review work item(s) have not been triaged."
+    ]
+    _append_untriaged_ids(lines, state, new_ids)
+    lines.append("")
+    lines.append("  NEXT STEP:  amussis plan triage --stage-prompt strategize")
+    lines.append("              (then ingest each report: --stage <stage> --report ...)")
+    lines.append("  Manual dashboard:  amussis plan triage")
+    lines.append("  (Review new issues, then either --confirm-existing or re-plan.)")
+    lines.append("")
+    lines.append("  View new execution items:  amussis plan queue --sort recent")
+    lines.append("  View broader backlog:      amussis backlog")
+    lines.append(f"  To bypass: {_BYPASS_SPELLING}")
+    lines.append("  Or skip triage ceremony:   AMUSSIS_WORKFLOW_MODE=direct")
+    return "\n".join(lines)
+
+
 def require_triage_current_or_exit(
     *,
     state: dict,
@@ -239,49 +316,19 @@ def require_triage_current_or_exit(
         ))
         return
 
-    if result.pending_behind_objective_backlog and patterns:
-        matched_targets = _matched_open_targets(state, patterns)
-        if matched_targets and not _targets_include_review_work(matched_targets):
-            banner = triage_phase_banner(
-                result._plan or {},
-                state,
-                snapshot=result._snapshot,
-            )
-            if banner:
-                print(colorize(f"  {banner}", "yellow"))
-            return
+    if _matches_objective_backlog_targets(result, state, patterns):
+        banner = triage_phase_banner(
+            result._plan or {},
+            state,
+            snapshot=result._snapshot,
+        )
+        if banner:
+            print(colorize(f"  {banner}", "yellow"))
+        return
 
-    new_ids = result.new_ids
     if result.pending_behind_objective_backlog:
-        lines = [
-            "BLOCKED: review issues changed since the last triage, but triage is pending"
-            " behind the current objective backlog.",
-            "",
-            "  Finish current objective work first; triage will activate after the backlog clears.",
-            f"  To bypass: {_BYPASS_SPELLING} (or set AMUSSIS_WORKFLOW_MODE=direct)",
-        ]
-        raise PlanGateBlockedError("\n".join(lines))
-
-    lines = [
-        f"BLOCKED: {len(new_ids) or 'some'} new review work item(s) have not been triaged."
-    ]
-    if new_ids:
-        for fid in sorted(new_ids)[:5]:
-            issue = (work_items_of(state) or coerce_mapping(state.get("issues"))).get(fid, {})
-            lines.append(f"    * [{short_issue_id(fid)}] {issue.get('summary', '')}")
-        if len(new_ids) > 5:
-            lines.append(f"    ... and {len(new_ids) - 5} more")
-    lines.append("")
-    lines.append("  NEXT STEP:  amussis plan triage --stage-prompt strategize")
-    lines.append("              (then ingest each report: --stage <stage> --report ...)")
-    lines.append("  Manual dashboard:  amussis plan triage")
-    lines.append("  (Review new issues, then either --confirm-existing or re-plan.)")
-    lines.append("")
-    lines.append("  View new execution items:  amussis plan queue --sort recent")
-    lines.append("  View broader backlog:      amussis backlog")
-    lines.append(f"  To bypass: {_BYPASS_SPELLING}")
-    lines.append("  Or skip triage ceremony:   AMUSSIS_WORKFLOW_MODE=direct")
-    raise PlanGateBlockedError("\n".join(lines))
+        raise PlanGateBlockedError(_pending_backlog_block_message())
+    raise PlanGateBlockedError(_untriaged_block_message(state, result.new_ids))
 
 
 def _matched_open_targets(state: dict, patterns: list[str]) -> list[dict]:

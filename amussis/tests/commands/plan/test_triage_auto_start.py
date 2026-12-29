@@ -2,89 +2,19 @@
 
 from __future__ import annotations
 
-import argparse
-
 import pytest
 
 import amussis.app.commands.plan.triage.cmd as triage_mod
 from amussis.engine._plan.triage.stage_queue import inject_triage_stages
-from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.schema.constants import TRIAGE_IDS, TRIAGE_STAGE_IDS
-
-
-def _state_with_issues(*ids: str, dimension: str = "naming") -> dict:
-    issues = {}
-    for fid in ids:
-        issues[fid] = {
-            "status": "open",
-            "detector": "review",
-            "file": "test.py",
-            "summary": f"Review issue {fid}",
-            "confidence": "medium",
-            "tier": 2,
-            "detail": {"dimension": dimension},
-        }
-    return {"issues": issues, "scan_count": 5, "dimension_scores": {}}
-
-
-def _fake_runtime(state: dict):
-    return type("Ctx", (), {"state": state, "config": {}})()
-
-
-def _fake_args(**overrides) -> argparse.Namespace:
-    defaults = {
-        "lang": None,
-        "path": ".",
-        "confirm": None,
-        "attestation": None,
-        "confirmed": None,
-        "stage": None,
-        "report": None,
-        "complete": False,
-        "confirm_existing": False,
-        "strategy": None,
-        "note": None,
-        "start": False,
-        "dry_run": False,
-        "run_stages": False,
-        "runner": "codex",
-        "report_file": None,
-        "only_stages": None,
-        "stage_prompt": None,
-    }
-    defaults.update(overrides)
-    return argparse.Namespace(**defaults)
-
-
-def _fake_services(plan, state, save_plan_fn=None):
-    """Build a fake TriageServices with test stubs."""
-    return TriageServices(
-        command_runtime=lambda args: _fake_runtime(state),
-        load_plan=lambda *a, **kw: plan,
-        save_plan=save_plan_fn or (lambda p, *a, **kw: None),
-        collect_triage_input=lambda p, s: type("TI", (), {
-            "review_issues": s.get("issues", {}),
-            "resolved_issues": {},
-            "new_since_last": [],
-            "resolved_since_last": [],
-            "existing_clusters": {},
-        })(),
-        detect_recurring_patterns=lambda _a, _b: {},
-        append_log_entry=lambda *a, **kw: None,
-        extract_issue_citations=lambda text, ids: set(),
-        build_triage_prompt=lambda si: "prompt",
-    )
-
-
-def _patch_triage(monkeypatch, plan, state, save_plan_fn=None):
-    """Apply standard triage monkeypatches."""
-    monkeypatch.setattr(
-        triage_mod, "default_triage_services",
-        lambda: _fake_services(plan, state, save_plan_fn),
-    )
-    monkeypatch.setattr(triage_mod, "require_issue_inventory", lambda s: True)
+from amussis.tests.commands.plan._triage_test_helpers import (
+    FIVE_ISSUE_VERDICT_REPORT,
+    patch_triage as _patch_triage,
+    runner_fake_args as _fake_args,
+    state_with_issues as _state_with_issues,
+)
 
 
 class TestAutoStartTriage:
@@ -156,38 +86,7 @@ class TestAutoStartTriage:
         state = _state_with_issues("r1", "r2", "r3", "r4", "r5")
         _patch_triage(monkeypatch, plan, state)
 
-        long_report = (
-            "- hash: r1\n"
-            "  verdict: genuine\n"
-            "  verdict_reasoning: test.py line 3 uses an inconsistent naming convention.\n"
-            "  files_read: [test.py]\n"
-            "  recommendation: Rename to match the module convention\n"
-            "\n"
-            "- hash: r2\n"
-            "  verdict: genuine\n"
-            "  verdict_reasoning: test.py line 11 duplicates the helper below.\n"
-            "  files_read: [test.py]\n"
-            "  recommendation: Extract a shared helper\n"
-            "\n"
-            "- hash: r3\n"
-            "  verdict: false-positive\n"
-            "  verdict_reasoning: test.py line 19 already uses the constant.\n"
-            "  files_read: [test.py]\n"
-            "  recommendation: No action needed\n"
-            "\n"
-            "- hash: r4\n"
-            "  verdict: genuine\n"
-            "  verdict_reasoning: test.py line 27 hard-codes a value twice.\n"
-            "  files_read: [test.py]\n"
-            "  recommendation: Hoist the value to a constant\n"
-            "\n"
-            "- hash: r5\n"
-            "  verdict: false-positive\n"
-            "  verdict_reasoning: test.py line 35 is covered by the integration test.\n"
-            "  files_read: [test.py]\n"
-            "  recommendation: No action needed\n"
-        )
-        args = _fake_args(stage="observe", report=long_report)
+        args = _fake_args(stage="observe", report=FIVE_ISSUE_VERDICT_REPORT)
         triage_mod.cmd_plan_triage(args)
 
         out = capsys.readouterr().out

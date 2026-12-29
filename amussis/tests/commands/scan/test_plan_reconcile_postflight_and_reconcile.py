@@ -29,7 +29,10 @@ from amussis.engine.plan_state import PlanLoadStatus, load_plan, save_plan
 from amussis.tests.commands.scan.test_plan_reconcile import (
     _make_issue,
     _make_state,
+    _plan_start_scores,
     _runtime,
+    _stub_if_set,
+    _stub_plan_load,
 )
 
 
@@ -42,10 +45,7 @@ class TestClearPlanStartScoresIfQueueEmpty:
 
     def test_clears_and_copies_to_state(self, monkeypatch):
         plan = empty_plan()
-        plan["plan_start_scores"] = {
-            "strict": 80.0, "overall": 85.0,
-            "objective": 82.0, "verified": 78.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(80.0, 85.0, 82.0, 78.0)
         state = _make_state()
 
         monkeypatch.setattr(
@@ -59,12 +59,7 @@ class TestClearPlanStartScoresIfQueueEmpty:
 
     def test_preserves_communicate_score_sentinel_when_cycle_drains(self, monkeypatch):
         plan = empty_plan()
-        plan["plan_start_scores"] = {
-            "strict": 80.0,
-            "overall": 85.0,
-            "objective": 82.0,
-            "verified": 78.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(80.0, 85.0, 82.0, 78.0)
         plan["previous_plan_start_scores"] = {"strict": 70.0}
         plan["create_plan_resolved_this_cycle"] = True
         state = _make_state()
@@ -86,10 +81,7 @@ class TestClearPlanStartScoresIfQueueEmpty:
 
     def test_does_not_clear_when_queue_has_items(self, monkeypatch):
         plan = empty_plan()
-        plan["plan_start_scores"] = {
-            "strict": 80.0, "overall": 85.0,
-            "objective": 82.0, "verified": 78.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(80.0, 85.0, 82.0, 78.0)
         state = _make_state()
 
         monkeypatch.setattr(
@@ -110,10 +102,7 @@ class TestClearPlanStartScoresIfQueueEmpty:
         PHASE_TRANSITION (not FROZEN), so the cycle clears.
         """
         plan = empty_plan()
-        plan["plan_start_scores"] = {
-            "strict": 80.0, "overall": 85.0,
-            "objective": 82.0, "verified": 78.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(80.0, 85.0, 82.0, 78.0)
         state = _make_state()
 
         monkeypatch.setattr(
@@ -178,12 +167,7 @@ class TestRefreshPlanStartBaseline:
 
     def test_refresh_clears_only_scan_gate_waiver_and_preserves_sentinels(self):
         plan = empty_plan()
-        plan["plan_start_scores"] = {
-            "strict": 50.0,
-            "overall": 51.0,
-            "objective": 52.0,
-            "verified": 53.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(50.0, 51.0, 52.0, 53.0)
         plan["previous_plan_start_scores"] = {"strict": 40.0}
         plan["create_plan_resolved_this_cycle"] = True
         plan["scan_gate_skipped"] = True
@@ -216,12 +200,7 @@ class TestRefreshPlanStartBaseline:
         measurement, and persisting them was the zero-baseline corruption.
         """
         plan = empty_plan()
-        plan["plan_start_scores"] = {
-            "strict": 82.0,
-            "overall": 83.0,
-            "objective": 81.0,
-            "verified": 80.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(82.0, 83.0, 81.0, 80.0)
         state = _make_state(
             scanned=False, strict_score=0.0, overall_score=0.0
         )
@@ -234,6 +213,67 @@ class TestRefreshPlanStartBaseline:
 
 class TestReconcilePlanPostScan:
 
+    @staticmethod
+    def _stub_reconcile_io(
+        monkeypatch,
+        *,
+        plan: dict,
+        save_state=None,
+        progression_file: Path | None = None,
+        sync_plan_start_scores=None,
+        apply_plan_reconciliation=None,
+        sync_postflight_completion=None,
+        reconcile_plan=None,
+        display_reconcile=None,
+        emit_warning=None,
+        queue_breakdown=None,
+    ) -> None:
+        """Stub the post-scan reconcile I/O seams a test needs."""
+        _stub_plan_load(monkeypatch, plan)
+        monkeypatch.setattr(
+            post_scan_mod,
+            "save_state",
+            save_state or (lambda state, _path=None, **_kwargs: None),
+        )
+        _stub_if_set(
+            monkeypatch,
+            "amussis.engine._state.progression_io",
+            "progression_path",
+            None if progression_file is None else (lambda: progression_file),
+        )
+        _stub_if_set(
+            monkeypatch,
+            reconcile_mod,
+            "_sync_plan_start_scores_and_log",
+            sync_plan_start_scores,
+        )
+        _stub_if_set(
+            monkeypatch,
+            post_scan_mod,
+            "apply_plan_reconciliation",
+            apply_plan_reconciliation,
+        )
+        _stub_if_set(
+            monkeypatch,
+            reconcile_mod,
+            "_sync_postflight_scan_completion_and_log",
+            sync_postflight_completion,
+        )
+        _stub_if_set(monkeypatch, post_scan_mod, "reconcile_plan", reconcile_plan)
+        _stub_if_set(
+            monkeypatch,
+            reconcile_mod,
+            "_display_reconcile_results",
+            display_reconcile,
+        )
+        _stub_if_set(monkeypatch, post_scan_mod, "emit_warning", emit_warning)
+        _stub_if_set(
+            monkeypatch,
+            "amussis.app.commands.helpers.queue_progress",
+            "plan_aware_queue_breakdown",
+            queue_breakdown,
+        )
+
     def test_saves_when_superseded_issues_detected(self, monkeypatch):
         plan = empty_plan()
         plan["queue_order"] = ["issue-1", "issue-2"]
@@ -243,11 +283,7 @@ class TestReconcilePlanPostScan:
         })
 
         saved: list[dict] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: saved.append(state["plan"]))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
@@ -264,11 +300,7 @@ class TestReconcilePlanPostScan:
         state = _make_state()
 
         saved: list[dict] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: saved.append(state["plan"]))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
@@ -290,11 +322,7 @@ class TestReconcilePlanPostScan:
             "issue-1": _make_issue(status="resolved"),
         })
 
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state",
                             lambda state, _path=None, **_kwargs: (_ for _ in ()).throw(OSError("disk full")))
 
@@ -318,11 +346,7 @@ class TestReconcilePlanPostScan:
         }
         state = _make_state(issues={"issue-1": _make_issue(status="open")})
 
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(
             post_scan_mod, "save_state",
             lambda state, _path=None, **_kwargs: (_ for _ in ()).throw(OSError("disk full")),
@@ -352,11 +376,7 @@ class TestReconcilePlanPostScan:
         }
         state = _make_state(issues={"issue-1": _make_issue(status="open")})
 
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: None)
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
@@ -371,11 +391,7 @@ class TestReconcilePlanPostScan:
         )
 
         saved: list[dict] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: saved.append(state["plan"]))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
@@ -387,12 +403,7 @@ class TestReconcilePlanPostScan:
     def test_force_rescan_marks_postflight_scan_complete(self, monkeypatch):
         plan = empty_plan()
         plan["queue_order"] = ["workflow::run-scan"]
-        plan["plan_start_scores"] = {
-            "strict": 50.0,
-            "overall": 51.0,
-            "objective": 52.0,
-            "verified": 53.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(50.0, 51.0, 52.0, 53.0)
         plan["scan_count_at_plan_start"] = 2
         state = _make_state(
             strict_score=86.4,
@@ -403,11 +414,7 @@ class TestReconcilePlanPostScan:
         )
 
         saved: list[dict] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: saved.append(state["plan"]))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state, force_rescan=True))
@@ -425,12 +432,7 @@ class TestReconcilePlanPostScan:
     def test_force_rescan_carries_forward_subjective_review_marker(self, monkeypatch):
         plan = empty_plan()
         plan["queue_order"] = ["workflow::run-scan"]
-        plan["plan_start_scores"] = {
-            "strict": 50.0,
-            "overall": 51.0,
-            "objective": 52.0,
-            "verified": 53.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(50.0, 51.0, 52.0, 53.0)
         plan["refresh_state"] = {
             "lifecycle_phase": "plan",
             "postflight_scan_completed_at_scan_count": 5,
@@ -445,11 +447,7 @@ class TestReconcilePlanPostScan:
         )
 
         saved: list[dict] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: saved.append(state["plan"]))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state, force_rescan=True))
@@ -463,12 +461,7 @@ class TestReconcilePlanPostScan:
     ):
         plan = empty_plan()
         plan["queue_order"] = ["workflow::run-scan"]
-        plan["plan_start_scores"] = {
-            "strict": 50.0,
-            "overall": 51.0,
-            "objective": 52.0,
-            "verified": 53.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(50.0, 51.0, 52.0, 53.0)
         plan["refresh_state"] = {
             "lifecycle_phase": "execute",
             "postflight_scan_completed_at_scan_count": 5,
@@ -483,11 +476,7 @@ class TestReconcilePlanPostScan:
         )
 
         saved: list[dict] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: saved.append(state["plan"]))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state, force_rescan=True))
@@ -499,12 +488,7 @@ class TestReconcilePlanPostScan:
     def test_force_rescan_with_objective_backlog_injects_stale_reviews(self, monkeypatch):
         plan = empty_plan()
         plan["queue_order"] = ["workflow::run-scan"]
-        plan["plan_start_scores"] = {
-            "strict": 70.0,
-            "overall": 71.0,
-            "objective": 72.0,
-            "verified": 69.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(70.0, 71.0, 72.0, 69.0)
         plan["refresh_state"] = {"postflight_scan_completed_at_scan_count": 5}
         plan["subjective_defer_meta"] = {
             "deferred_review_ids": ["subjective::design_coherence"],
@@ -547,11 +531,7 @@ class TestReconcilePlanPostScan:
         }
 
         saved: list[dict] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: saved.append(state["plan"]))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state, force_rescan=True))
@@ -584,11 +564,7 @@ class TestReconcilePlanPostScan:
         })
 
         saved: list[dict] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: saved.append(state["plan"]))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
@@ -610,11 +586,7 @@ class TestReconcilePlanPostScan:
         state = _make_state(issues={})
 
         saved: list[dict] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: saved.append(state["plan"]))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
@@ -635,11 +607,7 @@ class TestReconcilePlanPostScan:
         )
 
         saved: list[dict] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: saved.append(state["plan"]))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
@@ -717,11 +685,7 @@ class TestReconcilePlanPostScan:
         state = _make_state(issues={})
 
         saved: list[dict] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: saved.append(state["plan"]))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
@@ -744,11 +708,7 @@ class TestReconcilePlanPostScan:
         })
 
         saved: list[dict] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: saved.append(state["plan"]))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
@@ -772,11 +732,7 @@ class TestReconcilePlanPostScan:
         state = _make_state(issues={"issue-1": _make_issue(status="resolved")})
 
         warnings: list[str] = []
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
+        _stub_plan_load(monkeypatch, plan)
         monkeypatch.setattr(
             post_scan_mod,
             "save_state",
@@ -801,43 +757,23 @@ class TestReconcilePlanPostScan:
         plan = empty_plan()
         state = _make_state()
 
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
-        monkeypatch.setattr(
-            post_scan_mod,
-            "save_state",
-            lambda state, _path=None, **_kwargs: (_ for _ in ()).throw(ValueError("invalid plan")),
-        )
-        monkeypatch.setattr(
-            reconcile_mod, "_sync_plan_start_scores_and_log", lambda *_a, **_k: True
-        )
-        monkeypatch.setattr(
-            post_scan_mod, "apply_plan_reconciliation", lambda **_k: (False, 0)
-        )
-        monkeypatch.setattr(
-            reconcile_mod,
-            "_sync_postflight_scan_completion_and_log",
-            lambda *_a, **_k: True,
-        )
-        monkeypatch.setattr(
-            post_scan_mod,
-            "reconcile_plan",
-            lambda *_a, **_k: reconcile_mod.ReconcileResult(),
-        )
-        monkeypatch.setattr(
-            reconcile_mod,
-            "_display_reconcile_results",
-            lambda *_a, **_k: (_ for _ in ()).throw(
-                AssertionError("display must be gated on the save")
-            ),
-        )
-        monkeypatch.setattr(post_scan_mod, "emit_warning", lambda *_a, **_k: None)
-        monkeypatch.setattr(
-            "amussis.engine._state.progression_io.progression_path",
-            lambda: progression_file,
+        def _raise_save_failure(_state, _path=None, **_kwargs):
+            raise ValueError("invalid plan")
+
+        def _forbid_display(*_a, **_k):
+            raise AssertionError("display must be gated on the save")
+
+        self._stub_reconcile_io(
+            monkeypatch,
+            plan=plan,
+            save_state=_raise_save_failure,
+            progression_file=progression_file,
+            sync_plan_start_scores=lambda *_a, **_k: True,
+            apply_plan_reconciliation=lambda **_k: (False, 0),
+            sync_postflight_completion=lambda *_a, **_k: True,
+            reconcile_plan=lambda *_a, **_k: reconcile_mod.ReconcileResult(),
+            display_reconcile=_forbid_display,
+            emit_warning=lambda *_a, **_k: None,
         )
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
@@ -852,31 +788,17 @@ class TestReconcilePlanPostScan:
         plan = empty_plan()
         state = _make_state(scan_count=7)
 
-        monkeypatch.setattr(
-            post_scan_mod,
-            "resolve_plan_load_status",
-            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
-        )
-        monkeypatch.setattr(post_scan_mod, "save_state", lambda state, _path=None, **_kwargs: None)
-        monkeypatch.setattr(
-            reconcile_mod, "_sync_plan_start_scores_and_log", lambda *_a, **_k: False
-        )
-        monkeypatch.setattr(
-            post_scan_mod, "apply_plan_reconciliation", lambda **_k: (False, 0)
-        )
-        monkeypatch.setattr(
-            "amussis.app.commands.helpers.queue_progress.plan_aware_queue_breakdown",
-            lambda s, p: QueueBreakdown(queue_total=2, subjective=2),
-        )
-        monkeypatch.setattr(
-            "amussis.engine._state.progression_io.progression_path",
-            lambda: progression_file,
+        self._stub_reconcile_io(
+            monkeypatch,
+            plan=plan,
+            progression_file=progression_file,
+            sync_plan_start_scores=lambda *_a, **_k: False,
+            apply_plan_reconciliation=lambda **_k: (False, 0),
+            queue_breakdown=lambda s, p: QueueBreakdown(queue_total=2, subjective=2),
         )
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
 
-        events = load_progression(progression_file)
-        assert any(e["event_type"] == "postflight_scan_completed" for e in events)
         events = load_progression(progression_file)
         assert any(e["event_type"] == "postflight_scan_completed" for e in events)
 
@@ -1223,12 +1145,7 @@ class TestBoundaryDeferral:
     ):
         plan = empty_plan()
         plan["queue_order"] = ["orphaned::mod.py::gone"]
-        plan["plan_start_scores"] = {
-            "strict": 70.0,
-            "overall": 75.0,
-            "objective": 72.0,
-            "verified": 68.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(70.0, 75.0, 72.0, 68.0)
         self._write_plan(tmp_path, plan)
         state = _assessed_state()
         state["work_items"] = {}
@@ -1249,12 +1166,7 @@ class TestBoundaryDeferral:
         """The promoted marker speaks folded dialect, never the raw count."""
         plan = empty_plan()
         plan["queue_order"] = ["workflow::run-scan"]
-        plan["plan_start_scores"] = {
-            "strict": 50.0,
-            "overall": 51.0,
-            "objective": 52.0,
-            "verified": 53.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(50.0, 51.0, 52.0, 53.0)
         plan["refresh_state"] = {
             "lifecycle_phase": "plan",
             "postflight_scan_completed_at_scan_count": 5,
@@ -1373,12 +1285,7 @@ class TestBoundaryDeferral:
         """
         plan = empty_plan()
         plan["queue_order"] = []
-        plan["plan_start_scores"] = {
-            "strict": 70.0,
-            "overall": 75.0,
-            "objective": 72.0,
-            "verified": 68.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(70.0, 75.0, 72.0, 68.0)
         plan["skipped"] = {
             "issue-1": {
                 "issue_id": "issue-1",
@@ -1495,12 +1402,7 @@ class TestBoundaryDeferral:
         """
         plan = empty_plan()
         plan["queue_order"] = []
-        plan["plan_start_scores"] = {
-            "strict": 70.0,
-            "overall": 75.0,
-            "objective": 72.0,
-            "verified": 68.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(70.0, 75.0, 72.0, 68.0)
         plan["skipped"] = {
             "issue-1": {
                 "issue_id": "issue-1",
@@ -1617,12 +1519,7 @@ class TestBoundaryDeferral:
         """
         plan = empty_plan()
         plan["queue_order"] = []
-        plan["plan_start_scores"] = {
-            "strict": 70.0,
-            "overall": 75.0,
-            "objective": 72.0,
-            "verified": 68.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(70.0, 75.0, 72.0, 68.0)
         plan["skipped"] = {
             "issue-1": {
                 "issue_id": "issue-1",
@@ -1805,12 +1702,7 @@ class TestBoundaryDeferral:
         )
         plan = empty_plan()
         plan["queue_order"] = []
-        plan["plan_start_scores"] = {
-            "strict": 70.0,
-            "overall": 75.0,
-            "objective": 72.0,
-            "verified": 68.0,
-        }
+        plan["plan_start_scores"] = _plan_start_scores(70.0, 75.0, 72.0, 68.0)
         plan["skipped"] = {
             issue["id"]: {
                 "issue_id": issue["id"],
@@ -2211,12 +2103,7 @@ def _assessed_state() -> dict:
 def _plan_with_work() -> dict:
     plan = empty_plan()
     plan["queue_order"] = ["orphaned::mod.py::helper"]
-    plan["plan_start_scores"] = {
-        "strict": 70.0,
-        "overall": 75.0,
-        "objective": 72.0,
-        "verified": 68.0,
-    }
+    plan["plan_start_scores"] = _plan_start_scores(70.0, 75.0, 72.0, 68.0)
     return plan
 
 

@@ -35,6 +35,15 @@ _RULE_WIDTH = scale(1)
 
 
 @dataclass(frozen=True)
+class _RightAlignedText:
+    right_x: int
+    y: int
+    text: str
+    font: object
+    fill: object
+
+
+@dataclass(frozen=True)
 class _DimensionRowLayout:
     score: float | None
     strict: float | None
@@ -174,12 +183,17 @@ def layout_dimension_tables(
     return tables, max(table.height for table in tables)
 
 
-def _right_aligned_text(draw, right_x: int, y: int, text: str, font, fill) -> None:
-    width = draw.textlength(text, font=font)
-    draw.text((int(round(right_x - width)), y), text, font=font, fill=fill)
+def _right_aligned_text(draw, label: _RightAlignedText) -> None:
+    width = draw.textlength(label.text, font=label.font)
+    draw.text(
+        (int(round(label.right_x - width)), label.y),
+        label.text,
+        font=label.font,
+        fill=label.fill,
+    )
 
 
-def _draw_dimension_table(draw, table: _DimensionTableLayout, y: int, fonts) -> None:
+def _draw_table_header(draw, table: _DimensionTableLayout, y: int, fonts) -> int:
     header_y = y + scale(4)
     draw.text(
         (table.name_x, header_y),
@@ -193,7 +207,12 @@ def _draw_dimension_table(draw, table: _DimensionTableLayout, y: int, fonts) -> 
         ("Strict", table.strict_right),
         ("Verified", table.verified_right),
     ):
-        _right_aligned_text(draw, right, header_y, label, fonts["table_head"], MUTED)
+        _right_aligned_text(
+            draw,
+            _RightAlignedText(
+                right, header_y, label, fonts["table_head"], MUTED
+            ),
+        )
 
     header_rule_y = y + _TABLE_HEADER_HEIGHT
     draw.line(
@@ -201,41 +220,66 @@ def _draw_dimension_table(draw, table: _DimensionTableLayout, y: int, fonts) -> 
         fill=SURFACE_BORDER,
         width=_RULE_WIDTH,
     )
+    return header_rule_y + _TABLE_HEADER_RULE_GAP
 
-    row_y = header_rule_y + _TABLE_HEADER_RULE_GAP
-    for index, row in enumerate(table.rows):
-        row_bottom = row_y + row.height
-        if row.lines:
-            first_bbox = text_bbox(draw, (0, 0), row.lines[0], fonts["row"])
-            first_height = first_bbox[3] - first_bbox[1]
-            row_line_height = line_step(fonts["row"], _ROW_LEADING_PAD)
-            visual_height = (len(row.lines) - 1) * row_line_height + first_height
-            text_y = row_y + (row.height - visual_height) // 2 - first_bbox[1]
-            for line in row.lines:
-                draw.text((table.name_x, text_y), line, font=fonts["row"], fill=INK)
-                text_y += row_line_height
 
-        for text, right, is_na in (
-            (row.checks_text, table.checks_right, row.checks_text == "n/a"),
-            (_score_cell(row.score), table.overall_right, row.score is None),
-            (_score_cell(row.strict), table.strict_right, row.strict is None),
-            (
-                _score_cell(row.verified),
-                table.verified_right,
-                row.verified is None,
-            ),
-        ):
-            bbox = text_bbox(draw, (0, 0), text, fonts["number"])
-            text_height = bbox[3] - bbox[1]
-            number_y = row_y + (row.height - text_height) // 2 - bbox[1]
-            _right_aligned_text(
-                draw,
+def _draw_row_name_lines(
+    draw,
+    table: _DimensionTableLayout,
+    row: _DimensionRowLayout,
+    row_y: int,
+    fonts,
+) -> None:
+    if not row.lines:
+        return
+    first_bbox = text_bbox(draw, (0, 0), row.lines[0], fonts["row"])
+    first_height = first_bbox[3] - first_bbox[1]
+    row_line_height = line_step(fonts["row"], _ROW_LEADING_PAD)
+    visual_height = (len(row.lines) - 1) * row_line_height + first_height
+    text_y = row_y + (row.height - visual_height) // 2 - first_bbox[1]
+    for line in row.lines:
+        draw.text((table.name_x, text_y), line, font=fonts["row"], fill=INK)
+        text_y += row_line_height
+
+
+def _draw_row_cells(
+    draw,
+    table: _DimensionTableLayout,
+    row: _DimensionRowLayout,
+    row_y: int,
+    fonts,
+) -> None:
+    for text, right, is_na in (
+        (row.checks_text, table.checks_right, row.checks_text == "n/a"),
+        (_score_cell(row.score), table.overall_right, row.score is None),
+        (_score_cell(row.strict), table.strict_right, row.strict is None),
+        (
+            _score_cell(row.verified),
+            table.verified_right,
+            row.verified is None,
+        ),
+    ):
+        bbox = text_bbox(draw, (0, 0), text, fonts["number"])
+        text_height = bbox[3] - bbox[1]
+        number_y = row_y + (row.height - text_height) // 2 - bbox[1]
+        _right_aligned_text(
+            draw,
+            _RightAlignedText(
                 right,
                 number_y,
                 text,
                 fonts["number"],
                 MUTED if is_na else INK,
-            )
+            ),
+        )
+
+
+def _draw_dimension_table(draw, table: _DimensionTableLayout, y: int, fonts) -> None:
+    row_y = _draw_table_header(draw, table, y, fonts)
+    for index, row in enumerate(table.rows):
+        row_bottom = row_y + row.height
+        _draw_row_name_lines(draw, table, row, row_y, fonts)
+        _draw_row_cells(draw, table, row, row_y, fonts)
         if index < len(table.rows) - 1:
             draw.line(
                 (

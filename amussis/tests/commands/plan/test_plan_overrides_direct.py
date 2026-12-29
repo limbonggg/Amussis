@@ -27,6 +27,29 @@ from amussis.base.exception_sets import (
     PlanGateBlockedError,
     UsageError,
 )
+from amussis.tests.commands.plan._plan_command_helpers import (
+    assert_refusal_wrote_nothing,
+    patch_backlog_command,
+    patch_cluster_skip_command,
+    patch_plan_skip_command,
+    patch_reopen_command,
+    patch_unskip_command,
+    patch_unskip_without_reconcile,
+    resolve_namespace,
+    seed_open_review_state,
+    skip_namespace,
+    unskip_namespace,
+)
+from amussis.tests.commands.plan._plan_workflow_helpers import (
+    patch_workflow_absent_sibling_reconcile,
+    patch_workflow_closed_queue_reconcile,
+    patch_workflow_creation_reconcile,
+    patch_workflow_plan_refusal,
+    patch_workflow_plan_refusal_string_calls,
+    patch_workflow_resolution,
+    run_resolved_workflow_case,
+    workflow_resolve_args,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -430,36 +453,14 @@ def test_override_resolve_cmd_handles_synthetic_only_resolution(
     plan = {"queue_order": ["triage::observe"], "clusters": {}}
     calls: list[tuple[str, list[str]]] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
+    patch_workflow_resolution(
+        monkeypatch,
+        plan,
+        calls,
+        auto_complete_messages=["step complete"],
     )
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "auto_complete_steps",
-        lambda _plan: ["step complete"],
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
 
-    args = argparse.Namespace(
-        patterns=["triage::observe"],
-        attest=None,
-        note=None,
-        confirm=False,
-        force_resolve=False,
-        state=None,
-        lang=None,
-        path=".",
-        exclude=None,
-    )
+    args = resolve_namespace(["triage::observe"])
     override_resolve_cmd_mod.cmd_plan_resolve(args)
     out = capsys.readouterr().out
     assert "Resolved: triage::observe" in out
@@ -473,36 +474,15 @@ def test_cmd_plan_resolve_refuses_unknown_workflow_synthetic(
     plan = {"queue_order": ["triage::observe"], "clusters": {}}
     calls: list[tuple[str, list[str]]] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
+    patch_workflow_plan_refusal(
+        monkeypatch,
+        plan,
+        calls,
+        blocked_triage=True,
+        auto_complete_messages=["step complete"],
     )
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "auto_complete_steps",
-        lambda _plan: ["step complete"],
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
 
-    args = argparse.Namespace(
-        patterns=["workflow::bogus"],
-        attest=None,
-        note=None,
-        confirm=False,
-        force_resolve=False,
-        state=None,
-        lang=None,
-        path=".",
-        exclude=None,
-    )
+    args = resolve_namespace(["workflow::bogus"])
     with pytest.raises(UsageError, match="workflow::bogus") as excinfo:
         override_resolve_cmd_mod.cmd_plan_resolve(args)
 
@@ -522,22 +502,9 @@ def test_resolve_workflow_patterns_refuses_every_unknown_synthetic_prefix(
     plan = {"queue_order": [], "clusters": {}}
     calls: list[tuple[str, list[str]]] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
+    patch_workflow_plan_refusal(monkeypatch, plan, calls)
 
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
+    args = workflow_resolve_args()
     with pytest.raises(UsageError, match=bogus_id):
         resolve_workflow_mod.resolve_workflow_patterns(
             args,
@@ -561,23 +528,9 @@ def test_resolve_workflow_patterns_refuses_mixed_batch_atomically(
     }
     calls: list[tuple[str, list[str]]] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
+    patch_workflow_plan_refusal(monkeypatch, plan, calls, blocked_triage=True)
 
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
+    args = workflow_resolve_args()
     with pytest.raises(UsageError, match="workflow::bogus"):
         resolve_workflow_mod.resolve_workflow_patterns(
             args,
@@ -604,43 +557,14 @@ def test_resolve_workflow_patterns_resolves_skipped_only_synthetic(
         "clusters": {},
         "refresh_state": {"postflight_scan_completed_at_scan_count": 0},
     }
-    calls: list[tuple[str, list[str]]] = []
-
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
+    outcome, calls = run_resolved_workflow_case(
+        monkeypatch,
+        plan,
+        issue_id="workflow::run-scan",
+        capsys=capsys,
     )
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "auto_complete_steps",
-        lambda _plan: [],
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
-    )
-
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
-    outcome = resolve_workflow_mod.resolve_workflow_patterns(
-        args,
-        synthetic_ids=["workflow::run-scan"],
-        real_patterns=[],
-        note=None,
-    )
-
     assert outcome.status == "handled"
     assert ("purge", ["workflow::run-scan"]) in calls
-    assert "Resolved: workflow::run-scan" in capsys.readouterr().out
 
 
 def test_resolve_workflow_patterns_resolves_promoted_only_synthetic(
@@ -655,40 +579,9 @@ def test_resolve_workflow_patterns_resolves_promoted_only_synthetic(
         "clusters": {},
         "refresh_state": {"postflight_scan_completed_at_scan_count": 0},
     }
-    calls: list[tuple[str, list[str]]] = []
-
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
+    outcome, calls = run_resolved_workflow_case(
+        monkeypatch, plan, issue_id="workflow::run-scan"
     )
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "auto_complete_steps",
-        lambda _plan: [],
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
-    )
-
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
-    outcome = resolve_workflow_mod.resolve_workflow_patterns(
-        args,
-        synthetic_ids=["workflow::run-scan"],
-        real_patterns=[],
-        note=None,
-    )
-
     assert outcome.status == "handled"
     assert ("purge", ["workflow::run-scan"]) in calls
 
@@ -703,40 +596,9 @@ def test_resolve_workflow_patterns_resolves_cluster_member_synthetic(
         "clusters": {"c0": {"issue_ids": ["workflow::run-scan"]}},
         "refresh_state": {"postflight_scan_completed_at_scan_count": 0},
     }
-    calls: list[tuple[str, list[str]]] = []
-
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
+    outcome, calls = run_resolved_workflow_case(
+        monkeypatch, plan, issue_id="workflow::run-scan"
     )
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "auto_complete_steps",
-        lambda _plan: [],
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
-    )
-
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
-    outcome = resolve_workflow_mod.resolve_workflow_patterns(
-        args,
-        synthetic_ids=["workflow::run-scan"],
-        real_patterns=[],
-        note=None,
-    )
-
     assert outcome.status == "handled"
     assert ("purge", ["workflow::run-scan"]) in calls
 
@@ -754,35 +616,17 @@ def test_cmd_plan_resolve_refuses_mixed_real_and_synthetic_batch(
     calls: list[tuple[str, list[str]]] = []
     resolve_calls: list[argparse.Namespace] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
+    patch_workflow_plan_refusal(monkeypatch, plan, calls, blocked_triage=True)
     monkeypatch.setattr(
         override_resolve_cmd_mod,
         "cmd_resolve",
         lambda resolve_args: resolve_calls.append(resolve_args),
     )
 
-    args = argparse.Namespace(
-        patterns=["workflow::run-scan", "unused::a", "workflow::bogus"],
+    args = resolve_namespace(
+        ["workflow::run-scan", "unused::a", "workflow::bogus"],
         attest="I have actually completed the fixes and am not gaming the score.",
         note="Verified each finding against the code and applied the fixes.",
-        confirm=False,
-        force_resolve=False,
-        state=None,
-        lang=None,
-        path=".",
-        exclude=None,
     )
     with pytest.raises(UsageError, match="workflow::bogus"):
         override_resolve_cmd_mod.cmd_plan_resolve(args)
@@ -807,43 +651,14 @@ def test_resolve_workflow_patterns_resolves_recorded_unconfirmed_triage_stage(
             }
         },
     }
-    calls: list[tuple[str, list[str]]] = []
-
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
+    outcome, calls = run_resolved_workflow_case(
+        monkeypatch,
+        plan,
+        issue_id="triage::observe",
+        capsys=capsys,
     )
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "auto_complete_steps",
-        lambda _plan: [],
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
-    )
-
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
-    outcome = resolve_workflow_mod.resolve_workflow_patterns(
-        args,
-        synthetic_ids=["triage::observe"],
-        real_patterns=[],
-        note=None,
-    )
-
     assert outcome.status == "handled"
     assert ("purge", ["triage::observe"]) in calls
-    assert "Resolved: triage::observe" in capsys.readouterr().out
 
 
 def test_resolve_workflow_patterns_refusal_leaves_drained_plan_untouched(
@@ -860,63 +675,9 @@ def test_resolve_workflow_patterns_refusal_leaves_drained_plan_untouched(
     snapshot = copy.deepcopy(plan)
     calls: list[str] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda *_a, **_k: calls.append("purge"),
-    )
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "auto_complete_steps",
-        lambda *_a, **_k: calls.append("steps") or [],
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append("log"),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "save_plan",
-        lambda *_a, **_k: calls.append("save"),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "queue_boundary_ready",
-        lambda *_a, **_k: calls.append("boundary_ready") or True,
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod, "state_path", lambda _args: Path("state.json")
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod.state_mod,
-        "load_state",
-        lambda _path: calls.append("load_state") or {},
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "has_open_review_issues",
-        lambda *_a, **_k: calls.append("open_review") or False,
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "reconcile_plan",
-        lambda *_a, **_k: calls.append("reconcile"),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "maybe_append_execution_drain",
-        lambda *_a, **_k: calls.append("drain"),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "maybe_append_entered_planning",
-        lambda *_a, **_k: calls.append("planning"),
-    )
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
+    patch_workflow_plan_refusal_string_calls(monkeypatch, plan, calls)
+
+    args = workflow_resolve_args()
     with pytest.raises(UsageError, match="workflow::bogus"):
         resolve_workflow_mod.resolve_workflow_patterns(
             args,
@@ -949,29 +710,15 @@ def test_resolve_workflow_patterns_expands_glob_synthetic_pattern(
     }
     calls: list[tuple[str, list[str]]] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
-    )
-    monkeypatch.setattr(
-        workflow_resolution_mod, "auto_complete_steps", lambda _plan: []
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
+    patch_workflow_plan_refusal(
+        monkeypatch,
+        plan,
+        calls,
+        blocked_triage=True,
+        queue_boundary_ready=False,
     )
 
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
+    args = workflow_resolve_args()
     resolve_workflow_mod.resolve_workflow_patterns(
         args,
         synthetic_ids=["workflow::*"],
@@ -1001,37 +748,15 @@ def test_cmd_plan_resolve_expands_synthetic_glob(
     }
     calls: list[tuple[str, list[str]]] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
-    )
-    monkeypatch.setattr(
-        workflow_resolution_mod, "auto_complete_steps", lambda _plan: []
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
+    patch_workflow_plan_refusal(
+        monkeypatch,
+        plan,
+        calls,
+        blocked_triage=True,
+        queue_boundary_ready=False,
     )
 
-    args = argparse.Namespace(
-        patterns=["workflow::*"],
-        attest=None,
-        note=None,
-        confirm=False,
-        force_resolve=False,
-        state=None,
-        lang=None,
-        path=".",
-        exclude=None,
-    )
+    args = resolve_namespace(["workflow::*"])
     override_resolve_cmd_mod.cmd_plan_resolve(args)
 
     assert ("purge", ["workflow::communicate-score", "workflow::import-scores"]) in calls
@@ -1047,22 +772,9 @@ def test_resolve_workflow_patterns_refuses_glob_matching_nothing(
     plan = {"queue_order": ["workflow::communicate-score"], "clusters": {}}
     calls: list[tuple[str, list[str]]] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
+    patch_workflow_plan_refusal(monkeypatch, plan, calls)
 
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
+    args = workflow_resolve_args()
     with pytest.raises(UsageError, match=r"workflow::bogus\*") as excinfo:
         resolve_workflow_patterns = resolve_workflow_mod.resolve_workflow_patterns
         resolve_workflow_patterns(
@@ -1085,30 +797,9 @@ def test_cmd_plan_resolve_glob_matching_nothing_refuses_on_stderr_only(
     plan = {"queue_order": ["workflow::communicate-score"], "clusters": {}}
     calls: list[tuple[str, list[str]]] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
+    patch_workflow_plan_refusal(monkeypatch, plan, calls)
 
-    args = argparse.Namespace(
-        patterns=["workflow::bogus*"],
-        attest=None,
-        note=None,
-        confirm=False,
-        force_resolve=False,
-        state=None,
-        lang=None,
-        path=".",
-        exclude=None,
-    )
+    args = resolve_namespace(["workflow::bogus*"])
     with pytest.raises(UsageError, match=r"workflow::bogus\*") as excinfo:
         override_resolve_cmd_mod.cmd_plan_resolve(args)
 
@@ -1128,29 +819,15 @@ def test_resolve_workflow_patterns_glob_and_literal_dedupe_first_seen(
     }
     calls: list[tuple[str, list[str]]] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
-    )
-    monkeypatch.setattr(
-        workflow_resolution_mod, "auto_complete_steps", lambda _plan: []
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
+    patch_workflow_plan_refusal(
+        monkeypatch,
+        plan,
+        calls,
+        blocked_triage=True,
+        queue_boundary_ready=False,
     )
 
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
+    args = workflow_resolve_args()
     resolve_workflow_mod.resolve_workflow_patterns(
         args,
         synthetic_ids=["workflow::communicate-score", "workflow::*"],
@@ -1266,11 +943,8 @@ def test_resolve_workflow_patterns_scan_gate_blocks_without_new_scan(
         lambda _plan, action, **kwargs: logs.append((action, kwargs)),
     )
 
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
     outcome = resolve_workflow_mod.resolve_workflow_patterns(
-        args,
+        workflow_resolve_args(),
         synthetic_ids=[WORKFLOW_SCORE_CHECKPOINT_ID],
         real_patterns=[],
         note=None,
@@ -1297,54 +971,7 @@ def test_resolve_workflow_patterns_reconciles_when_create_plan_drains_queue(
     state_data = {"scan_count": 10, "subjective_integrity": {"target_score": 96.0}}
     seen: list[object] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(
-        resolve_workflow_mod, "save_plan", lambda *_a, **_k: seen.append("save")
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod, "state_path", lambda _args: Path("state.json")
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod.state_mod,
-        "load_state",
-        lambda _path: state_data,
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "append_log_entry",
-        lambda *_a, **_k: None,
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: True
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "has_open_review_issues",
-        lambda *_a, **_k: True,
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "target_strict_for_state",
-        lambda state, config=None: seen.append(("target", state, config)) or 96.0,
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "reconcile_plan",
-        lambda _plan, _state, *, target_strict: seen.append(
-            (
-                "reconcile",
-                list(_plan.get("queue_order", [])),
-                target_strict,
-                _plan.get("refresh_state", {}).get("workflow_plan_just_resolved"),
-            )
-        )
-        or type(
-            "Result",
-            (),
-            {"lifecycle_phase_changed": False, "lifecycle_phase": "triage"},
-        )(),
-    )
+    patch_workflow_creation_reconcile(monkeypatch, plan, state_data, seen)
 
     args = argparse.Namespace(
         force_resolve=False,
@@ -1408,47 +1035,11 @@ def test_resolve_workflow_reconciles_when_remaining_queued_id_is_closed(
     }
     seen: list[object] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        resolve_workflow_mod, "state_path", lambda _args: tmp_path / "state.json"
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod.state_mod, "load_state", lambda _path: state_data
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod, "append_log_entry", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod, "has_open_review_issues", lambda *_a, **_k: True
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "target_strict_for_state",
-        lambda state, config=None: 96.0,
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "reconcile_plan",
-        lambda _plan, _state, *, target_strict, **_k: seen.append(
-            ("reconcile", list(_plan.get("queue_order", [])))
-        ),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "maybe_append_execution_drain",
-        lambda *_a, **_k: seen.append("drain"),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "maybe_append_entered_planning",
-        lambda *_a, **_k: seen.append("planning"),
+    patch_workflow_closed_queue_reconcile(
+        monkeypatch, plan, state_data, tmp_path / "state.json", seen
     )
 
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
+    args = workflow_resolve_args()
     outcome = resolve_workflow_mod.resolve_workflow_patterns(
         args,
         synthetic_ids=[resolve_workflow_mod.WORKFLOW_CREATE_PLAN_ID],
@@ -1481,32 +1072,11 @@ def test_resolve_workflow_holds_drain_for_absent_id_with_unreadable_sibling(
     state_data = {"scan_count": 10, "issues": {}}
     seen: list[object] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        resolve_workflow_mod, "state_path", lambda _args: tmp_path / "state.json"
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod.state_mod, "load_state", lambda _path: state_data
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod, "append_log_entry", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "reconcile_plan",
-        lambda *_a, **_k: seen.append("reconcile"),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "maybe_append_execution_drain",
-        lambda *_a, **_k: seen.append("drain"),
+    patch_workflow_absent_sibling_reconcile(
+        monkeypatch, plan, state_data, tmp_path / "state.json", seen
     )
 
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
+    args = workflow_resolve_args()
     outcome = resolve_workflow_mod.resolve_workflow_patterns(
         args,
         synthetic_ids=[resolve_workflow_mod.WORKFLOW_CREATE_PLAN_ID],
@@ -1737,11 +1307,14 @@ def test_plan_note_zero_match_leaves_state_and_plan_byte_identical(
             )
         )
 
-    assert excinfo.value.exit_code == EXIT_USAGE
-    assert capsys.readouterr().out == ""
-    assert state_file.read_bytes() == state_before
-    assert plan_file.read_bytes() == plan_before
-    assert not plan_file.with_suffix(".json.bak").exists()
+    assert_refusal_wrote_nothing(
+        excinfo,
+        capsys,
+        state_file=state_file,
+        plan_file=plan_file,
+        state_before=state_before,
+        plan_before=plan_before,
+    )
     assert not state_file.with_suffix(".json.bak").exists()
 
 
@@ -1786,11 +1359,14 @@ def test_plan_note_race_zero_match_refuses_without_writing(
             )
         )
 
-    assert excinfo.value.exit_code == EXIT_USAGE
-    assert capsys.readouterr().out == ""
-    assert state_file.read_bytes() == state_before
-    assert plan_file.read_bytes() == plan_before
-    assert not plan_file.with_suffix(".json.bak").exists()
+    assert_refusal_wrote_nothing(
+        excinfo,
+        capsys,
+        state_file=state_file,
+        plan_file=plan_file,
+        state_before=state_before,
+        plan_before=plan_before,
+    )
 
 
 def test_cmd_plan_reopen_zero_match_raises_usage_error(monkeypatch, capsys) -> None:
@@ -2303,12 +1879,13 @@ def test_override_skip_helpers_and_commands(monkeypatch, capsys) -> None:
         state={"last_scan": "2026-03-01T00:00:00+00:00", "scan_count": 2, "issues": {}},
         state_path=None,
     )
-    monkeypatch.setattr(override_skip_mod, "command_runtime", lambda _args: runtime)
-    monkeypatch.setattr(
-        override_skip_mod, "require_issue_inventory", lambda _state: True
-    )
-    monkeypatch.setattr(
-        override_skip_mod, "load_plan", lambda _plan_file=None: {"queue_order": []}
+    plan: dict = {"queue_order": []}
+    patch_plan_skip_command(
+        monkeypatch,
+        runtime=runtime,
+        plan=plan,
+        fresh_state={"issues": {}},
+        skip_items=lambda *_a, **_k: 0,
     )
     monkeypatch.setattr(
         override_skip_mod,
@@ -2317,44 +1894,19 @@ def test_override_skip_helpers_and_commands(monkeypatch, capsys) -> None:
     )
     with pytest.raises(CommandError):
         override_skip_mod.cmd_plan_skip(
-            argparse.Namespace(
-                patterns=["review::*"],
-                reason=None,
-                review_after=None,
-                permanent=False,
-                false_positive=False,
-                note=None,
-                attest=None,
-                confirm=False,
-            )
+            skip_namespace(["review::*"])
         )
 
     plan = {"queue_order": ["i1"], "skipped": {"i1": {"kind": "temporary"}}}
-    monkeypatch.setattr(override_skip_mod, "load_plan", lambda _plan_file=None: plan)
-    monkeypatch.setattr(
-        override_skip_mod,
-        "resolve_ids_from_patterns",
-        lambda *_a, **_k: ["i1"],
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "unskip_items",
-        lambda *_a, **_k: (1, ["i1"], []),
-    )
-    monkeypatch.setattr(
-        override_skip_mod.state_mod,
-        "resolve_issue_ids",
-        lambda _state, issue_ids, _status: issue_ids,
-    )
-    monkeypatch.setattr(override_skip_mod, "append_log_entry", lambda *_a, **_k: None)
     fresh_state = {"issues": {"i1": {"status": "wontfix"}}}
-    monkeypatch.setattr(
-        override_skip_mod,
-        "plan_state_transaction",
-        lambda fn, **_kwargs: fn(fresh_state, plan),
+    patch_unskip_without_reconcile(
+        monkeypatch,
+        runtime=runtime,
+        plan=plan,
+        fresh_state=fresh_state,
     )
 
-    override_skip_mod.cmd_plan_unskip(argparse.Namespace(patterns=["i1"], force=False))
+    override_skip_mod.cmd_plan_unskip(unskip_namespace(["i1"]))
     out = capsys.readouterr().out
     assert "Unskipped 1 item(s)" in out
 
@@ -2410,58 +1962,18 @@ def test_cmd_plan_skip_reconciles_with_fresh_state_after_invalidation(
     plan = {"queue_order": ["i1"]}
     seen: list[tuple[str, object]] = []
 
-    monkeypatch.setattr(override_skip_mod, "command_runtime", lambda _args: runtime)
-    monkeypatch.setattr(
-        override_skip_mod, "require_issue_inventory", lambda _state: True
+    patch_plan_skip_command(
+        monkeypatch,
+        runtime=runtime,
+        plan=plan,
+        fresh_state=fresh_state,
+        skip_items=lambda *_a, **_k: 1,
+        invalidate_postflight_scan=True,
+        seen=seen,
+        target_strict=91.0,
     )
-    monkeypatch.setattr(override_skip_mod, "load_plan", lambda _plan_file=None: plan)
-    monkeypatch.setattr(
-        override_skip_mod, "resolve_ids_from_patterns", lambda *_a, **_k: ["i1"]
-    )
-    monkeypatch.setattr(
-        override_skip_mod, "_apply_state_skip_resolution", lambda **_k: None
-    )
-    monkeypatch.setattr(override_skip_mod, "skip_items", lambda *_a, **_k: 1)
-    monkeypatch.setattr(override_skip_mod, "append_log_entry", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        override_skip_mod, "invalidate_postflight_scan", lambda *_a, **_k: True
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "target_strict_for_state",
-        lambda state, config=None: seen.append(("target", state, config)) or 91.0,
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "reconcile_plan",
-        lambda _plan, _state, *, target_strict: seen.append(
-            ("reconcile", _state, target_strict)
-        )
-        or type(
-            "Result",
-            (),
-            {"lifecycle_phase_changed": True, "lifecycle_phase": "execute"},
-        )(),
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "plan_state_transaction",
-        lambda fn, **_kwargs: fn(fresh_state, plan),
-    )
-    monkeypatch.setattr(override_skip_mod, "print_agent_guidance", lambda _msg: None)
 
-    override_skip_mod.cmd_plan_skip(
-        argparse.Namespace(
-            patterns=["i1"],
-            reason=None,
-            review_after=None,
-            permanent=False,
-            false_positive=False,
-            note=None,
-            attest=None,
-            confirm=False,
-        )
-    )
+    override_skip_mod.cmd_plan_skip(skip_namespace(["i1"]))
 
     assert ("target", fresh_state, {"target_strict_score": 55}) in seen
     assert ("reconcile", fresh_state, 91.0) in seen
@@ -2477,41 +1989,16 @@ def test_cmd_plan_skip_print_names_when_resurfacing_is_checked(
     fresh_state = {"scan_count": 2, "issues": {}}
     plan = {"queue_order": ["i1"]}
 
-    monkeypatch.setattr(override_skip_mod, "command_runtime", lambda _args: runtime)
-    monkeypatch.setattr(
-        override_skip_mod, "require_issue_inventory", lambda _state: True
+    patch_plan_skip_command(
+        monkeypatch,
+        runtime=runtime,
+        plan=plan,
+        fresh_state=fresh_state,
+        skip_items=lambda *_a, **_k: 1,
+        invalidate_postflight_scan=False,
     )
-    monkeypatch.setattr(override_skip_mod, "load_plan", lambda _plan_file=None: plan)
-    monkeypatch.setattr(
-        override_skip_mod, "resolve_ids_from_patterns", lambda *_a, **_k: ["i1"]
-    )
-    monkeypatch.setattr(
-        override_skip_mod, "_apply_state_skip_resolution", lambda **_k: None
-    )
-    monkeypatch.setattr(override_skip_mod, "skip_items", lambda *_a, **_k: 1)
-    monkeypatch.setattr(override_skip_mod, "append_log_entry", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        override_skip_mod, "invalidate_postflight_scan", lambda *_a, **_k: False
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "plan_state_transaction",
-        lambda fn, **_kwargs: fn(fresh_state, plan),
-    )
-    monkeypatch.setattr(override_skip_mod, "print_agent_guidance", lambda _msg: None)
 
-    override_skip_mod.cmd_plan_skip(
-        argparse.Namespace(
-            patterns=["i1"],
-            reason=None,
-            review_after=3,
-            permanent=False,
-            false_positive=False,
-            note=None,
-            attest=None,
-            confirm=False,
-        )
-    )
+    override_skip_mod.cmd_plan_skip(skip_namespace(["i1"], review_after=3))
 
     out = capsys.readouterr().out
     assert "Marked to re-surface at scan reconciliation" in out
@@ -2535,45 +2022,20 @@ def test_cmd_plan_skip_stamps_the_folded_lifecycle_count(monkeypatch) -> None:
     plan = {"queue_order": ["i1"]}
     stamps: list[object] = []
 
-    monkeypatch.setattr(override_skip_mod, "command_runtime", lambda _args: runtime)
-    monkeypatch.setattr(
-        override_skip_mod, "require_issue_inventory", lambda _state: True
-    )
-    monkeypatch.setattr(override_skip_mod, "load_plan", lambda _plan_file=None: plan)
-    monkeypatch.setattr(
-        override_skip_mod, "resolve_ids_from_patterns", lambda *_a, **_k: ["i1"]
-    )
-    monkeypatch.setattr(
-        override_skip_mod, "_apply_state_skip_resolution", lambda **_k: None
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "skip_items",
-        lambda *_a, **kwargs: stamps.append(kwargs.get("scan_count")) or 1,
-    )
-    monkeypatch.setattr(override_skip_mod, "append_log_entry", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        override_skip_mod, "invalidate_postflight_scan", lambda *_a, **_k: False
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "plan_state_transaction",
-        lambda fn, **_kwargs: fn(fresh_state, plan),
-    )
-    monkeypatch.setattr(override_skip_mod, "print_agent_guidance", lambda _msg: None)
+    def _record_scan_count(*_args: object, **kwargs: object) -> int:
+        stamps.append(kwargs.get("scan_count"))
+        return 1
 
-    override_skip_mod.cmd_plan_skip(
-        argparse.Namespace(
-            patterns=["i1"],
-            reason=None,
-            review_after=3,
-            permanent=False,
-            false_positive=False,
-            note=None,
-            attest=None,
-            confirm=False,
-        )
+    patch_plan_skip_command(
+        monkeypatch,
+        runtime=runtime,
+        plan=plan,
+        fresh_state=fresh_state,
+        skip_items=_record_scan_count,
+        invalidate_postflight_scan=False,
     )
+
+    override_skip_mod.cmd_plan_skip(skip_namespace(["i1"], review_after=3))
 
     assert stamps == [3]
 
@@ -2592,50 +2054,16 @@ def test_cmd_plan_unskip_reconciles_with_reopened_state(monkeypatch) -> None:
     plan = {"queue_order": ["i1"], "skipped": {"i1": {"kind": "temporary"}}}
     seen: list[tuple[str, object]] = []
 
-    monkeypatch.setattr(override_skip_mod, "command_runtime", lambda _args: runtime)
-    monkeypatch.setattr(
-        override_skip_mod, "require_issue_inventory", lambda _state: True
-    )
-    monkeypatch.setattr(override_skip_mod, "load_plan", lambda _plan_file=None: plan)
-    monkeypatch.setattr(
-        override_skip_mod, "resolve_ids_from_patterns", lambda *_a, **_k: ["i1"]
-    )
-    monkeypatch.setattr(
-        override_skip_mod, "unskip_items", lambda *_a, **_k: (1, ["i1"], [])
-    )
-    monkeypatch.setattr(override_skip_mod, "append_log_entry", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        override_skip_mod.state_mod,
-        "resolve_issue_ids",
-        lambda _state, issue_ids, _status: issue_ids,
-    )
-    monkeypatch.setattr(
-        override_skip_mod, "invalidate_postflight_scan", lambda *_a, **_k: True
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "target_strict_for_state",
-        lambda state, config=None: seen.append(("target", state, config)) or 92.0,
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "reconcile_plan",
-        lambda _plan, _state, *, target_strict: seen.append(
-            ("reconcile", _state, target_strict)
-        )
-        or type(
-            "Result",
-            (),
-            {"lifecycle_phase_changed": True, "lifecycle_phase": "execute"},
-        )(),
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "plan_state_transaction",
-        lambda fn, **_kwargs: fn(fresh_state, plan),
+    patch_unskip_command(
+        monkeypatch,
+        runtime=runtime,
+        plan=plan,
+        fresh_state=fresh_state,
+        seen=seen,
+        target_strict=92.0,
     )
 
-    override_skip_mod.cmd_plan_unskip(argparse.Namespace(patterns=["i1"], force=False))
+    override_skip_mod.cmd_plan_unskip(unskip_namespace(["i1"]))
 
     assert ("target", fresh_state, {"target_strict_score": 55}) in seen
     assert ("reconcile", fresh_state, 92.0) in seen
@@ -2655,45 +2083,13 @@ def test_cmd_plan_backlog_reconciles_after_invalidation(monkeypatch) -> None:
     plan = {"queue_order": ["i1"], "skipped": {"i1": {"kind": "temporary"}}}
     seen: list[tuple[str, object]] = []
 
-    monkeypatch.setattr(override_skip_mod, "command_runtime", lambda _args: runtime)
-    monkeypatch.setattr(
-        override_skip_mod, "require_issue_inventory", lambda _state: True
-    )
-    monkeypatch.setattr(override_skip_mod, "load_plan", lambda _plan_file=None: plan)
-    monkeypatch.setattr(
-        override_skip_mod, "resolve_ids_from_patterns", lambda *_a, **_k: ["i1"]
-    )
-    monkeypatch.setattr(override_skip_mod, "backlog_items", lambda *_a, **_k: ["i1"])
-    monkeypatch.setattr(
-        override_skip_mod.state_mod,
-        "resolve_issue_ids",
-        lambda _state, issue_ids, _status: issue_ids,
-    )
-    monkeypatch.setattr(override_skip_mod, "append_log_entry", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        override_skip_mod, "invalidate_postflight_scan", lambda *_a, **_k: True
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "target_strict_for_state",
-        lambda state, config=None: seen.append(("target", state, config)) or 93.0,
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "reconcile_plan",
-        lambda _plan, _state, *, target_strict: seen.append(
-            ("reconcile", _state, target_strict)
-        )
-        or type(
-            "Result",
-            (),
-            {"lifecycle_phase_changed": True, "lifecycle_phase": "execute"},
-        )(),
-    )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "plan_state_transaction",
-        lambda fn, **_kwargs: fn(state_data, plan),
+    patch_backlog_command(
+        monkeypatch,
+        runtime=runtime,
+        plan=plan,
+        fresh_state=state_data,
+        seen=seen,
+        target_strict=93.0,
     )
 
     override_skip_mod.cmd_plan_backlog(argparse.Namespace(patterns=["i1"]))
@@ -2707,45 +2103,14 @@ def test_cmd_plan_reopen_reconciles_after_invalidation(monkeypatch) -> None:
     plan = {"queue_order": [], "skipped": {}}
     seen: list[tuple[str, object]] = []
 
-    monkeypatch.setattr(
-        override_misc_mod, "state_path", lambda _args: Path("state.json")
-    )
-    monkeypatch.setattr(override_misc_mod, "load_state", lambda _path: state_data)
-    monkeypatch.setattr(
-        override_misc_mod, "_plan_file_for_state", lambda _path: Path("state.plan.json")
-    )
-    monkeypatch.setattr(override_misc_mod, "load_plan", lambda _path=None: plan)
-    monkeypatch.setattr(
-        override_misc_mod, "resolve_issues", lambda _state, _pattern, _status: ["i1"]
-    )
-    monkeypatch.setattr(
-        override_misc_mod, "purge_uncommitted_ids", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(override_misc_mod, "append_log_entry", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        override_misc_mod, "invalidate_postflight_scan", lambda *_a, **_k: True
-    )
-    monkeypatch.setattr(
-        override_misc_mod,
-        "target_strict_for_state",
-        lambda state, config=None: seen.append(("target", state, config)) or 94.0,
-    )
-    monkeypatch.setattr(
-        override_misc_mod,
-        "reconcile_plan",
-        lambda _plan, _state, *, target_strict: seen.append(
-            ("reconcile", _state, target_strict)
-        )
-        or type(
-            "Result",
-            (),
-            {"lifecycle_phase_changed": True, "lifecycle_phase": "execute"},
-        )(),
-    )
-    monkeypatch.setattr(
-        override_misc_mod,
-        "plan_state_transaction",
-        lambda fn, **_kwargs: fn(state_data, plan),
+    patch_reopen_command(
+        monkeypatch,
+        state_data=state_data,
+        plan=plan,
+        resolve_issues=lambda _state, _pattern, _status: ["i1"],
+        seen=seen,
+        target_strict=94.0,
+        invalidate_postflight_scan=True,
     )
 
     override_misc_mod.cmd_plan_reopen(argparse.Namespace(patterns=["i1"]))
@@ -2765,27 +2130,15 @@ def test_cmd_plan_reopen_keeps_protected_review_hold_out_of_queue(monkeypatch) -
         "epic_triage_meta": {"protected_review_issue_ids": ["held"]},
     }
 
-    monkeypatch.setattr(
-        override_misc_mod, "state_path", lambda _args: Path("state.json")
-    )
-    monkeypatch.setattr(override_misc_mod, "load_state", lambda _path: state_data)
-    monkeypatch.setattr(
-        override_misc_mod, "_plan_file_for_state", lambda _path: Path("plan.json")
-    )
-    monkeypatch.setattr(override_misc_mod, "load_plan", lambda _path=None: plan)
-    monkeypatch.setattr(
-        override_misc_mod,
-        "resolve_issues",
-        lambda state, _pattern, _status: state["work_items"]["held"].update(status="open") or ["held"],
-    )
-    monkeypatch.setattr(
-        override_misc_mod, "purge_uncommitted_ids", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(override_misc_mod, "append_log_entry", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        override_misc_mod,
-        "plan_state_transaction",
-        lambda fn, **_kwargs: fn(state_data, plan),
+    patch_reopen_command(
+        monkeypatch,
+        state_data=state_data,
+        plan=plan,
+        resolve_issues=lambda state, _pattern, _status: state["work_items"]["held"].update(
+            status="open"
+        )
+        or ["held"],
+        plan_file=Path("plan.json"),
     )
 
     override_misc_mod.cmd_plan_reopen(argparse.Namespace(patterns=["held"]))
@@ -2854,7 +2207,6 @@ def test_validate_skip_requirements_requires_substantive_attestation() -> None:
 @pytest.mark.parametrize("inventory_key", ["work_items", "issues"])
 @pytest.mark.parametrize("kind", ["temporary", "permanent", "false_positive"])
 def test_plan_skip_cluster_preserves_resolved_history(monkeypatch, inventory_key, kind):
-    import amussis.app.commands.helpers.patterns as patterns_mod
     inventory = {
         key: {"id": key, "status": status, "detector": "unused", "file": "src/example.cpp", "summary": key}
         for key, status in [("fixed-item", "fixed"), ("auto-item", "auto_resolved"),
@@ -2863,25 +2215,9 @@ def test_plan_skip_cluster_preserves_resolved_history(monkeypatch, inventory_key
     state = {inventory_key: inventory, "scan_count": 2}
     members = [*inventory, "synthetic-plan-item"]
     plan = {"queue_order": members[:], "clusters": {"mixed-cluster": {"issue_ids": members[:]}}}
-    monkeypatch.setattr(override_skip_mod, "command_runtime", lambda _: SimpleNamespace(state=state, state_path=None))
-    monkeypatch.setattr(override_skip_mod, "require_issue_inventory", lambda _: True)
-    monkeypatch.setattr(override_skip_mod, "load_plan", lambda _path=None: plan)
-    monkeypatch.setattr(patterns_mod, "_collect_queue_ids", lambda *_: set(members))
-    monkeypatch.setattr(override_skip_mod, "_validate_temporary_skip_confirmation", lambda **_: True)
-    monkeypatch.setattr(override_skip_mod, "_validate_skip_requirements", lambda **_: True)
-    calls = []
-    monkeypatch.setattr(override_skip_mod, "_apply_state_skip_resolution",
-                        lambda **kwargs: calls.append(("state", kwargs["issue_ids"])))
-    def skip(_plan, ids, **_kwargs):
-        calls.append(("plan", ids))
-        return len(ids)
-    monkeypatch.setattr(override_skip_mod, "skip_items", skip)
-    monkeypatch.setattr(override_skip_mod, "append_log_entry", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(override_skip_mod, "invalidate_postflight_scan", lambda *_args, **_kwargs: False)
-    monkeypatch.setattr(
-        override_skip_mod,
-        "_save_skip_plan_state",
-        lambda *, mutate, **_kwargs: mutate(state, plan),
+    calls: list[tuple[str, list[str]]] = []
+    patch_cluster_skip_command(
+        monkeypatch, state=state, plan=plan, members=members, calls=calls
     )
     override_skip_mod.cmd_plan_skip(argparse.Namespace(
         patterns=["mixed-cluster"], reason="reviewed", confirm=True,

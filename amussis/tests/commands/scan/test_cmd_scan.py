@@ -39,9 +39,8 @@ class TestCmdScanExecution:
     def _chdir_to_active_root(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
 
-    def test_cmd_scan_runs_pipeline_and_writes_query(self, monkeypatch):
-        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", lambda _: None, raising=True)
-        args = SimpleNamespace(path=".")
+    @pytest.fixture
+    def _scan_pipeline(self, monkeypatch):
         runtime = SimpleNamespace(
             lang_label=" (python)",
             reset_subjective_count=0,
@@ -72,6 +71,7 @@ class TestCmdScanExecution:
         )
         captured = {"query": None, "llm_summary_called": False, "enforced": None}
 
+        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", lambda _: None, raising=True)
         monkeypatch.setattr(scan_cmd_mod, "prepare_scan_runtime", lambda _args: runtime)
         monkeypatch.setattr(
             scan_cmd_mod, "run_scan_generation", lambda _runtime: ([], {}, None)
@@ -85,17 +85,9 @@ class TestCmdScanExecution:
             scan_cmd_mod, "resolve_noise_snapshot", lambda _state, _config: noise
         )
         monkeypatch.setattr(scan_cmd_mod, "show_diff_summary", lambda _diff: None)
-        monkeypatch.setattr(
-            scan_cmd_mod,
-            "show_score_delta",
-            lambda *_args, **_kwargs: None,
-        )
-        monkeypatch.setattr(
-            scan_cmd_mod, "show_scorecard_subjective_measures", lambda _state: None
-        )
-        monkeypatch.setattr(
-            scan_cmd_mod, "show_score_model_breakdown", lambda _state: None
-        )
+        monkeypatch.setattr(scan_cmd_mod, "show_score_delta", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(scan_cmd_mod, "show_scorecard_subjective_measures", lambda _state: None)
+        monkeypatch.setattr(scan_cmd_mod, "show_score_model_breakdown", lambda _state: None)
         monkeypatch.setattr(
             scan_cmd_mod, "target_strict_score_from_config", lambda _config, fallback=95.0: fallback
         )
@@ -104,14 +96,18 @@ class TestCmdScanExecution:
             "show_post_scan_analysis",
             lambda *_args, **_kwargs: ([], {"headline": None, "actions": []}),
         )
-        monkeypatch.setattr(
-            scan_cmd_mod, "persist_reminder_history", lambda _runtime, _narrative: None
-        )
+        monkeypatch.setattr(scan_cmd_mod, "persist_reminder_history", lambda _runtime, _narrative: None)
         monkeypatch.setattr(
             scan_cmd_mod,
             "build_scan_query_payload",
             lambda *_args, **_kwargs: {"command": "scan", "ok": True},
         )
+        return SimpleNamespace(runtime=runtime, captured=captured)
+
+    def test_cmd_scan_runs_pipeline_and_writes_query(self, monkeypatch, _scan_pipeline):
+        runtime = _scan_pipeline.runtime
+        captured = _scan_pipeline.captured
+        args = SimpleNamespace(path=".")
         monkeypatch.setattr(
             scan_cmd_mod,
             "write_query",
@@ -166,76 +162,15 @@ class TestCmdScanExecution:
 
         assert calls == ["python", "rust"]
 
-    def test_cmd_scan_prints_coverage_preflight_warning(self, monkeypatch, capsys):
-        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", lambda _: None, raising=True)
-        args = SimpleNamespace(path=".")
-        runtime = SimpleNamespace(
-            lang_label=" (python)",
-            reset_subjective_count=0,
-            state={"dimension_scores": {}},
-            config={},
-            settings=ConfigView.from_mapping(),
-            effective_include_slow=True,
-            profile="full",
-            lang=SimpleNamespace(name="python"),
-            changed_since_ref=None,
-            scoped_files=None,
-            coverage_warnings=[
-                {
-                    "detector": "security",
-                    "summary": "bandit is not installed.",
-                    "impact": "Python-specific security checks are skipped.",
-                    "remediation": "Install Bandit: pip install bandit",
-                }
-            ],
-        )
-        merge = SimpleNamespace(
-            diff={"new": 0, "auto_resolved": 0, "reopened": 0},
-            prev_overall=None,
-            prev_objective=None,
-            prev_strict=None,
-            prev_verified=None,
-            prev_dim_scores={},
-            scope_disclosure=None,
-        )
-        noise = SimpleNamespace(
-            budget_warning=None,
-            hidden_total=0,
-            global_noise_budget=0,
-            noise_budget=0,
-            hidden_by_detector={},
-        )
-
-        monkeypatch.setattr(scan_cmd_mod, "prepare_scan_runtime", lambda _args: runtime)
-        monkeypatch.setattr(
-            scan_cmd_mod, "run_scan_generation", lambda _runtime: ([], {}, None)
-        )
-        monkeypatch.setattr(
-            scan_cmd_mod,
-            "merge_scan_results",
-            lambda _runtime, _issues, _potentials, _metrics: merge,
-        )
-        monkeypatch.setattr(
-            scan_cmd_mod, "resolve_noise_snapshot", lambda _state, _config: noise
-        )
-        monkeypatch.setattr(scan_cmd_mod, "show_diff_summary", lambda _diff: None)
-        monkeypatch.setattr(scan_cmd_mod, "show_score_delta", lambda *_args, **_kwargs: None)
-        monkeypatch.setattr(scan_cmd_mod, "show_scorecard_subjective_measures", lambda _state: None)
-        monkeypatch.setattr(scan_cmd_mod, "show_score_model_breakdown", lambda _state: None)
-        monkeypatch.setattr(
-            scan_cmd_mod, "target_strict_score_from_config", lambda _config, fallback=95.0: fallback
-        )
-        monkeypatch.setattr(
-            scan_cmd_mod,
-            "show_post_scan_analysis",
-            lambda *_args, **_kwargs: ([], {"headline": None, "actions": []}),
-        )
-        monkeypatch.setattr(scan_cmd_mod, "persist_reminder_history", lambda _runtime, _narrative: None)
-        monkeypatch.setattr(
-            scan_cmd_mod,
-            "build_scan_query_payload",
-            lambda *_args, **_kwargs: {"command": "scan", "ok": True},
-        )
+    def test_cmd_scan_prints_coverage_preflight_warning(self, monkeypatch, capsys, _scan_pipeline):
+        _scan_pipeline.runtime.coverage_warnings = [
+            {
+                "detector": "security",
+                "summary": "bandit is not installed.",
+                "impact": "Python-specific security checks are skipped.",
+                "remediation": "Install Bandit: pip install bandit",
+            }
+        ]
         monkeypatch.setattr(scan_cmd_mod, "write_query", lambda *_args, **_kwargs: None)
         monkeypatch.setattr(
             scan_cmd_mod,
@@ -244,7 +179,7 @@ class TestCmdScanExecution:
         )
         monkeypatch.setattr(scan_cmd_mod, "print_llm_summary", lambda *_args, **_kwargs: None)
 
-        cmd_scan(args)
+        cmd_scan(SimpleNamespace(path="."))
 
         out = capsys.readouterr().out
         assert "Coverage preflight:" in out

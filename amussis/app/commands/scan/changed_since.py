@@ -59,6 +59,56 @@ def _is_untrusted_project(args: argparse.Namespace) -> bool:
         raise CommandError(str(exc), exit_code=EXIT_USAGE) from exc
 
 
+def _resolve_scan_path(scan_path: Path, resolved_root: Path) -> Path:
+    if scan_path.is_absolute():
+        return scan_path.resolve()
+    return (resolved_root / scan_path).resolve()
+
+
+def _normalized_in_scan(rel_file: str, scan_prefix: str) -> str | None:
+    normalized = normalize_path_separators(rel_file).removeprefix("./")
+    if not normalized:
+        return None
+    if scan_prefix and not normalized.startswith(scan_prefix):
+        return None
+    return normalized
+
+
+def _resolved_candidate(
+    normalized: str, resolved_root: Path, resolved_scan: Path
+) -> Path | None:
+    try:
+        candidate = (resolved_root / normalized).resolve()
+    except OSError:
+        return None
+    if not candidate.is_relative_to(resolved_root):
+        return None
+    if not candidate.is_relative_to(resolved_scan):
+        return None
+    return candidate
+
+
+def _kept_changed_paths(
+    changed: Sequence[str],
+    resolved_root: Path,
+    resolved_scan: Path,
+    scan_prefix: str,
+) -> set[str]:
+    kept: set[str] = set()
+    for rel_file in changed:
+        normalized = _normalized_in_scan(rel_file, scan_prefix)
+        if normalized is None:
+            continue
+        candidate = _resolved_candidate(normalized, resolved_root, resolved_scan)
+        if candidate is None:
+            continue
+        # Vanished in-scope tracked paths (deletions and rename sources) must
+        # survive to drive disappearance resolution and deletion-only runtime.
+        if candidate.is_file() or not candidate.exists():
+            kept.add(normalized)
+    return kept
+
+
 def resolve_changed_since_files(
     args: argparse.Namespace,
     project_root: Path,
@@ -84,34 +134,66 @@ def resolve_changed_since_files(
         ) from exc
 
     resolved_root = project_root.resolve()
-    resolved_scan = (
-        scan_path.resolve()
-        if scan_path.is_absolute()
-        else (resolved_root / scan_path).resolve()
-    )
+    resolved_scan = _resolve_scan_path(scan_path, resolved_root)
     scan_rel = normalize_path_separators(safe_relpath(str(resolved_scan), resolved_root))
     scan_prefix = "" if scan_rel in ("", ".") else scan_rel.rstrip("/") + "/"
-
-    kept: set[str] = set()
-    for rel_file in changed:
-        normalized = normalize_path_separators(rel_file).removeprefix("./")
-        if not normalized:
-            continue
-        if scan_prefix and not normalized.startswith(scan_prefix):
-            continue
-        try:
-            resolved_candidate = (resolved_root / normalized).resolve()
-        except OSError:
-            continue
-        if not resolved_candidate.is_relative_to(resolved_root):
-            continue
-        if not resolved_candidate.is_relative_to(resolved_scan):
-            continue
-        # Vanished in-scope tracked paths (deletions and rename sources) must
-        # survive to drive disappearance resolution and deletion-only runtime.
-        if resolved_candidate.is_file() or not resolved_candidate.exists():
-            kept.add(normalized)
+    kept = _kept_changed_paths(changed, resolved_root, resolved_scan, scan_prefix)
     return ref, frozenset(kept)
+
+
+def _discover_supported_changed(
+    lang_config: Any,
+    scan_path: Path,
+    changed_files: frozenset[str],
+) -> set[str] | None:
+    finder = getattr(lang_config, "file_finder", None)
+    if finder is None:
+        return None
+    with scoped_files_scope(changed_files):
+        try:
+            discovered = finder(scan_path)
+        except (OSError, ValueError, RuntimeError, AttributeError) as exc:
+            language = getattr(lang_config, "name", "selected language")
+            raise ChangedSinceDiscoveryError(
+                f"File discovery failed while filtering {language} files for "
+                f"--changed-since: {exc}"
+            ) from exc
+    return {
+        normalize_path_separators(item).removeprefix("./")
+        for item in discovered
+        if isinstance(item, str) and item
+    }
+
+
+def _language_extensions(lang_config: Any) -> tuple[str, ...]:
+    return tuple(
+        ext
+        for ext in (getattr(lang_config, "extensions", None) or ())
+        if isinstance(ext, str) and ext
+    )
+
+
+def _supported_deleted_path(
+    item: str,
+    *,
+    supported: set[str],
+    extensions: tuple[str, ...],
+    resolved_root: Path,
+    resolved_scan: Path,
+) -> str | None:
+    normalized = normalize_path_separators(item).removeprefix("./")
+    if not normalized:
+        return None
+    if normalized in supported:
+        return None
+    if not normalized.endswith(extensions):
+        return None
+    candidate = _resolved_candidate(normalized, resolved_root, resolved_scan)
+    if candidate is None:
+        return None
+    if candidate.exists():
+        return None
+    return normalized
 
 
 def filter_supported_changed_files(
@@ -131,54 +213,25 @@ def filter_supported_changed_files(
     """
     if not changed_files:
         return frozenset()
-    finder = getattr(lang_config, "file_finder", None)
-    if finder is None:
+    supported = _discover_supported_changed(lang_config, scan_path, changed_files)
+    if supported is None:
         return changed_files
-    with scoped_files_scope(changed_files):
-        try:
-            discovered = finder(scan_path)
-        except (OSError, ValueError, RuntimeError, AttributeError) as exc:
-            language = getattr(lang_config, "name", "selected language")
-            raise ChangedSinceDiscoveryError(
-                f"File discovery failed while filtering {language} files for "
-                f"--changed-since: {exc}"
-            ) from exc
-    supported = {
-        normalize_path_separators(item).removeprefix("./")
-        for item in discovered
-        if isinstance(item, str) and item
-    }
-    extensions = tuple(
-        ext
-        for ext in (getattr(lang_config, "extensions", None) or ())
-        if isinstance(ext, str) and ext
-    )
+    extensions = _language_extensions(lang_config)
     if not extensions:
         return frozenset(supported)
     root = Path(project_root) if project_root is not None else get_project_root()
     resolved_root = root.resolve()
-    resolved_scan = (
-        scan_path.resolve()
-        if scan_path.is_absolute()
-        else (resolved_root / scan_path).resolve()
-    )
+    resolved_scan = _resolve_scan_path(scan_path, resolved_root)
     for item in changed_files:
-        normalized = normalize_path_separators(item).removeprefix("./")
-        if not normalized or normalized in supported:
-            continue
-        if not normalized.endswith(extensions):
-            continue
-        try:
-            resolved_candidate = (resolved_root / normalized).resolve()
-        except OSError:
-            continue
-        if not resolved_candidate.is_relative_to(resolved_root):
-            continue
-        if not resolved_candidate.is_relative_to(resolved_scan):
-            continue
-        if resolved_candidate.exists():
-            continue
-        supported.add(normalized)
+        normalized = _supported_deleted_path(
+            item,
+            supported=supported,
+            extensions=extensions,
+            resolved_root=resolved_root,
+            resolved_scan=resolved_scan,
+        )
+        if normalized is not None:
+            supported.add(normalized)
     return frozenset(supported)
 
 
@@ -200,12 +253,7 @@ def is_deleted_only_scope(
     return all(not (root / path).exists() for path in paths)
 
 
-def deleted_files_match_available_language(
-    changed_files: frozenset[str], project_root: Path
-) -> bool:
-    """True when vanished changed paths belong to any registered language."""
-    if not is_deleted_only_scope(changed_files, project_root):
-        return False
+def _available_language_extensions() -> set[str]:
     extensions: set[str] = set()
     for lang_name in available_langs():
         try:
@@ -213,7 +261,16 @@ def deleted_files_match_available_language(
         except (ValueError, TypeError, AttributeError):
             continue
         extensions.update(ext for ext in raw if isinstance(ext, str) and ext)
-    suffixes = tuple(extensions)
+    return extensions
+
+
+def deleted_files_match_available_language(
+    changed_files: frozenset[str], project_root: Path
+) -> bool:
+    """True when vanished changed paths belong to any registered language."""
+    if not is_deleted_only_scope(changed_files, project_root):
+        return False
+    suffixes = tuple(_available_language_extensions())
     return any(
         item.replace("\\", "/").removeprefix("./").endswith(suffixes)
         for item in changed_files

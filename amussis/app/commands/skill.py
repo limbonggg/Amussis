@@ -107,80 +107,99 @@ def _install_scoring_reference(target: Path) -> bool:
         ) from exc
 
 
-def _skill_install(args: argparse.Namespace) -> None:
-    bundled = bundled_skill_path()
+def _read_bundled_skill(bundled: Path) -> str:
     try:
         # Bytes-first decode: text-mode reads apply universal-newline
         # translation, which would silently rewrite a CRLF bundled copy to
         # LF on write. Decoding the raw bytes preserves the shipped bytes;
         # safe_write_text opens with newline="" so they round-trip.
-        content = bundled.read_bytes().decode("utf-8")
+        return bundled.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise _refuse(
             f"Bundled skill document is unreadable at {bundled}: {exc}. "
             "Reinstall amussis, or pass a copy of docs/SKILL.md to your harness directly."
         ) from exc
-    bundled_version = _target_version(content)
-    if bundled_version is None:
-        bundled_version = SKILL_VERSION
 
-    skills_dir = _resolve_skills_dir(getattr(args, "path", None))
-    target = skills_dir / "amussis" / "SKILL.md"
-    force = bool(getattr(args, "force", False))
 
-    changed = True
-    upgraded_from: int | None = None
-    if target.is_file():
-        # Classify lossily: undecodable bytes can carry no version stamp,
-        # so a binary foreign file reads as foreign (refused, or replaced
-        # under --force) instead of crashing the decode before --force is
-        # even consulted.
-        try:
-            existing = target.read_bytes().decode("utf-8", errors="replace")
-        except OSError as exc:
-            if not force:
-                raise _refuse(
-                    f"Existing skill target is unreadable at {target}: {exc}. "
-                    "Check its permissions, or choose another --path."
-                ) from exc
-            existing = ""
-        existing_version = _target_version(existing)
-        if existing_version is not None and existing_version == bundled_version:
-            changed = False
-        elif existing_version is not None and existing_version < bundled_version:
-            upgraded_from = existing_version
-        elif not force:
-            if existing_version is None and _SKILL_MARKER not in existing:
-                raise _refuse(
-                    f"Refusing to overwrite {target}: it is not an amussis skill "
-                    f"document (no {_SKILL_MARKER!r} marker). "
-                    "Pass --force to replace it, or choose another --path."
-                )
-            if existing_version is None:
-                raise _refuse(
-                    f"Refusing to overwrite {target}: it carries an "
-                    f"{_SKILL_MARKER!r} marker but no parseable version stamp. "
-                    "Pass --force to replace it, or choose another --path."
-                )
+def _read_existing_skill(target: Path, *, force: bool) -> str:
+    # Classify lossily: undecodable bytes can carry no version stamp,
+    # so a binary foreign file reads as foreign (refused, or replaced
+    # under --force) instead of crashing the decode before --force is
+    # even consulted.
+    try:
+        return target.read_bytes().decode("utf-8", errors="replace")
+    except OSError as exc:
+        if not force:
             raise _refuse(
-                f"Refusing to overwrite {target}: it is skill v{existing_version}, "
-                f"newer than the bundled v{bundled_version}. "
-                "If this install predates the 0.1.2 skill-version reset, run "
-                "`amussis skill install --force` to adopt the baseline; "
-                "otherwise update amussis."
-            )
-
-    if changed:
-        try:
-            safe_write_text(target, content)
-        except OSError as exc:
-            raise _refuse(
-                f"Could not write skill document to {target}: {exc}. "
-                "Choose a writable --path."
+                f"Existing skill target is unreadable at {target}: {exc}. "
+                "Check its permissions, or choose another --path."
             ) from exc
-    scoring_changed = _install_scoring_reference(target.with_name("scoring.md"))
+        return ""
 
-    resolved = str(target.resolve())
+
+def _foreign_skill_refusal(
+    target: Path,
+    existing: str,
+    existing_version: int | None,
+    bundled_version: int,
+) -> UsageError:
+    if existing_version is None and _SKILL_MARKER not in existing:
+        return _refuse(
+            f"Refusing to overwrite {target}: it is not an amussis skill "
+            f"document (no {_SKILL_MARKER!r} marker). "
+            "Pass --force to replace it, or choose another --path."
+        )
+    if existing_version is None:
+        return _refuse(
+            f"Refusing to overwrite {target}: it carries an "
+            f"{_SKILL_MARKER!r} marker but no parseable version stamp. "
+            "Pass --force to replace it, or choose another --path."
+        )
+    return _refuse(
+        f"Refusing to overwrite {target}: it is skill v{existing_version}, "
+        f"newer than the bundled v{bundled_version}. "
+        "If this install predates the 0.1.2 skill-version reset, run "
+        "`amussis skill install --force` to adopt the baseline; "
+        "otherwise update amussis."
+    )
+
+
+def _classify_existing_target(
+    target: Path, bundled_version: int, *, force: bool
+) -> tuple[bool, int | None]:
+    """Return ``(changed, upgraded_from)`` for an existing install target."""
+    if not target.is_file():
+        return True, None
+    existing = _read_existing_skill(target, force=force)
+    existing_version = _target_version(existing)
+    if existing_version == bundled_version:
+        return False, None
+    if existing_version is not None and existing_version < bundled_version:
+        return True, existing_version
+    if force:
+        return True, None
+    raise _foreign_skill_refusal(target, existing, existing_version, bundled_version)
+
+
+def _write_skill_document(target: Path, content: str) -> None:
+    try:
+        safe_write_text(target, content)
+    except OSError as exc:
+        raise _refuse(
+            f"Could not write skill document to {target}: {exc}. "
+            "Choose a writable --path."
+        ) from exc
+
+
+def _emit_install_result(
+    args: argparse.Namespace,
+    *,
+    resolved: str,
+    bundled_version: int,
+    changed: bool,
+    scoring_changed: bool,
+    upgraded_from: int | None,
+) -> None:
     if getattr(args, "json", False):
         emit_document(
             {
@@ -204,6 +223,33 @@ def _skill_install(args: argparse.Namespace) -> None:
         )
     else:
         emit_line(f"amussis skill installed (v{bundled_version}) at {resolved}")
+
+
+def _skill_install(args: argparse.Namespace) -> None:
+    bundled = bundled_skill_path()
+    content = _read_bundled_skill(bundled)
+    bundled_version = _target_version(content)
+    if bundled_version is None:
+        bundled_version = SKILL_VERSION
+
+    skills_dir = _resolve_skills_dir(getattr(args, "path", None))
+    target = skills_dir / "amussis" / "SKILL.md"
+    force = bool(getattr(args, "force", False))
+    changed, upgraded_from = _classify_existing_target(
+        target, bundled_version, force=force
+    )
+
+    if changed:
+        _write_skill_document(target, content)
+    scoring_changed = _install_scoring_reference(target.with_name("scoring.md"))
+    _emit_install_result(
+        args,
+        resolved=str(target.resolve()),
+        bundled_version=bundled_version,
+        changed=changed,
+        scoring_changed=scoring_changed,
+        upgraded_from=upgraded_from,
+    )
 
 
 def _skill_path(args: argparse.Namespace) -> None:

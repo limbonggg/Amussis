@@ -97,14 +97,19 @@ def _capture_query_payloads(monkeypatch) -> list[dict]:
     return payloads
 
 
-def test_write_status_query_emits_state_specific_payload(monkeypatch) -> None:
+def _emit_status_payload(monkeypatch) -> tuple[dict, render_io.StatusQueryRequest]:
     payloads = _capture_query_payloads(monkeypatch)
     request = _request()
 
     render_io.write_status_query(request)
 
     assert len(payloads) == 1, "write_status_query must emit exactly one query payload"
-    payload = payloads[0]
+    return payloads[0], request
+
+
+def test_write_status_query_emits_state_specific_payload(monkeypatch) -> None:
+    payload, _ = _emit_status_payload(monkeypatch)
+
     assert payload["command"] == "status"
     assert payload["overall_score"] == 88.5
     assert payload["objective_score"] == 90.0
@@ -112,18 +117,28 @@ def test_write_status_query_emits_state_specific_payload(monkeypatch) -> None:
     assert payload["verified_strict_score"] == 71.5
     assert payload["scan_count"] == 3
     assert payload["last_scan"] == "2026-01-01T00:00:00Z"
+
+
+def test_write_status_query_emits_summary_sections(monkeypatch) -> None:
+    payload, _ = _emit_status_payload(monkeypatch)
+
     assert payload["by_tier"] == {"2": {"open": 1, "fixed": 1}}
     assert payload["ignores"] == ["docs/**"]
     assert payload["suppression"]["last_ignored"] == 2
     assert payload["next_command"] == "amussis next --count 5"
     assert payload["scorecard_dimensions"] == [{"name": "naming_quality", "score": 80.0}]
     assert payload["subjective_measures"] == [{"dimension": "naming_quality", "score": 80.0}]
+    assert "plan" not in payload
+
+
+def test_write_status_query_emits_coverage_and_open_scope(monkeypatch) -> None:
+    payload, request = _emit_status_payload(monkeypatch)
+
     assert payload["scan_coverage"] == request.state["scan_coverage"]
     assert payload["score_confidence"] == request.state["score_confidence"]
     assert payload["scan_coverage"]["python"]["status"] == "reduced"
     assert payload["score_confidence"]["confidence"] == 0.5
     assert payload["open_scope"] == {"in_scope": 1, "out_of_scope": 0, "global": 1}
-    assert "plan" not in payload
 
 
 def test_write_status_query_reflects_a_second_state(monkeypatch) -> None:

@@ -81,6 +81,39 @@ class LanguageAdapterPlugin(Protocol):
     def detect_files(self, root: str) -> Sequence[str]: ...
 
 
+def _manifest_name_error(name: object) -> str | None:
+    if not isinstance(name, str) or not _NAME_SLUG_RE.fullmatch(name):
+        return (
+            "manifest.name must be a lowercase slug matching "
+            "^[a-z0-9][a-z0-9_-]{0,63}$"
+        )
+    return None
+
+
+def _manifest_version_error(version: object) -> str | None:
+    if not isinstance(version, str) or not version.strip():
+        return "manifest.version must be a non-empty string"
+    return None
+
+
+def _manifest_sdk_version_error(sdk_version: object) -> str | None:
+    if not isinstance(sdk_version, str) or not _SDK_COMPAT_RE.fullmatch(
+        sdk_version.strip()
+    ):
+        return (
+            f"manifest.sdk_version {sdk_version!r} is incompatible with "
+            f"SDK compatibility line {_SDK_COMPAT_LINE}.x "
+            f"(current SDK_API_VERSION={SDK_API_VERSION!r})"
+        )
+    return None
+
+
+def _manifest_kind_error(kind: object) -> str | None:
+    if not isinstance(kind, str) or kind not in _VALID_KINDS:
+        return f"manifest.kind must be one of {sorted(_VALID_KINDS)}, got {kind!r}"
+    return None
+
+
 def validate_plugin_manifest(manifest: PluginManifest) -> list[str]:
     """Validate a plugin manifest against the SDK contract.
 
@@ -88,73 +121,75 @@ def validate_plugin_manifest(manifest: PluginManifest) -> list[str]:
     indicates a valid manifest.
     """
     errors: list[str] = []
-
-    if not isinstance(manifest.name, str) or not _NAME_SLUG_RE.fullmatch(manifest.name):
-        errors.append(
-            "manifest.name must be a lowercase slug matching ^[a-z0-9][a-z0-9_-]{0,63}$"
-        )
-
-    if not isinstance(manifest.version, str) or not manifest.version.strip():
-        errors.append("manifest.version must be a non-empty string")
-
-    if not isinstance(manifest.sdk_version, str) or not _SDK_COMPAT_RE.fullmatch(
-        manifest.sdk_version.strip()
+    for error in (
+        _manifest_name_error(manifest.name),
+        _manifest_version_error(manifest.version),
+        _manifest_sdk_version_error(manifest.sdk_version),
+        _manifest_kind_error(manifest.kind),
     ):
-        errors.append(
-            f"manifest.sdk_version {manifest.sdk_version!r} is incompatible with "
-            f"SDK compatibility line {_SDK_COMPAT_LINE}.x "
-            f"(current SDK_API_VERSION={SDK_API_VERSION!r})"
-        )
-
-    if not isinstance(manifest.kind, str) or manifest.kind not in _VALID_KINDS:
-        errors.append(
-            f"manifest.kind must be one of {sorted(_VALID_KINDS)}, got {manifest.kind!r}"
-        )
-
+        if error is not None:
+            errors.append(error)
     return errors
 
 
-def _validate_loaded_plugin(candidate: object, group: str) -> str | None:
-    """Validate a loaded plugin object against SDK protocols and manifest."""
+def _protocol_validation_error(candidate: object, group: str) -> str | None:
     if group == DETECTOR_ENTRYPOINT_GROUP:
         if not isinstance(candidate, DetectorPlugin):
             return (
                 f"TypeError: loaded object {type(candidate).__name__} does not "
                 "implement DetectorPlugin"
             )
-    elif group == LANGUAGE_ENTRYPOINT_GROUP:
+        return None
+    if group == LANGUAGE_ENTRYPOINT_GROUP:
         if not isinstance(candidate, LanguageAdapterPlugin):
             return (
                 f"TypeError: loaded object {type(candidate).__name__} does not "
                 "implement LanguageAdapterPlugin"
             )
-    elif not isinstance(candidate, (DetectorPlugin, LanguageAdapterPlugin)):
+        return None
+    if not isinstance(candidate, (DetectorPlugin, LanguageAdapterPlugin)):
         return (
             f"TypeError: loaded object {type(candidate).__name__} does not "
             "implement DetectorPlugin or LanguageAdapterPlugin"
         )
-
-    if hasattr(candidate, "manifest"):
-        manifest = getattr(candidate, "manifest")
-        if not isinstance(manifest, PluginManifest):
-            return (
-                f"ValueError: plugin manifest must be PluginManifest, "
-                f"got {type(manifest).__name__}"
-            )
-        manifest_errors = validate_plugin_manifest(manifest)
-        if manifest_errors:
-            return f"ValueError: invalid plugin manifest: {'; '.join(manifest_errors)}"
-        if group == DETECTOR_ENTRYPOINT_GROUP and manifest.kind != "detector":
-            return (
-                f"ValueError: plugin manifest.kind must be 'detector' for group "
-                f"{DETECTOR_ENTRYPOINT_GROUP!r}, got {manifest.kind!r}"
-            )
-        if group == LANGUAGE_ENTRYPOINT_GROUP and manifest.kind != "language":
-            return (
-                f"ValueError: plugin manifest.kind must be 'language' for group "
-                f"{LANGUAGE_ENTRYPOINT_GROUP!r}, got {manifest.kind!r}"
-            )
     return None
+
+
+def _manifest_group_kind_error(manifest: PluginManifest, group: str) -> str | None:
+    if group == DETECTOR_ENTRYPOINT_GROUP and manifest.kind != "detector":
+        return (
+            f"ValueError: plugin manifest.kind must be 'detector' for group "
+            f"{DETECTOR_ENTRYPOINT_GROUP!r}, got {manifest.kind!r}"
+        )
+    if group == LANGUAGE_ENTRYPOINT_GROUP and manifest.kind != "language":
+        return (
+            f"ValueError: plugin manifest.kind must be 'language' for group "
+            f"{LANGUAGE_ENTRYPOINT_GROUP!r}, got {manifest.kind!r}"
+        )
+    return None
+
+
+def _manifest_validation_error(candidate: object, group: str) -> str | None:
+    if not hasattr(candidate, "manifest"):
+        return None
+    manifest = getattr(candidate, "manifest")
+    if not isinstance(manifest, PluginManifest):
+        return (
+            f"ValueError: plugin manifest must be PluginManifest, "
+            f"got {type(manifest).__name__}"
+        )
+    manifest_errors = validate_plugin_manifest(manifest)
+    if manifest_errors:
+        return f"ValueError: invalid plugin manifest: {'; '.join(manifest_errors)}"
+    return _manifest_group_kind_error(manifest, group)
+
+
+def _validate_loaded_plugin(candidate: object, group: str) -> str | None:
+    """Validate a loaded plugin object against SDK protocols and manifest."""
+    protocol_error = _protocol_validation_error(candidate, group)
+    if protocol_error is not None:
+        return protocol_error
+    return _manifest_validation_error(candidate, group)
 
 
 def _discovery_error_descriptor(
@@ -174,6 +209,140 @@ def _discovery_error_descriptor(
     }
 
 
+def _trusted_name_set(trusted_names: Collection[str] | None) -> frozenset[str]:
+    if trusted_names is None:
+        return frozenset()
+    if isinstance(trusted_names, (str, bytes, bytearray)):
+        raise TypeError(
+            "trusted_names must be a collection of plugin names, not str/bytes"
+        )
+    return frozenset(trusted_names)
+
+
+def _enumerate_entry_points(
+    group: str,
+) -> tuple[list[EntryPoint], dict[str, object] | None]:
+    try:
+        return list(importlib.metadata.entry_points(group=group)), None
+    except Exception as exc:  # noqa: BLE001 — malformed metadata must not crash discovery
+        return [], _discovery_error_descriptor(
+            group,
+            exc,
+            context="entry-point enumeration",
+        )
+
+
+def _read_entry_point_metadata(
+    ep: EntryPoint, group: str
+) -> tuple[str, str, object]:
+    name = ep.name
+    value = ep.value
+    ep_group = getattr(ep, "group", group)
+    if not isinstance(name, str) or not isinstance(value, str):
+        raise TypeError(
+            f"entry point metadata fields must be strings, got "
+            f"name={name!r}, value={value!r}"
+        )
+    return name, value, ep_group
+
+
+def _collect_discovered_entry_points(
+    raw_discovered: list[EntryPoint],
+    group: str,
+    descriptors: list[dict[str, object]],
+) -> list[tuple[str, str, object, object]]:
+    discovered: list[tuple[str, str, object, object]] = []
+    for ep in raw_discovered:
+        try:
+            name, value, ep_group = _read_entry_point_metadata(ep, group)
+        except Exception as exc:  # noqa: BLE001 — isolate malformed entry metadata
+            descriptors.append(
+                _discovery_error_descriptor(
+                    group,
+                    exc,
+                    context="entry-point metadata",
+                )
+            )
+            continue
+        discovered.append((name, value, ep_group, ep))
+    return discovered
+
+
+def _sort_discovered_entry_points(
+    discovered: list[tuple[str, str, object, object]],
+    group: str,
+    descriptors: list[dict[str, object]],
+) -> list[tuple[str, str, object, object]]:
+    try:
+        discovered.sort(key=lambda item: (item[0], item[1]))
+    except Exception as exc:  # noqa: BLE001 — isolate malformed sort metadata
+        descriptors.append(
+            _discovery_error_descriptor(group, exc, context="entry-point sorting")
+        )
+        return []
+    return discovered
+
+
+def _entry_point_name_counts(
+    discovered: list[tuple[str, str, object, object]],
+) -> dict[str, int]:
+    name_counts: dict[str, int] = {}
+    for name, _value, _ep_group, _ep in discovered:
+        name_counts[name] = name_counts.get(name, 0) + 1
+    return name_counts
+
+
+def _load_plugin_candidate(
+    ep: EntryPoint, ep_group: object
+) -> tuple[object | None, str | None]:
+    try:
+        candidate = ep.load()
+        validation_error = _validate_loaded_plugin(candidate, str(ep_group))
+    except Exception as exc:  # noqa: BLE001 — isolate broken third-party plugins
+        return None, f"{type(exc).__name__}: {exc}"
+    if validation_error is not None:
+        return None, validation_error
+    return candidate, None
+
+
+def _plugin_descriptor(
+    name: str,
+    value: str,
+    ep_group: object,
+    ep: EntryPoint,
+    *,
+    duplicate: bool,
+    is_trusted: bool,
+) -> dict[str, object]:
+    loaded: object = None
+    error: str | None = None
+    if duplicate:
+        error = (
+            f"ValueError: duplicate entry point name {name!r} in group "
+            f"{ep_group!r}; refusing to load ambiguous plugin"
+        )
+    elif is_trusted:
+        loaded, error = _load_plugin_candidate(ep, ep_group)
+    return {
+        "name": name,
+        "value": value,
+        "group": ep_group,
+        "trusted": is_trusted,
+        "loaded": loaded,
+        "error": error,
+    }
+
+
+def _is_trusted_entry(
+    name: str,
+    *,
+    duplicate: bool,
+    trusted_names: Collection[str] | None,
+    trusted_set: frozenset[str],
+) -> bool:
+    return not duplicate and trusted_names is not None and name in trusted_set
+
+
 def discover_entrypoint_plugins(
     group: str = DETECTOR_ENTRYPOINT_GROUP,
     *,
@@ -187,97 +356,35 @@ def discover_entrypoint_plugins(
     ``loaded=None``. Malformed distribution metadata is isolated into an
     error descriptor; duplicate entry-point names are never trusted or loaded.
     """
-    if trusted_names is not None:
-        if isinstance(trusted_names, (str, bytes, bytearray)):
-            raise TypeError(
-                "trusted_names must be a collection of plugin names, not str/bytes"
-            )
-        trusted_set = frozenset(trusted_names)
-    else:
-        trusted_set = frozenset()
-
-    try:
-        raw_discovered = list(importlib.metadata.entry_points(group=group))
-    except Exception as exc:  # noqa: BLE001 — malformed metadata must not crash discovery
-        return [
-            _discovery_error_descriptor(
-                group,
-                exc,
-                context="entry-point enumeration",
-            )
-        ]
-
-    discovered: list[tuple[str, str, object, object]] = []
+    trusted_set = _trusted_name_set(trusted_names)
+    raw, enum_error = _enumerate_entry_points(group)
+    if enum_error is not None:
+        return [enum_error]
     descriptors: list[dict[str, object]] = []
-    for ep in raw_discovered:
-        try:
-            name = ep.name
-            value = ep.value
-            ep_group = getattr(ep, "group", group)
-            if not isinstance(name, str) or not isinstance(value, str):
-                raise TypeError(
-                    f"entry point metadata fields must be strings, got "
-                    f"name={name!r}, value={value!r}"
-                )
-        except Exception as exc:  # noqa: BLE001 — isolate malformed entry metadata
-            descriptors.append(
-                _discovery_error_descriptor(
-                    group,
-                    exc,
-                    context="entry-point metadata",
-                )
-            )
-            continue
-        discovered.append((name, value, ep_group, ep))
-
-    try:
-        discovered.sort(key=lambda item: (item[0], item[1]))
-    except Exception as exc:  # noqa: BLE001 — isolate malformed sort metadata
-        descriptors.append(
-            _discovery_error_descriptor(group, exc, context="entry-point sorting")
-        )
-        discovered = []
-
-    name_counts: dict[str, int] = {}
-    for name, _value, _ep_group, _ep in discovered:
-        name_counts[name] = name_counts.get(name, 0) + 1
+    discovered = _collect_discovered_entry_points(
+        raw, group, descriptors
+    )
+    discovered = _sort_discovered_entry_points(discovered, group, descriptors)
+    name_counts = _entry_point_name_counts(discovered)
 
     for name, value, ep_group, ep_entry in discovered:
         ep = cast(EntryPoint, ep_entry)
         duplicate = name_counts.get(name, 0) > 1
-        is_trusted = (
-            not duplicate
-            and trusted_names is not None
-            and name in trusted_set
+        is_trusted = _is_trusted_entry(
+            name,
+            duplicate=duplicate,
+            trusted_names=trusted_names,
+            trusted_set=trusted_set,
         )
-        loaded: object = None
-        error: str | None = None
-        if duplicate:
-            error = (
-                f"ValueError: duplicate entry point name {name!r} in group "
-                f"{ep_group!r}; refusing to load ambiguous plugin"
-            )
-        elif is_trusted:
-            try:
-                candidate = ep.load()
-                validation_error = _validate_loaded_plugin(candidate, str(ep_group))
-            except Exception as exc:  # noqa: BLE001 — isolate broken third-party plugins
-                error = f"{type(exc).__name__}: {exc}"
-            else:
-                if validation_error is not None:
-                    error = validation_error
-                else:
-                    loaded = candidate
-
         descriptors.append(
-            {
-                "name": name,
-                "value": value,
-                "group": ep_group,
-                "trusted": is_trusted,
-                "loaded": loaded,
-                "error": error,
-            }
+            _plugin_descriptor(
+                name,
+                value,
+                ep_group,
+                ep,
+                duplicate=duplicate,
+                is_trusted=is_trusted,
+            )
         )
 
     return descriptors

@@ -26,22 +26,15 @@ from amussis.intelligence.review.packet.build import (
     build_review_packet_payload,
     build_import_next_command,
 )
-from amussis.intelligence.review.blind_packet import blind_workflow
 from amussis.intelligence.review.packet.policy import (
-    PACKET_MODE_BLIND,
-    PACKET_MODE_RETROSPECTIVE,
     REVIEW_ANCHOR_ENV,
-    history_carried_verdicts,
-    packet_carries_retrospective,
-    packet_import_mode_message,
     review_anchor_key,
 )
 from amussis.intelligence.review.dimensions.parse import parse_dimension_list
 from amussis.intelligence.review.importing.policy import (
-    BLIND_PROVENANCE_KIND,
     packet_hmac_hex,
 )
-from amussis.intelligence.review.runtime.paths import runtime_project_root
+from .prepare_helpers import print_prepare_summary
 from .packet.build import run_identity, write_review_packet_snapshot
 from .runtime.setup import setup_lang_concrete
 from amussis.intelligence.review.runtime.paths import (
@@ -265,194 +258,11 @@ def _print_prepare_summary(
     data: dict, *, next_command: str, retrospective: bool, blind_path: Path,
 ) -> None:
     """Print the prepare summary to the terminal."""
-    total = data.get("total_files", 0)
-    batches = data.get("investigation_batches", [])
-    print(colorize(f"\n  Holistic review prepared: {total} files in codebase", "bold"))
-    history_carried = history_carried_verdicts(
-        data.get("historical_review_issues")
-    )
-    prior_verdicts = packet_carries_retrospective(data)
-    if retrospective:
-        if history_carried:
-            retrospective_message = (
-                "Retrospective context enabled: historical review issues "
-                "injected into packet."
-            )
-        elif prior_verdicts:
-            retrospective_message = (
-                "Retrospective context enabled: packet metadata marks prior "
-                "verdicts; attested-external import is refused."
-            )
-        else:
-            retrospective_message = (
-                "Retrospective context enabled: no prior review verdicts were "
-                "found; the packet remains blind for import trust."
-            )
-        print(colorize(f"  {retrospective_message}", "dim"))
-    else:
-        print(
-            colorize(
-                "  Retrospective context disabled: no historical review issues "
-                "injected into packet.",
-                "dim",
-            )
-        )
-    packet_mode = data.get("review_packet_mode")
-    if packet_mode not in (PACKET_MODE_BLIND, PACKET_MODE_RETROSPECTIVE):
-        packet_mode = (
-            PACKET_MODE_RETROSPECTIVE if prior_verdicts else PACKET_MODE_BLIND
-        )
-    print(colorize(f"  Packet context: {packet_mode}", "dim"))
-    print(
-        colorize(
-            f"  {packet_import_mode_message(prior_verdicts=prior_verdicts)}",
-            "dim",
-        )
-    )
-    invalid_notices = _invalid_dimension_notices(data)
-    if invalid_notices:
-        print(
-            colorize(
-                "\n  WARNING: no review rubric is defined for these dimensions;"
-                " their batches will be empty, and any name the language still"
-                " scores is demanded by the coverage gate:",
-                "yellow",
-            )
-        )
-        for notice in invalid_notices:
-            print(colorize(f"    {notice}", "yellow"))
-    if batches:
-        print(
-            colorize(
-                "\n  Investigation batches (independent — can run in parallel):", "bold"
-            )
-        )
-        for i, batch in enumerate(batches, 1):
-            print(
-                colorize(
-                    f"    {i}. {batch['name']} — {batch['why']}",
-                    "dim",
-                )
-            )
-    print(colorize(f"\n  Blind packet: {blind_path}", "bold"))
-    print(
-        colorize(
-            "  Reviewers must read that file only (score-anchoring fields are stripped).",
-            "dim",
-        )
-    )
-    packet_sha = data.get("blind_packet_sha256")
-    if isinstance(packet_sha, str) and packet_sha:
-        print(colorize(f"  Blind packet SHA-256: {packet_sha}", "bold"))
-        print(
-            colorize(
-                "  Copy that hex into reviewed_packet.packet_sha256 in issues.json "
-                "so coverage joins to this exact packet; without it coverage "
-                "expectations are honestly unknown.",
-                "dim",
-            )
-        )
-    hmac_digest = data.get("blind_packet_hmac")
-    if hmac_digest:
-        print(colorize(f"  Blind packet HMAC: {hmac_digest}", "bold"))
-        print(
-            colorize(
-                "  Copy that hex into provenance.packet_hmac in issues.json; "
-                "the importer recomputes the HMAC over the exact retained "
-                "packet bytes with the operator key (it never reads the .hmac file).",
-                "dim",
-            )
-        )
-    if hmac_digest and isinstance(packet_sha, str) and packet_sha:
-        print(
-            colorize(
-                "  Trusted import (--attested-external) needs this exact "
-                "provenance block in issues.json — every field required:",
-                "dim",
-            )
-        )
-        try:
-            display_path = blind_path.resolve().relative_to(
-                runtime_project_root().resolve()
-            )
-        except ValueError:
-            display_path = blind_path
-        _baseline = data.get("session_baseline")
-        _baseline_json = (
-            json.dumps(_baseline, sort_keys=True)
-            if isinstance(_baseline, dict) and _baseline
-            else None
-        )
-        _prov_lines = [
-            '    "provenance": {',
-            f'      "kind": {json.dumps(BLIND_PROVENANCE_KIND)},',
-            '      "blind": true,',
-            '      "runner": "external",',
-            f'      "packet_sha256": {json.dumps(packet_sha)},',
-            f'      "packet_hmac": {json.dumps(str(hmac_digest))},',
-            f'      "packet_path": {json.dumps(str(display_path))},',
-            f'      "retrospective": {json.dumps(bool(retrospective))},',
-        ]
-        if _baseline_json is not None:
-            _prov_lines.append(f'      "session_baseline": {_baseline_json}')
-        else:
-            # No baseline captured: drop the trailing comma line-correctly.
-            _prov_lines[-1] = _prov_lines[-1].rstrip(",")
-        _prov_lines.append("    }")
-        for prov_line in _prov_lines:
-            print(colorize(prov_line, "dim"))
-        print(
-            colorize(
-                "  The same anchor key must be set at import time; without "
-                "packet_path the importer cannot locate the retained packet.",
-                "dim",
-            )
-        )
-    print(colorize("\n  Workflow:", "bold"))
-    for step_i, step in enumerate(blind_workflow(data.get("workflow", [])), 1):
-        print(colorize(f"    {step_i}. {step}", "dim"))
-    n_batches = len(data.get("investigation_batches", []))
-    print(
-        colorize(
-            "\n  AGENT PLAN — review the prepared batches, then import the findings:",
-            "yellow",
-        )
-    )
-    print(
-        colorize(
-            f"  1. Review each investigation batch in this blind packet ({n_batches} batch(es))",
-            "dim",
-        )
-    )
-    print(
-        colorize(
-            "     with your LLM/agent of choice (batches are independent — parallelize)",
-            "dim",
-        )
-    )
-    print(
-        colorize(
-            "  2. Write ALL issues to issues.json (defects only; no fixes before import)",
-            "dim",
-        )
-    )
-    print(
-        colorize(
-            "  3. Import: `amussis review --import issues.json --scan-after-import`",
-            "dim",
-        )
-    )
-    print(
-        colorize(
-            '  4. Emergency only: `--manual-override --attest "Manual override after reviewing the blind-packet findings."` (provisional; expires at the second scan after import)',
-            "dim",
-        )
-    )
-    print(
-        colorize(
-            "\n  → Blind packet written. Batches are pre-defined — do NOT regroup dimensions yourself.",
-            "cyan",
-        )
+    print_prepare_summary(
+        data,
+        retrospective=retrospective,
+        blind_path=blind_path,
+        invalid_notices=_invalid_dimension_notices(data),
     )
 
 

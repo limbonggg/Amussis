@@ -17,15 +17,14 @@ throwaway fixture project, following ``test_exit_codes_end_to_end.py``.
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
-from amussis.engine._state.schema import empty_state
 from amussis.intelligence.review.dimensions.data import scored_dimensions_for_lang
-
-REPO_ROOT = Path(__file__).resolve().parents[4]
+from amussis.tests._cli_harness import run_cli, write_tree
+from amussis.tests.commands._project_state_fixtures import (
+    scanned_state,
+    write_state,
+)
 
 _ATTEST = (
     "I validated this review was completed without awareness of overall score "
@@ -34,12 +33,10 @@ _ATTEST = (
 
 
 def _fixture_project(tmp_path: Path) -> Path:
-    root = tmp_path / "project"
-    (root / "src").mkdir(parents=True)
-    (root / "src" / "sample.py").write_text(
-        "def answer():\n    return 42\n", encoding="utf-8"
+    return write_tree(
+        tmp_path / "project",
+        {"src/sample.py": "def answer():\n    return 42\n"},
     )
-    return root
 
 
 def _scanned_project(tmp_path: Path) -> Path:
@@ -50,55 +47,8 @@ def _scanned_project(tmp_path: Path) -> Path:
     consolidated v5 state file's ``python`` scan-metadata entry.
     """
     root = _fixture_project(tmp_path)
-    state_dir = root / ".amussis"
-    state_dir.mkdir()
-    state = empty_state()
-    state["scan_metadata"] = {
-        "source": "scan",
-        "python": {
-            "scan_path": ".",
-            "last_scan": "2026-01-01",
-            "scan_count": 1,
-            "deferred_scans_since_boundary": 0,
-            "last_deferred_scan": None,
-        },
-    }
-    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    write_state(root, scanned_state())
     return root
-
-
-def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
-    env = dict(os.environ)
-    for key in (
-        "AMUSSIS_ROOT",
-        "AMUSSIS_OPERATOR_CONFIG",
-        "AMUSSIS_TRUST_PLUGINS",
-        "AMUSSIS_LOG_LEVEL",
-    ):
-        env.pop(key, None)
-    env["AMUSSIS_ROOT"] = str(root)
-    env["AMUSSIS_OPERATOR_CONFIG"] = str(tmp_path / "operator-config.json")
-    python_path = [str(REPO_ROOT)]
-    if env.get("PYTHONPATH"):
-        python_path.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(python_path)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return env
-
-
-def _run_cli(
-    tmp_path: Path, root: Path, *args: str
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - fixed interpreter, no shell
-        [sys.executable, "-B", "-m", "amussis", *args],
-        cwd=root,
-        env=_cli_env(root, tmp_path),
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-        timeout=120,
-        check=False,
-    )
 
 
 def _refusal_valid_set(stderr: str) -> str:
@@ -109,7 +59,7 @@ def _refusal_valid_set(stderr: str) -> str:
 def test_prepare_refuses_unknown_dimension(tmp_path: Path) -> None:
     root = _scanned_project(tmp_path)
 
-    result = _run_cli(
+    result = run_cli(
         tmp_path, root,
         "review", "--prepare", "--path", ".", "--dimensions", "custom_house_style",
     )
@@ -136,7 +86,7 @@ def test_prepare_refuses_a_name_without_a_shipped_dimension(tmp_path: Path) -> N
     """
     root = _scanned_project(tmp_path)
 
-    result = _run_cli(
+    result = run_cli(
         tmp_path, root,
         "review", "--prepare", "--path", ".", "--dimensions", "comment_quality",
     )
@@ -154,7 +104,7 @@ def test_prepare_refuses_a_name_without_a_shipped_dimension(tmp_path: Path) -> N
 def test_prepare_refuses_mixed_valid_and_unknown_dimensions(tmp_path: Path) -> None:
     root = _scanned_project(tmp_path)
 
-    result = _run_cli(
+    result = run_cli(
         tmp_path, root,
         "review", "--prepare", "--path", ".",
         "--dimensions", "naming_quality,custom_house_style",
@@ -172,7 +122,7 @@ def test_prepare_refuses_mixed_valid_and_unknown_dimensions(tmp_path: Path) -> N
 def test_prepare_valid_dimensions_write_the_requested_packet(tmp_path: Path) -> None:
     root = _scanned_project(tmp_path)
 
-    result = _run_cli(
+    result = run_cli(
         tmp_path, root,
         "review", "--prepare", "--path", ".",
         "--dimensions", "naming_quality,logic_clarity",
@@ -205,7 +155,7 @@ def test_prepare_accepts_noncanonical_spelling_of_scored_dimension(
     """
     root = _scanned_project(tmp_path)
 
-    result = _run_cli(
+    result = run_cli(
         tmp_path, root,
         "review", "--prepare", "--path", ".",
         "--dimensions", "Naming Quality,naming-quality",
@@ -231,7 +181,7 @@ def test_prepare_refusal_names_the_canonical_form(tmp_path: Path) -> None:
     """
     root = _scanned_project(tmp_path)
 
-    result = _run_cli(
+    result = run_cli(
         tmp_path, root,
         "review", "--prepare", "--path", ".",
         "--dimensions", "Custom-House Style",
@@ -256,7 +206,7 @@ def test_import_refuses_unscoreable_assessment_dimension(tmp_path: Path) -> None
     state_path = root / ".amussis" / "state.json"
     state_before = state_path.read_bytes()
 
-    result = _run_cli(
+    result = run_cli(
         tmp_path, root,
         "review", "--import", "issues.json",
         "--manual-override", "--attest", _ATTEST,

@@ -1134,6 +1134,16 @@ def _budget_reason(kind: str) -> str:
     )
 
 
+def _assert_entry_budget_error(excinfo: pytest.ExceptionInfo) -> None:
+    assert excinfo.value.exit_code == EXIT_BLOCKED
+    assert excinfo.value.code == "blocked"
+    assert _budget_reason("entry") in str(excinfo.value)
+    assert "Reduce the state tree's depth, directory count, or entry count" in str(
+        excinfo.value
+    )
+    assert "Remove the offending symlink" not in str(excinfo.value)
+
+
 def _install_status_handler(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     """Replace the command handler and report whether dispatch happened."""
     ran: list[bool] = []
@@ -1287,13 +1297,7 @@ def test_top_level_entry_budget_allows_two_and_refuses_the_third(
     with pytest.raises(UntrustedStateDirectoryError) as excinfo:
         state_tree_containment.refuse_untrusted_state_top_level(project)
 
-    assert excinfo.value.exit_code == EXIT_BLOCKED
-    assert excinfo.value.code == "blocked"
-    assert _budget_reason("entry") in str(excinfo.value)
-    assert "Reduce the state tree's depth, directory count, or entry count" in str(
-        excinfo.value
-    )
-    assert "Remove the offending symlink" not in str(excinfo.value)
+    _assert_entry_budget_error(excinfo)
 
 
 def test_nested_entry_budget_allows_two_and_refuses_the_third(
@@ -1321,13 +1325,7 @@ def test_nested_entry_budget_allows_two_and_refuses_the_third(
     with pytest.raises(UntrustedStateDirectoryError) as excinfo:
         state_tree_containment.refuse_nested_state_entries(project)
 
-    assert excinfo.value.exit_code == EXIT_BLOCKED
-    assert excinfo.value.code == "blocked"
-    assert _budget_reason("entry") in str(excinfo.value)
-    assert "Reduce the state tree's depth, directory count, or entry count" in str(
-        excinfo.value
-    )
-    assert "Remove the offending symlink" not in str(excinfo.value)
+    _assert_entry_budget_error(excinfo)
 
 
 def test_real_plugin_subdirectories_are_not_walked(

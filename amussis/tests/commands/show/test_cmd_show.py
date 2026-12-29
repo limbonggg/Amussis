@@ -1,9 +1,7 @@
 """Tests for show command helper modules (formatting, payload, cmd flow)."""
 
 import json
-import os
 import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,9 +21,13 @@ from amussis.app.commands.show.payload import ShowPayloadMeta, build_show_payloa
 from amussis.app.commands.show.render import show_subjective_followup
 from amussis.app.commands.show.scope import resolve_entity, resolve_show_scope
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
-from amussis.engine._state.schema import empty_state
-
-REPO_ROOT = Path(__file__).resolve().parents[4]
+from amussis.tests.commands._cli_test_support import (
+    JSON_STDOUT_ARGVS,
+    _assert_show_output_payload,
+    _run_cli,
+    _run_show_output,
+    _scanned_fixture,
+)
 
 
 class TestFormatDetail:
@@ -330,25 +332,30 @@ class TestShowSubjectiveFollowup:
         )
 
 
+def _patch_show_runtime(monkeypatch, *, state):
+    """Patch show's runtime dependencies for command-flow tests."""
+    monkeypatch.setattr(
+        show_cmd_mod,
+        "command_runtime",
+        lambda _args: CommandRuntime(
+            config={},
+            state=state,
+            state_path="/tmp/fake-state.json",
+        ),
+    )
+    monkeypatch.setattr(
+        state_mod, "resolve_issue_noise_settings", lambda _cfg: (10, 0, None)
+    )
+    monkeypatch.setattr(
+        state_mod, "apply_issue_noise_budget", lambda matches, **_k: (matches, {})
+    )
+    monkeypatch.setattr(show_cmd_mod, "compute_narrative", lambda *a, **k: {})
+    monkeypatch.setattr(show_cmd_mod, "resolve_lang", lambda _args: None)
+
+
 class TestCmdShowBackendIntegration:
     def _patch_common(self, monkeypatch, *, state):
-        monkeypatch.setattr(
-            show_cmd_mod,
-            "command_runtime",
-            lambda _args: CommandRuntime(
-                config={},
-                state=state,
-                state_path="/tmp/fake-state.json",
-            ),
-        )
-        monkeypatch.setattr(
-            state_mod, "resolve_issue_noise_settings", lambda _cfg: (10, 0, None)
-        )
-        monkeypatch.setattr(
-            state_mod, "apply_issue_noise_budget", lambda matches, **_k: (matches, {})
-        )
-        monkeypatch.setattr(show_cmd_mod, "compute_narrative", lambda *a, **k: {})
-        monkeypatch.setattr(show_cmd_mod, "resolve_lang", lambda _args: None)
+        _patch_show_runtime(monkeypatch, state=state)
 
     def test_show_missing_pattern_raises_usage_error(self, monkeypatch, capsys):
         """A missing pattern must raise through the ``CommandError`` funnel.
@@ -1022,59 +1029,6 @@ class TestResolveShowScope:
         assert error.value.exit_code == EXIT_USAGE
 
 
-def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
-    """Return a child environment rooted entirely inside the fixture."""
-    env = dict(os.environ)
-    for key in (
-        "AMUSSIS_ROOT",
-        "AMUSSIS_OPERATOR_CONFIG",
-        "AMUSSIS_TRUST_PLUGINS",
-        "AMUSSIS_LOG_LEVEL",
-    ):
-        env.pop(key, None)
-    env["AMUSSIS_ROOT"] = str(root)
-    env["AMUSSIS_OPERATOR_CONFIG"] = str(tmp_path / "operator-config.json")
-    python_path = [str(REPO_ROOT)]
-    if env.get("PYTHONPATH"):
-        python_path.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(python_path)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return env
-
-
-def _scanned_fixture(tmp_path: Path) -> tuple[Path, Path]:
-    """A minimal project plus a scanned state file holding one open issue.
-
-    The state file sits in the project's own ``.amussis`` directory.  It
-    cannot live at ``tmp_path / "state.json"``: ``--state`` is a write door, so
-    a state-shaped name outside any state directory is refused (exit ``2``)
-    before it is read, and these tests want a state the command actually loads.
-    """
-    root = tmp_path / "project"
-    (root / "src").mkdir(parents=True)
-    (root / "src" / "sample.py").write_text(
-        "def answer():\n    return 42\n", encoding="utf-8"
-    )
-    state = empty_state()
-    state["last_scan"] = "2026-01-01T00:00:00+00:00"
-    state["scan_metadata"] = {"source": "scan"}
-    state["scan_path"] = "."
-    state["work_items"]["smells::src/sample.py::sample"] = {
-        "kind": "issue",
-        "detector": "smells",
-        "file": "src/sample.py",
-        "tier": 3,
-        "confidence": "medium",
-        "summary": "Sample finding",
-        "detail": {},
-        "status": "open",
-    }
-    state_file = root / ".amussis" / "state.json"
-    state_file.parent.mkdir(parents=True)
-    state_file.write_text(json.dumps(state), encoding="utf-8")
-    return root, state_file
-
-
 class TestShowCliChannels:
     """Usage errors belong on stderr; stdout stays clean for the payload.
 
@@ -1086,16 +1040,7 @@ class TestShowCliChannels:
     def _run(
         self, tmp_path: Path, root: Path, *args: str
     ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, "-B", "-m", "amussis", *args],
-            cwd=root,
-            env=_cli_env(root, tmp_path),
-            text=True,
-            encoding="utf-8",
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
+        return _run_cli(root, tmp_path, *args)
 
     def test_bare_show_without_scans_is_still_a_usage_error(self, tmp_path):
         """No state, no scans: a missing pattern is still a usage error.
@@ -1144,22 +1089,14 @@ class TestShowCliChannels:
         assert "Pattern required" not in result.stderr
 
     def test_valid_show_output_writes_json_file(self, tmp_path):
-        root, state_file = _scanned_fixture(tmp_path)
+        fixture = _scanned_fixture(tmp_path)
         out_file = tmp_path / "result.json"
-        result = self._run(
-            tmp_path, root, "show", "src/sample.py", "--state", str(state_file),
-            "--output", str(out_file),
-        )
+        result = _run_show_output(fixture, tmp_path, out_file)
         assert result.returncode == 0, result.stdout + result.stderr
-        payload = json.loads(out_file.read_text(encoding="utf-8"))
-        assert payload["query"] == "src/sample.py"
-        assert payload["total"] == 1
-        assert "src/sample.py" in payload["by_file"]
+        _assert_show_output_payload(out_file)
 
     @pytest.mark.parametrize(
-        "json_argv",
-        [("--json",), ("--format", "json")],
-        ids=["json-flag", "format-json"],
+        "json_argv", JSON_STDOUT_ARGVS, ids=["json-flag", "format-json"]
     )
     def test_show_json_stdout_is_one_document_for_matches(
         self, tmp_path, json_argv

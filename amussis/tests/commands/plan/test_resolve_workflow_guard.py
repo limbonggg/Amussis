@@ -7,12 +7,15 @@ import argparse
 import pytest
 
 import amussis.app.commands.plan.override.resolve_workflow as resolve_workflow_mod
-import amussis.engine._plan.operations.workflow_resolution as workflow_resolution_mod
 from amussis.app.commands.plan.override.resolve_workflow_guard import (
     refuse_active_run_scan,
 )
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.engine.plan_state import WORKFLOW_RUN_SCAN_ID
+from amussis.tests.commands.plan._plan_workflow_helpers import (
+    patch_workflow_pending_refusal,
+    run_resolved_workflow_case,
+)
 
 _RUN_SCAN = WORKFLOW_RUN_SCAN_ID
 
@@ -43,20 +46,7 @@ def test_pending_run_scan_not_in_queue_refuses_before_pattern_expansion(
     plan = {"queue_order": [], "clusters": {}, "refresh_state": {}}
     calls: list[str] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(
-        resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {}
-    )
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda *_a, **_k: calls.append("purge"),
-    )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "save_plan",
-        lambda *_a, **_k: calls.append("save"),
-    )
+    patch_workflow_pending_refusal(monkeypatch, plan, calls)
     args = argparse.Namespace(
         force_resolve=False, state=None, lang=None, path=".", exclude=None
     )
@@ -81,42 +71,8 @@ def test_stale_completed_run_scan_resolves_instead_of_refusing(
         "clusters": {},
         "refresh_state": {"postflight_scan_completed_at_scan_count": 2},
     }
-    calls: list[tuple[str, list[str]]] = []
-
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(
-        resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {}
+    outcome, calls = run_resolved_workflow_case(
+        monkeypatch, plan, issue_id=_RUN_SCAN, capsys=capsys
     )
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "purge_ids",
-        lambda _plan, ids: calls.append(("purge", list(ids))),
-    )
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "auto_complete_steps",
-        lambda _plan: [],
-    )
-    monkeypatch.setattr(
-        workflow_resolution_mod,
-        "append_log_entry",
-        lambda *_a, **_k: calls.append(("log", [])),
-    )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
-    )
-
-    args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
-    )
-    outcome = resolve_workflow_mod.resolve_workflow_patterns(
-        args,
-        synthetic_ids=[_RUN_SCAN],
-        real_patterns=[],
-        note=None,
-    )
-
     assert outcome.status == "handled"
     assert ("purge", [_RUN_SCAN]) in calls
-    assert "Resolved: workflow::run-scan" in capsys.readouterr().out

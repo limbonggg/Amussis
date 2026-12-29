@@ -182,6 +182,125 @@ class TestApplyPersistedExclusions:
         assert "foo" in captured
 
 
+def _run_smoke_scan(tmp_path, monkeypatch, capsys) -> tuple[Path, dict]:
+    project = tmp_path / "cli_smoke_project"
+    shutil.copytree(_SMOKE_PROJECT, project)
+    monkeypatch.chdir(project)
+    state_file = project / ".amussis" / "state.json"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "amussis",
+            "scan",
+            "--lang",
+            "python",
+            "--path",
+            "src",
+            "--state",
+            ".amussis/state.json",
+            "--skip-slow",
+            "--no-badge",
+        ],
+    )
+    cli_main()
+
+    scan_out = capsys.readouterr().out
+    # A first-ever narrowed scan does not certify the project: the
+    # clean votes abstain and the scores stay unavailable.
+    assert "Scores unavailable" in scan_out
+    assert "only a scoped scan of src has been measured" in scan_out
+
+    assert state_file.is_file()
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    return state_file, state
+
+
+def _assert_smoke_zero_work_state(state: dict) -> None:
+    work_items = state["work_items"]
+    assert scan_count_total(state) == 1
+    assert scan_path_of(state) == "src"
+    assert state["stats"]["total"] == len(work_items)
+    # Legitimate zero work, explained rather than bare ``{}``: the
+    # fixture is mechanically clean and the default objective
+    # profile synthesizes no subjective placeholders, so the scan
+    # contract is an empty work set. The scan was narrowed to
+    # ``src`` on a first-ever run, so its only potentials are
+    # incomplete-scoped headlines: their clean votes abstain from
+    # the scoring feed, no dimension rows are measured, and the
+    # seeded placeholder tuple stays unprinted and out of the
+    # scan history. The executed ``next --format json`` follow-up
+    # at the end of this test pins the contract-shaped zero-work
+    # document.
+    assert work_items == {}
+    assert state["stats"]["total"] == 0
+    assert not state.get("dimension_scores")
+    assert measured_score_snapshot(state) == (None, None, None, None)
+    qualification = incomplete_scope_qualification(state)
+    assert qualification is not None
+    assert "src" in qualification
+    history_row = state["scan_history"][-1]
+    assert history_row["overall_score"] is None
+    assert history_row["objective_score"] is None
+    assert history_row["strict_score"] is None
+    assert history_row["verified_strict_score"] is None
+    assert state["tool_version"]
+    for item_id, item in work_items.items():
+        assert item["id"] == item_id
+        assert item["status"] == "open"
+        assert item["detector"]
+        assert item["file"]
+        assert isinstance(item["tier"], int)
+
+
+def _assert_smoke_parser_contract(state_file: Path) -> None:
+    parser = create_parser()
+    state_arg = str(state_file)
+    status_args = parser.parse_args(
+        ["--lang", "python", "status", "--state", state_arg]
+    )
+    assert status_args.command == "status"
+
+    review_args = parser.parse_args(
+        [
+            "--lang",
+            "python",
+            "review",
+            "--prepare",
+            "--path",
+            "src",
+            "--state",
+            state_arg,
+        ]
+    )
+    assert review_args.command == "review"
+    assert review_args.prepare is True
+
+
+def _assert_smoke_next_payload(monkeypatch, capsys, state_file: Path) -> None:
+    # Execute the follow-up for real (not parser-only): zero work
+    # still yields the contract-shaped JSON document, never a bare
+    # ``{}``. The queue total mirrors the served items exactly.
+    capsys.readouterr()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["amussis", "next", "--format", "json", "--state", str(state_file)],
+    )
+    cli_main()
+    captured = capsys.readouterr().out
+    payload = json.loads(captured[captured.index("{") :])
+    assert payload["command"] == "next"
+    assert isinstance(payload["items"], list)
+    assert payload["queue"]["total"] == len(payload["items"]) == 0
+    assert payload["items"] == []
+    assert all(
+        isinstance(item.get("id"), str) and item["id"] for item in payload["items"]
+    )
+    assert all("detector" in item for item in payload["items"])
+
+
 class TestCliSmokeBaseline:
     def test_smoke_fixture_scan_and_followup_commands(
         self, tmp_path, monkeypatch, capsys
@@ -193,112 +312,7 @@ class TestCliSmokeBaseline:
         touch this checkout, then assert the state contract the scan exists to
         produce.
         """
-        project = tmp_path / "cli_smoke_project"
-        shutil.copytree(_SMOKE_PROJECT, project)
-        monkeypatch.chdir(project)
-        state_file = project / ".amussis" / "state.json"
-
-        monkeypatch.setattr(
-            sys,
-            "argv",
-            [
-                "amussis",
-                "scan",
-                "--lang",
-                "python",
-                "--path",
-
-                "src",
-                "--state",
-                ".amussis/state.json",
-                "--skip-slow",
-                "--no-badge",
-            ],
-        )
-        cli_main()
-
-        scan_out = capsys.readouterr().out
-        # A first-ever narrowed scan does not certify the project: the
-        # clean votes abstain and the scores stay unavailable.
-        assert "Scores unavailable" in scan_out
-        assert "only a scoped scan of src has been measured" in scan_out
-
-        assert state_file.is_file()
-        state = json.loads(state_file.read_text(encoding="utf-8"))
-        work_items = state["work_items"]
-        assert scan_count_total(state) == 1
-        assert scan_path_of(state) == "src"
-        assert state["stats"]["total"] == len(work_items)
-        # Legitimate zero work, explained rather than bare ``{}``: the
-        # fixture is mechanically clean and the default objective
-        # profile synthesizes no subjective placeholders, so the scan
-        # contract is an empty work set. The scan was narrowed to
-        # ``src`` on a first-ever run, so its only potentials are
-        # incomplete-scoped headlines: their clean votes abstain from
-        # the scoring feed, no dimension rows are measured, and the
-        # seeded placeholder tuple stays unprinted and out of the
-        # scan history. The executed ``next --format json`` follow-up
-        # at the end of this test pins the contract-shaped zero-work
-        # document.
-        assert work_items == {}
-        assert state["stats"]["total"] == 0
-        assert not state.get("dimension_scores")
-        assert measured_score_snapshot(state) == (None, None, None, None)
-        qualification = incomplete_scope_qualification(state)
-        assert qualification is not None
-        assert "src" in qualification
-        history_row = state["scan_history"][-1]
-        assert history_row["overall_score"] is None
-        assert history_row["objective_score"] is None
-        assert history_row["strict_score"] is None
-        assert history_row["verified_strict_score"] is None
-        assert state["tool_version"]
-        for item_id, item in work_items.items():
-            assert item["id"] == item_id
-            assert item["status"] == "open"
-            assert item["detector"]
-            assert item["file"]
-            assert isinstance(item["tier"], int)
-
-        parser = create_parser()
-        state_arg = str(state_file)
-        status_args = parser.parse_args(
-            ["--lang", "python", "status", "--state", state_arg]
-        )
-        assert status_args.command == "status"
-
-        review_args = parser.parse_args(
-            [
-                "--lang",
-                "python",
-                "review",
-                "--prepare",
-                "--path",
-                "src",
-                "--state",
-                state_arg,
-            ]
-        )
-        assert review_args.command == "review"
-        assert review_args.prepare is True
-
-        # Execute the follow-up for real (not parser-only): zero work
-        # still yields the contract-shaped JSON document, never a bare
-        # ``{}``. The queue total mirrors the served items exactly.
-        capsys.readouterr()
-        monkeypatch.setattr(
-            sys,
-            "argv",
-            ["amussis", "next", "--format", "json", "--state", str(state_file)],
-        )
-        cli_main()
-        captured = capsys.readouterr().out
-        payload = json.loads(captured[captured.index("{") :])
-        assert payload["command"] == "next"
-        assert isinstance(payload["items"], list)
-        assert payload["queue"]["total"] == len(payload["items"]) == 0
-        assert payload["items"] == []
-        assert all(
-            isinstance(item.get("id"), str) and item["id"] for item in payload["items"]
-        )
-        assert all("detector" in item for item in payload["items"])
+        state_file, state = _run_smoke_scan(tmp_path, monkeypatch, capsys)
+        _assert_smoke_zero_work_state(state)
+        _assert_smoke_parser_contract(state_file)
+        _assert_smoke_next_payload(monkeypatch, capsys, state_file)

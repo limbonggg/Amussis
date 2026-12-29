@@ -5,15 +5,29 @@ from __future__ import annotations
 from typing import Any
 
 from amussis import state as state_mod
-from amussis.base.coercions import coerce_confidence, coerce_count, coerce_mapping, coerce_percent
+from amussis.base.coercions import coerce_confidence, coerce_mapping, coerce_percent
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE, ConfigView
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.base.rounding import display_delta
 from amussis.state_ops import is_assessment_request
 from amussis.state_io import StateModel
 from amussis.state_score_snapshot import measured_score_snapshot
 from amussis.engine.plan_state import has_living_plan, load_plan
 import amussis.intelligence.narrative.core as narrative_mod
+from amussis.app.commands.scan.reporting.integrity_report_helpers import (
+    _append_optional,
+    _cascade_warning,
+    _chronic_reopener_warning,
+    _name_preview,
+    _print_scoring_integrity_advice,
+    _print_scoring_integrity_banner,
+    _reopened_warning,
+    _score_integrity_confidence_reduced,
+    _score_integrity_degraded,
+    _score_strict_gap,
+    _scoring_integrity_advice,
+    _scoring_integrity_reason,
+    _wontfix_percentage,
+)
 
 
 def _current_scan_coverage(state: StateModel, lang) -> dict[str, Any]:
@@ -88,30 +102,14 @@ def _post_scan_warnings(
 ) -> list[str]:
     """Build post-scan warning list shown above narrative output."""
     warnings: list[str] = []
-    if diff["reopened"] > 5:
-        warnings.append(
-            f"{diff['reopened']} issues reopened — was a previous fix reverted?"
-        )
-    # A cascade is by definition new issues *following an earlier scan*.  On
-    # the first scan every issue is new, so the heuristic below cannot say
-    # anything — ``scan_count`` is read after the merge advanced it, so 1
-    # means this scan is the project's first.  A corrupt count reads as 0 and
-    # degrades the same way: a warning is never better than silence.
-    prior_scans = state.get("scan_count", 0)
-    new_count = coerce_count(diff.get("new")) or 0
-    if prior_scans > 1:
-        new_count = max(new_count - (coerce_count(new_assessment_requests) or 0), 0)
-        if new_count > 10 and diff["auto_resolved"] < 3:
-            warnings.append(
-                f"{new_count} new issues with few resolutions — likely cascading."
-            )
-    chronic = diff.get("chronic_reopeners", [])
-    chronic_count = len(chronic) if isinstance(chronic, list) else chronic
-    if chronic_count > 0:
-        warnings.append(
-            f"⟳ {chronic_count} chronic reopener{'s' if chronic_count != 1 else ''} — "
-            "run `amussis show --chronic` to see them."
-        )
+    _append_optional(warnings, _reopened_warning(diff))
+    _append_optional(
+        warnings,
+        _cascade_warning(
+            diff, state.get("scan_count", 0), new_assessment_requests
+        ),
+    )
+    _append_optional(warnings, _chronic_reopener_warning(diff))
     warnings.extend(_coverage_reduction_warnings(state, lang))
     return warnings
 
@@ -386,47 +384,11 @@ def _print_scoring_integrity(scoring_integrity: object) -> None:
     if not isinstance(detectors, dict) or not detectors:
         return
     names = [str(name) for name in detectors]
-    preview = ", ".join(names[:3])
-    if len(names) > 3:
-        preview += f", +{len(names) - 3} more"
-    plural = "s" if len(names) != 1 else ""
-    reason = str(scoring_integrity.get("reason") or "").strip()
-    if reason:
-        print(
-            colorize(
-                f"  ⚠ {len(names)} detector{plural} ({preview}): "
-                f"{safe_display(reason, limit=0)}",
-                "yellow",
-            )
-        )
-    else:
-        print(
-            colorize(
-                f"  ⚠ {len(names)} detector{plural} reported findings without a scan "
-                f"denominator ({preview})",
-                "yellow",
-            )
-        )
-    clauses = [part.strip() for part in reason.split(";") if part.strip()]
-    fresh = not clauses or any(
-        "without a scan denominator" in part for part in clauses
-    )
-    kept = any("without a scan denominator" not in part for part in clauses)
-    if fresh:
-        print(
-            colorize(
-                "    Their scores use a synthesized denominator — treat them as a lower bound.",
-                "dim",
-            )
-        )
-    if kept:
-        print(
-            colorize(
-                "    The recorded denominator is kept as-is — scores sharing it "
-                "rest on incomplete evidence.",
-                "dim",
-            )
-        )
+    preview = _name_preview(names)
+    reason = _scoring_integrity_reason(scoring_integrity)
+    _print_scoring_integrity_banner(names, preview, reason)
+    fresh, kept = _scoring_integrity_advice(reason)
+    _print_scoring_integrity_advice(fresh, kept)
 
 
 def show_score_integrity(state: StateModel, diff: dict[str, Any]) -> None:
@@ -436,15 +398,9 @@ def show_score_integrity(state: StateModel, diff: dict[str, Any]) -> None:
     ignored = diff.get("ignored", 0)
     ignore_patterns = diff.get("ignore_patterns", 0)
     score_confidence = coerce_mapping(state.get("score_confidence"))
-    confidence_reduced = (
-        isinstance(score_confidence, dict)
-        and str(score_confidence.get("status", "full")).lower() == "reduced"
-    )
+    confidence_reduced = _score_integrity_confidence_reduced(score_confidence)
     scoring_integrity = coerce_mapping(state.get("scoring_integrity"))
-    scoring_degraded = (
-        isinstance(scoring_integrity, dict)
-        and bool(scoring_integrity.get("degraded"))
-    )
+    scoring_degraded = _score_integrity_degraded(scoring_integrity)
     if not _should_show_score_integrity(
         wontfix=wontfix,
         ignored=ignored,
@@ -454,23 +410,8 @@ def show_score_integrity(state: StateModel, diff: dict[str, Any]) -> None:
     ):
         return
 
-    scores = measured_score_snapshot(state)
-    overall = scores.overall
-    strict = scores.strict
-    strict_gap = (
-        display_delta(overall, strict)
-        if overall is not None and strict is not None
-        else 0.0
-    )
-
-    actionable = (
-        stats.get("open", 0)
-        + wontfix
-        + stats.get("fixed", 0)
-        + stats.get("auto_resolved", 0)
-        + stats.get("false_positive", 0)
-    )
-    wontfix_pct = round(wontfix / actionable * 100) if actionable else 0
+    strict_gap = _score_strict_gap(measured_score_snapshot(state))
+    wontfix_pct = _wontfix_percentage(stats, wontfix)
 
     print(colorize("  " + "┄" * 2 + " Score Integrity " + "┄" * 37, "dim"))
     _print_wontfix_integrity(

@@ -25,6 +25,24 @@ from amussis.state_io import (
 )
 
 
+def _strict_target_line(
+    strict_shown: float,
+    target_strict: float,
+    score_confidence_reduced: bool,
+    blocking_open: int,
+) -> tuple[str, str]:
+    gap = round(target_strict - strict_shown, 1)
+    if gap > 0:
+        return (
+            f"  Strict {strict_shown:.1f} (target: {target_strict:.1f})"
+            " — run `amussis next` to find the next improvement",
+            "dim",
+        )
+    if score_confidence_reduced or blocking_open > 0:
+        return (f"  Strict {strict_shown:.1f} (target: {target_strict:.1f})", "dim")
+    return (f"  Strict {strict_shown:.1f} — target {target_strict:.1f} reached!", "green")
+
+
 def score_summary_lines(
     *,
     overall_score: float | None,
@@ -64,23 +82,14 @@ def score_summary_lines(
                 ("  Evidence: " + " · ".join(evidence_qualifiers), "dim")
             )
         if target_strict is not None:
-            gap = round(target_strict - strict_shown, 1)
-            if gap > 0:
-                lines.append((
-                    f"  Strict {strict_shown:.1f} (target: {target_strict:.1f})"
-                    " — run `amussis next` to find the next improvement",
-                    "dim",
-                ))
-            elif score_confidence_reduced or blocking_open > 0:
-                lines.append((
-                    f"  Strict {strict_shown:.1f} (target: {target_strict:.1f})",
-                    "dim",
-                ))
-            else:
-                lines.append((
-                    f"  Strict {strict_shown:.1f} — target {target_strict:.1f} reached!",
-                    "green",
-                ))
+            lines.append(
+                _strict_target_line(
+                    strict_shown,
+                    target_strict,
+                    score_confidence_reduced,
+                    blocking_open,
+                )
+            )
         else:
             lines.append(("  Focus on strict — it's your north star.", "dim"))
         return lines
@@ -127,6 +136,42 @@ def _measurement_freshness_line(state: dict) -> str | None:
     )
 
 
+def _scan_fallback_line(state: dict) -> str:
+    return (
+        f"  Scans: {scan_count_total(state) or 0} | "
+        f"Last: {last_scan_for_lang(state) or 'never'}"
+    )
+
+
+def _print_unavailable_scan_metrics(state: dict) -> None:
+    if scan_source(state) == "plan_reconstruction":
+        reconstructed = scan_reconstructed_issue_count(state)
+        print(
+            colorize(
+                "  Scan metrics unavailable · "
+                f"reconstructed {reconstructed} open review item(s) from saved plan",
+                "dim",
+            )
+        )
+        return
+    print(colorize(_scan_fallback_line(state), "dim"))
+
+
+def _scan_metrics_line(state: dict, metrics: dict) -> str | None:
+    total_files = _codebase_metric_total(metrics, "total_files")
+    total_loc = _codebase_metric_total(metrics, "total_loc")
+    total_dirs = _codebase_metric_total(metrics, "total_directories")
+    if total_files is None or total_loc is None or total_dirs is None:
+        return None
+    if not total_files:
+        return None
+    loc_str = f"{total_loc:,}" if total_loc < LOC_COMPACT_THRESHOLD else f"{total_loc // 1000}K"
+    return (
+        f"  {total_files} files · {loc_str} LOC · {total_dirs} dirs · "
+        f"Last scan: {last_scan_for_lang(state) or 'never'}"
+    )
+
+
 def print_scan_metrics(state: dict) -> None:
     """Print aggregate codebase metrics from the last scan."""
     # The measurement-freshness note explains exactly the odd states the
@@ -138,44 +183,15 @@ def print_scan_metrics(state: dict) -> None:
         print(colorize(freshness, "yellow"))
 
     if not scan_metrics_available(state):
-        if scan_source(state) == "plan_reconstruction":
-            reconstructed = scan_reconstructed_issue_count(state)
-            print(
-                colorize(
-                    "  Scan metrics unavailable · "
-                    f"reconstructed {reconstructed} open review item(s) from saved plan",
-                    "dim",
-                )
-            )
-            return
-        print(
-            colorize(
-                f"  Scans: {scan_count_total(state) or 0} | Last: {last_scan_for_lang(state) or 'never'}",
-                "dim",
-            )
-        )
+        _print_unavailable_scan_metrics(state)
         return
 
     metrics = coerce_mapping(state.get("codebase_metrics"))
-    total_files = _codebase_metric_total(metrics, "total_files")
-    total_loc = _codebase_metric_total(metrics, "total_loc")
-    total_dirs = _codebase_metric_total(metrics, "total_directories")
-    if (
-        total_files is not None
-        and total_loc is not None
-        and total_dirs is not None
-        and total_files
-    ):
-        loc_str = f"{total_loc:,}" if total_loc < LOC_COMPACT_THRESHOLD else f"{total_loc // 1000}K"
-        print(
-            colorize(
-                f"  {total_files} files · {loc_str} LOC · {total_dirs} dirs · "
-                f"Last scan: {last_scan_for_lang(state) or 'never'}",
-                "dim",
-            )
-        )
+    line = _scan_metrics_line(state, metrics)
+    if line is not None:
+        print(colorize(line, "dim"))
         return
-    print(colorize(f"  Scans: {scan_count_total(state) or 0} | Last: {last_scan_for_lang(state) or 'never'}", "dim"))
+    print(colorize(_scan_fallback_line(state), "dim"))
 
 
 def print_scan_completeness(state: dict) -> None:
@@ -197,6 +213,37 @@ def print_scan_completeness(state: dict) -> None:
         print(colorize(f"  * {safe_display(partial, limit=0)}", "yellow"))
 
 
+def _valid_partial_scopes(raw: list | tuple) -> set[str]:
+    return {
+        scope
+        for scope in raw
+        if isinstance(scope, str)
+        and scope
+        and scope not in ("unknown", "project")
+    }
+
+
+def _partial_scope_entries(dimension_scores: object) -> tuple[list[str], set[str]]:
+    names: list[str] = []
+    scopes: set[str] = set()
+    for name, data in coerce_mapping(dimension_scores).items():
+        if not isinstance(data, dict) or not data.get("partial_scope"):
+            continue
+        names.append(str(name))
+        raw = data.get("partial_scopes")
+        if isinstance(raw, (list, tuple)):
+            scopes.update(_valid_partial_scopes(raw))
+    return names, scopes
+
+
+def _extend_partial_scope_dimensions(state: dict, names: list[str]) -> None:
+    seen_names = set(names)
+    for name in sorted(partial_scope_dimensions(state)):
+        if name and name not in seen_names:
+            seen_names.add(name)
+            names.append(name)
+
+
 def _partial_scope_line(state: dict) -> str | None:
     """Headline caveat for dimensions fed by incomplete potentials.
 
@@ -209,29 +256,11 @@ def _partial_scope_line(state: dict) -> str | None:
     qualification = incomplete_scope_qualification(state)
     if qualification:
         return f"Partial scope: {qualification}"
-    names: list[str] = []
-    scopes: set[str] = set()
-    for name, data in coerce_mapping(state.get("dimension_scores")).items():
-        if not isinstance(data, dict) or not data.get("partial_scope"):
-            continue
-        names.append(str(name))
-        raw = data.get("partial_scopes")
-        if isinstance(raw, (list, tuple)):
-            scopes.update(
-                scope
-                for scope in raw
-                if isinstance(scope, str)
-                and scope
-                and scope not in ("unknown", "project")
-            )
+    names, scopes = _partial_scope_entries(state.get("dimension_scores"))
     if not names:
         qualification = partial_scope_qualification(state)
         return f"Partial scope: {qualification}" if qualification else None
-    seen_names = set(names)
-    for name in sorted(partial_scope_dimensions(state)):
-        if name and name not in seen_names:
-            seen_names.add(name)
-            names.append(name)
+    _extend_partial_scope_dimensions(state, names)
     head = f"Partial scope: {', '.join(names)}"
     if scopes:
         head += f" measured on {', '.join(sorted(scopes))} only"

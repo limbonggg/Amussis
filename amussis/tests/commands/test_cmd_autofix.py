@@ -204,15 +204,44 @@ class TestResolveFixerResults:
         assert resolved == ["unused::a.ts::foo#2"]
 
 
+def _install_apply_flow_stubs(monkeypatch, tmp_path, state, events):
+    """Patch apply-flow I/O and reporting seams to record events in memory."""
+    import amussis.app.commands.autofix.apply_flow as flow_mod
+    import amussis.app.commands.autofix.apply_retro as retro_mod
+    import amussis.engine.plan_state as plan_state_mod
+
+    def fake_mutate(fn, _path):
+        result = fn(state)
+        events.append("saved")
+        return result
+
+    monkeypatch.setattr(retro_mod, "rel", lambda p: str(p))
+    monkeypatch.setattr(flow_mod.state_mod, "mutate_state", fake_mutate)
+    monkeypatch.setattr(plan_state_mod, "has_living_plan", lambda _p: False)
+    monkeypatch.setattr(
+        flow_mod, "state_path", lambda _a: str(tmp_path / "state.json")
+    )
+    monkeypatch.setattr(
+        flow_mod,
+        "_print_unmatched_fixed_symbols",
+        lambda unmatched: events.append(("reported", unmatched)),
+    )
+    monkeypatch.setattr(
+        flow_mod, "show_score_with_plan_context", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(flow_mod, "write_query", lambda _p: None)
+    monkeypatch.setattr(flow_mod, "resolve_lang", lambda _a: None)
+    monkeypatch.setattr(
+        flow_mod.narrative_mod, "compute_narrative", lambda *_a, **_k: {}
+    )
+    return flow_mod
+
+
 class TestUnmatchedReportingAfterSave:
     """The unmatched report belongs after persistence, not inside it."""
 
     def test_report_prints_after_the_save(self, monkeypatch, tmp_path):
         from types import SimpleNamespace
-
-        import amussis.app.commands.autofix.apply_flow as flow_mod
-        import amussis.app.commands.autofix.apply_retro as retro_mod
-        import amussis.engine.plan_state as plan_state_mod
 
         events: list = []
         state = {
@@ -220,31 +249,7 @@ class TestUnmatchedReportingAfterSave:
                 "unused::a.ts::foo": {"status": "open", "note": None},
             }
         }
-
-        def fake_mutate(fn, _path):
-            result = fn(state)
-            events.append("saved")
-            return result
-
-        monkeypatch.setattr(retro_mod, "rel", lambda p: str(p))
-        monkeypatch.setattr(flow_mod.state_mod, "mutate_state", fake_mutate)
-        monkeypatch.setattr(plan_state_mod, "has_living_plan", lambda _p: False)
-        monkeypatch.setattr(
-            flow_mod, "state_path", lambda _a: str(tmp_path / "state.json")
-        )
-        monkeypatch.setattr(
-            flow_mod,
-            "_print_unmatched_fixed_symbols",
-            lambda unmatched: events.append(("reported", unmatched)),
-        )
-        monkeypatch.setattr(
-            flow_mod, "show_score_with_plan_context", lambda *_a, **_k: None
-        )
-        monkeypatch.setattr(flow_mod, "write_query", lambda _p: None)
-        monkeypatch.setattr(flow_mod, "resolve_lang", lambda _a: None)
-        monkeypatch.setattr(
-            flow_mod.narrative_mod, "compute_narrative", lambda *_a, **_k: {}
-        )
+        flow_mod = _install_apply_flow_stubs(monkeypatch, tmp_path, state, events)
 
         fixer = SimpleNamespace(detector="unused", post_fix=None)
         flow_mod._apply_and_report(
@@ -274,34 +279,10 @@ class TestUnmatchedReportingAfterSave:
         from types import SimpleNamespace
 
         import amussis.app.commands.autofix.apply_flow as flow_mod
-        import amussis.engine.plan_state as plan_state_mod
 
         def _run_with_post_fix(post_fix, events):
             state = {"issues": {}}
-
-            def fake_mutate(fn, _path):
-                result = fn(state)
-                events.append("saved")
-                return result
-
-            monkeypatch.setattr(flow_mod.state_mod, "mutate_state", fake_mutate)
-            monkeypatch.setattr(plan_state_mod, "has_living_plan", lambda _p: False)
-            monkeypatch.setattr(
-                flow_mod, "state_path", lambda _a: str(tmp_path / "state.json")
-            )
-            monkeypatch.setattr(
-                flow_mod,
-                "_print_unmatched_fixed_symbols",
-                lambda unmatched: events.append(("reported", unmatched)),
-            )
-            monkeypatch.setattr(
-                flow_mod, "show_score_with_plan_context", lambda *_a, **_k: None
-            )
-            monkeypatch.setattr(flow_mod, "write_query", lambda _p: None)
-            monkeypatch.setattr(flow_mod, "resolve_lang", lambda _a: None)
-            monkeypatch.setattr(
-                flow_mod.narrative_mod, "compute_narrative", lambda *_a, **_k: {}
-            )
+            _install_apply_flow_stubs(monkeypatch, tmp_path, state, events)
             fixer = SimpleNamespace(detector="unused", post_fix=post_fix)
             flow_mod._apply_and_report(
                 SimpleNamespace(),

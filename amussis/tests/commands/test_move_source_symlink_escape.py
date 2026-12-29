@@ -17,9 +17,6 @@ nothing moved.
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,8 +24,7 @@ import pytest
 
 from amussis.app.commands.move.planning import collect_source_files
 from amussis.base.exception_sets import EXIT_USAGE, TargetOutsideProjectError
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
+from amussis.tests._cli_harness import run_cli
 
 
 def _pkg_with_links(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -214,25 +210,6 @@ def test_run_directory_move_refuses_before_planning(
     assert not (project / "pkg2").exists()
 
 
-def _cli_env(root: Path) -> dict[str, str]:
-    """A child environment rooted entirely inside *root*."""
-    env = dict(os.environ)
-    for key in (
-        "AMUSSIS_ROOT",
-        "AMUSSIS_OPERATOR_CONFIG",
-        "AMUSSIS_TRUST_PLUGINS",
-        "AMUSSIS_LOG_LEVEL",
-    ):
-        env.pop(key, None)
-    env["AMUSSIS_ROOT"] = str(root)
-    python_path = [str(REPO_ROOT)]
-    if env.get("PYTHONPATH"):
-        python_path.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(python_path)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return env
-
-
 def test_the_cli_refuses_the_escape_with_exit_two_and_no_traceback(
     tmp_path: Path,
 ) -> None:
@@ -245,26 +222,16 @@ def test_the_cli_refuses_the_escape_with_exit_two_and_no_traceback(
     """
     project, pkg, outside_file = _pkg_with_links(tmp_path)
 
-    result = subprocess.run(  # noqa: S603 - fixed interpreter, no shell
-        [
-            sys.executable,
-            "-B",
-            "-m",
-            "amussis",
-            "--lang",
-            "python",
-            "move",
-            "pkg",
-            "pkg2",
-            "--dry-run",
-        ],
-        cwd=project,
-        env=_cli_env(project),
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
+    result = run_cli(
+        tmp_path,
+        project,
+        "--lang",
+        "python",
+        "move",
+        "pkg",
+        "pkg2",
+        "--dry-run",
         timeout=120,
-        check=False,
     )
 
     transcript = result.stdout + result.stderr

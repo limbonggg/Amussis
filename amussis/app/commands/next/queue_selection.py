@@ -94,6 +94,27 @@ def _resolve_queue_items(
     return ctx, queue, queue.get("items", []), effective_cluster
 
 
+def _should_filter_cluster_focus(
+    collapse_plan_clusters: bool,
+    plan_for_queue: dict,
+    effective_cluster: str | None,
+) -> bool:
+    return bool(collapse_plan_clusters and effective_cluster and plan_for_queue)
+
+
+def _should_collapse_clusters(
+    collapse_plan_clusters: bool,
+    plan_for_queue: dict,
+    effective_cluster: str | None,
+) -> bool:
+    return bool(
+        collapse_plan_clusters
+        and plan_for_queue
+        and not effective_cluster
+        and not plan_for_queue.get("active_cluster")
+    )
+
+
 def _apply_queue_view_transforms(
     *,
     items: list[dict],
@@ -104,13 +125,12 @@ def _apply_queue_view_transforms(
     collapse_plan_clusters: bool,
 ) -> list[dict]:
     visible = items
-    if collapse_plan_clusters and effective_cluster and plan_for_queue:
+    if _should_filter_cluster_focus(
+        collapse_plan_clusters, plan_for_queue, effective_cluster
+    ):
         visible = filter_cluster_focus(visible, plan_for_queue, effective_cluster)
-    elif (
-        collapse_plan_clusters
-        and plan_for_queue
-        and not effective_cluster
-        and not plan_for_queue.get("active_cluster")
+    elif _should_collapse_clusters(
+        collapse_plan_clusters, plan_for_queue, effective_cluster
     ):
         visible = collapse_clusters(visible, plan_for_queue)
 

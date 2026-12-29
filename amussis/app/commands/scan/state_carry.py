@@ -19,6 +19,15 @@ if TYPE_CHECKING:
 _ISSUE_STATE_KEYS = frozenset({"work_items", "issues"})
 
 
+def _apply_runtime_entries(merged: dict, base: dict, runtime_value: dict) -> None:
+    for sub_key, sub_value in runtime_value.items():
+        if sub_key not in base or base[sub_key] != sub_value:
+            merged[sub_key] = sub_value
+    for sub_key in base:
+        if sub_key not in runtime_value:
+            merged.pop(sub_key, None)
+
+
 def _merge_carried_value(baseline: Any, runtime_value: Any, fresh_value: Any) -> Any:
     """Merge one carried top-level value into the freshly reloaded one.
 
@@ -37,12 +46,7 @@ def _merge_carried_value(baseline: Any, runtime_value: Any, fresh_value: Any) ->
         return runtime_value
     base = baseline if isinstance(baseline, dict) else {}
     merged = dict(fresh_value) if isinstance(fresh_value, dict) else {}
-    for sub_key, sub_value in runtime_value.items():
-        if sub_key not in base or base[sub_key] != sub_value:
-            merged[sub_key] = sub_value
-    for sub_key in base:
-        if sub_key not in runtime_value:
-            merged.pop(sub_key, None)
+    _apply_runtime_entries(merged, base, runtime_value)
     return merged
 
 

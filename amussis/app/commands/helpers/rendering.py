@@ -225,11 +225,22 @@ def format_strict_target_progress(
     return lines, target_f, gap_f
 
 
+def print_strict_target_progress(
+    strict_target: dict | None,
+) -> tuple[float | None, float | None]:
+    """Print strict target progress lines and return (target, gap)."""
+    lines, target, gap = format_strict_target_progress(strict_target)
+    for message, style in lines:
+        print(colorize(message, style))
+    return target, gap
+
+
 __all__ = [
     "CLUSTER_TYPE_LABELS",
     "ClusterTypeLabels",
     "format_strict_target_progress",
     "print_agent_plan",
+    "print_strict_target_progress",
     "print_ranked_actions",
     "print_replacement_groups",
 ]

@@ -27,14 +27,7 @@ from amussis.base.coercions import coerce_sequence
 from amussis.app.commands.helpers.command_runtime import apply_tool_consent
 
 
-def _cmd_commit_log_status(plan: PlanModel) -> None:
-    """Show full commit-log status: uncommitted, committed, git context."""
-    git = detect_git_context()
-    summary = commit_tracking_summary(plan)
-
-    print(colorize("  Commit Tracking Status", "bold"))
-    print(colorize("  " + "─" * 40, "dim"))
-
+def _print_commit_git_context(git) -> None:
     if git.available:
         print(f"  Branch:  {git.branch or '(detached)'}")
         print(f"  HEAD:    {git.head_sha or '?'}")
@@ -48,18 +41,16 @@ def _cmd_commit_log_status(plan: PlanModel) -> None:
     else:
         print(colorize("  Git: not available", "dim"))
 
-    config = load_config()
-    pr = config.get("commit_pr", 0)
-    if pr:
-        print(f"  PR:      #{pr}")
 
-    uncommitted = get_uncommitted_issues(plan)
-    print(f"\n  Uncommitted:  {summary['uncommitted']} issue(s)")
+def _print_uncommitted_issues(uncommitted: list[str], summary_count: object) -> None:
+    print(f"\n  Uncommitted:  {summary_count} issue(s)")
     for fid in uncommitted[:10]:
         print(f"    {fid}")
     if len(uncommitted) > 10:
         print(f"    ... and {len(uncommitted) - 10} more")
 
+
+def _print_commit_totals(plan: PlanModel, uncommitted: list[str]) -> None:
     commit_log = coerce_sequence(plan.get("commit_log"))
     committed_count = sum(len(r.get("issue_ids", [])) for r in commit_log)
     print(f"  Committed:    {committed_count} issue(s) in {len(commit_log)} commit(s)")
@@ -72,6 +63,25 @@ def _cmd_commit_log_status(plan: PlanModel) -> None:
                 "dim",
             )
         )
+
+
+def _cmd_commit_log_status(plan: PlanModel) -> None:
+    """Show full commit-log status: uncommitted, committed, git context."""
+    git = detect_git_context()
+    summary = commit_tracking_summary(plan)
+
+    print(colorize("  Commit Tracking Status", "bold"))
+    print(colorize("  " + "─" * 40, "dim"))
+    _print_commit_git_context(git)
+
+    config = load_config()
+    pr = config.get("commit_pr", 0)
+    if pr:
+        print(f"  PR:      #{pr}")
+
+    uncommitted = get_uncommitted_issues(plan)
+    _print_uncommitted_issues(uncommitted, summary["uncommitted"])
+    _print_commit_totals(plan, uncommitted)
 
 
 def _resolve_commit_identity(

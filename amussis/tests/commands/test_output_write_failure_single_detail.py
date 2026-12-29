@@ -9,6 +9,9 @@ from amussis.app.commands.show.render import write_show_output_file
 from amussis.app.output.visualize import generate_visualization
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize
+from amussis.tests.commands._visualize_test_support import (
+    stub_failing_visualization_write,
+)
 
 
 def _fail_write(*_args, **_kwargs):
@@ -58,18 +61,7 @@ def test_show_output_write_failure_raises_one_detailed_error(
 def test_visualization_write_failure_reports_detail_without_printing(
     tmp_path, monkeypatch, capsys
 ) -> None:
-    monkeypatch.setattr(
-        "amussis.app.output.visualize._collect_file_data",
-        lambda _path, _lang=None: [],
-    )
-    monkeypatch.setattr(
-        "amussis.app.output.visualize._build_dep_graph_for_path",
-        lambda _path, _lang=None: {},
-    )
-    monkeypatch.setattr(
-        "amussis.app.output.visualize.safe_write_text",
-        lambda _path, _text: (_ for _ in ()).throw(OSError("disk full")),
-    )
+    stub_failing_visualization_write(monkeypatch)
 
     _html, result = generate_visualization(
         tmp_path,

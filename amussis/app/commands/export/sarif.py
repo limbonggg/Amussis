@@ -128,29 +128,20 @@ def _detector_id(issue: Mapping[str, Any]) -> str:
     return detector or UNKNOWN_DETECTOR
 
 
-def _result_for_issue(issue: Mapping[str, Any]) -> dict[str, Any]:
-    """One SARIF result object for one exportable work item."""
-    detector = _detector_id(issue)
-    detail = coerce_mapping(issue.get("detail"))
-    file_value = str(issue.get("file") or "")
-    # Persisted paths are project-relative with OS separators possible on
-    # Windows; SARIF artifact URIs are posix relative URIs.
-    uri = file_value.replace("\\", "/")
-    result: dict[str, Any] = {
-        "ruleId": detector,
-        "level": level_for_tier(issue.get("tier")),
-        "message": {"text": str(issue.get("summary") or "")},
-    }
+def _issue_locations(uri: str, detail: Mapping[str, Any]) -> list[dict[str, Any]] | None:
     # ``"."`` is the codebase-wide scan-scope sentinel and ``""`` names no
     # file: neither is a usable artifact URI, so the result carries no
     # location rather than a junk one.
-    if uri not in _NON_ARTIFACT_URIS:
-        physical_location: dict[str, Any] = {"artifactLocation": {"uri": uri}}
-        start_line = _start_line(detail)
-        if start_line is not None:
-            physical_location["region"] = {"startLine": start_line}
-        result["locations"] = [{"physicalLocation": physical_location}]
+    if uri in _NON_ARTIFACT_URIS:
+        return None
+    physical_location: dict[str, Any] = {"artifactLocation": {"uri": uri}}
+    start_line = _start_line(detail)
+    if start_line is not None:
+        physical_location["region"] = {"startLine": start_line}
+    return [{"physicalLocation": physical_location}]
 
+
+def _issue_properties(issue: Mapping[str, Any], detector: str) -> dict[str, Any]:
     properties: dict[str, Any] = {
         "id": str(issue.get("id") or ""),
         "status": str(issue.get("status") or Status.OPEN.value),
@@ -166,7 +157,26 @@ def _result_for_issue(issue: Mapping[str, Any]) -> dict[str, Any]:
     zone = issue.get("zone")
     if zone:
         properties["zone"] = str(zone)
-    result["properties"] = properties
+    return properties
+
+
+def _result_for_issue(issue: Mapping[str, Any]) -> dict[str, Any]:
+    """One SARIF result object for one exportable work item."""
+    detector = _detector_id(issue)
+    detail = coerce_mapping(issue.get("detail"))
+    file_value = str(issue.get("file") or "")
+    # Persisted paths are project-relative with OS separators possible on
+    # Windows; SARIF artifact URIs are posix relative URIs.
+    uri = file_value.replace("\\", "/")
+    result: dict[str, Any] = {
+        "ruleId": detector,
+        "level": level_for_tier(issue.get("tier")),
+        "message": {"text": str(issue.get("summary") or "")},
+    }
+    locations = _issue_locations(uri, detail)
+    if locations is not None:
+        result["locations"] = locations
+    result["properties"] = _issue_properties(issue, detector)
     return result
 
 

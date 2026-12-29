@@ -231,6 +231,61 @@ def _print_plan_cleared(
     return True
 
 
+def _print_filter_state_empty(
+    status: str,
+    filter_label: str | None,
+    filter_name: str | None,
+    *,
+    cluster_reason: str | None,
+    cluster_from_arg: bool,
+    full_queue_total: int | None,
+    command_name: str,
+) -> bool:
+    if status != Status.OPEN:
+        _print_status_filter_empty(status, filter_label, filter_name, cluster_reason)
+        return True
+    if not filter_label:
+        return False
+    _print_filtered_empty(
+        filter_label,
+        filter_name,
+        cluster_reason=cluster_reason,
+        cluster_from_arg=cluster_from_arg,
+        full_queue_total=full_queue_total,
+        command_name=command_name,
+    )
+    return True
+
+
+def _print_page_or_blocker_empty(
+    queue: dict,
+    strict: float | None,
+    *,
+    state: dict | None,
+    target_strict: float | None,
+    command_name: str,
+) -> bool:
+    view_total = queue.get("total") or 0
+    if view_total:
+        _print_page_empty(view_total, command_name)
+        return True
+    open_blockers = _open_blocker_count(state) if command_name != "backlog" else 0
+    if open_blockers > 0:
+        _print_empty_blocker_banner(open_blockers, strict, target_strict)
+        return True
+    return False
+
+
+def _print_plan_cleared_if_ready(
+    strict: float | None,
+    plan_start_strict: float | None,
+    plan_start_qualification: str | None,
+) -> bool:
+    if plan_start_strict is None or strict is None:
+        return False
+    return _print_plan_cleared(strict, plan_start_strict, plan_start_qualification)
+
+
 def show_empty_queue(
     queue: dict,
     strict: float | None,
@@ -251,39 +306,34 @@ def show_empty_queue(
         return False
 
     filter_label, filter_name = _filter_label(scope, cluster)
-
-    if status != Status.OPEN:
-        _print_status_filter_empty(status, filter_label, filter_name, cluster_reason)
+    if _print_filter_state_empty(
+        status,
+        filter_label,
+        filter_name,
+        cluster_reason=cluster_reason,
+        cluster_from_arg=cluster_from_arg,
+        full_queue_total=full_queue_total,
+        command_name=command_name,
+    ):
         return True
 
-    if filter_label:
-        _print_filtered_empty(
-            filter_label,
-            filter_name,
-            cluster_reason=cluster_reason,
-            cluster_from_arg=cluster_from_arg,
-            full_queue_total=full_queue_total,
-            command_name=command_name,
-        )
-        return True
-
-    view_total = queue.get("total") or 0
-    if view_total:
-        _print_page_empty(view_total, command_name)
-        return True
-
-    open_blockers = _open_blocker_count(state) if command_name != "backlog" else 0
-    if open_blockers > 0:
-        _print_empty_blocker_banner(open_blockers, strict, target_strict)
+    if _print_page_or_blocker_empty(
+        queue,
+        strict,
+        state=state,
+        target_strict=target_strict,
+        command_name=command_name,
+    ):
         return True
 
     if command_name == "backlog":
         print(colorize(f"\n  No backlog items.{_strict_suffix(strict)}", "green"))
         return True
 
-    if plan_start_strict is not None and strict is not None:
-        if _print_plan_cleared(strict, plan_start_strict, plan_start_qualification):
-            return True
+    if _print_plan_cleared_if_ready(
+        strict, plan_start_strict, plan_start_qualification
+    ):
+        return True
 
     print(colorize(f"\n  Nothing to do!{_strict_suffix(strict)}", "green"))
     return True

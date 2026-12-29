@@ -58,7 +58,9 @@ def patch_workflow_resolution(
         resolve_workflow_mod.state_mod, "load_state", lambda *_a, **_k: {}
     )
     monkeypatch.setattr(
-        resolve_workflow_mod, "collect_known_issue_ids", lambda *_a, **_k: set()
+        resolve_workflow_mod,
+        "collect_known_issue_ids",
+        lambda *_a, **_k: (None, False),
     )
     if patch_queue_boundary_ready:
         monkeypatch.setattr(

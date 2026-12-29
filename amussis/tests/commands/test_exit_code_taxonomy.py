@@ -27,10 +27,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -49,6 +46,7 @@ from amussis.base.exception_sets import (
 from amussis.engine._plan.persistence import save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.schema import empty_state
+from amussis.tests._cli_harness import run_cli
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -232,40 +230,11 @@ def _scanned_project(tmp_path: Path) -> Path:
     return root
 
 
-def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
-    """Return a child environment rooted entirely inside *tmp_path*."""
-    env = dict(os.environ)
-    for key in (
-        "AMUSSIS_ROOT",
-        "AMUSSIS_OPERATOR_CONFIG",
-        "AMUSSIS_TRUST_PLUGINS",
-        "AMUSSIS_LOG_LEVEL",
-    ):
-        env.pop(key, None)
-    env["AMUSSIS_ROOT"] = str(root)
-    env["AMUSSIS_OPERATOR_CONFIG"] = str(tmp_path / "operator-config.json")
-    python_path = [str(REPO_ROOT)]
-    if env.get("PYTHONPATH"):
-        python_path.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(python_path)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return env
-
-
 def _run_cli(
     tmp_path: Path, root: Path, *args: str
-) -> subprocess.CompletedProcess[str]:
+):
     """Run ``python -m amussis`` against the fixture project."""
-    return subprocess.run(  # noqa: S603 - fixed interpreter, no shell
-        [sys.executable, "-B", "-m", "amussis", *args],
-        cwd=root,
-        env=_cli_env(root, tmp_path),
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-        timeout=120,
-        check=False,
-    )
+    return run_cli(tmp_path, root, *args, timeout=120)
 
 
 def test_cli_reference_exit_code_table_lists_only_cli_codes() -> None:

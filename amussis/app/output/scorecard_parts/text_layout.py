@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+from typing import Any
+
 from amussis.app.output.scorecard_parts.theme import scale
 
 ELLIPSIS = "…"
@@ -116,32 +119,47 @@ def _split_long_word(draw, word: str, font, max_width: int) -> list[str]:
     return chunks
 
 
-def _wrap_measured(draw, text: str, font, max_width: int) -> list[str]:
-    words = text.split()
-    lines: list[str] = []
-    current = ""
-    for word in words:
-        if _width(draw, word, font) > max_width:
-            if current:
-                lines.append(current)
-                current = ""
-            chunks = _split_long_word(draw, word, font, max_width)
-            if not chunks:
-                continue
-            lines.extend(chunks[:-1])
-            current = chunks[-1]
-            continue
+@dataclass
+class _WrapContext:
+    draw: Any
+    font: Any
+    max_width: int
+    lines: list[str] = field(default_factory=list)
 
-        candidate = word if not current else f"{current} {word}"
-        if _width(draw, candidate, font) <= max_width:
-            current = candidate
-        else:
-            if current:
-                lines.append(current)
-            current = word
+    def width(self, text: str) -> float:
+        return _width(self.draw, text, self.font)
+
+
+def _append_long_word(ctx: _WrapContext, word: str, current: str) -> str:
     if current:
-        lines.append(current)
-    return lines
+        ctx.lines.append(current)
+    chunks = _split_long_word(ctx.draw, word, ctx.font, ctx.max_width)
+    if not chunks:
+        return ""
+    ctx.lines.extend(chunks[:-1])
+    return chunks[-1]
+
+
+def _place_short_word(ctx: _WrapContext, word: str, current: str) -> str:
+    candidate = word if not current else f"{current} {word}"
+    if ctx.width(candidate) <= ctx.max_width:
+        return candidate
+    if current:
+        ctx.lines.append(current)
+    return word
+
+
+def _wrap_measured(draw, text: str, font, max_width: int) -> list[str]:
+    ctx = _WrapContext(draw=draw, font=font, max_width=max_width)
+    current = ""
+    for word in text.split():
+        if ctx.width(word) > ctx.max_width:
+            current = _append_long_word(ctx, word, current)
+            continue
+        current = _place_short_word(ctx, word, current)
+    if current:
+        ctx.lines.append(current)
+    return ctx.lines
 
 def _remainder_after_lines(text: str, lines: list[str]) -> str:
     """Return the exact normalized text following already-kept wrapped lines."""
@@ -155,11 +173,7 @@ def _remainder_after_lines(text: str, lines: list[str]) -> str:
     return text[position:]
 
 
-def _ellipsis_tail(draw, text: str, font, max_width: int) -> str:
-    """Fit as much of ``text`` as possible beside one deliberate ellipsis."""
-    if _width(draw, text + ELLIPSIS, font) <= max_width:
-        return text + ELLIPSIS
-
+def _ellipsis_word_prefix(draw, text: str, font, max_width: int) -> str:
     kept_words: list[str] = []
     for word in text.split():
         candidate = " ".join([*kept_words, word])
@@ -167,16 +181,29 @@ def _ellipsis_tail(draw, text: str, font, max_width: int) -> str:
             kept_words.append(word)
         else:
             break
-    if kept_words:
-        return " ".join(kept_words) + ELLIPSIS
+    return " ".join(kept_words)
 
+
+def _ellipsis_char_prefix(draw, text: str, font, max_width: int) -> str:
     fragment = ""
     for char in text:
         if _width(draw, fragment + char + ELLIPSIS, font) <= max_width:
             fragment += char
         else:
             break
-    fragment = fragment.rstrip()
+    return fragment.rstrip()
+
+
+def _ellipsis_tail(draw, text: str, font, max_width: int) -> str:
+    """Fit as much of ``text`` as possible beside one deliberate ellipsis."""
+    if _width(draw, text + ELLIPSIS, font) <= max_width:
+        return text + ELLIPSIS
+
+    word_prefix = _ellipsis_word_prefix(draw, text, font, max_width)
+    if word_prefix:
+        return word_prefix + ELLIPSIS
+
+    fragment = _ellipsis_char_prefix(draw, text, font, max_width)
     if fragment:
         return fragment + ELLIPSIS
     if _width(draw, ELLIPSIS, font) <= max_width:

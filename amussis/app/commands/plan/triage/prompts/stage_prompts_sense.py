@@ -20,6 +20,17 @@ from amussis.base.prompt_text import (
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.base.coercions import coerce_mapping
 
+from .stage_prompts_sense_helpers import (
+    _strategist_briefing_section,
+    _value_check_job_block,
+    _value_check_mode_block,
+    _value_check_output_section,
+    _value_check_process_block,
+    _value_check_rubric_block,
+    _value_cluster_detail_lines,
+    _value_target_lines,
+)
+
 
 def _sense_check_job_block(*, mode: str) -> str:
     if mode == "self_record":
@@ -329,7 +340,11 @@ def build_sense_check_value_prompt(
     from amussis.engine.plan_triage import value_check_targets
 
     targets = value_check_targets(plan, state)
-    clusters = {name: c for name, c in coerce_mapping(plan.get("clusters")).items() if not c.get("auto")}
+    clusters = {
+        name: c
+        for name, c in coerce_mapping(plan.get("clusters")).items()
+        if not c.get("auto")
+    }
 
     parts: list[str] = [format_untrusted_data_notice()]
     parts.append(
@@ -337,128 +352,26 @@ def build_sense_check_value_prompt(
         f"Repo root: {single_line(repo_root)}\n\n"
         f"Live queue targets: {len(targets)}"
     )
+    parts.append(_value_check_job_block())
+    parts.append(_value_check_rubric_block())
+    parts.append(_value_check_mode_block(mode, cli_command))
+    parts.append(_value_check_process_block())
 
-    job = (
-        "## Your job\n"
-        "Walk every live queue target and make the final YAGNI/KISS judgment.\n"
-        "Ask: does doing this make the codebase genuinely better? Beauty is a valid\n"
-        "reason to keep work, but not if it buys that beauty with new indirection,\n"
-        "wrappers, abstraction layers, or confusion.\n"
-    )
-    parts.append(job)
-
-    rubric = (
-        "## Rubric\n"
-        "For EVERY live queue target, choose exactly one:\n"
-        "1. `keep` — clearly improves correctness, clarity, cohesion, simplicity, or elegance\n"
-        "2. `tighten` — worth doing, but the plan must be simplified or made more concrete first\n"
-        "3. `skip` — the fix would add churn, indirection, coordination, or abstraction for too little gain\n\n"
-        "What should usually be skipped:\n"
-        "- facade pruning that just spreads imports\n"
-        "- abstraction-for-abstraction's-sake\n"
-        "- tiny theoretical cleanups that make the code harder to follow\n"
-        "- fixes whose implementation is more complicated than the current code\n\n"
-        "What can still be worth keeping:\n"
-        "- simplifications that delete layers or reduce branching\n"
-        "- aesthetic cleanups that genuinely improve readability without adding machinery\n"
-        "- focused unifications that make naming or flow more coherent with less confusion\n"
-    )
-    parts.append(rubric)
-
-    if mode == "self_record":
-        cli = single_line(cli_command)
-        commands = (
-            "## Commands\n"
-            f"Use the exact CLI prefix: `{cli}`\n"
-            f"- `{cli} next --count 100` to inspect the current execution queue\n"
-            f"- `{cli} plan cluster show <name>` to inspect cluster members and steps\n"
-            f"- `{cli} show <issue-id-or-hash> --no-budget` to re-read the underlying finding\n"
-            f"- `{cli} plan cluster update <name> --update-step N --detail \"...\" --effort small`\n"
-            f'- `{cli} plan skip --permanent <pattern> --note "<why>"'
-            ' --attest "<attestation>"`\n'
-            f"- `{cli} plan cluster delete <name>` if you skipped everything it contained\n"
-        )
-        parts.append(commands)
-    else:
-        parts.append(
-            "## Output contract\n"
-            "State the exact queue items to keep, tighten, or skip, plus any cluster-step\n"
-            "updates or deletions needed. The orchestrator will apply them.\n"
-        )
-
-    process = (
-        "## Required process\n"
-        "1. Re-read the actual code behind each queue target.\n"
-        "2. Apply the rubric above, not the raw issue title.\n"
-        "3. Tighten any keeper whose steps are too vague, too broad, or too complicated.\n"
-        "4. Permanently skip anything that fails the value test.\n"
-        "5. Delete dead clusters after skipping all their members.\n"
-    )
-    parts.append(process)
-
-    if strategist_briefing:
-        lines = ["## Strategic Flags"]
-        data_lines: list[str] = []
-        guidance = str(strategist_briefing.get("sense_check_guidance", "")).strip()
-        if guidance:
-            data_lines.extend(guidance.splitlines())
-        rework_warnings = strategist_briefing.get("rework_warnings", [])
-        for warning in rework_warnings:
-            if not isinstance(warning, dict):
-                continue
-            dimension = warning.get("dimension", "?")
-            resolved = warning.get("resolved", warning.get("resolved_count", 0))
-            new_open = warning.get("new_open", warning.get("new_open_count", 0))
-            data_lines.append(
-                f"- Rework warning: {dimension} ({resolved} resolved, {new_open} new open)"
-            )
-        anti_patterns = strategist_briefing.get("anti_patterns", [])
-        for pattern in anti_patterns:
-            if not isinstance(pattern, dict):
-                continue
-            description = str(pattern.get("description", "")).strip()
-            if description:
-                data_lines.append(f"- {description}")
-        if data_lines:
-            lines.append(fence_lines(data_lines, origin="strategist_briefing"))
-        parts.append("\n".join(lines))
+    briefing_section = _strategist_briefing_section(strategist_briefing)
+    if briefing_section is not None:
+        parts.append(briefing_section)
 
     parts.append("## Live Queue Targets\n")
-    target_lines: list[str] = []
-    for target in targets:
-        if target in clusters:
-            cluster = clusters[target]
-            steps = cluster.get("action_steps", [])
-            target_lines.append(f"- **{target}** ({len(steps)} steps)")
-        else:
-            target_lines.append(f"- {target}")
+    target_lines = _value_target_lines(targets, clusters)
     if target_lines:
         parts.append(fence_lines(target_lines, origin="value_targets"))
 
     if clusters:
         parts.append("\n## Cluster Details\n")
-        detail_lines: list[str] = []
-        for name, cluster in sorted(clusters.items()):
-            steps = cluster.get("action_steps", [])
-            issues = cluster_issue_ids(cluster)
-            detail_lines.append(f"### {name} ({len(steps)} steps, {len(issues)} issues)")
-            for i, step in enumerate(steps, 1):
-                detail_lines.append(_format_cluster_step(i, step))
+        detail_lines = _value_cluster_detail_lines(clusters, _format_cluster_step)
         parts.append(fence_lines(detail_lines, origin="cluster_details"))
 
-    output_section = (
-        "\n## Output\n"
-        "Start with a `## Decision Ledger` section:\n"
-        "```\n"
-        "## Decision Ledger\n"
-        "- cluster-or-id -> keep\n"
-        "- cluster-or-id -> tighten\n"
-        "- cluster-or-id -> skip\n"
-        "```\n"
-        "Then add short sections explaining the reasoning, with concrete file references.\n"
-        "Cover every live queue target exactly once in the ledger.\n"
-    )
-    parts.append(output_section)
+    parts.append(_value_check_output_section())
 
     return "\n\n".join(parts)
 

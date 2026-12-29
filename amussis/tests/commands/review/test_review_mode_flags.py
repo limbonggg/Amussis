@@ -18,7 +18,6 @@ import amussis.app.commands.review.cmd as review_cmd
 import amussis.app.commands.review.init_key as review_init_key_mod
 from amussis.base.config import (
     AnchorKeyInitResult,
-    ConfigView,
     OperatorConfigInTreeError,
 )
 from amussis.base.exception_sets import (
@@ -26,24 +25,7 @@ from amussis.base.exception_sets import (
     CommandError,
     LockTimeoutError,
 )
-
-
-def _stub_runtime(monkeypatch) -> None:
-    monkeypatch.setattr(
-        review_cmd,
-        "command_runtime",
-        lambda _args, **_kwargs: SimpleNamespace(
-            state_path=None,
-            state={},
-            config={},
-            settings=ConfigView.from_mapping({}),
-        ),
-    )
-    monkeypatch.setattr(
-        review_cmd,
-        "resolve_lang",
-        lambda _args, **_kwargs: SimpleNamespace(name="python"),
-    )
+from amussis.tests.commands.review._review_cmd_stubs import stub_review_runtime
 
 
 @pytest.mark.parametrize(
@@ -57,7 +39,7 @@ def _stub_runtime(monkeypatch) -> None:
 def test_cmd_review_rejects_prepare_with_an_explicit_mode(
     monkeypatch, attribute: str, value, mode_flag: str
 ) -> None:
-    _stub_runtime(monkeypatch)
+    stub_review_runtime(monkeypatch)
     args = SimpleNamespace(path=None, prepare=True, **{attribute: value})
 
     with pytest.raises(CommandError) as excinfo:
@@ -70,7 +52,7 @@ def test_cmd_review_rejects_prepare_with_an_explicit_mode(
 
 def test_prepare_alone_still_runs_the_default_prepare_flow(monkeypatch) -> None:
     """``review --prepare`` keeps meaning exactly what the bare command means."""
-    _stub_runtime(monkeypatch)
+    stub_review_runtime(monkeypatch)
     monkeypatch.setattr(review_cmd, "require_scan_metrics", lambda _state: None)
     monkeypatch.setattr(
         review_cmd, "review_rerun_preflight", lambda *a, **k: None
@@ -88,7 +70,7 @@ def test_prepare_alone_still_runs_the_default_prepare_flow(monkeypatch) -> None:
 
 def test_prepare_alone_validation_uses_the_flag_name(monkeypatch) -> None:
     """``--prepare`` never clears the other-mode guard on its own."""
-    _stub_runtime(monkeypatch)
+    stub_review_runtime(monkeypatch)
     args = SimpleNamespace(path=None, prepare=True, merge=True, import_file="i.json")
 
     with pytest.raises(CommandError) as excinfo:
@@ -107,7 +89,7 @@ def test_prepare_alone_validation_uses_the_flag_name(monkeypatch) -> None:
 def test_cmd_review_rejects_blank_trust_dimension_paths(
     monkeypatch, attribute: str, label: str
 ) -> None:
-    _stub_runtime(monkeypatch)
+    stub_review_runtime(monkeypatch)
     prepare_calls: list[object] = []
     monkeypatch.setattr(
         review_cmd, "do_prepare", lambda *a, **k: prepare_calls.append(a)

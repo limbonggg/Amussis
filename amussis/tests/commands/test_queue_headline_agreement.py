@@ -24,10 +24,7 @@ are compared exactly as a caller sees them.
 from __future__ import annotations
 
 import json
-import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -35,8 +32,10 @@ import pytest
 from amussis.engine._plan.sync.review_import import sync_plan_after_review_import
 from amussis.engine.plan_state import load_plan
 from amussis.engine._state.schema import empty_state
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
+from amussis.tests.commands._queue_surface_probe import (
+    capture_queue_surfaces,
+    run_surface_cli as _run_cli,
+)
 
 _QUEUE_LINE = re.compile(
     r"^\s*Queue: (?P<shown>\d+)(?: of (?P<available>\d+))? "
@@ -55,26 +54,22 @@ def _project(
     """A scanned fixture project whose plan groups its issues into clusters."""
     root = tmp_path / "project"
     (root / "src").mkdir(parents=True)
-    for i in range(issues):
-        (root / "src" / f"m{i}.py").write_text(
-            f"def f{i}():\n    return {i}\n", encoding="utf-8"
-        )
 
     state_dir = root / ".amussis"
     state_dir.mkdir()
     state = empty_state()
     state["last_scan"] = "2026-01-01"
     state["scan_path"] = "."
-    items = {
-        f"unused::src/m{i}.py::X": {
-            "id": f"unused::src/m{i}.py::X",
+    items: dict[str, dict[str, str]] = {}
+    for i in range(issues):
+        issue_id = f"unused::src/m{i}.py::X"
+        items[issue_id] = {
+            "id": issue_id,
             "status": "open",
             "detector": "unused",
             "file": f"src/m{i}.py",
             "summary": "unused symbol",
         }
-        for i in range(issues)
-    }
     state["work_items"] = dict(items)
     state["issues"] = dict(items)
     state.pop("plan", None)  # the sibling plan.json stays authoritative
@@ -86,41 +81,15 @@ def _project(
         if cluster_size is not None
         else max(1, issues // clusters) if clusters else 0
     )
-    plan: dict = {
-        "version": 8,
-        "queue_order": ids,
-        "skipped": {},
-        "clusters": {
-            f"c{k}": {"issue_ids": ids[k * per : (k + 1) * per]}
-            for k in range(clusters)
-        },
-    }
+    plan: dict = {"version": 8, "queue_order": ids, "skipped": {}}
+    cluster_entries: dict[str, dict[str, list[str]]] = {}
+    for k in range(clusters):
+        cluster_entries[f"c{k}"] = {"issue_ids": ids[k * per : (k + 1) * per]}
+    plan["clusters"] = cluster_entries
     if active:
         plan["active_cluster"] = active
     (state_dir / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     return root
-
-
-def _run_cli(root: Path, tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    env = dict(os.environ)
-    for key in ("AMUSSIS_ROOT", "AMUSSIS_OPERATOR_CONFIG", "AMUSSIS_TRUST_PLUGINS"):
-        env.pop(key, None)
-    env["AMUSSIS_ROOT"] = str(root)
-    env["AMUSSIS_OPERATOR_CONFIG"] = str(tmp_path / "operator-config.json")
-    env["PYTHONPATH"] = os.pathsep.join(
-        [str(REPO_ROOT)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
-    )
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return subprocess.run(
-        [sys.executable, "-B", "-m", "amussis", *args],
-        cwd=root,
-        env=env,
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-        timeout=180,
-        check=False,
-    )
 
 
 def _queue_lines(output: str) -> list[re.Match[str]]:
@@ -149,11 +118,8 @@ def test_headline_agrees_across_status_plan_queue_and_next(
     """One population in one unit: same sentence, and ``planned <= total``."""
     root = _project(tmp_path, **shape)
 
-    status_out = _run_cli(root, tmp_path, "status").stdout
-    plan_queue_out = _run_cli(root, tmp_path, "plan", "queue").stdout
-    next_out = _run_cli(root, tmp_path, "next", "--count", "50").stdout
-    payload = json.loads(
-        _run_cli(root, tmp_path, "next", "--format", "json", "--count", "50").stdout
+    status_out, plan_queue_out, next_out, payload = capture_queue_surfaces(
+        _run_cli, root, tmp_path
     )
 
     status_headline = _headline(status_out)

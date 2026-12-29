@@ -24,26 +24,36 @@ from .common import (
 )
 
 
-def _report_ignored_override_warnings(
-    view: ZoneOverrideView,
-    overrides: dict[str, str],
-    ignored_values: list[tuple[str, object, str | None]],
-) -> dict[str, str]:
-    """Report ignored overrides and return the filtered applicable subset."""
-    overrides = {
+def _filter_valid_overrides(overrides: dict[str, str]) -> dict[str, str]:
+    return {
         key: value
         for key, value in overrides.items()
         if isinstance(key, str) and _is_valid_zone_value(value)
     }
-    count = len(ignored_values)
-    noun = "entry" if count == 1 else "entries"
-    verb = "is" if count == 1 else "are"
-    pronoun = "it" if count == 1 else "they"
-    detail = ", ".join(
+
+
+def _plural_override_forms(count: int) -> tuple[str, str, str]:
+    if count == 1:
+        return "entry", "is", "it"
+    return "entries", "are", "they"
+
+
+def _format_ignored_override_entries(
+    ignored_values: list[tuple[str, object, str | None]],
+) -> str:
+    return ", ".join(
         f"{key}={value!r}"
         + (f" ({scope}, ignored)" if scope else " (ignored)")
         for key, value, scope in ignored_values[:3]
     )
+
+
+def _print_ignored_override_warning(
+    ignored_values: list[tuple[str, object, str | None]],
+) -> None:
+    count = len(ignored_values)
+    noun, verb, pronoun = _plural_override_forms(count)
+    detail = _format_ignored_override_entries(ignored_values)
     print(
         colorize(
             f"  Warning: {count} zone override {noun} {verb} ignored "
@@ -51,7 +61,10 @@ def _report_ignored_override_warnings(
             "yellow",
         )
     )
-    ignored_global_keys = sorted(
+
+
+def _ignored_global_override_keys(view: ZoneOverrideView) -> list[str]:
+    return sorted(
         {
             key
             for mapping in (view.global_, view.legacy)
@@ -59,18 +72,31 @@ def _report_ignored_override_warnings(
             if not _is_valid_zone_value(value)
         }
     )
-    if ignored_global_keys:
-        target = (
-            ignored_global_keys[0] if len(ignored_global_keys) == 1 else "<file>"
+
+
+def _print_ignored_global_override_hint(ignored_keys: list[str]) -> None:
+    if not ignored_keys:
+        return
+    target = ignored_keys[0] if len(ignored_keys) == 1 else "<file>"
+    print(
+        colorize(
+            "  Remove ignored global entries with: "
+            f"amussis zone clear --global {target}.",
+            "yellow",
         )
-        print(
-            colorize(
-                "  Remove ignored global entries with: "
-                f"amussis zone clear --global {target}.",
-                "yellow",
-            )
-        )
-    return overrides
+    )
+
+
+def _report_ignored_override_warnings(
+    view: ZoneOverrideView,
+    overrides: dict[str, str],
+    ignored_values: list[tuple[str, object, str | None]],
+) -> dict[str, str]:
+    """Report ignored overrides and return the filtered applicable subset."""
+    filtered = _filter_valid_overrides(overrides)
+    _print_ignored_override_warning(ignored_values)
+    _print_ignored_global_override_hint(_ignored_global_override_keys(view))
+    return filtered
 
 
 def _report_shadowed_project_overrides(
@@ -147,46 +173,84 @@ def _print_zone_classifications(
         print()
 
 
-def _print_override_summary(
-    view: ZoneOverrideView, overrides: dict[str, str]
-) -> None:
-    """Print stored and active override counts, warnings, and follow-up hints."""
-    active_count = len(overrides)
-    stored_project_keys = set(view.project)
-    stored_global_keys = set(view.global_) | set(view.legacy)
-    legacy_count = len(view.legacy)
-    shadowed_count = sum(
-        1
-        for key in stored_project_keys & stored_global_keys
-        if _is_valid_zone_value(_global_zone_value(view, key))
-    )
-    other_buckets = view.other_projects
-    other_count = sum(len(bucket) for bucket in other_buckets.values())
-
+def _print_active_override_count(active_count: int) -> None:
     if active_count:
         print(colorize(f"  Overrides active here: {active_count}", "dim"))
     else:
         print(colorize("  No zone overrides active here.", "dim"))
 
-    if stored_project_keys or stored_global_keys:
-        stored = (
-            f"  Stored scopes: {len(stored_project_keys)} in this project, "
-            f"{len(stored_global_keys)} global"
+
+def _format_stored_scope_summary(
+    project_count: int,
+    global_count: int,
+    legacy_count: int,
+    shadowed_count: int,
+) -> str:
+    stored = (
+        f"  Stored scopes: {project_count} in this project, "
+        f"{global_count} global"
+    )
+    if legacy_count:
+        stored += f" ({legacy_count} legacy)"
+    if shadowed_count:
+        noun = "entry is" if shadowed_count == 1 else "entries are"
+        stored += f" — {shadowed_count} global {noun} shadowed here"
+    return stored
+
+
+def _print_stored_scope_summary(
+    view: ZoneOverrideView,
+    stored_project_keys: set[str],
+    stored_global_keys: set[str],
+    legacy_count: int,
+) -> None:
+    if not (stored_project_keys or stored_global_keys):
+        return
+    shadowed_count = sum(
+        1
+        for key in stored_project_keys & stored_global_keys
+        if _is_valid_zone_value(_global_zone_value(view, key))
+    )
+    print(
+        colorize(
+            _format_stored_scope_summary(
+                len(stored_project_keys),
+                len(stored_global_keys),
+                legacy_count,
+                shadowed_count,
+            ),
+            "dim",
         )
-        if legacy_count:
-            stored += f" ({legacy_count} legacy)"
-        if shadowed_count:
-            noun = "entry is" if shadowed_count == 1 else "entries are"
-            stored += f" — {shadowed_count} global {noun} shadowed here"
-        print(colorize(stored, "dim"))
-    if other_count:
-        print(
-            colorize(
-                f"  Other projects: {other_count} override(s) in "
-                f"{len(other_buckets)} project(s) — not applied here.",
-                "dim",
-            )
+    )
+
+
+def _print_other_projects_summary(other_buckets: dict[str, dict[str, str]]) -> None:
+    other_count = sum(len(bucket) for bucket in other_buckets.values())
+    if not other_count:
+        return
+    print(
+        colorize(
+            f"  Other projects: {other_count} override(s) in "
+            f"{len(other_buckets)} project(s) — not applied here.",
+            "dim",
         )
+    )
+
+
+def _print_override_summary(
+    view: ZoneOverrideView, overrides: dict[str, str]
+) -> None:
+    """Print stored and active override counts, warnings, and follow-up hints."""
+    stored_project_keys = set(view.project)
+    stored_global_keys = set(view.global_) | set(view.legacy)
+    _print_active_override_count(len(overrides))
+    _print_stored_scope_summary(
+        view,
+        stored_project_keys,
+        stored_global_keys,
+        len(view.legacy),
+    )
+    _print_other_projects_summary(view.other_projects)
     _warn_malformed_zone_overrides(view)
     print(colorize("  Set:      amussis zone set <file> <zone>   (this project)", "dim"))
     print(colorize("  Adopt:    amussis zone adopt <file>       (move a valid global entry here)", "dim"))

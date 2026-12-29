@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import amussis.intelligence.narrative.core as narrative_core
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.queue_progress import show_score_with_plan_context
@@ -16,6 +18,119 @@ from .output import (
     print_review_import_scores_and_integrity,
     print_skipped_validation_details,
 )
+
+
+def _print_import_header(label: str, diff: dict) -> None:
+    print(colorize(f"\n  {label} imported:", "bold"))
+    issue_count = int(diff.get("new", 0) or 0)
+    print(
+        colorize(
+            f"  +{issue_count} new issue{'s' if issue_count != 1 else ''} "
+            f"(review issues), "
+            f"{diff['auto_resolved']} resolved, "
+            f"{diff['reopened']} reopened",
+            "dim",
+        )
+    )
+
+
+def _print_quarantined_warning(diff: dict) -> None:
+    quarantined = diff.get("quarantined")
+    if quarantined:
+        print(
+            colorize(
+                f"  {quarantined} unreported finding(s) quarantined (held, not "
+                "fixed — reopen or re-import with --resolve-missing to confirm)",
+                "yellow",
+            )
+        )
+
+
+def _print_assessment_delta_entry(dim: str, entry: object) -> None:
+    if not isinstance(entry, dict):
+        return
+    prev = entry.get("prev_score")
+    score = entry.get("score")
+    delta = entry.get("delta")
+    if prev is None:
+        print(colorize(f"    {dim}: {score} (first verdict)", "dim"))
+        return
+    print(colorize(f"    {dim}: {prev} -> {score} ({delta:+})", "dim"))
+
+
+def _print_assessment_deltas(assessment_deltas: object) -> None:
+    if not isinstance(assessment_deltas, dict) or not assessment_deltas:
+        return
+    print(colorize("  Assessment deltas (prev -> now):", "dim"))
+    for dim in sorted(assessment_deltas):
+        _print_assessment_delta_entry(dim, assessment_deltas[dim])
+
+
+def _print_stale_share_warning(state: dict) -> None:
+    from amussis.intelligence.review.importing.assessments import (
+        stale_weighted_share,
+    )
+
+    stale_share = stale_weighted_share(state.get("subjective_assessments"), {})
+    if stale_share is not None and stale_share > 0:
+        print(
+            colorize(
+                f"  Stale-weighted share: {stale_share:.0%} of assessed "
+                "weight needs review refresh",
+                "yellow",
+            )
+        )
+
+
+def _print_provisional_override_warning(provisional_count: int) -> None:
+    if provisional_count > 0:
+        print(
+            colorize(
+                "  WARNING: manual override assessments are provisional and "
+                "expire at the second scan after this import unless replaced "
+                "by a trusted review path (see skill doc for options).",
+                "yellow",
+            )
+        )
+
+
+def _print_import_validation_warnings(diff: dict) -> None:
+    print_skipped_validation_details(diff, colorize_fn=colorize)
+    warnings = diff.get("warnings")
+    if isinstance(warnings, list) and warnings:
+        for warning in warnings:
+            print(
+                colorize(
+                    f"  Warning: {safe_display(warning, limit=0)}", "yellow"
+                )
+            )
+
+
+def _review_import_query_payload(
+    *,
+    diff: dict,
+    next_command: Any,
+    at_target: list[dict],
+    assessment_policy: Any,
+    narrative: Any,
+) -> dict:
+    return {
+        "command": "review",
+        "action": "import",
+        "mode": "holistic",
+        "diff": diff,
+        "next_command": next_command,
+        "subjective_at_target": [
+            {"dimension": entry["name"], "score": entry["score"]}
+            for entry in at_target
+        ],
+        "assessment_import": {
+            "mode": assessment_policy.mode,
+            "trusted": bool(assessment_policy.trusted),
+            "reason": assessment_policy.reason,
+        },
+        "narrative": narrative,
+    }
 
 
 def report_review_import_outcome(
@@ -44,76 +159,12 @@ def report_review_import_outcome(
         NarrativeContext(lang=lang_name, command="review"),
     )
 
-    print(colorize(f"\n  {label} imported:", "bold"))
-    issue_count = int(diff.get("new", 0) or 0)
-    print(
-        colorize(
-            f"  +{issue_count} new issue{'s' if issue_count != 1 else ''} "
-            f"(review issues), "
-            f"{diff['auto_resolved']} resolved, "
-            f"{diff['reopened']} reopened",
-            "dim",
-        )
-    )
-    quarantined = diff.get("quarantined")
-    if quarantined:
-        print(
-            colorize(
-                f"  {quarantined} unreported finding(s) quarantined (held, not "
-                "fixed — reopen or re-import with --resolve-missing to confirm)",
-                "yellow",
-            )
-        )
-    assessment_deltas = diff.get("assessment_deltas")
-    if isinstance(assessment_deltas, dict) and assessment_deltas:
-        print(colorize("  Assessment deltas (prev -> now):", "dim"))
-        for _dim in sorted(assessment_deltas):
-            _entry = assessment_deltas[_dim]
-            if not isinstance(_entry, dict):
-                continue
-            _prev = _entry.get("prev_score")
-            _score = _entry.get("score")
-            _delta = _entry.get("delta")
-            if _prev is None:
-                print(colorize(f"    {_dim}: {_score} (first verdict)", "dim"))
-            else:
-                print(
-                    colorize(
-                        f"    {_dim}: {_prev} -> {_score} ({_delta:+})",
-                        "dim",
-                    )
-                )
-    from amussis.intelligence.review.importing.assessments import (
-        stale_weighted_share,
-    )
-
-    _stale_share = stale_weighted_share(state.get("subjective_assessments"), {})
-    if _stale_share is not None and _stale_share > 0:
-        print(
-            colorize(
-                f"  Stale-weighted share: {_stale_share:.0%} of assessed "
-                "weight needs review refresh",
-                "yellow",
-            )
-        )
-    if provisional_count > 0:
-        print(
-            colorize(
-                "  WARNING: manual override assessments are provisional and "
-                "expire at the second scan after this import unless replaced "
-                "by a trusted review path (see skill doc for options).",
-                "yellow",
-            )
-        )
-    print_skipped_validation_details(diff, colorize_fn=colorize)
-    _warnings = diff.get("warnings")
-    if isinstance(_warnings, list) and _warnings:
-        for _warning in _warnings:
-            print(
-                colorize(
-                    f"  Warning: {safe_display(_warning, limit=0)}", "yellow"
-                )
-            )
+    _print_import_header(label, diff)
+    _print_quarantined_warning(diff)
+    _print_assessment_deltas(diff.get("assessment_deltas"))
+    _print_stale_share_warning(state)
+    _print_provisional_override_warning(provisional_count)
+    _print_import_validation_warnings(diff)
     print_assessments_summary(state, colorize_fn=colorize)
     next_command = print_open_review_summary(
         state,
@@ -137,23 +188,13 @@ def report_review_import_outcome(
     )
     if write_query_artifact:
         write_query(
-            {
-                "command": "review",
-                "action": "import",
-                "mode": "holistic",
-                "diff": diff,
-                "next_command": next_command,
-                "subjective_at_target": [
-                    {"dimension": entry["name"], "score": entry["score"]}
-                    for entry in at_target
-                ],
-                "assessment_import": {
-                    "mode": assessment_policy.mode,
-                    "trusted": bool(assessment_policy.trusted),
-                    "reason": assessment_policy.reason,
-                },
-                "narrative": narrative,
-            }
+            _review_import_query_payload(
+                diff=diff,
+                next_command=next_command,
+                at_target=at_target,
+                assessment_policy=assessment_policy,
+                narrative=narrative,
+            )
         )
 
 

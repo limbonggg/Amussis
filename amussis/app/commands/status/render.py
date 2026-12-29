@@ -20,11 +20,9 @@ from amussis.base.coercions import (
 from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize, print_table, safe_display
 from amussis.base.rounding import display_score
-from amussis.state_scoring import merge_potentials
-from amussis.state_scoring import DIMENSIONS
+from amussis.state_scoring import DIMENSIONS, merge_potentials
 from amussis.state_scoring import (
     channel_scoring_view,
-    compute_score_impact,
 )
 from amussis.state_scoring import (
     rebuild_strict_dimension_payload,
@@ -41,6 +39,13 @@ from .render_dimensions import (
 )
 from .render_dimensions import (
     scorecard_subjective_entries_for_status as _scorecard_subjective_entries,
+)
+from .render_helpers import (
+    _detector_impact_candidate,
+    _focus_detail_text,
+    _focus_impact_suffix,
+    _is_better_impact,
+    _print_subjective_focus,
 )
 from .render_io import (
     StatusQueryRequest,
@@ -311,12 +316,12 @@ def _mechanical_focus_impact(
     label the estimate's scope instead of pairing a single detector's delta with
     the dimension's total item count.
 
-    Returns ``None`` when the dimension is unknown; ``(0.0, None, None)`` is the
-    documented no-estimate answer.
+    Returns ``(0.0, None, None)`` when the dimension is unknown or has no
+    positive estimate.
     """
     target_dim = next((d for d in DIMENSIONS if d.name == lowest_name), None)
     if target_dim is None:
-        return None
+        return 0.0, None, None
     potentials = merge_potentials(coerce_mapping(state.get("potentials")))
     scoring_view = channel_scoring_view(dim_scores, score_key=score_key)
     dim_payload = coerce_mapping(coerce_mapping(scoring_view.get(lowest_name)).get("detectors"))
@@ -324,27 +329,36 @@ def _mechanical_focus_impact(
     best_detector: str | None = None
     best_count: int | None = None
     for detector in target_dim.detectors:
-        failing = coerce_count(
-            coerce_mapping(dim_payload.get(detector)).get("failing")
-        )
-        if failing is None or failing <= 0:
-            continue
-        candidate = compute_score_impact(
-            scoring_view,
-            potentials,
+        resolved = _detector_impact_candidate(
             detector,
-            failing,
+            dim_payload=dim_payload,
+            scoring_view=scoring_view,
+            potentials=potentials,
             score_key=score_key,
         )
-        if candidate <= 0:
+        if resolved is None:
             continue
-        if candidate > best or (
-            candidate == best and (best_detector is None or detector < best_detector)
-        ):
+        candidate, failing = resolved
+        if _is_better_impact(candidate, best, detector, best_detector):
             best = candidate
             best_detector = detector
             best_count = failing
     return best, best_detector, best_count
+
+
+def _focus_impact_for_context(
+    *,
+    lowest_name: str,
+    dim_scores: dict[str, Any],
+    state: StateModel,
+    context: _FocusContext,
+) -> tuple[float | None, str | None, int | None]:
+    if not context.can_estimate_impact or context.failing is None:
+        return None, None, None
+    return _mechanical_focus_impact(
+        lowest_name=lowest_name, dim_scores=dim_scores, state=state,
+        score_key=_score_key(context.mode),
+    )
 
 
 def show_focus_suggestion(
@@ -361,9 +375,7 @@ def show_focus_suggestion(
 
     dim_scores = _with_rebuilt_strict_channel(dim_scores, state, lowest_name)
     context = _lowest_focus_context(
-        lowest_name,
-        dim_scores,
-        scorecard_subjective,
+        lowest_name, dim_scores, scorecard_subjective
     )
     if context.kind is None or context.score is None:
         return
@@ -371,49 +383,21 @@ def show_focus_suggestion(
     if focus_score >= 100:
         return
     if context.kind == "subjective":
-        print(
-            colorize(
-                f"  Focus: {safe_display(lowest_name, limit=0)} ({focus_score:.1f}%) — re-review to improve",
-                "cyan",
-            )
-        )
-        print()
+        _print_subjective_focus(lowest_name, focus_score)
         return
 
-    impact: float | None = None
-    impact_detector: str | None = None
-    impact_count: int | None = None
-    if context.can_estimate_impact and context.failing is not None:
-        estimate = _mechanical_focus_impact(
-            lowest_name=lowest_name,
-            dim_scores=dim_scores,
-            state=state,
-            score_key=_score_key(context.mode),
-        )
-        if estimate is None:
-            return
-        impact, impact_detector, impact_count = estimate
-    impact_str = f" for +{impact:.1f} pts" if impact is not None and impact > 0 else ""
-    view_str = ""
-    if context.mixed_counts:
-        view_str = " (strict view)" if context.mode == "strict" else " (health view)"
-    if context.failing is None:
-        detail_str = "fix the failures the strict view counts"
-    elif (
-        impact_detector is not None
-        and impact_count is not None
-        and impact_count != context.failing
-    ):
-        noun = "issue" if impact_count == 1 else "issues"
-        detail_str = (
-            f"fix {impact_count} {impact_detector} {noun} of {context.failing}"
-            f"{view_str}"
-        )
-    else:
-        detail_str = f"fix {context.failing} items{view_str}"
+    resolved = _focus_impact_for_context(
+        lowest_name=lowest_name, dim_scores=dim_scores, state=state, context=context
+    )
+    impact, impact_detector, impact_count = resolved
+    detail_str = _focus_detail_text(
+        context,
+        impact_detector=impact_detector,
+        impact_count=impact_count,
+    )
     print(
         colorize(
-            f"  Focus: {safe_display(lowest_name, limit=0)} ({focus_score:.1f}%) — {detail_str}{impact_str}",
+            f"  Focus: {safe_display(lowest_name, limit=0)} ({focus_score:.1f}%) — {detail_str}{_focus_impact_suffix(impact)}",
             "cyan",
         )
     )
@@ -501,25 +485,38 @@ def show_structural_areas(state: StateModel) -> None:
     _render_area_workflow(sorted_areas)
 
 
+def _open_review_issues(state: StateModel) -> list[dict[str, Any]]:
+    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    return [
+        issue
+        for issue in issues.values()
+        if issue.get("status") == Status.OPEN and issue.get("detector") == "review"
+    ]
+
+
+def _is_uninvestigated_review(issue: dict[str, Any]) -> bool:
+    return not coerce_mapping(issue.get("detail")).get("investigation")
+
+
+def _review_summary_hint(uninvestigated: int) -> str:
+    hint = "`amussis show review --status open`"
+    if uninvestigated:
+        hint += ', record one with `amussis plan note <id> "..."`'
+    return hint
+
+
 def show_review_summary(state: StateModel) -> None:
     """Show review work items summary if any exist."""
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
-    review_open = [
-        f
-        for f in issues.values()
-        if f.get("status") == Status.OPEN and f.get("detector") == "review"
-    ]
+    review_open = _open_review_issues(state)
     if not review_open:
         return
     uninvestigated = sum(
-        1 for f in review_open if not coerce_mapping(f.get("detail")).get("investigation")
+        1 for issue in review_open if _is_uninvestigated_review(issue)
     )
     parts = [f"{len(review_open)} issue{'s' if len(review_open) != 1 else ''} open"]
     if uninvestigated:
         parts.append(f"{uninvestigated} uninvestigated")
-    hint = "`amussis show review --status open`"
-    if uninvestigated:
-        hint += ', record one with `amussis plan note <id> "..."`'
+    hint = _review_summary_hint(uninvestigated)
     print(colorize(f"  Review: {', '.join(parts)} — {hint}", "cyan"))
     dim_scores = coerce_mapping(state.get("dimension_scores"))
     if "Test health" in dim_scores:

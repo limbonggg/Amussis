@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import argparse
-from types import SimpleNamespace
 
 import amussis.app.commands.status.flow as flow_mod
 from amussis.app.commands.helpers.queue_progress import QueueBreakdown
 from amussis.app.commands.status.render_io import show_tier_progress_table
 from amussis.base.config import ConfigView
+from amussis.tests.commands._command_fixtures import (
+    call_print_score_section,
+    triage_pending_issues,
+    triage_pending_plan,
+)
 
 
 def test_print_score_section_frozen_mode_uses_frozen_renderer(monkeypatch) -> None:
@@ -22,13 +26,7 @@ def test_print_score_section_frozen_mode_uses_frozen_renderer(monkeypatch) -> No
         lambda _breakdown, frozen_strict, live_score, frozen_qualification=None: frozen_calls.append((frozen_strict, live_score)),
     )
 
-    result = flow_mod.print_score_section(
-        state={},
-        scores=SimpleNamespace(overall=90.0, objective=95.0, strict=85.0, verified=84.0),
-        plan={},
-        target_strict_score=95.0,
-        ctx=SimpleNamespace(),
-    )
+    result = call_print_score_section(flow_mod)
 
     assert result is breakdown
     assert result.queue_total == 3
@@ -43,13 +41,7 @@ def test_print_score_section_phase_transition_renders_live_scores(capsys, monkey
     monkeypatch.setattr(flow_mod, "plan_aware_queue_breakdown", lambda *_a, **_k: breakdown)
     monkeypatch.setattr(flow_mod, "colorize", lambda text, _style=None: text)
 
-    result = flow_mod.print_score_section(
-        state={},
-        scores=SimpleNamespace(overall=90.0, objective=95.0, strict=85.0, verified=84.0),
-        plan={},
-        target_strict_score=95.0,
-        ctx=SimpleNamespace(),
-    )
+    result = call_print_score_section(flow_mod)
 
     out = capsys.readouterr().out
     assert result == breakdown
@@ -173,39 +165,8 @@ def test_render_terminal_status_tail_carries_triage_state_line(
     monkeypatch, capsys
 ) -> None:
     """Status tail must name pending triage instead of a bare Next command."""
-    from amussis.engine._plan.schema import empty_plan
-
-    plan = empty_plan()
-    plan["plan_start_scores"] = {"strict": 72.0}
-    plan["epic_triage_meta"] = {"triaged_ids": ["review::old"]}
-    issues = {
-        "obj::1": {
-            "id": "obj::1",
-            "status": "open",
-            "detector": "complexity",
-            "summary": "Objective work still open",
-            "tier": 1,
-            "file": "src/a.py",
-        },
-        "review::old": {
-            "id": "review::old",
-            "status": "open",
-            "detector": "review",
-            "summary": "Previously triaged review issue",
-            "tier": 1,
-            "file": "src/b.py",
-            "detail": {"dimension": "naming"},
-        },
-        "review::new": {
-            "id": "review::new",
-            "status": "open",
-            "detector": "review",
-            "summary": "New review issue",
-            "tier": 1,
-            "file": "src/c.py",
-            "detail": {"dimension": "naming"},
-        },
-    }
+    plan = triage_pending_plan()
+    issues = triage_pending_issues()
     monkeypatch.setattr(flow_mod, "load_plan", lambda **_kwargs: plan)
     monkeypatch.setattr(flow_mod, "write_status_query", lambda request: None)
 

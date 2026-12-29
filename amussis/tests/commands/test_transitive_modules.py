@@ -322,78 +322,61 @@ class TestVizCmd:
 from amussis.app.commands.review.cmd import cmd_review  # noqa: E402
 
 
+def _review_runtime() -> MagicMock:
+    runtime = MagicMock()
+    runtime.state = {"issues": {}, "last_scan": "2024-01-01T00:00:00"}
+    runtime.state_path = "/tmp/state.json"
+    runtime.config = {}
+    return runtime
+
+
+def _review_args(**overrides: object) -> argparse.Namespace:
+    values: dict[str, object] = {
+        "run_batches": False,
+        "import_file": None,
+        "validate_import_file": None,
+        "external_start": False,
+        "external_submit": False,
+        "session_id": None,
+    }
+    values.update(overrides)
+    return argparse.Namespace(**values)
+
+
+@pytest.fixture
+def _review_runtime_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = _review_runtime()
+    monkeypatch.setattr(
+        "amussis.app.commands.review.cmd.command_runtime",
+        lambda *_a, **_k: runtime,
+    )
+    monkeypatch.setattr(
+        "amussis.app.commands.review.cmd.resolve_lang",
+        lambda *_a, **_k: MagicMock(name="python"),
+    )
+
+
 class TestCmdReviewEntrypoint:
     @patch("amussis.app.commands.review.cmd.do_prepare")
-    @patch("amussis.app.commands.review.cmd.resolve_lang")
-    @patch("amussis.app.commands.review.cmd.command_runtime")
-    def test_prepare_path(self, mock_runtime, mock_resolve_lang, mock_do_prepare):
+    def test_prepare_path(self, mock_do_prepare, _review_runtime_env):
         """When no import_file and no run_batches, falls through to do_prepare."""
-        rt = MagicMock()
-        rt.state = {"issues": {}, "last_scan": "2024-01-01T00:00:00"}
-        rt.state_path = "/tmp/state.json"
-        rt.config = {}
-        mock_runtime.return_value = rt
-        mock_resolve_lang.return_value = MagicMock(name="python")
-        args = argparse.Namespace(
-            run_batches=False,
-            import_file=None,
-            validate_import_file=None,
-            external_start=False,
-            external_submit=False,
-            session_id=None,
-        )
-
-        cmd_review(args)
+        cmd_review(_review_args())
 
         mock_do_prepare.assert_called_once()
 
     @patch("amussis.app.commands.review.cmd.do_import")
-    @patch("amussis.app.commands.review.cmd.resolve_lang")
-    @patch("amussis.app.commands.review.cmd.command_runtime")
-    def test_import_path(self, mock_runtime, mock_resolve_lang, mock_do_import):
+    def test_import_path(self, mock_do_import, _review_runtime_env):
         """When import_file is set, calls do_import."""
-        rt = MagicMock()
-        rt.state = {"issues": {}}
-        rt.state_path = "/tmp/state.json"
-        rt.config = {}
-        mock_runtime.return_value = rt
-        mock_resolve_lang.return_value = MagicMock(name="python")
-        args = argparse.Namespace(
-            run_batches=False,
-            import_file="/tmp/review.json",
-            validate_import_file=None,
-            external_start=False,
-            external_submit=False,
-            session_id=None,
-        )
-
-        cmd_review(args)
+        cmd_review(_review_args(import_file="/tmp/review.json"))
 
         mock_do_import.assert_called_once()
 
     @patch("amussis.app.commands.review.cmd.do_validate_import")
-    @patch("amussis.app.commands.review.cmd.resolve_lang")
-    @patch("amussis.app.commands.review.cmd.command_runtime")
     def test_validate_import_path(
-        self, mock_runtime, mock_resolve_lang, mock_do_validate_import
+        self, mock_do_validate_import, _review_runtime_env
     ):
         """When validate_import_file is set, calls do_validate_import."""
-        rt = MagicMock()
-        rt.state = {"issues": {}}
-        rt.state_path = "/tmp/state.json"
-        rt.config = {}
-        mock_runtime.return_value = rt
-        mock_resolve_lang.return_value = MagicMock(name="python")
-        args = argparse.Namespace(
-            run_batches=False,
-            import_file=None,
-            validate_import_file="/tmp/review.json",
-            external_start=False,
-            external_submit=False,
-            session_id=None,
-        )
-
-        cmd_review(args)
+        cmd_review(_review_args(validate_import_file="/tmp/review.json"))
 
         mock_do_validate_import.assert_called_once()
 

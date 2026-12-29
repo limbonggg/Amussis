@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from amussis.base.coercions import coerce_count, coerce_percent
+from amussis.base.coercions import coerce_count
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
+from amussis.intelligence.review.assessment_integrity import (
+    iter_strict_subjective_entries,
+)
 
 from .render_support import scorecard_subjective
-
-
 
 
 def _low_subjective_dimensions(
@@ -20,13 +21,8 @@ def _low_subjective_dimensions(
 ) -> list[tuple[str, float, int | None]]:
     """Return assessed scorecard-subjective entries below the threshold."""
     low: list[tuple[str, float, int | None]] = []
-    for entry in scorecard_subjective(state, dim_scores):
-        if entry.get("placeholder"):
-            continue
-        strict_raw = entry["strict"] if "strict" in entry else entry.get("score")
-        strict_val = coerce_percent(strict_raw)
-        if strict_val is None:
-            continue
+    entries = scorecard_subjective(state, dim_scores)
+    for entry, strict_val in iter_strict_subjective_entries(entries):
         if strict_val < threshold:
             low.append(
                 (

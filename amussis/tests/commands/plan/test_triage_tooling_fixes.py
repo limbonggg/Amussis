@@ -31,6 +31,13 @@ def _plan_with_steps(steps: list[dict], cluster_name: str = "test-cluster") -> d
     }
 
 
+def _materialize_path(tmp_path: Path, reported_path: str) -> None:
+    """Create the reported path (ignoring any ``:line`` suffix) on disk."""
+    existing = tmp_path.joinpath(*reported_path.split(":")[0].split("/"))
+    existing.parent.mkdir(parents=True, exist_ok=True)
+    existing.write_text("content")
+
+
 def _symlink_or_skip(
     link: Path, target: Path, *, target_is_directory: bool = False
 ) -> None:
@@ -314,30 +321,31 @@ def test_steps_with_bad_paths_trailing_root_dot_hosts_are_schemeless_urls(tmp_pa
     )
 
 
-def test_steps_with_bad_paths_dotted_directory_is_extracted_despite_host_shape(tmp_path: Path) -> None:
-    """Dotted directories that are not well-known hosts keep whole-path validation."""
-    cases = [
+@pytest.mark.parametrize(
+    ("detail_path", "reported_path"),
+    [
         ("foo.bar/src/file.py", "foo.bar/src/file.py"),
         ("My-App.xcodeproj/src/main.swift", "My-App.xcodeproj/src/main.swift"),
         ("My-App.app/src/file.ts", "My-App.app/src/file.ts"),
         (r"my.project\src\file.ts", "my.project/src/file.ts"),
-    ]
-    for detail_path, reported_path in cases:
-        missing_plan = _plan_with_steps([
-            {"title": "fix", "detail": f"Update {detail_path} to fix the bug"},
-        ])
-        _assert_single_bad_path(
-            steps_with_bad_paths(missing_plan, tmp_path), reported_path
-        )
+    ],
+)
+def test_steps_with_bad_paths_dotted_directory_is_extracted_despite_host_shape(
+    tmp_path: Path, detail_path: str, reported_path: str
+) -> None:
+    """Dotted directories that are not well-known hosts keep whole-path validation."""
+    missing_plan = _plan_with_steps([
+        {"title": "fix", "detail": f"Update {detail_path} to fix the bug"},
+    ])
+    _assert_single_bad_path(
+        steps_with_bad_paths(missing_plan, tmp_path), reported_path
+    )
 
-        existing = tmp_path.joinpath(*reported_path.split("/"))
-        existing.parent.mkdir(parents=True, exist_ok=True)
-        existing.write_text("content")
-        plan = _plan_with_steps([
-            {"title": "fix", "detail": f"Update {detail_path} to fix the bug"},
-        ])
-        assert steps_with_bad_paths(plan, tmp_path) == []
-        existing.unlink()
+    _materialize_path(tmp_path, reported_path)
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": f"Update {detail_path} to fix the bug"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
 
 
 def test_steps_with_bad_paths_plus_separator_splits_glued_paths(tmp_path: Path) -> None:
@@ -401,10 +409,10 @@ def test_steps_with_bad_paths_plus_glued_paths_split_in_every_segment_position(
         ("test-cluster", 1, reported_paths)
     ]
 
-    for reported_path in reported_paths:
-        existing = tmp_path.joinpath(*reported_path.split(":")[0].split("/"))
-        existing.parent.mkdir(parents=True, exist_ok=True)
-        existing.write_text("content")
+    _materialize_path(tmp_path, reported_paths[0])
+    _materialize_path(tmp_path, reported_paths[1])
+    if len(reported_paths) > 2:
+        _materialize_path(tmp_path, reported_paths[2])
     assert steps_with_bad_paths(plan, tmp_path) == []
 
 

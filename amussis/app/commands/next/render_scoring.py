@@ -189,6 +189,43 @@ def render_score_impact(
         )
 
 
+def _explain_dimension_part(
+    detector: str,
+    dim_scores: dict,
+    *,
+    get_dimension_for_detector_fn,
+) -> str | None:
+    if not (dim_scores and detector):
+        return None
+    dimension, ds = _dimension_for_detector(
+        detector,
+        dim_scores,
+        get_dimension_for_detector_fn=get_dimension_for_detector_fn,
+    )
+    if dimension is None or not isinstance(ds, dict):
+        return None
+    ds_score = format_percent_cell(ds.get("score"), width=0)
+    ds_failing = format_count_cell(ds.get("failing"))
+    return (
+        f"Dimension: {dimension.name} at {ds_score} "
+        f"({ds_failing} open issues)"
+    )
+
+
+def _explain_subjective_part(item: dict, dim_scores: dict) -> str | None:
+    if not (is_review_defect_work_item(item) and dim_scores):
+        return None
+    entry = _review_dimension_score_entry(item, dim_scores)
+    if entry is None:
+        return None
+    ds_name, ds_data = entry
+    score_source = ds_data if isinstance(ds_data, dict) else {}
+    return (
+        f"Subjective dimension: {ds_name} at "
+        f"{format_percent_cell(score_source.get('score'), width=0)}"
+    )
+
+
 def render_item_explain(
     item: dict,
     detail: dict,
@@ -206,28 +243,16 @@ def render_item_explain(
         f"ranked by confidence={confidence}, "
         f"count={count_text}, id={item.get('id', '')}"
     ]
-    if dim_scores and detector:
-        dimension, ds = _dimension_for_detector(
-            detector,
-            dim_scores,
-            get_dimension_for_detector_fn=get_dimension_for_detector_fn,
-        )
-        if dimension is not None and isinstance(ds, dict):
-            ds_score = format_percent_cell(ds.get("score"), width=0)
-            ds_failing = format_count_cell(ds.get("failing"))
-            parts.append(
-                f"Dimension: {dimension.name} at {ds_score} "
-                f"({ds_failing} open issues)"
-            )
-    if is_review_defect_work_item(item) and dim_scores:
-        entry = _review_dimension_score_entry(item, dim_scores)
-        if entry is not None:
-            ds_name, ds_data = entry
-            score_source = ds_data if isinstance(ds_data, dict) else {}
-            parts.append(
-                f"Subjective dimension: {ds_name} at "
-                f"{format_percent_cell(score_source.get('score'), width=0)}"
-            )
+    dimension_part = _explain_dimension_part(
+        detector,
+        dim_scores,
+        get_dimension_for_detector_fn=get_dimension_for_detector_fn,
+    )
+    if dimension_part is not None:
+        parts.append(dimension_part)
+    subjective_part = _explain_subjective_part(item, dim_scores)
+    if subjective_part is not None:
+        parts.append(subjective_part)
     policy = explanation.get("policy")
     if policy:
         parts.append(str(policy))

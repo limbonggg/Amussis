@@ -41,26 +41,36 @@ def _normalize_lang_name(raw: str) -> str:
     return name
 
 
-def _normalize_extensions(values: list[str] | None) -> list[str]:
-    out: list[str] = []
-    for val in values or []:
-        ext = val.strip()
-        if not ext:
-            continue
-        if not ext.startswith("."):
-            ext = "." + ext
-        if not re.fullmatch(r"\.[a-z0-9]+", ext):
-            raise ValueError(f"invalid extension: {val!r}")
-        out.append(ext)
-    if not out:
-        raise ValueError("at least one --extension is required")
+def _normalize_extension(val: str) -> str | None:
+    ext = val.strip()
+    if not ext:
+        return None
+    if not ext.startswith("."):
+        ext = "." + ext
+    if not re.fullmatch(r"\.[a-z0-9]+", ext):
+        raise ValueError(f"invalid extension: {val!r}")
+    return ext
+
+
+def _dedupe_preserving_order(exts: list[str]) -> list[str]:
     seen: set[str] = set()
     deduped: list[str] = []
-    for ext in out:
+    for ext in exts:
         if ext not in seen:
             seen.add(ext)
             deduped.append(ext)
     return deduped
+
+
+def _normalize_extensions(values: list[str] | None) -> list[str]:
+    out: list[str] = []
+    for val in values or []:
+        ext = _normalize_extension(val)
+        if ext is not None:
+            out.append(ext)
+    if not out:
+        raise ValueError("at least one --extension is required")
+    return _dedupe_preserving_order(out)
 
 
 def _normalize_markers(values: list[str] | None) -> list[str]:
@@ -138,6 +148,20 @@ def _wire_pyproject(lang_name: str) -> bool:
     return False
 
 
+def _write_scaffold_files(
+    lang_dir,
+    files: dict[str, str],
+    *,
+    force: bool,
+) -> None:
+    for rel_path, content in files.items():
+        target = lang_dir / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists() and not force:
+            continue
+        safe_write_text(target, content)
+
+
 def _cmd_scaffold_lang(args: object) -> None:
     raw_name = getattr(args, "name", "")
     lang_name = _normalize_lang_name(raw_name)
@@ -154,12 +178,7 @@ def _cmd_scaffold_lang(args: object) -> None:
         )
 
     files = _template_files(lang_name, extensions, markers, default_src)
-    for rel_path, content in files.items():
-        target = lang_dir / rel_path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if target.exists() and not force:
-            continue
-        safe_write_text(target, content)
+    _write_scaffold_files(lang_dir, files, force=force)
 
     wired = _wire_pyproject(lang_name) if wire_pyproject else False
 

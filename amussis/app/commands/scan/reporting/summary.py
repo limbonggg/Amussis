@@ -28,7 +28,7 @@ from amussis.app.commands.scan.reporting.unscored_callout import (  # noqa: F401
     _unscored_subjective_message,
 )
 from amussis.app.commands.helpers.subjective import BLIND_PACKET_POINTER
-from amussis.app.commands.helpers.rendering import format_strict_target_progress
+from amussis.app.commands.helpers.rendering import print_strict_target_progress
 from amussis.intelligence.narrative.signals import (
     count_blocking_open,
     scoped_issues,
@@ -68,6 +68,29 @@ def _consecutive_subjective_integrity_status(
     return streak
 
 
+def _score_delta_suffix(delta: float) -> str:
+    if delta == 0:
+        return ""
+    sign = "+" if delta > 0 else ""
+    return f" ({sign}{delta:.1f})"
+
+
+def _print_reveal_target(
+    state: StateModel, target_strict: float, new_strict: float
+) -> None:
+    target_gap = round(target_strict - new_strict, 1)
+    if target_gap > 0:
+        print(
+            colorize(f"  Target:     {target_strict:.1f} (+{target_gap:.1f} to go)", "dim")
+        )
+    elif is_score_confidence_reduced(state) or count_blocking_open(
+        scoped_issues(state)
+    ):
+        print(colorize(f"  Target:     {target_strict:.1f}", "dim"))
+    else:
+        print(colorize(f"  Target:     {target_strict:.1f} — reached!", "green"))
+
+
 def _show_score_reveal(
     state: StateModel,
     new: state_mod.ScoreSnapshot,
@@ -90,7 +113,6 @@ def _show_score_reveal(
     new_strict = display_score(float(new.strict or 0))
     old_strict = display_score(old_strict)
     delta = round(new_strict - old_strict, 1)
-    delta_str = f" ({'+' if delta > 0 else ''}{delta:.1f})" if delta != 0 else ""
 
     bar = "=" * 50
     print(colorize(f"  {bar}", "cyan"))
@@ -99,17 +121,15 @@ def _show_score_reveal(
     qualification = plan_scores_qualification(plan_start)
     if qualification:
         print(colorize(format_partial_baseline_note(qualification), "yellow"))
-    print(colorize(f"  Updated:    strict {new_strict:.1f}/100{delta_str}", "cyan"))
+    print(
+        colorize(
+            f"  Updated:    strict {new_strict:.1f}/100"
+            f"{_score_delta_suffix(delta)}",
+            "cyan",
+        )
+    )
     if target_strict is not None:
-        target_gap = round(target_strict - new_strict, 1)
-        if target_gap > 0:
-            print(colorize(f"  Target:     {target_strict:.1f} (+{target_gap:.1f} to go)", "dim"))
-        elif is_score_confidence_reduced(state) or count_blocking_open(
-            scoped_issues(state)
-        ):
-            print(colorize(f"  Target:     {target_strict:.1f}", "dim"))
-        else:
-            print(colorize(f"  Target:     {target_strict:.1f} — reached!", "green"))
+        _print_reveal_target(state, target_strict, new_strict)
     print(colorize(f"  {bar}", "cyan"))
 
 
@@ -228,17 +248,20 @@ def _print_subjective_integrity_warning(
 
 def _print_score_quartet(
     new: state_mod.ScoreSnapshot,
-    prev_overall: float | None,
-    prev_objective: float | None,
-    prev_strict: float | None,
-    prev_verified: float | None,
+    previous: state_mod.ScoreSnapshot,
     non_comparable_reason: str | None,
 ) -> None:
     """Print the four-score comparison line with deltas."""
-    overall_delta_str, overall_color = format_score_delta(new.overall, prev_overall)
-    objective_delta_str, objective_color = format_score_delta(new.objective, prev_objective)
-    strict_delta_str, strict_color = format_score_delta(new.strict, prev_strict)
-    verified_delta_str, verified_color = format_score_delta(new.verified, prev_verified)
+    overall_delta_str, overall_color = format_score_delta(
+        new.overall, previous.overall
+    )
+    objective_delta_str, objective_color = format_score_delta(
+        new.objective, previous.objective
+    )
+    strict_delta_str, strict_color = format_score_delta(new.strict, previous.strict)
+    verified_delta_str, verified_color = format_score_delta(
+        new.verified, previous.verified
+    )
     print(
         "  Scores: "
         + colorize(
@@ -294,6 +317,116 @@ def _print_integrity_warnings(state: StateModel) -> None:
         _print_subjective_integrity_warning(state, integrity)
 
 
+def _has_previous_score(
+    prev_overall: float | None,
+    prev_objective: float | None,
+    prev_strict: float | None,
+    prev_verified: float | None,
+) -> bool:
+    return any(
+        prev is not None
+        for prev in (prev_overall, prev_objective, prev_strict, prev_verified)
+    )
+
+
+def _print_unavailable_scores(
+    qualification: str | None, non_comparable_reason: str | None
+) -> None:
+    print(
+        colorize(
+            "  Scores unavailable — run a full scan with language detectors enabled.",
+            "yellow",
+        )
+    )
+    if qualification:
+        print(colorize(f"  Partial scope: {qualification}.", "yellow"))
+    if non_comparable_reason:
+        print(
+            colorize(f"  Δ non-comparable: {non_comparable_reason.strip()}", "yellow")
+        )
+
+
+def _resolve_display_snapshot(
+    state: StateModel,
+    *,
+    prev_overall: float | None,
+    prev_objective: float | None,
+    prev_strict: float | None,
+    prev_verified: float | None,
+    non_comparable_reason: str | None,
+) -> state_mod.ScoreSnapshot | None:
+    """Return the snapshot to display, or None after printing unavailability."""
+    new = measured_score_snapshot(state)
+    if _has_complete_scores(new):
+        return new
+    qualification = incomplete_scope_qualification(state)
+    # A delta against a previous scan is still reportable from the raw
+    # stored tuple when that tuple is complete, a previous score exists
+    # to compare against, and the abstention is not the incomplete-only
+    # one: the non-comparability reason is exactly what the reader needs
+    # beside the numbers. Without a previous score (or with only
+    # incomplete potentials) the stored tuple stays unprinted.
+    raw = state_mod.score_snapshot(state)
+    has_prev = _has_previous_score(
+        prev_overall, prev_objective, prev_strict, prev_verified
+    )
+    if (
+        qualification is None
+        and non_comparable_reason
+        and has_prev
+        and _has_complete_scores(raw)
+    ):
+        return raw
+    _print_unavailable_scores(qualification, non_comparable_reason)
+    return None
+
+
+def _print_existing_qualification(state: StateModel) -> None:
+    qualifiers = score_evidence_qualifiers(state)
+    if qualifiers:
+        print(colorize("  Evidence: " + " · ".join(qualifiers), "dim"))
+    # Display only: the incomplete-only control-flow branch above keeps
+    # its narrower reading; here the mixed-state helper also names
+    # fully-abstained dimensions.
+    qualification = incomplete_scope_qualification(
+        state
+    ) or partial_scope_qualification(state)
+    if qualification:
+        print(colorize(f"  Partial scope: {qualification}.", "yellow"))
+
+
+def _print_target_progress_for_scan(
+    state: StateModel,
+    current_strict: float,
+    target_strict: float,
+) -> None:
+    blocking_open = count_blocking_open(scoped_issues(state))
+    if not blocking_open:
+        print_strict_target_nudge(
+            current_strict,
+            target_strict,
+            show_next=False,
+            score_confidence_reduced=is_score_confidence_reduced(state),
+        )
+        return
+    if is_score_confidence_reduced(state):
+        show_strict_target_progress({"blocking_open": blocking_open})
+        print_strict_target_nudge(
+            current_strict,
+            target_strict,
+            show_next=False,
+            score_confidence_reduced=True,
+        )
+        return
+    show_strict_target_progress(
+        {
+            "target": target_strict,
+            "current": current_strict,
+            "blocking_open": blocking_open,
+        }
+    )
+
+
 def show_score_delta(
     state: StateModel,
     prev_overall: float | None,
@@ -306,63 +439,24 @@ def show_score_delta(
 ) -> None:
     """Print the canonical score quartet with deltas."""
     stats = state["stats"]
-    new = measured_score_snapshot(state)
-
-    if not _has_complete_scores(new):
-        qualification = incomplete_scope_qualification(state)
-        # A delta against a previous scan is still reportable from the raw
-        # stored tuple when that tuple is complete, a previous score exists
-        # to compare against, and the abstention is not the incomplete-only
-        # one: the non-comparability reason is exactly what the reader needs
-        # beside the numbers. Without a previous score (or with only
-        # incomplete potentials) the stored tuple stays unprinted.
-        raw = state_mod.score_snapshot(state)
-        has_prev = any(
-            prev is not None
-            for prev in (prev_overall, prev_objective, prev_strict, prev_verified)
-        )
-        if (
-            qualification is None
-            and non_comparable_reason
-            and has_prev
-            and _has_complete_scores(raw)
-        ):
-            new = raw
-        else:
-            print(
-                colorize(
-                    "  Scores unavailable — run a full scan with language detectors enabled.",
-                    "yellow",
-                )
-            )
-            if qualification:
-                print(colorize(f"  Partial scope: {qualification}.", "yellow"))
-            if non_comparable_reason:
-                print(
-                    colorize(
-                        f"  Δ non-comparable: {non_comparable_reason.strip()}",
-                        "yellow",
-                    )
-                )
-            return
+    new = _resolve_display_snapshot(
+        state,
+        prev_overall=prev_overall,
+        prev_objective=prev_objective,
+        prev_strict=prev_strict,
+        prev_verified=prev_verified,
+        non_comparable_reason=non_comparable_reason,
+    )
+    if new is None:
+        return
 
     _show_score_reveal(state, new, target_strict=target_strict)
 
-    _print_score_quartet(
-        new, prev_overall, prev_objective, prev_strict, prev_verified,
-        non_comparable_reason,
+    previous = state_mod.ScoreSnapshot(
+        prev_overall, prev_objective, prev_strict, prev_verified
     )
-    qualifiers = score_evidence_qualifiers(state)
-    if qualifiers:
-        print(colorize("  Evidence: " + " · ".join(qualifiers), "dim"))
-    # Display only: the incomplete-only control-flow branch above keeps
-    # its narrower reading; here the mixed-state helper also names
-    # fully-abstained dimensions.
-    qualification = incomplete_scope_qualification(
-        state
-    ) or partial_scope_qualification(state)
-    if qualification:
-        print(colorize(f"  Partial scope: {qualification}.", "yellow"))
+    _print_score_quartet(new, previous, non_comparable_reason)
+    _print_existing_qualification(state)
     show_score_attribution(state)
 
     _unscored_subjective_callout(state)
@@ -372,31 +466,7 @@ def show_score_delta(
     _print_score_legend(state, gap)
 
     if target_strict is not None and new.strict is not None:
-        blocking_open = count_blocking_open(scoped_issues(state))
-        if blocking_open:
-            if is_score_confidence_reduced(state):
-                show_strict_target_progress({"blocking_open": blocking_open})
-                print_strict_target_nudge(
-                    new.strict,
-                    target_strict,
-                    show_next=False,
-                    score_confidence_reduced=True,
-                )
-            else:
-                show_strict_target_progress(
-                    {
-                        "target": target_strict,
-                        "current": new.strict,
-                        "blocking_open": blocking_open,
-                    }
-                )
-        else:
-            print_strict_target_nudge(
-                new.strict,
-                target_strict,
-                show_next=False,
-                score_confidence_reduced=is_score_confidence_reduced(state),
-            )
+        _print_target_progress_for_scan(state, new.strict, target_strict)
 
     _print_integrity_warnings(state)
 
@@ -421,10 +491,7 @@ def show_strict_target_progress(
     strict_target: dict[str, Any] | None,
 ) -> tuple[float | None, float | None]:
     """Print strict target progress lines and return (target, gap)."""
-    lines, target, gap = format_strict_target_progress(strict_target)
-    for message, style in lines:
-        print(colorize(message, style))
-    return target, gap
+    return print_strict_target_progress(strict_target)
 
 
 __all__ = ["show_concern_count", "show_diff_summary", "show_score_delta", "show_strict_target_progress"]

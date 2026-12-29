@@ -21,13 +21,12 @@ have ruff or pyflakes installed.
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
-import amussis.cli as cli_mod
 import amussis.languages.python.detectors.unused as unused_mod
+from amussis.tests._cli_harness import invoke_cli
 
 
 @pytest.fixture
@@ -64,22 +63,11 @@ def ruff_reports_absolute(project: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 @pytest.fixture
-def invoke(project: Path, capsys):
+def invoke(project: Path, capsys, monkeypatch: pytest.MonkeyPatch):
     """Run the real CLI in *project*; return ``(exit_code, stdout, stderr)``."""
-    original = sys.argv
 
     def _run(*argv: str) -> tuple[int, str, str]:
-        sys.argv = ["amussis", *argv]
-        try:
-            try:
-                cli_mod.main()
-                code = 0
-            except SystemExit as exc:
-                code = int(exc.code or 0)
-        finally:
-            sys.argv = original
-        captured = capsys.readouterr()
-        return code, captured.out, captured.err
+        return invoke_cli(monkeypatch, capsys, project, argv)
 
     return _run
 

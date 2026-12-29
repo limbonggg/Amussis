@@ -8,30 +8,7 @@ from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.app.commands.plan.reorder_handlers import resolve_target
 from amussis.base.exception_sets import EXIT_USAGE, UsageError
 from amussis.engine._plan.operations.queue import move_items
-from amussis.engine._plan.schema import empty_plan
-
-
-def _plan_with_queue(*ids: str) -> dict:
-    plan = empty_plan()
-    plan["queue_order"] = list(ids)
-    return plan
-
-
-def _state_with_issues(*ids: str, status: str = "open") -> dict:
-    issues = {}
-    for fid in ids:
-        parts = fid.split("::")
-        detector = parts[0] if len(parts) > 1 else "test"
-        issues[fid] = {
-            "id": fid,
-            "status": status,
-            "detector": detector,
-            "file": "test.py",
-            "tier": 1,
-            "confidence": "high",
-            "summary": f"Issue {fid}",
-        }
-    return {"issues": issues, "scan_count": 5}
+from amussis.tests._plan_fixtures import _plan_with_queue, _state_with_issues
 
 
 def test_resolve_cluster_name_to_member_ids():

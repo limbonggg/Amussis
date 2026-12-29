@@ -66,24 +66,42 @@ def _all_known_issue_ids(state: dict, plan: dict | None) -> list[str]:
     return all_ids
 
 
-def _pattern_suggestions(all_ids: list[str], pattern: str) -> tuple[list[str], str | None]:
-    segments = pattern.split("::")
-    last_seg = segments[-1]
-    tip: str | None = None
+def _matches_pattern_segment(fid: str, segment: str) -> bool:
+    return f"::{segment}::" in fid or fid.endswith(f"::{segment}")
 
-    if _HEX8_RE.match(last_seg):
-        suffix = last_seg
-        hash_suggestions = [fid for fid in all_ids if fid.endswith(f"::{suffix}") or fid == suffix]
-        return hash_suggestions, f"match by hash suffix alone: {suffix}"
 
-    slug = segments[-2] if len(segments) >= 2 else ""
+def _hash_pattern_suggestions(
+    all_ids: list[str], suffix: str
+) -> tuple[list[str], str]:
+    suggestions = [
+        fid
+        for fid in all_ids
+        if fid.endswith(f"::{suffix}") or fid == suffix
+    ]
+    return suggestions, f"match by hash suffix alone: {suffix}"
+
+
+def _non_hash_pattern_suggestions(
+    all_ids: list[str], last_seg: str, slug: str
+) -> list[str]:
     suggestions: list[str] = []
     for fid in all_ids:
-        if f"::{last_seg}::" in fid or fid.endswith(f"::{last_seg}"):
+        if _matches_pattern_segment(fid, last_seg):
             suggestions.append(fid)
-        elif slug and (f"::{slug}::" in fid or fid.endswith(f"::{slug}")):
+        elif slug and _matches_pattern_segment(fid, slug):
             suggestions.append(fid)
-    return suggestions, tip
+    return suggestions
+
+
+def _pattern_suggestions(
+    all_ids: list[str], pattern: str
+) -> tuple[list[str], str | None]:
+    segments = pattern.split("::")
+    last_seg = segments[-1]
+    if _HEX8_RE.match(last_seg):
+        return _hash_pattern_suggestions(all_ids, last_seg)
+    slug = segments[-2] if len(segments) >= 2 else ""
+    return _non_hash_pattern_suggestions(all_ids, last_seg, slug), None
 
 
 def _suggest_close_matches(state: dict, plan: dict | None, patterns: list[str]) -> None:

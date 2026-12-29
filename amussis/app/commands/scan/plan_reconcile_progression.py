@@ -66,38 +66,57 @@ def _print_subjective_reconcile(result: ReconcileResult) -> None:
         )
 
 
+def _should_print_mid_cycle_skip(
+    result: ReconcileResult, mid_cycle: bool
+) -> bool:
+    return mid_cycle and not result.auto_cluster_changes
+
+
+def _should_print_create_plan(result: ReconcileResult) -> bool:
+    return bool(result.create_plan and result.create_plan.injected)
+
+
+def _is_triage_recommended(result: ReconcileResult, plan: dict) -> bool:
+    triage = result.triage
+    return bool(
+        triage
+        and triage.deferred
+        and coerce_mapping(plan.get("epic_triage_meta")).get("triage_recommended")
+    )
+
+
+def _should_print_triage_injected(result: ReconcileResult) -> bool:
+    return bool(result.triage and result.triage.injected)
+
+
 def _print_plan_reconcile_messages(
     result: ReconcileResult,
     plan: dict,
     *,
     mid_cycle: bool,
 ) -> None:
-    if mid_cycle and not result.auto_cluster_changes:
+    if _should_print_mid_cycle_skip(result, mid_cycle):
         print(
             colorize(
                 "  Plan: mid-cycle scan — skipping cluster regeneration to preserve queue state.",
                 "dim",
             )
         )
-    if result.create_plan and result.create_plan.injected:
+    if _should_print_create_plan(result):
         print(
             colorize(
                 "  Plan: reviews complete — create the execution plan next.",
                 "cyan",
             )
         )
-    if (
-        result.triage
-        and result.triage.deferred
-        and coerce_mapping(plan.get("epic_triage_meta")).get("triage_recommended")
-    ):
+    if _is_triage_recommended(result, plan):
         print(
             colorize(
                 "  Plan: review work items changed — triage recommended after current work.",
                 "dim",
             )
         )
-    if result.triage and result.triage.injected:
+    if _should_print_triage_injected(result):
         print(
             colorize(
                 "  Plan: planning mode needed — review work items changed since last triage.",

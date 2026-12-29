@@ -59,6 +59,13 @@ from .io import (
     _plan_file_for_state,
     plan_state_transaction,
 )
+from .skip_helpers import (
+    check_durable_downgrades,
+    parse_skip_options,
+    print_skip_result,
+    require_active_skip_ids,
+    require_no_protected_skips,
+)
 logger = logging.getLogger(__name__)
 MutateResult = TypeVar("MutateResult")
 _BULK_SKIP_THRESHOLD = 5
@@ -225,25 +232,83 @@ def _save_skip_plan_state(
     )
 
 
+def _apply_skip_mutation(
+    state: StateModel,
+    plan: PlanModel,
+    *,
+    kind: str,
+    issue_ids: list[str],
+    note: str | None,
+    reason: str | None,
+    attestation: str | None,
+    review_after: int | None,
+    runtime: object,
+) -> int:
+    _apply_state_skip_resolution(
+        kind=kind,
+        state=state,
+        issue_ids=issue_ids,
+        note=note,
+        attestation=attestation,
+    )
+    count = skip_items(
+        plan,
+        issue_ids,
+        kind=kind,
+        reason=reason,
+        note=note,
+        attestation=attestation,
+        review_after=review_after,
+        scan_count=lifecycle_scan_count(state),
+    )
+    append_log_entry(
+        plan,
+        "skip",
+        issue_ids=issue_ids,
+        actor="user",
+        note=note,
+        detail={"kind": kind, "reason": reason},
+    )
+    # Cluster bookkeeping at the write: a durable skip of the last
+    # open member completes its cluster now (temporary skips park
+    # members as deferred instead). Scoped to the clusters holding
+    # the skipped ids — unrelated ones heal at their own write door.
+    sync_manual_cluster_statuses(
+        plan,
+        state,
+        actor="user",
+        only_names=clusters_holding(plan, issue_ids),
+    )
+    if invalidate_postflight_scan(plan, issue_ids=issue_ids, state=state):
+        reconcile_plan(
+            plan,
+            state,
+            target_strict=target_strict_for_state(
+                state, config=getattr(runtime, "config", None)
+            ),
+        )
+    return count
+
+
 def cmd_plan_skip(args: argparse.Namespace) -> None:
     """Skip issues — unified command for temporary/permanent/false-positive."""
     runtime = command_runtime(args)
     state = runtime.state
     require_issue_inventory(state)
+    options = parse_skip_options(args)
+    patterns = options.patterns
+    reason = options.reason
+    review_after = options.review_after
+    note = options.note
+    attestation = options.attestation
 
-    patterns: list[str] = getattr(args, "patterns", [])
-    reason: str | None = getattr(args, "reason", None)
-    review_after: int | None = getattr(args, "review_after", None)
-    permanent: bool = getattr(args, "permanent", False)
-    false_positive: bool = getattr(args, "false_positive", False)
-    note: str | None = getattr(args, "note", None)
-    attestation: str | None = getattr(args, "attest", None)
-
-    kind = skip_kind_from_flags(permanent=permanent, false_positive=false_positive)
+    kind = skip_kind_from_flags(
+        permanent=options.permanent, false_positive=options.false_positive
+    )
 
     _validate_review_after(review_after, kind)
     _validate_temporary_skip_confirmation(
-        confirm=bool(getattr(args, "confirm", False)),
+        confirm=options.confirm,
         kind=kind,
         reason=reason,
         attestation=attestation,
@@ -257,17 +322,9 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
     state_file = runtime.state_path
     plan_file = _plan_file_for_state(state_file)
     plan = load_plan(plan_file)
-    issue_ids = resolve_ids_from_patterns(state, patterns, plan=plan)
+    raw_ids = resolve_ids_from_patterns(state, patterns, plan=plan)
     inventory = work_items_of(state) or coerce_mapping(state.get("issues"))
-    issue_ids = [issue_id for issue_id in issue_ids
-                 if inventory.get(issue_id, {}).get("status") not in {Status.FIXED, Status.AUTO_RESOLVED}]
-    if not issue_ids:
-        raise CommandError(
-            "No matching issues found for pattern(s): "
-            + ", ".join(patterns) +
-            ". Nothing was skipped.",
-            exit_code=EXIT_USAGE,
-        )
+    issue_ids = require_active_skip_ids(inventory, raw_ids, patterns)
     try:
         protected_set = require_protected_review_issue_ids(plan)
     except ProtectedIdsCorrupt as exc:
@@ -275,106 +332,42 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
             "Cannot skip protected review item(s): "
             f"{protection_refusal_detail(exc.detail)}"
         ) from exc
-    protected_ids = sorted(set(issue_ids) & protected_set)
-    if protected_ids:
-        raise PlanGateBlockedError(
-            "Cannot skip protected review item(s): " + ", ".join(protected_ids)
-        )
+    require_no_protected_skips(issue_ids, protected_set)
 
-    _warn_or_block_bulk_skip(issue_ids, confirm=bool(getattr(args, "confirm", False)))
-
+    _warn_or_block_bulk_skip(issue_ids, confirm=options.confirm)
     # Refuse durable downgrades at the command boundary with a gate
     # message (the engine raises ValueError as defense in depth).
-    if skip_kind_state_status(kind) not in ("wontfix", "false_positive"):
-        _skipped_map = coerce_mapping(plan.get("skipped"))
-        _downgrades = sorted(
-            fid
-            for fid in issue_ids
-            if fid in _skipped_map
-            and skip_kind_state_status(str(coerce_mapping(_skipped_map.get(fid)).get("kind", "")))
-            in ("wontfix", "false_positive")
-        )
-        if _downgrades:
-            raise PlanGateBlockedError(
-                "Cannot downgrade durable skip disposition(s): "
-                + ", ".join(_downgrades)
-                + ". A permanent/false-positive skip is a deliberate "
-                "judgment; use `amussis plan unskip --force <id>` first "
-                "if you mean to reopen and re-disposition it."
-            )
+    check_durable_downgrades(
+        skip_kind_state_status(kind),
+        issue_ids,
+        plan,
+        skip_kind_state_status,
+    )
 
     def _apply_skip(state: StateModel, plan: PlanModel) -> int:
-        _apply_state_skip_resolution(
+        return _apply_skip_mutation(
+            state,
+            plan,
             kind=kind,
-            state=state,
             issue_ids=issue_ids,
             note=note,
-            attestation=attestation,
-        )
-        count = skip_items(
-            plan,
-            issue_ids,
-            kind=kind,
             reason=reason,
-            note=note,
             attestation=attestation,
             review_after=review_after,
-            scan_count=lifecycle_scan_count(state),
+            runtime=runtime,
         )
-        append_log_entry(
-            plan,
-            "skip",
-            issue_ids=issue_ids,
-            actor="user",
-            note=note,
-            detail={"kind": kind, "reason": reason},
-        )
-        # Cluster bookkeeping at the write: a durable skip of the last
-        # open member completes its cluster now (temporary skips park
-        # members as deferred instead). Scoped to the clusters holding
-        # the skipped ids — unrelated ones heal at their own write door.
-        sync_manual_cluster_statuses(
-            plan,
-            state,
-            actor="user",
-            only_names=clusters_holding(plan, issue_ids),
-        )
-        if invalidate_postflight_scan(plan, issue_ids=issue_ids, state=state):
-            reconcile_plan(
-                plan,
-                state,
-                target_strict=target_strict_for_state(state, config=getattr(runtime, "config", None)),
-            )
-        return count
 
     count = _save_skip_plan_state(
         mutate=_apply_skip,
         plan_file=plan_file,
         state_file=state_file,
     )
-
-    print(colorize(f"  {SKIP_KIND_LABELS[kind]} {count} item(s).", "green"))
-    # Defense in depth: the refusal above keeps durable kinds bound-free;
-    # this gate keeps the announcement honest regardless.
-    if review_after and kind == "temporary":
-        print(colorize(
-            f"  Marked to re-surface at scan reconciliation when the "
-            f"lifecycle count reaches its threshold (review after "
-            f"{review_after}; only boundary scans advance that count).",
-            "dim",
-        ))
-    if kind == "temporary":
-        print(colorize(
-            "  If you're actually not going to fix these, use "
-            "`amussis plan skip <patterns> --permanent` instead to wontfix them.",
-            "dim",
-        ))
-    print_agent_guidance(
-        "Hey — if skipping was the right call, just continue with"
-        " what you were doing. If you think a broader re-triage is"
-        " needed, use `amussis plan triage`. Run `amussis"
-        " plan --help` to see all available plan tools. Otherwise"
-        " no need to reply, just keep going."
+    print_skip_result(
+        label=SKIP_KIND_LABELS[kind],
+        count=count,
+        kind=kind,
+        review_after=review_after,
+        print_guidance=print_agent_guidance,
     )
 
 

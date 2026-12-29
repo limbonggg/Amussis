@@ -7,11 +7,21 @@ import logging
 from pathlib import Path
 from typing import NamedTuple
 
+from amussis.app.commands.resolve.living_plan_helpers import (
+    _blocks_step,
+    _build_resolve_log_detail,
+    _issue_refs,
+    _queue_is_drained,
+    _reconcile_after_resolve,
+    _record_cluster_history_entry,
+    _resolved_id_cluster_candidates,
+    _save_resolved_plan,
+)
 from amussis.app.commands.resolve.plan_load import warn_plan_load_degraded_once
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.base.config import operator_scope_overrides, target_strict_for_state
+from amussis.base.config import target_strict_for_state
 from amussis.base.enums import Status
-from amussis.base.exception_sets import CommandError, PLAN_LOAD_EXCEPTIONS
+from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import EXECUTION_STATUS_DONE
 from amussis.state_io import work_items_of
@@ -20,17 +30,17 @@ from amussis.engine.plan_ops import (
     current_lifecycle_phase,
     invalidate_postflight_scan,
 )
-from amussis.engine.plan_ops import collect_known_issue_ids, reconcile_plan
-from amussis.engine.work_queue import queue_boundary_ready
-from amussis.state_ops import (
-    maybe_append_entered_planning,
-    maybe_append_execution_drain,
-)
 from amussis.engine.plan_ops import (
     append_log_entry,
     auto_complete_steps,
     purge_ids,
+    reconcile_plan,
     sync_manual_cluster_statuses,
+)
+from amussis.engine.work_queue import queue_boundary_ready
+from amussis.state_ops import (
+    maybe_append_entered_planning,
+    maybe_append_execution_drain,
 )
 from amussis.engine.plan_state import (
     add_uncommitted_issues,
@@ -56,29 +66,16 @@ def _step_ref_sets(
         return None, None
     resolved_refs = set(resolved_ids)
     open_refs: set[str] = set()
-    for issue_id, raw_issue in (work_items_of(state)).items():
-        issue: object = raw_issue
+    for issue_id, issue in (work_items_of(state)).items():
         if not isinstance(issue, dict):
             continue
-        refs = {issue_id}
-        detail = issue.get("detail")
-        if isinstance(detail, dict) and isinstance(detail.get("summary_hash"), str):
-            refs.add(detail["summary_hash"])
+        refs = _issue_refs(issue_id, issue)
         if issue_id in resolved_refs:
             resolved_refs.update(refs)
         # Deferred/triaged-out/quarantined members block step completion
         # exactly like open ones — only resolved statuses count as done. The
         # ``open_refs`` set is therefore really "blocking refs".
-        if (
-            issue.get("status")
-            in (
-                Status.OPEN,
-                Status.DEFERRED,
-                Status.TRIAGED_OUT,
-                Status.QUARANTINED,
-            )
-            and issue_id not in resolved_ids
-        ):
+        if _blocks_step(issue, issue_id, resolved_ids):
             open_refs.update(refs)
     return resolved_refs, open_refs
 
@@ -89,27 +86,8 @@ def _cluster_history_members(plan: dict) -> dict[str, list[str]]:
     member_sets: dict[str, set[str]] = {}
     removed: dict[str, set[str]] = {}
     for entry in coerce_sequence(plan.get("execution_log")) or []:
-        if not isinstance(entry, dict):
-            continue
-        name = entry.get("cluster_name")
-        action = entry.get("action")
-        issue_ids = [
-            issue_id
-            for issue_id in coerce_sequence(entry.get("issue_ids")) or []
-            if isinstance(issue_id, str)
-        ]
-        if not isinstance(name, str) or not issue_ids:
-            continue
-        if action in {"cluster_create", "cluster_add", "cluster_update"}:
-            bucket = members.setdefault(name, [])
-            seen_members = member_sets.setdefault(name, set())
-            for issue_id in issue_ids:
-                if issue_id not in seen_members:
-                    seen_members.add(issue_id)
-                    bucket.append(issue_id)
-            removed.get(name, set()).difference_update(issue_ids)
-        elif action == "cluster_remove" and entry.get("actor") == "user":
-            removed.setdefault(name, set()).update(issue_ids)
+        if isinstance(entry, dict):
+            _record_cluster_history_entry(entry, members, member_sets, removed)
     for name, gone in removed.items():
         members[name] = [
             issue_id for issue_id in members.get(name, []) if issue_id not in gone
@@ -190,23 +168,9 @@ def _affected_cluster_names(plan: dict, resolved_ids: list[str]) -> list[str]:
     seen: set[str] = set()
     cluster_names: list[str] = []
     for resolved_id in resolved_ids:
-        override = overrides.get(resolved_id)
-        cluster_name = override.get("cluster") if isinstance(override, dict) else None
-        candidates = [cluster_name] if cluster_name else [
-            name
-            for name, cluster in clusters.items()
-            if isinstance(cluster, dict)
-            and cluster.get("execution_status") != EXECUTION_STATUS_DONE
-            and resolved_id in (coerce_sequence(cluster.get("issue_ids")))
-        ]
-        if not candidates:
-            candidates = [
-                name
-                for name, members in history.items()
-                if resolved_id in members
-                and not (clusters.get(name) or {}).get("execution_status")
-                == EXECUTION_STATUS_DONE
-            ]
+        candidates = _resolved_id_cluster_candidates(
+            overrides, clusters, history, resolved_id
+        )
         for candidate in candidates:
             if candidate in seen:
                 continue
@@ -337,6 +301,109 @@ def _complete_clusters(
             plan["active_cluster"] = None
 
 
+def _prepare_plan_for_resolve(
+    plan_path: Path | None, state: dict | None, all_resolved: list[str]
+) -> tuple[dict, ClusterContext, list[str], str, int]:
+    plan = load_plan(plan_path)
+    if state is not None:
+        _restore_resolved_cluster_members(plan, all_resolved)
+    ctx = capture_cluster_context(plan, all_resolved, state=state)
+    completed_clusters = _completed_cluster_names(plan, all_resolved, state=state)
+    phase_before = current_lifecycle_phase(plan)
+    purged = purge_ids(plan, all_resolved)
+    if state is not None:
+        _restore_resolved_cluster_members(plan, all_resolved)
+        _move_resolved_cluster_members_to_end(plan, all_resolved)
+    return plan, ctx, completed_clusters, phase_before, purged
+
+
+def _record_resolve_log(
+    plan: dict,
+    args: argparse.Namespace,
+    all_resolved: list[str],
+    attestation: str | None,
+) -> None:
+    log_detail = _build_resolve_log_detail(args, attestation)
+    append_log_entry(
+        plan,
+        "resolve",
+        issue_ids=all_resolved,
+        actor="user",
+        note=getattr(args, "note", None),
+        detail=log_detail,
+    )
+
+
+def _auto_complete_plan_steps(
+    plan: dict,
+    state: dict | None,
+    all_resolved: list[str],
+    status: Status,
+) -> None:
+    if status == Status.FIXED:
+        resolved_refs, open_refs = _step_ref_sets(state, all_resolved)
+        step_messages = auto_complete_steps(
+            plan, resolved_refs=resolved_refs, open_refs=open_refs
+        )
+        for msg in step_messages:
+            print(colorize(msg, "green"))
+
+
+def _refocus_cluster_after_complete(
+    plan: dict,
+    state: dict | None,
+    ctx: ClusterContext,
+    completed_clusters: list[str],
+) -> None:
+    if (
+        ctx.cluster_name
+        and ctx.cluster_name not in set(completed_clusters)
+        and ctx.cluster_remaining > 0
+        and _cluster_has_open_member(plan, state, ctx.cluster_name)
+    ):
+        plan["active_cluster"] = ctx.cluster_name
+
+
+def _update_uncommitted_for_status(
+    plan: dict, all_resolved: list[str], status: Status
+) -> None:
+    if status == Status.FIXED:
+        add_uncommitted_issues(plan, all_resolved)
+    elif status == Status.OPEN:
+        purge_uncommitted_ids(plan, all_resolved)
+
+
+def _append_resolve_progressions(
+    plan: dict,
+    state: dict | None,
+    ctx: ClusterContext,
+    all_resolved: list[str],
+    phase_before: str,
+) -> None:
+    try:
+        maybe_append_execution_drain(
+            state or {},
+            plan,
+            trigger_action="resolve",
+            issue_ids=all_resolved,
+            cluster_name=ctx.cluster_name,
+            phase_before=phase_before,
+            source_command="resolve",
+        )
+        maybe_append_entered_planning(
+            state,
+            plan,
+            source_command="resolve",
+            trigger_action="resolve",
+            issue_ids=all_resolved,
+            phase_before=phase_before,
+        )
+    except Exception:
+        _logger.warning(
+            "Failed to append progression event after resolve", exc_info=True
+        )
+
+
 def update_living_plan_after_resolve(
     *,
     args: argparse.Namespace,
@@ -363,122 +430,33 @@ def update_living_plan_after_resolve(
         with plan_lock(plan_path):
             if not has_living_plan(plan_path):
                 return None, ctx
-            plan = load_plan(plan_path)
-            if state is not None:
-                _restore_resolved_cluster_members(plan, all_resolved)
-            ctx = capture_cluster_context(plan, all_resolved, state=state)
-            completed_clusters = _completed_cluster_names(
-                plan, all_resolved, state=state
+            plan, ctx, completed_clusters, phase_before, purged = (
+                _prepare_plan_for_resolve(plan_path, state, all_resolved)
             )
-            phase_before = current_lifecycle_phase(plan)
-            purged = purge_ids(plan, all_resolved)
-            if state is not None:
-                _restore_resolved_cluster_members(plan, all_resolved)
-                _move_resolved_cluster_members_to_end(plan, all_resolved)
-            log_detail: dict[str, object] = {
-                "status": args.status,
-                "attestation": attestation,
-            }
-            verdict = getattr(args, "verdict", None)
-            if verdict is not None:
-                log_detail["verdict"] = verdict
-            verdict_reason = getattr(args, "verdict_reason", None)
-            if verdict_reason is not None:
-                log_detail["verdict_reason"] = verdict_reason
-            append_log_entry(
-                plan,
-                "resolve",
-                issue_ids=all_resolved,
-                actor="user",
-                note=getattr(args, "note", None),
-                detail=log_detail,
-            )
-            if args.status == Status.FIXED:
-                resolved_refs, open_refs = _step_ref_sets(state, all_resolved)
-                step_messages = auto_complete_steps(
-                    plan, resolved_refs=resolved_refs, open_refs=open_refs
-                )
-                for msg in step_messages:
-                    print(colorize(msg, "green"))
+            _record_resolve_log(plan, args, all_resolved, attestation)
+            _auto_complete_plan_steps(plan, state, all_resolved, args.status)
             _complete_clusters(plan, state, completed_clusters, all_resolved)
-            # Focus returns to the ctx cluster whenever it survives with open
-            # members — including when this resolve completed a *sibling*
-            # cluster. Only the ctx cluster's own completion suppresses the
-            # re-focus; keying the suppression on ``completed_clusters``
-            # being non-empty stranded the surviving ctx cluster unfocused
-            # whenever any other cluster completed in the same resolve.
-            if (
-                ctx.cluster_name
-                and ctx.cluster_name not in set(completed_clusters)
-                and ctx.cluster_remaining > 0
-                and _cluster_has_open_member(plan, state, ctx.cluster_name)
-            ):
-                plan["active_cluster"] = ctx.cluster_name
-            if args.status == Status.FIXED:
-                add_uncommitted_issues(plan, all_resolved)
-            elif args.status == Status.OPEN:
-                purge_uncommitted_ids(plan, all_resolved)
+            _refocus_cluster_after_complete(plan, state, ctx, completed_clusters)
+            _update_uncommitted_for_status(plan, all_resolved, args.status)
             invalidated = invalidate_postflight_scan(
                 plan, issue_ids=all_resolved, state=state
             )
-            queue_drained = False
-            if state is not None:
-                known_ids, unreadable_sibling = collect_known_issue_ids(
-                    Path(state_file) if state_file else None, state
-                )
-                queue_drained = queue_boundary_ready(
-                    state,
-                    plan,
-                    other_state_ids=known_ids,
-                    has_unreadable_sibling=unreadable_sibling,
-                )
-            if state is not None and (invalidated or queue_drained):
-                runtime_config = getattr(
-                    getattr(args, "runtime", None), "config", None
-                )
-                operator_config = (
-                    runtime_config
-                    if runtime_config is not None
-                    else operator_scope_overrides()
-                )
-                target_strict = target_strict_for_state(
-                    state, config=operator_config
-                )
-                reconcile_plan(plan, state, target_strict=target_strict)
-            try:
-                if save_transaction is not None:
-                    save_transaction(plan, plan_path)
-                else:
-                    save_plan(plan, plan_path)
-            except (OSError, ValueError) as exc:
-                raise CommandError(
-                    f"could not save plan {plan_path}: {exc}"
-                ) from exc
+            queue_drained = _queue_is_drained(
+                plan, state, state_file, queue_boundary_ready
+            )
+            _reconcile_after_resolve(
+                plan,
+                state,
+                args,
+                invalidated=invalidated,
+                queue_drained=queue_drained,
+                target_strict_for_state=target_strict_for_state,
+                reconcile_plan=reconcile_plan,
+            )
+            _save_resolved_plan(plan, plan_path, save_transaction, save_plan)
 
         if queue_drained:
-            try:
-                maybe_append_execution_drain(
-                    state or {},
-                    plan,
-                    trigger_action="resolve",
-                    issue_ids=all_resolved,
-                    cluster_name=ctx.cluster_name,
-                    phase_before=phase_before,
-                    source_command="resolve",
-                )
-                maybe_append_entered_planning(
-                    state,
-                    plan,
-                    source_command="resolve",
-                    trigger_action="resolve",
-                    issue_ids=all_resolved,
-                    phase_before=phase_before,
-                )
-            except Exception:
-                _logger.warning(
-                    "Failed to append progression event after resolve", exc_info=True
-                )
-
+            _append_resolve_progressions(plan, state, ctx, all_resolved, phase_before)
         if purged:
             print(
                 colorize(f"  Plan updated: {purged} item(s) removed from queue.", "dim")

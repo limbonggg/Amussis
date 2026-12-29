@@ -779,18 +779,7 @@ _STRATEGIZE_REPORT = (
 )
 
 
-def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
-    tmp_path: Path,
-) -> None:
-    """scan → review import → triage → next → resolve → rescan, zero --force.
-
-    Regression for the queue inversion: before any explicit promotion,
-    the unqueued ``eval()`` judgment finding leads natural order ahead
-    of auto-queue trivia. Promoting satd trivia into the persisted queue
-    must not make that finding invisible: it stays served behind the
-    promoted item, is fixed in code, resolved with an explicit
-    attestation, and verified gone by a rescan.
-    """
+def _seed_honest_cycle_fixture(tmp_path: Path) -> tuple[Path, dict]:
     root = _project(tmp_path)
     (root / "src" / "app.py").write_text(
         "def run(user):\n    return eval(user)\n", encoding="utf-8"
@@ -806,6 +795,11 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
     assert {
         dim for batch in query["investigation_batches"] for dim in batch["dimensions"]
     } == set(dimensions)
+    return root, query
+
+
+def _import_clean_review(tmp_path: Path, root: Path, query: dict) -> None:
+    dimensions = query["dimensions"]
     packet_sha = query["blind_packet_sha256"]
     payload = {
         "issues": [],
@@ -851,15 +845,20 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
     )
     assert imported.returncode == 0, imported.stdout + imported.stderr
 
-    def triage(*args: str) -> None:
-        result = _run_cli(tmp_path, root, "plan", "triage", *args)
-        assert result.returncode == 0, (args, result.stdout, result.stderr)
 
+def _run_triage_command(tmp_path: Path, root: Path, *args: str) -> None:
+    result = _run_cli(tmp_path, root, "plan", "triage", *args)
+    assert result.returncode == 0, (args, result.stdout, result.stderr)
+
+
+def _run_triage_observation_and_reflection(tmp_path: Path, root: Path) -> None:
     # Zero review issues: each stage passes vacuously, but every stage is
     # still recorded and confirmed explicitly — no completion shortcuts.
-    triage("--stage", "strategize", "--report", _STRATEGIZE_REPORT)
-    triage("--stage", "observe", "--report", '{"assessments":[]}')
-    triage(
+    _run_triage_command(tmp_path, root, "--stage", "strategize", "--report", _STRATEGIZE_REPORT)
+    _run_triage_command(tmp_path, root, "--stage", "observe", "--report", '{"assessments":[]}')
+    _run_triage_command(
+        tmp_path,
+        root,
         "--confirm",
         "observe",
         "--attestation",
@@ -867,7 +866,9 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
         "design_coherence dimensions was reviewed against the fixture "
         "files and no review issues remain unassessed in this cycle.",
     )
-    triage(
+    _run_triage_command(
+        tmp_path,
+        root,
         "--stage",
         "reflect",
         "--report",
@@ -878,7 +879,9 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
         "was considered and none produced findings. The mechanical "
         "findings are outside review accounting.",
     )
-    triage(
+    _run_triage_command(
+        tmp_path,
+        root,
         "--confirm",
         "reflect",
         "--attestation",
@@ -887,7 +890,12 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
         "fixture cycle, and mechanical findings proceed to execution "
         "directly.",
     )
-    triage(
+
+
+def _run_triage_organization_and_enrich(tmp_path: Path, root: Path) -> None:
+    _run_triage_command(
+        tmp_path,
+        root,
         "--stage",
         "organize",
         "--report",
@@ -895,7 +903,9 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
         "issues and therefore no manual clusters required; mechanical "
         "findings remain individual queue items ordered by severity.",
     )
-    triage(
+    _run_triage_command(
+        tmp_path,
+        root,
         "--confirm",
         "organize",
         "--attestation",
@@ -903,7 +913,9 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
         "in this cycle because there are no open review issues, and "
         "each mechanical finding stands alone in the execution queue.",
     )
-    triage(
+    _run_triage_command(
+        tmp_path,
+        root,
         "--stage",
         "enrich",
         "--report",
@@ -911,7 +923,9 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
         "exist because there are no open review issues, so there are "
         "no action steps to enrich in this cycle.",
     )
-    triage(
+    _run_triage_command(
+        tmp_path,
+        root,
         "--confirm",
         "enrich",
         "--attestation",
@@ -919,7 +933,12 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
         "steps to enrich because this cycle contains no open review "
         "issues, only mechanical findings handled individually.",
     )
-    triage(
+
+
+def _run_triage_sense_check_and_completion(tmp_path: Path, root: Path) -> None:
+    _run_triage_command(
+        tmp_path,
+        root,
         "--stage",
         "sense-check",
         "--report",
@@ -936,7 +955,9 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
         "every live queue target above against the plan on disk for "
         "this cycle.",
     )
-    triage(
+    _run_triage_command(
+        tmp_path,
+        root,
         "--confirm",
         "sense-check",
         "--attestation",
@@ -945,7 +966,9 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
         "live queue, and confirmed the cycle is ready to complete "
         "triage and execute.",
     )
-    triage(
+    _run_triage_command(
+        tmp_path,
+        root,
         "--complete",
         "--strategy",
         "Execute mechanical findings in severity order: remove the "
@@ -956,6 +979,8 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
         "closing the cycle.",
     )
 
+
+def _verify_honest_cycle_queue_and_resolve(tmp_path: Path, root: Path) -> None:
     nxt = _run_cli(tmp_path, root, "next")
     assert nxt.returncode == 0, nxt.stdout + nxt.stderr
     assert "execute" in nxt.stdout.lower()
@@ -1000,3 +1025,23 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
     issues = state.get("work_items") or state.get("issues") or {}
     eval_issue = issues.get("smells::src/app.py::eval_exec")
     assert eval_issue is None or eval_issue.get("status") != "open"
+
+
+def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
+    tmp_path: Path,
+) -> None:
+    """scan → review import → triage → next → resolve → rescan, zero --force.
+
+    Regression for the queue inversion: before any explicit promotion,
+    the unqueued ``eval()`` judgment finding leads natural order ahead
+    of auto-queue trivia. Promoting satd trivia into the persisted queue
+    must not make that finding invisible: it stays served behind the
+    promoted item, is fixed in code, resolved with an explicit
+    attestation, and verified gone by a rescan.
+    """
+    root, query = _seed_honest_cycle_fixture(tmp_path)
+    _import_clean_review(tmp_path, root, query)
+    _run_triage_observation_and_reflection(tmp_path, root)
+    _run_triage_organization_and_enrich(tmp_path, root)
+    _run_triage_sense_check_and_completion(tmp_path, root)
+    _verify_honest_cycle_queue_and_resolve(tmp_path, root)

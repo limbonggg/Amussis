@@ -116,6 +116,36 @@ def _scope_line(scope_up: int, total_up: int) -> str | None:
     return "⚠ part of this rise is scan scope shrinking, not fixed findings"
 
 
+def _channel_label(payload: dict[str, Any]) -> str:
+    mode = payload.get("mode")
+    return _CHANNEL_LABELS.get(mode if isinstance(mode, str) else "", "objective")
+
+
+def _print_mover(mover: dict[str, Any]) -> None:
+    points = mover["points"]
+    color = "green" if points > 0 else "red"
+    if mover["kind"] != "computed":
+        color = "yellow"
+    effect = colorize(f"{points:+d}", color)
+    line = f"    {safe_display(mover['detector'])} {effect}"
+    reason = safe_display(mover["reason"], limit=MAX_REASON_DISPLAY)
+    if reason:
+        line += colorize(f" — {reason}", "dim")
+    print(line)
+
+
+def _print_movers(movers: list[dict[str, Any]]) -> None:
+    for mover in movers[:MAX_MOVER_LINES]:
+        _print_mover(mover)
+    if not movers:
+        print(
+            colorize(
+                "    spread thin across detectors — no single one moved a full point",
+                "dim",
+            )
+        )
+
+
 def show_score_attribution(state: StateModel) -> None:
     """Print the compact why-the-score-moved block, or nothing.
 
@@ -132,29 +162,11 @@ def show_score_attribution(state: StateModel) -> None:
     if round(net, 1) == 0:
         return
 
-    mode = payload.get("mode")
-    label = _CHANNEL_LABELS.get(mode if isinstance(mode, str) else "", "objective")
+    label = _channel_label(payload)
     movers = _movers(payload)
 
     print(colorize(f"  Why {label} moved:", "dim"))
-    for mover in movers[:MAX_MOVER_LINES]:
-        points = mover["points"]
-        color = "green" if points > 0 else "red"
-        if mover["kind"] != "computed":
-            color = "yellow"
-        effect = colorize(f"{points:+d}", color)
-        line = f"    {safe_display(mover['detector'])} {effect}"
-        reason = safe_display(mover["reason"], limit=MAX_REASON_DISPLAY)
-        if reason:
-            line += colorize(f" — {reason}", "dim")
-        print(line)
-    if not movers:
-        print(
-            colorize(
-                "    spread thin across detectors — no single one moved a full point",
-                "dim",
-            )
-        )
+    _print_movers(movers)
     if net > 0:
         scope_line = _scope_line(*_scope_up_share(movers, payload))
         if scope_line is not None:

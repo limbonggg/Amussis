@@ -21,7 +21,7 @@ from amussis.base.output.terminal import (
     format_percent_cell,
     safe_display,
 )
-from amussis.base.rounding import display_delta, display_score
+from amussis.base.rounding import display_score
 from amussis.base.discovery.paths import get_project_root
 from amussis.state_scoring import DISPLAY_NAMES
 from amussis.state_io import StateModel
@@ -33,9 +33,17 @@ from amussis.engine.state_api import partial_scope_qualification
 from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
 from amussis.engine.scorecard import projection as scorecard_projection_mod
-from amussis.intelligence.narrative.served_queue import subjective_review_head
 
 from amussis.app.output import presentation as presentation_mod
+from .agent_context_helpers import (
+    _narrative_top_action,
+    _plan_snapshot_fields,
+    _positive_drags,
+    _print_drag_section,
+    _print_stats_ignored,
+    _stats_ignored_counts,
+    _strict_gap,
+)
 from .text import build_workflow_guide
 
 logger = logging.getLogger(__name__)
@@ -202,24 +210,9 @@ def _print_drag_summary(dim_scores: dict[str, Any]) -> None:
     if not dim_scores:
         return
     try:
-        breakdown = compute_health_breakdown(dim_scores)
-        entries = breakdown.get("entries", [])
-        drags = sorted(
-            [e for e in entries if isinstance(e, dict) and float(e.get("overall_drag", 0) or 0) > 0.01],
-            key=lambda e: -float(e.get("overall_drag", 0) or 0),
-        )
+        drags = _positive_drags(coerce_mapping(compute_health_breakdown(dim_scores)))
         if drags:
-            print("Biggest score drags (fixing these dimensions has the most impact):")
-            for entry in drags[:5]:
-                score = display_score(float(entry["score"]))
-                print(
-                    f"  - {safe_display(entry['name'], limit=0)}: "
-                    f"-{float(entry['overall_drag']):.2f} pts "
-                    f"(score {score:.1f}%, "
-                    f"{float(entry['pool_share'])*100:.1f}% of "
-                    f"{safe_display(entry['pool'], limit=0)} pool)"
-                )
-            print()
+            _print_drag_section(drags)
     except (ImportError, TypeError, ValueError, KeyError) as exc:
         log_best_effort_failure(
             logger,
@@ -240,13 +233,8 @@ def _print_stats_summary(
         return
 
     wontfix = stats.get("wontfix", 0)
-    ignored = diff.get("ignored", 0) if diff else 0
-    ignore_pats = diff.get("ignore_patterns", 0) if diff else 0
-    strict_gap = (
-        display_delta(overall_score, strict_score)
-        if overall_score is not None and strict_score is not None
-        else 0.0
-    )
+    ignored, ignore_pats = _stats_ignored_counts(diff)
+    strict_gap = _strict_gap(overall_score, strict_score)
     print(
         f"Total issues: {stats.get('total', 0)} | "
         f"Open: {stats.get('open', 0)} | "
@@ -254,10 +242,7 @@ def _print_stats_summary(
         f"Wontfix: {wontfix}"
     )
     if wontfix or ignored or ignore_pats:
-        print(
-            f"Ignored: {ignored} (by {ignore_pats} patterns) | Strict vs lenient: {strict_gap} pts"
-        )
-        print("Focus on strict score — wontfix and ignore inflate the lenient score.")
+        _print_stats_ignored(ignored, ignore_pats, strict_gap)
     print()
 
 
@@ -293,17 +278,7 @@ def _print_narrative_status(
     if hint:
         print(f"Strategy: {hint}")
     if actions:
-        review_head = (
-            subjective_review_head(state, plan)
-            if state is not None and plan
-            else None
-        )
-        if review_head is not None:
-            summary = safe_display(str(review_head.get("summary", "")), limit=0)
-            print(f"Top action: `amussis next` — {summary or 'subjective review'}")
-        else:
-            top = actions[0]
-            print(f"Top action: `{top['command']}` — {top['description']}")
+        print(f"Top action: {_narrative_top_action(actions, state, plan)}")
     print()
 
 
@@ -431,18 +406,10 @@ def _load_living_plan_snapshot() -> tuple[
     loaded_plan.setdefault("skipped", {})
     loaded_plan.setdefault("active_cluster", None)
 
-    queue_order = loaded_plan.get("queue_order")
-    clusters = loaded_plan.get("clusters")
-    skipped = loaded_plan.get("skipped")
-    active = loaded_plan.get("active_cluster")
-
-    snapshot: dict[str, object] = {
-        "queue_order": queue_order if isinstance(queue_order, list) else [],
-        "clusters": clusters if isinstance(clusters, dict) else {},
-        "skipped": skipped if isinstance(skipped, dict) else {},
-        "active_cluster": active if isinstance(active, str) and active else None,
-    }
-    has_plan = bool(snapshot["queue_order"] or snapshot["clusters"] or snapshot["skipped"])
+    snapshot = _plan_snapshot_fields(loaded_plan)
+    has_plan = any(
+        snapshot[key] for key in ("queue_order", "clusters", "skipped")
+    )
     return snapshot, has_plan, loaded_plan
 
 

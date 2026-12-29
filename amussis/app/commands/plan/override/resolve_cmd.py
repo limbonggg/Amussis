@@ -185,6 +185,26 @@ def _confirm_note_as_attestation(
     return attestation
 
 
+def _has_note_text(note: str | None) -> bool:
+    return bool(note and note.strip())
+
+
+def _uses_attestation_as_note(
+    args: argparse.Namespace,
+    note: str | None,
+    attestation: str | None,
+) -> bool:
+    return (
+        not getattr(args, "force_resolve", False)
+        and not _has_note_text(note)
+        and validate_attestation(attestation)
+    )
+
+
+def _requires_force_note(args: argparse.Namespace, note: str | None) -> bool:
+    return bool(getattr(args, "force_resolve", False)) and not _has_note_text(note)
+
+
 def _prepare_note_and_attestation(
     args: argparse.Namespace,
     note: str | None,
@@ -198,17 +218,13 @@ def _prepare_note_and_attestation(
     resolution must still supply its own --note: an attestation alone cannot
     stand in for the explanation required to override a gate.
     """
-    if (
-        not getattr(args, "force_resolve", False)
-        and (not note or not note.strip())
-        and validate_attestation(attestation)
-    ):
+    if _uses_attestation_as_note(args, note, attestation):
         note = attestation
 
     if getattr(args, "confirm", False):
         attestation = _confirm_note_as_attestation(args, note, attestation)
 
-    if getattr(args, "force_resolve", False) and (not note or not note.strip()):
+    if _requires_force_note(args, note):
         raise UsageError(
             "  --note is required to describe what you did, "
             "including with --force-resolve."

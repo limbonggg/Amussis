@@ -8,11 +8,10 @@ import logging
 from pathlib import Path
 from typing import NamedTuple
 
-from amussis.base.enums import Status
 from amussis.state_io import StateModel
 from amussis.base.exception_sets import CommandError
-from amussis.base.output.terminal import colorize, safe_display
-from ..validation.refusals import captured_stdout, refuse_blocked, refuse_usage
+from amussis.base.output.terminal import colorize
+from ..validation.refusals import refuse_usage
 from amussis.engine.plan_triage import collect_strategist_input, has_triage_in_queue, inject_triage_stages
 from amussis.engine.contracts.state_reads import scan_count_total
 from amussis.state_io import mutate_state_and_plan
@@ -20,24 +19,21 @@ from amussis.state_ops import append_progression_event, load_progression
 from amussis.state_io import utc_now
 from amussis.engine.plan_state import mutate_plan, plan_path_for_state
 
-from ..lifecycle import TriageLifecycleDeps, ensure_triage_started
+from ..lifecycle import ensure_triage_started
 from ..services import TriageServices, default_triage_services, plan_lock_scope
 from ...save_transaction import PlanSaveTransaction
-from ..display.primitives import print_cascade_clear_feedback
 from amussis.engine.plan_triage import record_strategize_stage, resolve_reusable_report
 from amussis.base.coercions import coerce_mapping
 
+from .strategize_helpers import (
+    _focus_dimension_names,
+    _reconcile_trends,
+    _render_strategize_result,
+    _strategic_work_item,
+)
+from .stage_start_helpers import start_triage_if_needed
+
 _logger = logging.getLogger(__name__)
-
-
-def _focus_dimension_names(briefing: dict, *, limit: int = 0) -> list[str]:
-    """Extract focus dimension names from a briefing dict."""
-    names = [
-        name
-        for entry in briefing.get("focus_dimensions", [])
-        if isinstance(entry, dict) and (name := str(entry.get("name", "")).strip())
-    ]
-    return names[:limit] if limit else names
 
 
 def _known_dimension_names(dimension_scores: dict) -> set[str]:
@@ -89,6 +85,27 @@ GUIDANCE_FIELDS = tuple(
 )
 
 
+def _missing_briefing_fields(briefing: dict) -> list[str]:
+    return [
+        field
+        for field in _REQUIRED_STRING_FIELDS
+        if not isinstance(briefing.get(field), str) or not briefing.get(field, "").strip()
+    ]
+
+
+def _validate_briefing_fields(briefing: dict) -> None:
+    missing = _missing_briefing_fields(briefing)
+    if missing:
+        raise refuse_usage(
+            f"Strategize report missing required fields: {', '.join(missing)}"
+        )
+    focus_dimensions = briefing.get("focus_dimensions")
+    if not isinstance(focus_dimensions, list) or not focus_dimensions:
+        raise refuse_usage(
+            "Strategize report must include at least one focus_dimensions entry."
+        )
+
+
 def _parse_briefing(report: str) -> dict:
     """Validate the strategist briefing, refusing with exit 2 on bad input.
 
@@ -103,16 +120,7 @@ def _parse_briefing(report: str) -> dict:
         raise refuse_usage(f"Strategize report must be valid JSON: {exc}") from exc
     if not isinstance(briefing, dict):
         raise refuse_usage("Strategize report must decode to a JSON object.")
-    missing = [
-        field
-        for field in _REQUIRED_STRING_FIELDS
-        if not isinstance(briefing.get(field), str) or not briefing.get(field, "").strip()
-    ]
-    if missing:
-        raise refuse_usage(f"Strategize report missing required fields: {', '.join(missing)}")
-    focus_dimensions = briefing.get("focus_dimensions")
-    if not isinstance(focus_dimensions, list) or not focus_dimensions:
-        raise refuse_usage("Strategize report must include at least one focus_dimensions entry.")
+    _validate_briefing_fields(briefing)
     if briefing.get("score_trend") not in {"improving", "stable", "declining", "recovering"}:
         raise refuse_usage("score_trend must be improving, stable, declining, or recovering.")
     if briefing.get("debt_trend") not in {"growing", "stable", "shrinking"}:
@@ -151,7 +159,6 @@ def _append_progression_event(
 
 _STRATEGIC_ISSUE_REQUIRED_FIELDS = ("identifier", "summary", "priority", "recommendation", "dimensions_affected")
 _STRATEGIC_ISSUE_PRIORITIES = {"critical", "high", "medium"}
-_PRIORITY_TO_TIER = {"critical": 1, "high": 2, "medium": 3}
 
 
 def _parse_strategic_issues(briefing: dict) -> list[dict]:
@@ -185,6 +192,27 @@ def _parse_strategic_issues(briefing: dict) -> list[dict]:
     return valid
 
 
+def _ensure_work_items(state: StateModel) -> dict:
+    work_items = state.setdefault("work_items", {})
+    if work_items:
+        return work_items
+    issues = state.get("issues")
+    if isinstance(issues, dict):
+        return issues
+    state["work_items"] = work_items
+    return work_items
+
+
+def _prepend_strategy_queue_ids(queue_order: list, new_ids: list[str]) -> None:
+    if not new_ids:
+        return
+    non_strategy = [fid for fid in queue_order if not fid.startswith("strategy::")]
+    queue_order[:] = new_ids + non_strategy
+    from amussis.engine.plan_state import normalize_queue_workflow_and_triage_prefix
+
+    normalize_queue_workflow_and_triage_prefix(queue_order)
+
+
 def _create_strategic_work_items(
     state: StateModel,
     plan: dict,
@@ -200,14 +228,7 @@ def _create_strategic_work_items(
 
     Returns the number of work items written into ``state``.
     """
-    work_items = state.setdefault("work_items", {})
-    if not work_items:
-        issues = state.get("issues")
-        if isinstance(issues, dict):
-            work_items = issues
-        else:
-            state["work_items"] = work_items
-
+    work_items = _ensure_work_items(state)
     queue_order = plan.setdefault("queue_order", [])
     skipped_ids = set(coerce_mapping(plan.get("skipped")))
     new_ids: list[str] = []
@@ -217,30 +238,12 @@ def _create_strategic_work_items(
         issue_id = f"strategy::{entry['identifier']}"
         if issue_id in skipped_ids:
             continue
-        work_items[issue_id] = {
-            "status": Status.OPEN,
-            "detector": "strategy",
-            "tier": _PRIORITY_TO_TIER.get(entry["priority"], 3),
-            "priority": entry["priority"],
-            "summary": entry["summary"],
-            "recommendation": entry["recommendation"],
-            "dimensions_affected": entry["dimensions_affected"],
-            "detail": {
-                "dimension": entry["dimensions_affected"][0] if entry["dimensions_affected"] else "unknown",
-                "recommendation": entry["recommendation"],
-                "source": "strategist",
-            },
-            "created_at": utc_now(),
-        }
+        work_items[issue_id] = _strategic_work_item(entry)
         created += 1
         if issue_id not in queue_order:
             new_ids.append(issue_id)
 
-    if new_ids:
-        non_strategy = [fid for fid in queue_order if not fid.startswith("strategy::")]
-        queue_order[:] = new_ids + non_strategy
-        from amussis.engine.plan_state import normalize_queue_workflow_and_triage_prefix
-        normalize_queue_workflow_and_triage_prefix(queue_order)
+    _prepend_strategy_queue_ids(queue_order, new_ids)
     return created
 
 
@@ -343,6 +346,69 @@ def _commit_strategize_stage(
     )
 
 
+def _maybe_start_triage(
+    plan: dict,
+    *,
+    resolved_services: TriageServices,
+    state: StateModel,
+    attestation: str | None,
+) -> None:
+    start_triage_if_needed(
+        plan,
+        state,
+        resolved_services=resolved_services,
+        ensure_triage_started_fn=ensure_triage_started,
+        has_triage_in_queue_fn=has_triage_in_queue,
+        inject_triage_stages_fn=inject_triage_stages,
+        attestation=attestation,
+    )
+
+
+def _prepare_strategize(
+    *,
+    resolved_services: TriageServices,
+    runtime,
+    report: str | None,
+    attestation: str | None,
+) -> tuple[str, bool, dict, object]:
+    state = runtime.state
+    plan = resolved_services.load_plan()
+
+    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    stages = coerce_mapping(meta.get("triage_stages"))
+    existing_stage = coerce_mapping(stages.get("strategize"))
+
+    report, is_reuse = resolve_reusable_report(report, existing_stage)
+    if not report:
+        raise refuse_usage(
+            "--report is required for --stage strategize.\n"
+            "  Provide the strategist JSON briefing payload."
+        )
+
+    progression_events = load_progression()
+    strategist_input = collect_strategist_input(
+        state, plan, progression_events=progression_events
+    )
+    briefing = _parse_briefing(report)
+    # Refuse invented focus-dimension names before they propagate
+    # into every downstream prompt; valid keys are listed in the refusal.
+    _validate_focus_dimensions(
+        briefing,
+        coerce_mapping(getattr(strategist_input, "current_dimension_scores", None))
+        or coerce_mapping(state.get("dimension_scores")),
+    )
+
+    # Start only after the briefing is known good: a refused report must
+    # not leave seven triage stages queued and the plan rewritten.
+    _maybe_start_triage(
+        plan,
+        resolved_services=resolved_services,
+        state=state,
+        attestation=attestation,
+    )
+    return report, is_reuse, briefing, strategist_input
+
+
 def cmd_stage_strategize(
     args: argparse.Namespace,
     *,
@@ -353,85 +419,18 @@ def cmd_stage_strategize(
     attestation: str | None = getattr(args, "attestation", None)
     resolved_services = services or default_triage_services()
     runtime = resolved_services.command_runtime(args)
-    state = runtime.state
 
     with plan_lock_scope(resolved_services):
-        plan = resolved_services.load_plan()
-
-        meta = coerce_mapping(plan.get("epic_triage_meta"))
-        stages = coerce_mapping(meta.get("triage_stages"))
-        existing_stage = coerce_mapping(stages.get("strategize"))
-
-        report, is_reuse = resolve_reusable_report(report, existing_stage)
-        if not report:
-            raise refuse_usage(
-                "--report is required for --stage strategize.\n"
-                "  Provide the strategist JSON briefing payload."
-            )
-
-        progression_events = load_progression()
-        strategist_input = collect_strategist_input(
-            state, plan, progression_events=progression_events
+        report, is_reuse, briefing, strategist_input = _prepare_strategize(
+            resolved_services=resolved_services,
+            runtime=runtime,
+            report=report,
+            attestation=attestation,
         )
-        briefing = _parse_briefing(report)
-        # Refuse invented focus-dimension names before they propagate
-        # into every downstream prompt; valid keys are listed in the refusal.
-        _validate_focus_dimensions(
-            briefing,
-            coerce_mapping(getattr(strategist_input, "current_dimension_scores", None))
-            or coerce_mapping(state.get("dimension_scores")),
-        )
-
-        # Start only after the briefing is known good: a refused report must
-        # not leave seven triage stages queued and the plan rewritten.
-        if not has_triage_in_queue(plan):
-            start_outcome, blocked_reason = captured_stdout(
-                ensure_triage_started,
-                plan,
-                services=resolved_services,
-                state=state,
-                attestation=attestation,
-                deps=TriageLifecycleDeps(
-                    has_triage_in_queue=has_triage_in_queue,
-                    inject_triage_stages=inject_triage_stages,
-                ),
-            )
-            if start_outcome.status == "blocked":
-                raise refuse_blocked(blocked_reason or "Triage cannot start yet.")
-            if start_outcome.status == "started":
-                print(colorize("  Planning mode auto-started (7 stages queued).", "cyan"))
 
     # A replaced trend must be visible in the permanent summary, not
     # only a yellow warning line an agent parser skips.
-    replaced_trends: list[str] = []
-    computed_score_trend = strategist_input.score_trajectory.trend
-    briefing_score_trend = briefing.get("score_trend", "stable")
-    if briefing_score_trend != computed_score_trend:
-        print(colorize(
-            f"  WARNING: Briefing score_trend '{briefing_score_trend}' disagrees with "
-            f"computed trend '{computed_score_trend}'. Overriding with computed value.",
-            "yellow",
-        ))
-        replaced_trends.append(
-            f"score_trend '{briefing_score_trend}' replaced with computed "
-            f"'{computed_score_trend}'"
-        )
-        briefing["score_trend"] = computed_score_trend
-
-    computed_debt_trend = strategist_input.debt_trajectory.trend
-    briefing_debt_trend = briefing.get("debt_trend", "stable")
-    if briefing_debt_trend != computed_debt_trend:
-        print(colorize(
-            f"  WARNING: Briefing debt_trend '{briefing_debt_trend}' disagrees with "
-            f"computed trend '{computed_debt_trend}'. Overriding with computed value.",
-            "yellow",
-        ))
-        replaced_trends.append(
-            f"debt_trend '{briefing_debt_trend}' replaced with computed "
-            f"'{computed_debt_trend}'"
-        )
-        briefing["debt_trend"] = computed_debt_trend
-
+    replaced_trends = _reconcile_trends(briefing, strategist_input)
     strategic_issues = _parse_strategic_issues(briefing)
     commit = _commit_strategize_stage(
         resolved_services=resolved_services,
@@ -441,48 +440,19 @@ def cmd_stage_strategize(
         is_reuse=is_reuse,
         strategic_issues=strategic_issues,
     )
-    cleared = commit.cleared
-
     _append_progression_event(
         state=commit.state,
         plan=commit.plan,
         briefing=briefing,
     )
-    print(colorize("  Strategize stage recorded.", "green"))
-    for replaced in replaced_trends:
-        print(colorize(f"  Trend override: your value was replaced — {replaced}.", "yellow"))
-    print(colorize(f"  Score trend: {briefing.get('score_trend', 'stable')}", "dim"))
-    print(colorize(f"  Debt trend: {briefing.get('debt_trend', 'stable')}", "dim"))
-    focus_names = _focus_dimension_names(briefing, limit=5)
-    if focus_names:
-        focus_display = ", ".join(
-            safe_display(name, limit=0) for name in focus_names
-        )
-        print(colorize(f"  Focus dimensions: {focus_display}", "dim"))
-    anti_patterns = briefing.get("anti_patterns", []) or []
-    if anti_patterns:
-        print(colorize(f"  Anti-patterns flagged: {len(anti_patterns)}", "yellow"))
-    if is_reuse:
-        print(colorize("  Strategist briefing preserved (no changes).", "dim"))
-    if cleared:
-        print_cascade_clear_feedback(cleared, commit.plan["epic_triage_meta"]["triage_stages"])
-    if commit.created:
-        print(colorize(f"  Strategic issues created: {commit.created}", "green"))
-        for si in strategic_issues:
-            print(
-                colorize(
-                    f"    strategy::{safe_display(si['identifier'], limit=0)} "
-                    f"[{safe_display(si['priority'], limit=0)}] — "
-                    f"{safe_display(si['summary'], limit=0)}",
-                    "dim",
-                )
-            )
-    if strategist_input.rework_loops and not anti_patterns:
-        dims = ", ".join(
-            safe_display(loop.dimension, limit=0)
-            for loop in strategist_input.rework_loops[:3]
-        )
-        print(colorize(f"  Warning: data shows rework loops ({dims}) but briefing has no anti_patterns.", "yellow"))
+    _render_strategize_result(
+        commit=commit,
+        briefing=briefing,
+        strategist_input=strategist_input,
+        strategic_issues=strategic_issues,
+        replaced_trends=replaced_trends,
+        is_reuse=is_reuse,
+    )
 
 
 __all__ = [

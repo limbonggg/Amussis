@@ -12,9 +12,6 @@ containment lives at the issue-rendering boundary, not in the generic helper.
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -26,8 +23,8 @@ from amussis.base.discovery.paths import (
     read_contained_code_snippet,
 )
 from amussis.engine._state.schema import empty_state
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
+from amussis.tests.commands._cli_test_support import _run_cli
+from amussis.tests.commands._project_state_fixtures import write_state
 
 SECRET_MARKER = "SECRET_HOST_FILE"
 IN_PROJECT_MARKER = "IN_PROJECT_RENDERED"
@@ -146,26 +143,6 @@ def test_generic_absolute_path_contract_is_unchanged(project) -> None:
     assert read_code_snippet(str(secret), 2, project_root=root) == snippet
 
 
-def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
-    """Return a child environment rooted entirely inside the fixture."""
-    env = dict(os.environ)
-    for key in (
-        "AMUSSIS_ROOT",
-        "AMUSSIS_OPERATOR_CONFIG",
-        "AMUSSIS_TRUST_PLUGINS",
-        "AMUSSIS_LOG_LEVEL",
-    ):
-        env.pop(key, None)
-    env["AMUSSIS_ROOT"] = str(root)
-    env["AMUSSIS_OPERATOR_CONFIG"] = str(tmp_path / "operator-config.json")
-    python_path = [str(REPO_ROOT)]
-    if env.get("PYTHONPATH"):
-        python_path.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(python_path)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return env
-
-
 def _issue(file_path: str, summary: str) -> dict:
     return {
         "kind": "issue",
@@ -179,31 +156,13 @@ def _issue(file_path: str, summary: str) -> dict:
     }
 
 
-def _run_cli(
-    root: Path, tmp_path: Path, *args: str
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, "-B", "-m", "amussis", *args],
-        cwd=root,
-        env=_cli_env(root, tmp_path),
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-        timeout=120,
-        check=False,
-    )
-
-
 def _write_issue_state(root: Path, items: dict[str, dict]) -> Path:
     state = empty_state()
     state["last_scan"] = "2026-01-01T00:00:00+00:00"
     state["scan_metadata"] = {"source": "scan"}
     state["scan_path"] = "."
     state["work_items"] = items
-    state_file = root / ".amussis" / "state.json"
-    state_file.parent.mkdir(parents=True)
-    state_file.write_text(json.dumps(state), encoding="utf-8")
-    return state_file
+    return write_state(root, state)
 
 
 def _escaped_and_inside_issues(secret: Path) -> dict[str, dict]:

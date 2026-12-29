@@ -21,26 +21,9 @@ from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.sync import reconcile_plan
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
 from amussis.engine.plan_triage import build_triage_snapshot
-
-
-def _state_with_review_issues(*ids: str) -> dict:
-    issues = {}
-    for fid in ids:
-        issues[fid] = {
-            "status": "open",
-            "detector": "review",
-            "file": "test.py",
-            "summary": f"Review issue {fid}",
-            "confidence": "medium",
-            "tier": 2,
-            "detail": {"dimension": "abstraction_fitness"},
-        }
-    return {
-        "issues": issues,
-        "scan_count": 5,
-        "last_scan": "2026-01-01T00:00:00+00:00",
-        "dimension_scores": {},
-    }
+from amussis.tests.commands.plan._triage_test_helpers import (
+    completion_state_with_review_issues as _state_with_review_issues,
+)
 
 
 def _plan_with_triage_and_workflow(*review_ids: str) -> dict:

@@ -5,15 +5,14 @@ from __future__ import annotations
 import argparse
 
 import amussis.app.cli_support.parser_groups_admin_review as review_group_mod
+from amussis.tests.commands._parser_group_test_helpers import parse_command
 
 
 def test_add_review_parser_registers_review_command_with_core_flags() -> None:
-    parser = argparse.ArgumentParser(prog="amussis")
-    sub = parser.add_subparsers(dest="command")
-
-    review_group_mod._add_review_parser(sub)
-
-    args = parser.parse_args(["review", "--prepare", "--dimensions", "naming_quality"])
+    args = parse_command(
+        review_group_mod._add_review_parser,
+        ["review", "--prepare", "--dimensions", "naming_quality"],
+    )
     assert args.command == "review"
     assert args.prepare is True
     assert args.dimensions == "naming_quality"

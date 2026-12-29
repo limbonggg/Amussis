@@ -38,6 +38,56 @@ def _patch_locked_state(monkeypatch, state: dict) -> None:
     )
 
 
+@pytest.fixture
+def resolve_io_stubs(monkeypatch):
+    """Point resolve at a fake state path and stub query/narrative output."""
+    monkeypatch.setattr(resolve_mod, "state_path", lambda _args: "/tmp/fake.json")
+    monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
+    monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
+    monkeypatch.setattr(
+        narrative_mod,
+        "compute_narrative",
+        lambda *_a, **_kw: {"milestone": None},
+    )
+
+
+@pytest.fixture
+def resolve_silent_display(monkeypatch):
+    """Silence resolve's score, guidance and next-step output side effects."""
+    monkeypatch.setattr(
+        resolve_mod, "show_score_with_plan_context", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(resolve_mod, "render_commit_guidance", lambda *_a, **_k: None)
+    monkeypatch.setattr(resolve_mod, "_print_subjective_reset_hint", lambda **_kw: None)
+    monkeypatch.setattr(
+        resolve_mod, "_print_next_command", lambda *_args, **_kwargs: ""
+    )
+    monkeypatch.setattr(
+        resolve_mod, "print_fixed_next_user_message", lambda **_kwargs: None
+    )
+
+
+@pytest.fixture
+def suppress_success_stubs(monkeypatch):
+    """Stub suppress's config, state, query and narrative side effects."""
+    monkeypatch.setattr(state_mod, "remove_ignored_issues", lambda state, pattern: 0)
+    monkeypatch.setattr(suppress_mod, "save_config_or_exit", lambda _config: None)
+    monkeypatch.setattr(
+        suppress_mod,
+        "mutate_state_or_exit",
+        lambda _fn, _state_file, **_kwargs: (None, 0, {}),
+    )
+    monkeypatch.setattr(
+        suppress_mod, "show_score_with_plan_context", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(suppress_mod, "check_config_staleness", lambda _config: None)
+    monkeypatch.setattr(suppress_mod, "resolve_lang", lambda args: None)
+    monkeypatch.setattr(
+        suppress_mod.narrative_mod, "compute_narrative", lambda *_a, **_k: {}
+    )
+    monkeypatch.setattr(suppress_mod, "write_query", lambda _payload: None)
+
+
 class TestCmdResolve:
     """Test resolve command with mocked state layer."""
 
@@ -114,11 +164,9 @@ class TestCmdResolve:
         assert exc_info.value.exit_code == 2
         assert "No open issues matching: nonexistent" in str(exc_info.value)
 
-    def test_resolve_successful(self, monkeypatch, capsys):
+    def test_resolve_successful(self, monkeypatch, capsys, resolve_io_stubs):
         """Resolving issues should print a success message."""
-        monkeypatch.setattr(resolve_mod, "state_path", lambda a: "/tmp/fake.json")
         monkeypatch.setattr(resolve_mod, "require_triage_current_or_exit", lambda **kwargs: None)
-        monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
 
         fake_state = {
             "issues": {"f1": {"status": "fixed"}},
@@ -136,13 +184,6 @@ class TestCmdResolve:
             "resolve_issues",
             lambda state, pattern, status, note, **kwargs: ["f1"],
         )
-        monkeypatch.setattr(
-            narrative_mod,
-            "compute_narrative",
-            lambda state, **kw: {"headline": "test", "milestone": None},
-        )
-
-        monkeypatch.setattr(resolve_mod, "resolve_lang", lambda args: None)
 
         class FakeArgs:
             status = "fixed"
@@ -300,10 +341,9 @@ class TestCmdResolve:
         ) == []
         assert issue["status"] == "auto_resolved"
 
-    def test_reopen_without_attestation_allowed(self, monkeypatch, capsys):
-        monkeypatch.setattr(resolve_mod, "state_path", lambda a: "/tmp/fake.json")
-        monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
-
+    def test_reopen_without_attestation_allowed(
+        self, monkeypatch, capsys, resolve_io_stubs
+    ):
         fake_state = {
             "issues": {"f1": {"status": "open"}},
             "overall_score": 60,
@@ -320,12 +360,6 @@ class TestCmdResolve:
             "resolve_issues",
             lambda state, pattern, status, note, **kwargs: ["f1"],
         )
-        monkeypatch.setattr(
-            narrative_mod,
-            "compute_narrative",
-            lambda state, **kw: {"headline": "test", "milestone": None},
-        )
-        monkeypatch.setattr(resolve_mod, "resolve_lang", lambda args: None)
 
         class FakeArgs:
             status = "open"
@@ -336,8 +370,9 @@ class TestCmdResolve:
             path = "."
 
         cmd_resolve(FakeArgs())
-        out = capsys.readouterr().out
-        assert "Reopened 1" in out
+        captured = capsys.readouterr()
+        assert "Reopened 1" in captured.out
+        assert captured.err == ""
 
     def test_resolve_save_state_error_exits(self, monkeypatch, capsys):
         monkeypatch.setattr(resolve_mod, "state_path", lambda a: "/tmp/fake.json")
@@ -490,7 +525,7 @@ class TestCmdResolve:
         assert state["work_items"][other["id"]]["status"] == "open"
 
     def test_resolve_reports_zero_match_patterns_and_still_exits_zero(
-        self, monkeypatch, capsys
+        self, monkeypatch, capsys, resolve_io_stubs, resolve_silent_display
     ):
         """A typo'd pattern in a mixed batch is reported, not silently dropped.
 
@@ -512,7 +547,6 @@ class TestCmdResolve:
         )
         state["work_items"] = {issue["id"]: issue}
 
-        monkeypatch.setattr(resolve_mod, "state_path", lambda _args: "/tmp/fake.json")
         _patch_locked_state(monkeypatch, state)
         monkeypatch.setattr(
             resolve_mod, "require_triage_current_or_exit", lambda **_kwargs: None
@@ -535,18 +569,6 @@ class TestCmdResolve:
                 SimpleNamespace(cluster_name=None, cluster_completed=False),
             ),
         )
-        monkeypatch.setattr(resolve_mod, "show_score_with_plan_context", lambda *_a: None)
-        monkeypatch.setattr(resolve_mod, "render_commit_guidance", lambda *_a: None)
-        monkeypatch.setattr(resolve_mod, "_print_subjective_reset_hint", lambda **_kw: None)
-        monkeypatch.setattr(resolve_mod, "_print_next_command", lambda *_args, **_kwargs: "")
-        monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
-        monkeypatch.setattr(resolve_mod, "print_fixed_next_user_message", lambda **_kw: None)
-        monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
-        monkeypatch.setattr(
-            narrative_mod,
-            "compute_narrative",
-            lambda *_a, **_kw: {"milestone": None},
-        )
 
         class FakeArgs:
             status = "fixed"
@@ -565,7 +587,7 @@ class TestCmdResolve:
         assert state["work_items"][issue["id"]]["status"] == "fixed"
 
     def test_resolve_overlapping_patterns_do_not_report_false_zero_match(
-        self, monkeypatch, capsys
+        self, monkeypatch, capsys, resolve_io_stubs, resolve_silent_display
     ):
         """A pattern that matched pre-mutation is not a typo.
 
@@ -588,7 +610,6 @@ class TestCmdResolve:
         )
         state["work_items"] = {issue["id"]: issue}
 
-        monkeypatch.setattr(resolve_mod, "state_path", lambda _args: "/tmp/fake.json")
         _patch_locked_state(monkeypatch, state)
         monkeypatch.setattr(
             resolve_mod, "require_triage_current_or_exit", lambda **_kwargs: None
@@ -611,18 +632,6 @@ class TestCmdResolve:
                 SimpleNamespace(cluster_name=None, cluster_completed=False),
             ),
         )
-        monkeypatch.setattr(resolve_mod, "show_score_with_plan_context", lambda *_a: None)
-        monkeypatch.setattr(resolve_mod, "render_commit_guidance", lambda *_a: None)
-        monkeypatch.setattr(resolve_mod, "_print_subjective_reset_hint", lambda **_kw: None)
-        monkeypatch.setattr(resolve_mod, "_print_next_command", lambda *_args, **_kwargs: "")
-        monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
-        monkeypatch.setattr(resolve_mod, "print_fixed_next_user_message", lambda **_kw: None)
-        monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
-        monkeypatch.setattr(
-            narrative_mod,
-            "compute_narrative",
-            lambda *_a, **_kw: {"milestone": None},
-        )
 
         class FakeArgs:
             status = "fixed"
@@ -638,6 +647,7 @@ class TestCmdResolve:
         captured = capsys.readouterr()
         assert "Resolved 1" in captured.out
         assert captured.err == ""
+        assert state["work_items"][issue["id"]]["status"] == "fixed"
 
     def test_resolve_plan_save_error_exits_one(self, monkeypatch, capsys, tmp_path):
         """The CLI boundary: a plan write failure is exit 1, not "Resolved".
@@ -771,7 +781,9 @@ class TestCmdSuppress:
         assert exc_info.value.exit_code == 1
         assert "could not save state" in exc_info.value.message
 
-    def test_suppress_accepts_reviewed_style_attestation(self, monkeypatch):
+    def test_suppress_accepts_reviewed_style_attestation(
+        self, suppress_success_stubs
+    ):
         from amussis.app.commands.helpers.command_runtime import CommandRuntime
 
         fake_runtime = CommandRuntime(
@@ -779,18 +791,6 @@ class TestCmdSuppress:
             state={"issues": {}, "last_scan": "2026-05-13T00:00:00+00:00"},
             state_path=Path("/tmp/fake.json"),
         )
-        monkeypatch.setattr(state_mod, "remove_ignored_issues", lambda state, pattern: 0)
-        monkeypatch.setattr(suppress_mod, "save_config_or_exit", lambda _config: None)
-        monkeypatch.setattr(
-            suppress_mod,
-            "mutate_state_or_exit",
-            lambda _fn, _state_file, **_kwargs: (None, 0, {}),
-        )
-        monkeypatch.setattr(suppress_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
-        monkeypatch.setattr(suppress_mod, "check_config_staleness", lambda _config: None)
-        monkeypatch.setattr(suppress_mod, "resolve_lang", lambda args: None)
-        monkeypatch.setattr(suppress_mod.narrative_mod, "compute_narrative", lambda *_a, **_k: {})
-        monkeypatch.setattr(suppress_mod, "write_query", lambda _payload: None)
 
         class FakeArgs:
             pattern = "unused::*"

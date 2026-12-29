@@ -14,6 +14,10 @@ from amussis.app.output._viz_cmd_context import load_cmd_context
 from amussis.app.output.visualize import generate_visualization
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.contract import OutputResult
+from amussis.tests.commands._visualize_test_support import (
+    stub_failing_visualization_write,
+    stub_visualization_scan,
+)
 
 
 class TestOfflineTreemap:
@@ -25,14 +29,7 @@ class TestOfflineTreemap:
             {"path": "pkg/beta.py", "abs_path": str(tmp_path / "pkg/beta.py"), "loc": 80},
             {"path": "top.py", "abs_path": str(tmp_path / "top.py"), "loc": 40},
         ]
-        monkeypatch.setattr(
-            "amussis.app.output.visualize._collect_file_data",
-            lambda _path, _lang=None: files,
-        )
-        monkeypatch.setattr(
-            "amussis.app.output.visualize._build_dep_graph_for_path",
-            lambda _path, _lang=None: {},
-        )
+        stub_visualization_scan(monkeypatch, files=files)
         html, result = generate_visualization(tmp_path, state={}, output=None, lang=None)
         assert result.ok is True
         return html
@@ -143,18 +140,7 @@ class TestVizWriteBehavior:
         assert output_result.status == "not_requested"
 
     def test_generate_visualization_reports_write_failure(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(
-            "amussis.app.output.visualize._collect_file_data",
-            lambda _path, _lang=None: [],
-        )
-        monkeypatch.setattr(
-            "amussis.app.output.visualize._build_dep_graph_for_path",
-            lambda _path, _lang=None: {},
-        )
-        monkeypatch.setattr(
-            "amussis.app.output.visualize.safe_write_text",
-            lambda _path, _text: (_ for _ in ()).throw(OSError("disk full")),
-        )
+        stub_failing_visualization_write(monkeypatch)
 
         _html, output_result = generate_visualization(
             tmp_path,
@@ -168,14 +154,7 @@ class TestVizWriteBehavior:
     def test_generate_visualization_reports_template_read_failure(
         self, monkeypatch, tmp_path
     ):
-        monkeypatch.setattr(
-            "amussis.app.output.visualize._collect_file_data",
-            lambda _path, _lang=None: [],
-        )
-        monkeypatch.setattr(
-            "amussis.app.output.visualize._build_dep_graph_for_path",
-            lambda _path, _lang=None: {},
-        )
+        stub_visualization_scan(monkeypatch)
         monkeypatch.setattr(
             "amussis.app.output.visualize._get_html_template",
             lambda: (_ for _ in ()).throw(OSError("missing template")),

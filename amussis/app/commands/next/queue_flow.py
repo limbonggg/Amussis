@@ -13,6 +13,7 @@ from amussis.app.commands.helpers.queue_progress import (
     cluster_absent_from_execution_reason,
     plan_start_qualification,
 )
+from amussis.app.commands.helpers.queue_payload import apply_score_payload
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.discovery.file_paths import safe_write_text
@@ -22,6 +23,7 @@ from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.state_ops import path_scoped_issues
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
+from amussis.engine.scorecard.projection import scorecard_dimensions_payload
 from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.work_queue import (
     QueueBuildOptions,
@@ -31,7 +33,6 @@ from amussis.engine.work_queue import (
     explain_queue,
     filter_cluster_focus,
 )
-from amussis.engine.scorecard.projection import scorecard_dimensions_payload
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
 from amussis.state_scoring import measured_score_snapshot
 
@@ -137,19 +138,12 @@ def _build_next_payload(
     )
     if filters:
         payload["queue"]["filters"] = filters
-    scores = measured_score_snapshot(state)
-    payload["overall_score"] = getattr(scores, "overall", state.get("overall_score"))
-    payload["objective_score"] = getattr(
-        scores, "objective", state.get("objective_score")
-    )
-    payload["strict_score"] = getattr(scores, "strict", state.get("strict_score"))
-    payload["scorecard_dimensions"] = scorecard_dimensions_payload(
+    apply_score_payload(
+        payload,
         state,
-        dim_scores=coerce_mapping(state.get("dimension_scores")),
+        measured_score_snapshot,
+        scorecard_dimensions_payload,
     )
-    payload["subjective_measures"] = [
-        row for row in payload["scorecard_dimensions"] if row.get("subjective")
-    ]
     return payload
 
 

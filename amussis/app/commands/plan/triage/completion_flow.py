@@ -195,6 +195,64 @@ def _restore_postflight_scan_completion_for_current_scan(
     mark_postflight_scan_completed(plan, scan_count=lifecycle_scan_count(state))
 
 
+def _remove_synthetic_queue_entries(plan: PlanModel) -> None:
+    remove_queue_entries(
+        plan,
+        [
+            issue_id
+            for issue_id in plan["queue_order"]
+            if isinstance(issue_id, str) and is_synthetic_id(issue_id)
+        ],
+    )
+
+
+def _reconcile_if_live_board(
+    plan: PlanModel,
+    state: StateModel,
+    runtime: Any,
+) -> None:
+    if not has_live_triaged_execution_board(plan, state):
+        return
+    reconcile_plan(
+        plan,
+        state,
+        target_strict=target_strict_for_state(
+            state, config=getattr(runtime, "config", None)
+        ),
+    )
+
+
+def _append_triage_complete_event(
+    *,
+    plan: PlanModel,
+    state: StateModel,
+    completion_mode: str,
+    effective_strategy_summary: str,
+    organized: int,
+    total: int,
+    clusters: dict[str, Cluster],
+    phase_before: str | None,
+) -> None:
+    try:
+        append_progression_event(
+            build_triage_complete_event(
+                plan,
+                state,
+                completion_mode=completion_mode,
+                strategy_summary=effective_strategy_summary,
+                organized=organized,
+                total=total,
+                clusters=clusters,
+                phase_before=phase_before,
+                phase_after=current_lifecycle_phase(plan),
+            )
+        )
+    except Exception:
+        _logger.warning(
+            "Failed to append triage_complete progression event", exc_info=True
+        )
+
+
 def apply_completion(
     args: argparse.Namespace,
     plan: PlanModel,
@@ -243,42 +301,19 @@ def apply_completion(
         plan=plan,
         state=state,
     )
-    remove_queue_entries(
-        plan,
-        [
-            issue_id
-            for issue_id in plan["queue_order"]
-            if isinstance(issue_id, str) and is_synthetic_id(issue_id)
-        ],
-    )
-    if has_live_triaged_execution_board(plan, state):
-        reconcile_plan(
-            plan,
-            state,
-            target_strict=target_strict_for_state(
-                state, config=getattr(runtime, "config", None)
-            ),
-        )
+    _remove_synthetic_queue_entries(plan)
+    _reconcile_if_live_board(plan, state, runtime)
     resolved_services.save_plan(plan)
-
-    try:
-        append_progression_event(
-            build_triage_complete_event(
-                plan,
-                state,
-                completion_mode=completion_mode,
-                strategy_summary=effective_strategy_summary,
-                organized=organized,
-                total=total,
-                clusters=clusters,
-                phase_before=phase_before,
-                phase_after=current_lifecycle_phase(plan),
-            )
-        )
-    except Exception:
-        _logger.warning(
-            "Failed to append triage_complete progression event", exc_info=True
-        )
+    _append_triage_complete_event(
+        plan=plan,
+        state=state,
+        completion_mode=completion_mode,
+        effective_strategy_summary=effective_strategy_summary,
+        organized=organized,
+        total=total,
+        clusters=clusters,
+        phase_before=phase_before,
+    )
 
     _print_completion_summary(
         clusters=clusters,

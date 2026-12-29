@@ -17,14 +17,22 @@ from amussis.app.commands.helpers.guardrails import (
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.queue_progress import (
     QueueBreakdown,
-    cluster_absent_from_execution_reason,
     format_queue_headline,
     plan_ordered_in_queue,
+)
+from amussis.app.commands.helpers.queue_payload import apply_score_payload
+from amussis.app.commands.plan.queue_render_helpers import (
+    emit_queue_json,
+    empty_queue_lines,
+    plan_for_narrative,
+    queue_counts,
+    queue_filter_map,
+    row_fields,
 )
 from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.app.commands.helpers.rendering import CLUSTER_TYPE_LABELS
 from amussis.app.commands.next.output import build_query_payload
-from amussis.base.coercions import coerce_mapping, coerce_sequence, coerce_text
+from amussis.base.coercions import coerce_sequence, coerce_text
 from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.emit import emit_document
@@ -32,9 +40,9 @@ from amussis.base.output.terminal import colorize, print_table, safe_display
 from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.plan_ops import compute_new_issue_ids
 from amussis.engine.scorecard.projection import scorecard_dimensions_payload
+from amussis.state_scoring import measured_score_snapshot
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
 from amussis.engine.plan_state import load_plan
-from amussis.state_scoring import measured_score_snapshot
 from amussis.engine.work_queue import (
     QueueBuildOptions,
     build_execution_queue,
@@ -60,39 +68,35 @@ def _print_queue_header(
     new_count: int = 0,
     focus: str | None = None,
 ) -> None:
-    total = len(items)
-    skipped_count = sum(1 for it in items if it.get("plan_skipped"))
-    non_skipped = total - skipped_count
-    plan_skipped_total = len(coerce_mapping(plan.get("skipped")))
-
-    subjective = sum(
-        1 for it in items if it.get("kind") == "subjective_dimension"
+    total, skipped_count, plan_skipped_total, subjective = queue_counts(
+        items, plan
     )
-
-    plan_ordered = plan_ordered_in_queue(items, plan)
-
     breakdown = QueueBreakdown(
-        queue_total=non_skipped,
-        plan_ordered=plan_ordered,
+        queue_total=total - skipped_count,
+        plan_ordered=plan_ordered_in_queue(items, plan),
         skipped=plan_skipped_total,
         subjective=subjective,
     )
     headline = format_queue_headline(breakdown)
     new_suffix = f"  ({new_count} new this scan)" if new_count > 0 else ""
     print(colorize(f"\n  {headline}{new_suffix}", "bold"))
-
-    if focus is None:
-        focus = plan.get("active_cluster")
+    focus = plan.get("active_cluster") if focus is None else focus
     if focus and cluster_exists(plan, focus):
         print(colorize(f"  Focus: {focus}", "cyan"))
+    _print_hidden_skipped_footer(
+        plan_skipped_total, skipped_count, include_skipped
+    )
 
-    if include_skipped or skipped_count != 0:
+
+def _print_hidden_skipped_footer(
+    plan_skipped_total: int, skipped_count: int, include_skipped: bool
+) -> None:
+    if include_skipped or skipped_count != 0 or not plan_skipped_total:
         return
-    if not plan_skipped_total:
-        return
+    plural = "s" if plan_skipped_total != 1 else ""
     print(
         colorize(
-            f"  ({plan_skipped_total} skipped item{'s' if plan_skipped_total != 1 else ''}"
+            f"  ({plan_skipped_total} skipped item{plural}"
             " hidden — use --include-skipped)",
             "dim",
         )
@@ -149,39 +153,26 @@ def _render_cluster_banner(item: dict, position: int, new_ids: set[str]) -> None
 
 def _build_rows(display_items: list[dict], new_ids: set[str] | None = None) -> list[list[str]]:
     rows: list[list[str]] = []
-    _new = new_ids or set()
+    new = new_ids or set()
     for idx, item in enumerate(display_items, 1):
-        pos = str(idx)
-        kind = item.get("kind", "issue")
-
-        if kind == "workflow_stage":
-            blocked = item.get("is_blocked", False)
-            blocked_tag = " [blocked]" if blocked else ""
-            conf_str = "—"
-            detector = "planning"
-            summary = f"[TRIAGE] {item.get('summary', '')}{blocked_tag}"
-            cluster_name = ""
-        elif kind == "workflow_action":
-            conf_str = "—"
-            detector = "workflow"
-            summary = item.get("summary", "")
-            cluster_name = ""
-        elif kind == "cluster":
+        fields = row_fields(item)
+        if fields is None:
             continue
-        else:
-            conf_str = item.get("confidence", "medium")
-            detector = item.get("detector", "")
-            summary = item.get("summary", "")
-            plan_cluster = item.get("plan_cluster")
-            cluster_name = plan_cluster.get("name", "") if isinstance(plan_cluster, dict) else ""
-
-        prefix = "* " if item.get("id") in _new else ""
+        conf_str, detector, summary, cluster_name = fields
+        prefix = "* " if item.get("id") in new else ""
         suffix = " [skip]" if item.get("plan_skipped") else ""
-        if kind in (None, "issue") and item_temporal(item)["provenance"] == "reopened":
+        if (
+            item.get("kind", "issue") in (None, "issue")
+            and item_temporal(item)["provenance"] == "reopened"
+        ):
             suffix += f" [reopened ×{item_temporal(item)['reopen_count']}]"
-        summary_display = _truncate(prefix + safe_display(summary, limit=0), 48) + suffix
+        summary_display = (
+            _truncate(prefix + safe_display(summary, limit=0), 48) + suffix
+        )
         item_id = safe_display(item.get("id", ""), limit=0)
-        rows.append([pos, conf_str, detector, summary_display, cluster_name, item_id])
+        rows.append(
+            [str(idx), conf_str, detector, summary_display, cluster_name, item_id]
+        )
     return rows
 
 
@@ -305,12 +296,7 @@ def _build_queue_payload(
     page size. ``build_query_payload`` derives ``mode`` from the command name,
     so it is corrected to ``execution``.
     """
-    plan_data = plan if (
-        plan.get("queue_order")
-        or plan.get("overrides")
-        or plan.get("clusters")
-        or plan.get("skipped")
-    ) else None
+    plan_data = plan_for_narrative(plan)
     lang = resolve_lang(args)
     narrative = compute_narrative(
         state,
@@ -333,34 +319,62 @@ def _build_queue_payload(
         plan=plan_data,
     )
     payload["queue"]["mode"] = "execution"
-    scores = measured_score_snapshot(state)
-    payload["overall_score"] = getattr(scores, "overall", state.get("overall_score"))
-    payload["objective_score"] = getattr(
-        scores, "objective", state.get("objective_score")
-    )
-    payload["strict_score"] = getattr(scores, "strict", state.get("strict_score"))
-    payload["scorecard_dimensions"] = scorecard_dimensions_payload(
+    apply_score_payload(
+        payload,
         state,
-        dim_scores=coerce_mapping(state.get("dimension_scores")),
+        measured_score_snapshot,
+        scorecard_dimensions_payload,
     )
-    payload["subjective_measures"] = [
-        row for row in payload["scorecard_dimensions"] if row.get("subjective")
-    ]
-
-    filters: dict[str, object] = {}
-    if effective_cluster:
-        filters["cluster"] = effective_cluster
-    if include_skipped:
-        filters["include_skipped"] = True
-    if sort_by != "priority":
-        filters["sort"] = sort_by
+    filters = queue_filter_map(
+        effective_cluster, include_skipped, sort_by
+    )
     if filters:
         payload["queue"]["filters"] = filters
-
     warnings = triage_guardrail_messages(plan=plan, state=state)
     if warnings:
         payload["warnings"] = warnings
     return payload
+
+
+def _print_empty_queue(
+    plan: dict,
+    state: dict,
+    effective_cluster: str | None,
+    *,
+    stream,
+) -> None:
+    for text, style in empty_queue_lines(plan, effective_cluster):
+        print(colorize(text, style))
+    print_triage_state_line(plan=plan, state=state, stream=stream)
+
+
+def _print_queue_overview(
+    display_items: list[dict],
+    items: list[dict],
+    new_ids: set[str],
+    plan: dict,
+    state: dict,
+    *,
+    top: int,
+    stream,
+) -> None:
+    print()
+    cluster_count = _render_cluster_banners(display_items, new_ids)
+    rows_rendered = _render_queue_rows(display_items, new_ids)
+    if cluster_count and rows_rendered:
+        plural = "s" if cluster_count != 1 else ""
+        print(colorize(
+            f"  ({cluster_count} cluster banner{plural}"
+            " shown above — table shows remaining individual items)",
+            "dim",
+        ))
+    if top > 0 and len(items) > top:
+        remaining = len(items) - top
+        print(colorize(
+            f"\n  ... and {remaining} more (use --top 0 to show all)", "dim"
+        ))
+    print_triage_state_line(plan=plan, state=state, stream=stream)
+    print()
 
 
 def _render_plan_queue(args: argparse.Namespace) -> None:
@@ -369,22 +383,16 @@ def _render_plan_queue(args: argparse.Namespace) -> None:
     state = runtime.state
     settings = runtime.settings
     require_issue_inventory(state)
-
     json_mode = _json_mode(args)
     output = getattr(args, "output", None)
     prose_stream = sys.stderr if (output or json_mode) else None
-
+    error_stream = sys.stderr if output else None
     top = getattr(args, "top", 30)
     cluster_filter = getattr(args, "cluster", None)
     include_skipped = bool(getattr(args, "include_skipped", False))
-
     plan = load_plan()
     effective_cluster = _resolve_effective_cluster(plan, cluster_filter)
-    print_triage_guardrail_info(
-        plan=plan,
-        state=state,
-        stream=prose_stream,
-    )
+    print_triage_guardrail_info(plan=plan, state=state, stream=prose_stream)
     items, queue = _build_queue_items(
         state=state,
         plan=plan,
@@ -393,36 +401,28 @@ def _render_plan_queue(args: argparse.Namespace) -> None:
         subjective_threshold=target_strict_score_from_config(settings),
         config=settings,
     )
-
     sort_by = getattr(args, "sort", "priority")
     new_ids = _compute_visible_new_ids(queue=queue, plan=plan, state=state, items=items)
-
     if sort_by == "recent":
         items = sorted(items, key=lambda it: coerce_text(it.get("first_seen")), reverse=True)
-
     display_items = _queue_display_items(items, top=top)
-
     if json_mode:
-        # One document on stdout, zero-match path included; advisories ride
-        # stderr next to it (``next``/``show`` follow the same contract).
-        emit_document(
-            _build_queue_payload(
-                args=args,
-                state=state,
-                settings=settings,
-                plan=plan,
-                queue=queue,
-                items=items,
-                display_items=display_items,
-                effective_cluster=effective_cluster,
-                include_skipped=include_skipped,
-                sort_by=sort_by,
-                top=top,
-            )
+        emit_queue_json(
+            args=args,
+            state=state,
+            settings=settings,
+            plan=plan,
+            queue=queue,
+            items=items,
+            display_items=display_items,
+            effective_cluster=effective_cluster,
+            include_skipped=include_skipped,
+            sort_by=sort_by,
+            top=top,
+            payload_builder=_build_queue_payload,
         )
         print_triage_state_line(plan=plan, state=state, stream=sys.stderr)
         return
-
     _print_queue_header(
         items=items,
         include_skipped=include_skipped,
@@ -430,44 +430,18 @@ def _render_plan_queue(args: argparse.Namespace) -> None:
         new_count=len(new_ids),
         focus=effective_cluster,
     )
-
     if not items:
-        if effective_cluster:
-            print(colorize(f"\n  No items match cluster '{effective_cluster}'.", "green"))
-            reason = cluster_absent_from_execution_reason(plan, effective_cluster)
-            if reason:
-                print(colorize(f"  {reason}", "dim"))
-        else:
-            print(colorize("\n  Queue is empty.", "green"))
-        print_triage_state_line(
-            plan=plan,
-            state=state,
-            stream=sys.stderr if getattr(args, "output", None) else None,
-        )
+        _print_empty_queue(plan, state, effective_cluster, stream=error_stream)
         return
-
-    print()
-    cluster_count = _render_cluster_banners(display_items, new_ids)
-    rows_rendered = _render_queue_rows(display_items, new_ids)
-
-    if cluster_count and rows_rendered:
-        print(colorize(
-            f"  ({cluster_count} cluster banner{'s' if cluster_count != 1 else ''}"
-            " shown above — table shows remaining individual items)",
-            "dim",
-        ))
-
-    if top > 0 and len(items) > top:
-        remaining = len(items) - top
-        print(colorize(
-            f"\n  ... and {remaining} more (use --top 0 to show all)", "dim"
-        ))
-    print_triage_state_line(
-        plan=plan,
-        state=state,
-        stream=sys.stderr if getattr(args, "output", None) else None,
+    _print_queue_overview(
+        display_items,
+        items,
+        new_ids,
+        plan,
+        state,
+        top=top,
+        stream=error_stream,
     )
-    print()
 
 
 def cmd_plan_queue(args: argparse.Namespace) -> None:

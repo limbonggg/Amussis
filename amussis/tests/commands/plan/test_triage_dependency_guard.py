@@ -12,6 +12,7 @@ from amussis.engine.plan_ops import blocked_triage_stages as _blocked_triage_sta
 from amussis.base.exception_sets import CommandError
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
+from amussis.tests.commands.plan._plan_args import plan_args
 
 
 def _plan_with_triage_stages(*confirmed_stages: str) -> dict:
@@ -31,19 +32,7 @@ def _plan_with_triage_stages(*confirmed_stages: str) -> dict:
 
 
 def _args(**overrides) -> argparse.Namespace:
-    defaults = {
-        "patterns": [],
-        "attest": None,
-        "note": None,
-        "confirm": False,
-        "force_resolve": False,
-        "state": None,
-        "lang": None,
-        "path": None,
-        "exclude": None,
-    }
-    defaults.update(overrides)
-    return argparse.Namespace(**defaults)
+    return plan_args(default_patterns=[], **overrides)
 
 
 class TestBlockedTriageStages:

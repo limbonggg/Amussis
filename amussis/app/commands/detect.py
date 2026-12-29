@@ -52,6 +52,43 @@ def _requested_detect_flags(args: argparse.Namespace) -> list[tuple[str, str]]:
         requested.append(("file", f"--file {file_arg}"))
     return requested
 
+def _unsupported_detect_flag_error(
+    detector: str,
+    lang_name: str,
+    requested: list[tuple[str, str]],
+    by_detector: dict[str, frozenset[str]],
+    offending: set[str],
+) -> UsageError:
+    shown = " ".join(rendered for flag, rendered in requested if flag in offending)
+    readers = sorted(name for name, flags in by_detector.items() if flags & offending)
+    if readers:
+        remedy = "  This language reads them for: " + ", ".join(
+            f"`detect {name}`" for name in readers
+        )
+    else:
+        remedy = f"  No {lang_name} detector reads {' or '.join(sorted(offending))}."
+    return UsageError(
+        f"`detect {detector} {shown}` would run unchanged in {lang_name}: "
+        "that detector does not consume the flag.\n"
+        f"{remedy}\n"
+        "  Drop the flag, or run the detector that supports it."
+    )
+
+
+def _refuse_unsupported_category(
+    args: argparse.Namespace, *, detector: str, lang_name: str
+) -> None:
+    allowed = _DETECT_CATEGORY_VALUES.get((lang_name, detector))
+    category = getattr(args, "category", None)
+    if allowed is not None and category and category not in allowed:
+        reported = ", ".join(sorted(allowed - {"all"}))
+        raise UsageError(
+            f"`detect {detector} --category {category}` cannot report that "
+            f"category in {lang_name}: this detector classifies {reported}.\n"
+            f"  Use one of: {', '.join(sorted(allowed))}."
+        )
+
+
 def _refuse_unconsumed_detect_flags(
     args: argparse.Namespace, *, detector: str, lang_name: str
 ) -> None:
@@ -68,31 +105,10 @@ def _refuse_unconsumed_detect_flags(
     supported = by_detector.get(detector, frozenset())
     offending = {flag for flag, _ in requested if flag not in supported}
     if offending:
-        shown = " ".join(rendered for flag, rendered in requested if flag in offending)
-        readers = sorted(
-            name for name, flags in by_detector.items() if flags & offending
+        raise _unsupported_detect_flag_error(
+            detector, lang_name, requested, by_detector, offending
         )
-        if readers:
-            remedy = "  This language reads them for: " + ", ".join(
-                f"`detect {name}`" for name in readers
-            )
-        else:
-            remedy = f"  No {lang_name} detector reads {' or '.join(sorted(offending))}."
-        raise UsageError(
-            f"`detect {detector} {shown}` would run unchanged in {lang_name}: "
-            "that detector does not consume the flag.\n"
-            f"{remedy}\n"
-            "  Drop the flag, or run the detector that supports it."
-        )
-    allowed = _DETECT_CATEGORY_VALUES.get((lang_name, detector))
-    category = getattr(args, "category", None)
-    if allowed is not None and category and category not in allowed:
-        reported = ", ".join(sorted(allowed - {"all"}))
-        raise UsageError(
-            f"`detect {detector} --category {category}` cannot report that "
-            f"category in {lang_name}: this detector classifies {reported}.\n"
-            f"  Use one of: {', '.join(sorted(allowed))}."
-        )
+    _refuse_unsupported_category(args, detector=detector, lang_name=lang_name)
 
 
 def _render_threshold(value: float) -> str:
@@ -354,31 +370,33 @@ def _refuse_unread_path(args: argparse.Namespace, *, detector: str) -> None:
     )
 
 
-def cmd_detect(args: argparse.Namespace) -> None:
-    """Run a single detector directly (bypass state tracking)."""
-    detector_input = args.detector
-
+def _require_detect_language(args: argparse.Namespace) -> Any:
     lang_cfg = resolve_lang(args)
+    if lang_cfg:
+        return lang_cfg
+    langs = ", ".join(lang_api.available_langs()) or "registered language plugins"
+    raise UsageError(
+        f"No language specified. Use --lang <name> (available: {langs})."
+    )
 
-    if not lang_cfg:
-        langs = ", ".join(lang_api.available_langs()) or "registered language plugins"
-        raise UsageError(
-            f"No language specified. Use --lang <name> (available: {langs})."
-        )
 
+def _resolve_detect_detector(
+    detector_input: str, lang_cfg: Any, args: argparse.Namespace
+) -> str:
     detector = _resolve_detector_key(detector_input, lang_cfg.detect_commands)
-    if detector is None:
-        raise UsageError(
-            _unknown_detector_message(
-                detector_input=detector_input,
-                lang_name=lang_cfg.name,
-                detect_commands=lang_cfg.detect_commands,
-                scan_path=getattr(args, "path", ".") or ".",
-            )
+    if detector is not None:
+        return detector
+    raise UsageError(
+        _unknown_detector_message(
+            detector_input=detector_input,
+            lang_name=lang_cfg.name,
+            detect_commands=lang_cfg.detect_commands,
+            scan_path=getattr(args, "path", ".") or ".",
         )
+    )
 
-    _refuse_unread_path(args, detector=detector)
 
+def _refuse_runtime_outside_state_root(args: argparse.Namespace) -> None:
     if getattr(args, "runtime", None) is not None:
         refuse_target_outside_state_root(
             args,
@@ -386,22 +404,23 @@ def cmd_detect(args: argparse.Namespace) -> None:
             command="detect",
         )
 
-    _refuse_unconsumed_detect_flags(args, detector=detector, lang_name=lang_cfg.name)
 
-    _refuse_out_of_domain_threshold(args, detector=detector)
+def _resolve_detector_threshold(
+    args: argparse.Namespace, *, detector: str, lang_cfg: Any
+) -> None:
+    if getattr(args, "threshold", None) is not None:
+        return
+    if detector == "large":
+        args.threshold = lang_cfg.large_threshold
+    elif detector == "complexity":
+        args.threshold = lang_cfg.complexity_threshold
+    elif detector == "dupes":
+        args.threshold = 0.8
 
-    if getattr(args, "threshold", None) is None:
-        if detector == "large":
-            args.threshold = lang_cfg.large_threshold
-        elif detector == "complexity":
-            args.threshold = lang_cfg.complexity_threshold
-        elif detector == "dupes":
-            args.threshold = 0.8
 
-    _refuse_unsupported_fix_flag(
-        args, detector=detector, detector_input=detector_input, lang_cfg=lang_cfg
-    )
-
+def _run_detect_command(
+    args: argparse.Namespace, *, detector: str, lang_cfg: Any
+) -> Any:
     runtime = command_runtime(args)
     lang_settings = resolve_lang_settings(runtime.settings, lang_cfg)
     try:
@@ -417,9 +436,18 @@ def cmd_detect(args: argparse.Namespace) -> None:
     )
     args.lang_runtime_options = dict(lang_options)
     try:
-        result = lang.detect_commands[detector](args)
+        return lang.detect_commands[detector](args)
     finally:
         args.lang_runtime_options = None
+
+
+def _render_detect_result(
+    args: argparse.Namespace,
+    *,
+    detector: str,
+    lang_cfg: Any,
+    result: Any,
+) -> None:
     if isinstance(result, Sequence) and not isinstance(
         result, (str, bytes, bytearray)
     ):
@@ -431,6 +459,9 @@ def cmd_detect(args: argparse.Namespace) -> None:
                 getattr(lang_cfg, "exclusions", ()) or (),
             )
         _display_detector_entries(args, detector, entries)
+
+
+def _print_detect_next_command(args: argparse.Namespace) -> None:
     if not getattr(args, "json", False):
         scan_path = getattr(args, "path", ".") or "."
         print(
@@ -440,3 +471,23 @@ def cmd_detect(args: argparse.Namespace) -> None:
             ),
             file=sys.stderr,
         )
+
+
+def cmd_detect(args: argparse.Namespace) -> None:
+    """Run a single detector directly (bypass state tracking)."""
+    detector_input = args.detector
+    lang_cfg = _require_detect_language(args)
+    detector = _resolve_detect_detector(detector_input, lang_cfg, args)
+
+    _refuse_unread_path(args, detector=detector)
+    _refuse_runtime_outside_state_root(args)
+    _refuse_unconsumed_detect_flags(args, detector=detector, lang_name=lang_cfg.name)
+    _refuse_out_of_domain_threshold(args, detector=detector)
+    _resolve_detector_threshold(args, detector=detector, lang_cfg=lang_cfg)
+    _refuse_unsupported_fix_flag(
+        args, detector=detector, detector_input=detector_input, lang_cfg=lang_cfg
+    )
+
+    result = _run_detect_command(args, detector=detector, lang_cfg=lang_cfg)
+    _render_detect_result(args, detector=detector, lang_cfg=lang_cfg, result=result)
+    _print_detect_next_command(args)

@@ -25,8 +25,6 @@ import amussis.app.commands.review.cmd as review_cmd
 from amussis.app.commands.review.importing.cmd import do_import
 from amussis.app.commands.review.importing.flags import ReviewImportConfig
 from amussis.app.commands.scan.workflow import merge_scan_results
-from amussis.app.commands.scan.workflow_reporting import ScanRuntime
-from amussis.base.config import ConfigView
 from amussis.base.discovery.file_paths import rel
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
 from amussis.engine.assessment_modes import REAL_REVIEW_MODES, TRUSTED_ASSESSMENT_MODES
@@ -45,6 +43,8 @@ from amussis.intelligence.review.importing.parse import (
 from amussis.intelligence.review.importing.policy import assessment_mode_label
 from amussis.state import empty_state as build_empty_state
 from amussis.state_io import load_state
+from amussis.tests._scan_runtime_fixtures import expiry_scan_runtime
+from amussis.tests.commands.review._review_cmd_stubs import stub_review_runtime
 
 _ATTEST = (
     "I validated this review was completed without awareness of overall "
@@ -170,24 +170,6 @@ def test_operator_attested_conflicting_flags_are_refused(tmp_path, extra_options
     assert message in str(excinfo.value)
 
 
-def _stub_review_runtime(monkeypatch) -> None:
-    monkeypatch.setattr(
-        review_cmd,
-        "command_runtime",
-        lambda _args, **_kwargs: SimpleNamespace(
-            state_path=None,
-            state={},
-            config={},
-            settings=ConfigView.from_mapping({}),
-        ),
-    )
-    monkeypatch.setattr(
-        review_cmd,
-        "resolve_lang",
-        lambda _args: SimpleNamespace(name="python"),
-    )
-
-
 @pytest.mark.parametrize(
     ("extra", "message"),
     [
@@ -203,7 +185,7 @@ def _stub_review_runtime(monkeypatch) -> None:
     ],
 )
 def test_cmd_review_operator_attested_conflicts_are_usage_errors(monkeypatch, extra, message):
-    _stub_review_runtime(monkeypatch)
+    stub_review_runtime(monkeypatch)
     args = SimpleNamespace(
         path=None,
         import_file="issues.json",
@@ -352,29 +334,7 @@ def test_operator_attested_scores_survive_scan_provisional_expiry(tmp_path, monk
         "provisional_until_scan": int(scan_state.get("scan_count", 0)) + 1,
     }
 
-    runtime = ScanRuntime(
-        args=SimpleNamespace(force_resolve=False),
-        state_path=state_file,
-        state=scan_state,
-        path=tmp_path,
-        config={
-            "ignore": [],
-            "needs_rescan": False,
-            "holistic_max_age_days": 30,
-        },
-        settings=ConfigView.from_mapping(
-            {
-                "ignore": [],
-                "needs_rescan": False,
-                "holistic_max_age_days": 30,
-            }
-        ),
-        lang=None,
-        lang_label="",
-        profile="full",
-        effective_include_slow=True,
-        zone_overrides=None,
-    )
+    runtime = expiry_scan_runtime(state_file, tmp_path, scan_state)
     merge_scan_results(runtime, [], potentials={}, codebase_metrics=None)
 
     assessments = load_state(state_file)["subjective_assessments"]

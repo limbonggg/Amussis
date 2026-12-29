@@ -333,13 +333,8 @@ def test_work_queue_split_modules_have_direct_behavior(monkeypatch):
     ) == []
 
 
-def test_smoke_lang_plugins(tmp_path):
-    """Language plugin modules: package, discovery, resolution, per-lang.
-
-    Entry points are pinned by
-    ``test_public_entry_points_resolve_to_their_defining_module``; the rest of
-    this test exercises the per-plugin move/review/phase behaviour.
-    """
+def test_csharp_move_and_review_plugin_smoke():
+    """C# plugin move helpers and review payloads stay wired."""
     assert isinstance(csharp_move.VERIFY_HINT, str)
     assert "dotnet build" in csharp_move.VERIFY_HINT
     assert csharp_move.find_replacements("a.cs", "b.cs", {}) == {}
@@ -353,9 +348,15 @@ def test_smoke_lang_plugins(tmp_path):
     assert isinstance(csharp_review.module_patterns("public class A {}"), list)
     assert csharp_review.api_surface({"A.cs": "public class A {}"}) == {}
 
+
+def test_typescript_review_plugin_smoke():
+    """TypeScript review payload helpers stay wired."""
     assert isinstance(ts_review.module_patterns("export default function A() {}"), list)
     assert ts_review.api_surface({"a.ts": "export function f() {}"}) == {}
 
+
+def test_dart_plugin_smoke():
+    """Dart plugin move, commands, phases, and review modules stay wired."""
     assert isinstance(dart_move.get_verify_hint(), str)
     assert dart_move.find_replacements("a.dart", "b.dart", {}) == {}
     assert dart_move.find_self_replacements("a.dart", "b.dart", {}) == []
@@ -371,6 +372,9 @@ def test_smoke_lang_plugins(tmp_path):
     assert isinstance(dart_review.HOLISTIC_REVIEW_DIMENSIONS, list)
     assert dart_review.api_surface({"a.dart": "class A {}"})["public_types"] == ["A"]
 
+
+def test_gdscript_plugin_smoke():
+    """GDScript plugin move, commands, phases, and review modules stay wired."""
     assert isinstance(gdscript_move.get_verify_hint(), str)
     assert gdscript_move.find_replacements("a.gd", "b.gd", {}) == {}
     assert gdscript_move.find_self_replacements("a.gd", "b.gd", {}) == []
@@ -385,19 +389,27 @@ def test_smoke_lang_plugins(tmp_path):
     assert isinstance(gdscript_phases.GDSCRIPT_COMPLEXITY_SIGNALS, list)
     assert isinstance(gdscript_review.HOLISTIC_REVIEW_DIMENSIONS, list)
 
-    for plugin_name, phases_mod, extension, body in (
+
+@pytest.mark.parametrize(
+    ("plugin_name", "phases_mod", "extension", "body"),
+    (
         ("dart", dart_phases, ".dart", "void main() {}\n"),
         ("gdscript", gdscript_phases, ".gd", "extends Node\n"),
-    ):
-        project = tmp_path / plugin_name
-        project.mkdir()
-        (project / f"main{extension}").write_text(body, encoding="utf-8")
-        lang = make_lang_run(get_lang(plugin_name))
+    ),
+)
+def test_language_plugin_structural_and_coupling_phases(
+    tmp_path, plugin_name, phases_mod, extension, body
+):
+    """Each plugin's per-language phases run clean on a minimal project."""
+    project = tmp_path / plugin_name
+    project.mkdir()
+    (project / f"main{extension}").write_text(body, encoding="utf-8")
+    lang = make_lang_run(get_lang(plugin_name))
 
-        for phase_name in ("phase_structural", "phase_coupling"):
-            issues, potentials = getattr(phases_mod, phase_name)(project, lang)
-            assert issues == [], f"{plugin_name}.{phase_name}"
-            assert isinstance(potentials, dict), f"{plugin_name}.{phase_name}"
+    for phase_name in ("phase_structural", "phase_coupling"):
+        issues, potentials = getattr(phases_mod, phase_name)(project, lang)
+        assert issues == [], f"{plugin_name}.{phase_name}"
+        assert isinstance(potentials, dict), f"{plugin_name}.{phase_name}"
 
 
 def test_rust_move_smells_and_shared_helpers_have_direct_coverage(monkeypatch, tmp_path):

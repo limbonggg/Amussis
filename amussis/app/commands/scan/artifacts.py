@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+from typing import Any
 
 from amussis.app.commands.helpers.dynamic_loaders import load_optional_scorecard_module
 from amussis.app.commands.scan.contracts import ScanQueryPayload
@@ -186,27 +187,26 @@ def _badge_remedy_hint(args) -> str:
     return f"(disable: {disable} | move: {move})"
 
 
-def emit_scorecard_badge(
-    args, config: ConfigView, state: dict[str, object]
-) -> tuple[Path | None, OutputResult]:
-    """Generate a scorecard image badge and print usage hints.
-
-    One badge belongs to one state. A ``scan --by-language`` child carries
-    its language in ``args._badge_language`` (set by the sweep orchestrator),
-    and the resolved path is derived per language --
-    ``scorecard.png`` becomes ``scorecard-python.png`` -- because a badge
-    rendered from python's state must never overwrite the one rendered from
-    rust's. A plain scan carries no marker and keeps the single documented
-    path unchanged.
-    """
+def _load_badge_helpers(
+    args, config: ConfigView
+) -> tuple[Any, Any, OutputResult | None]:
     try:
         generate_scorecard, get_badge_config = _load_scorecard_helpers()
     except Exception as exc:
         log_best_effort_failure(logger, "load the scorecard badge helpers", exc)
-        return _missing_scorecard_result(args, config)
+        _, missing_result = _missing_scorecard_result(args, config)
+        return None, None, missing_result
     if not callable(generate_scorecard) or not callable(get_badge_config):
-        return _missing_scorecard_result(args, config)
+        _, missing_result = _missing_scorecard_result(args, config)
+        return None, None, missing_result
+    return generate_scorecard, get_badge_config, None
 
+
+def _resolve_badge_config(
+    args,
+    config: ConfigView,
+    get_badge_config: Any,
+) -> tuple[Path | None, bool, OutputResult | None]:
     try:
         badge_path, disabled = get_badge_config(args, config)
     except Exception as exc:
@@ -214,12 +214,58 @@ def emit_scorecard_badge(
         print(
             colorize(f"  ⚠ Could not resolve scorecard badge path: {exc}", "yellow")
         )
-        return None, OutputResult(
-            ok=False,
-            status="error",
-            message=str(exc),
-            error_kind="badge_path_resolution_error",
+        return (
+            None,
+            True,
+            OutputResult(
+                ok=False,
+                status="error",
+                message=str(exc),
+                error_kind="badge_path_resolution_error",
+            ),
         )
+    return badge_path, disabled, None
+
+
+def _report_badge_written(args, badge_path: Path) -> OutputResult:
+    rel_path = _badge_relative_path(badge_path)
+    if _readme_references_badge(rel_path):
+        print(
+            colorize(
+                f"  Scorecard → {rel_path}  {_badge_remedy_hint(args)}",
+                "dim",
+            )
+        )
+        return OutputResult(
+            ok=True, status="written", message=f"scorecard badge written to {rel_path}"
+        )
+
+    print(colorize(f"  Scorecard → {rel_path}", "dim"))
+    print(
+        colorize(
+            "  💡 Ask the user if they'd like to add it to their README with:",
+            "dim",
+        )
+    )
+    print(colorize(f'     <img src="{rel_path}" width="100%">', "dim"))
+    print(colorize(f"     {_badge_remedy_hint(args)}", "dim"))
+    return OutputResult(
+        ok=True, status="written", message=f"scorecard badge written to {rel_path}"
+    )
+
+
+def _generate_badge(
+    args,
+    config: ConfigView,
+    state: dict[str, object],
+    generate_scorecard: Any,
+    get_badge_config: Any,
+) -> tuple[Path | None, OutputResult]:
+    badge_path, disabled, config_error = _resolve_badge_config(
+        args, config, get_badge_config
+    )
+    if config_error is not None:
+        return None, config_error
     if disabled or not badge_path:
         return None, OutputResult(ok=True, status="skipped", message="badge generation disabled")
 
@@ -234,39 +280,41 @@ def emit_scorecard_badge(
     except Exception as exc:
         log_best_effort_failure(logger, "generate the scorecard badge", exc)
         print(colorize(f"  ⚠ Could not generate scorecard badge: {exc}", "yellow"))
-        return None, OutputResult(
-            ok=False,
-            status="error",
-            message=str(exc),
-            error_kind="badge_generation_error",
+        return (
+            None,
+            OutputResult(
+                ok=False,
+                status="error",
+                message=str(exc),
+                error_kind="badge_generation_error",
+            ),
         )
 
-    rel_path = _badge_relative_path(badge_path)
-    readme_has_badge = _readme_references_badge(rel_path)
+    return badge_path, _report_badge_written(args, badge_path)
 
-    if readme_has_badge:
-        print(
-            colorize(
-                f"  Scorecard → {rel_path}  {_badge_remedy_hint(args)}",
-                "dim",
-            )
-        )
-        return badge_path, OutputResult(
-            ok=True, status="written", message=f"scorecard badge written to {rel_path}"
-        )
 
-    print(colorize(f"  Scorecard → {rel_path}", "dim"))
-    print(
-        colorize(
-            "  💡 Ask the user if they'd like to add it to their README with:",
-            "dim",
-        )
+def emit_scorecard_badge(
+    args, config: ConfigView, state: dict[str, object]
+) -> tuple[Path | None, OutputResult]:
+    """Generate a scorecard image badge and print usage hints.
+
+    One badge belongs to one state. A ``scan --by-language`` child carries
+    its language in ``args._badge_language`` (set by the sweep orchestrator),
+    and the resolved path is derived per language --
+    ``scorecard.png`` becomes ``scorecard-python.png`` -- because a badge
+    rendered from python's state must never overwrite the one rendered from
+    rust's. A plain scan carries no marker and keeps the single documented
+    path unchanged.
+    """
+    generate_scorecard, get_badge_config, load_error = _load_badge_helpers(
+        args, config
     )
-    print(colorize(f'     <img src="{rel_path}" width="100%">', "dim"))
-    print(colorize(f"     {_badge_remedy_hint(args)}", "dim"))
-    return badge_path, OutputResult(
-        ok=True, status="written", message=f"scorecard badge written to {rel_path}"
+    if load_error is not None:
+        return None, load_error
+    return _generate_badge(
+        args, config, state, generate_scorecard, get_badge_config
     )
+
 
 def enforce_explicit_badge_request(
     args, config: ConfigView, result: OutputResult | None

@@ -157,6 +157,53 @@ def _print_evidence_failures(
     print(colorize_fn(format_evidence_failures_for_display(failures, stage_label=stage_label), style))
 
 
+def _require_enrich_confirmed(stages: dict) -> None:
+    if not coerce_mapping(stages.get("enrich")).get("confirmed_at"):
+        raise refuse_blocked(
+            "Cannot sense-check: enrich stage not confirmed.\n"
+            "  Run: amussis plan triage --confirm enrich"
+        )
+
+
+def _raise_blocking_evidence_failures(blocking_ev: list[EvidenceFailure]) -> None:
+    from amussis.engine.plan_triage import format_evidence_failures_for_display
+
+    raise refuse_usage(
+        format_evidence_failures_for_display(blocking_ev, stage_label="sense-check").strip()
+    )
+
+
+def _resolve_frozen_value_targets(
+    args: argparse.Namespace,
+    plan: dict,
+    state: dict,
+    existing_stage: dict | None,
+) -> list:
+    frozen_value_targets = getattr(args, "value_targets", None)
+    if isinstance(frozen_value_targets, list):
+        return frozen_value_targets
+    if existing_stage and isinstance(existing_stage.get("value_targets"), list):
+        return list(existing_stage["value_targets"])
+    return value_check_targets(plan, state)
+
+
+def _emit_sense_check_recorded(
+    deps: SenseCheckStageDeps,
+    *,
+    is_reuse: bool,
+    cleared: list[str],
+    stages: dict,
+) -> None:
+    print(deps.colorize("  Sense-check stage recorded.", "green"))
+    if is_reuse:
+        print(deps.colorize("  Sense-check data preserved (no changes).", "dim"))
+        if cleared:
+            deps.print_cascade_clear_feedback(cleared, stages)
+        return
+    print(deps.colorize("  Now confirm the sense-check.", "yellow"))
+    print(deps.colorize("    amussis plan triage --confirm sense-check", "dim"))
+
+
 def run_stage_sense_check(
     args: argparse.Namespace,
     *,
@@ -181,12 +228,7 @@ def run_stage_sense_check(
         stages,
         deps=resolved_deps,
     )
-
-    if not coerce_mapping(stages.get("enrich")).get("confirmed_at"):
-        raise refuse_blocked(
-            "Cannot sense-check: enrich stage not confirmed.\n"
-            "  Run: amussis plan triage --confirm enrich"
-        )
+    _require_enrich_confirmed(stages)
 
     problems = _sense_check_quality_problems(plan, state, deps=resolved_deps)
     if problems:
@@ -199,13 +241,7 @@ def run_stage_sense_check(
 
     blocking_ev, advisory_ev = _sense_check_evidence_failures(report, plan=plan, state=state)
     if blocking_ev:
-        from amussis.engine.plan_triage import (
-            format_evidence_failures_for_display,
-        )
-
-        raise refuse_usage(
-            format_evidence_failures_for_display(blocking_ev, stage_label="sense-check").strip()
-        )
+        _raise_blocking_evidence_failures(blocking_ev)
     if advisory_ev:
         _print_evidence_failures(
             advisory_ev,
@@ -217,12 +253,9 @@ def run_stage_sense_check(
     plan["epic_triage_meta"] = meta
     stages = coerce_mapping(meta.get("triage_stages"))
     meta["triage_stages"] = stages
-    frozen_value_targets = getattr(args, "value_targets", None)
-    if not isinstance(frozen_value_targets, list):
-        if existing_stage and isinstance(existing_stage.get("value_targets"), list):
-            frozen_value_targets = list(existing_stage["value_targets"])
-        else:
-            frozen_value_targets = value_check_targets(plan, state)
+    frozen_value_targets = _resolve_frozen_value_targets(
+        args, plan, state, existing_stage
+    )
     cleared = resolved_deps.record_sense_check_stage(
         stages,
         report=report,
@@ -234,15 +267,9 @@ def run_stage_sense_check(
     save_plan_with_log(
         resolved_services, plan, "triage_sense_check", detail={"reuse": is_reuse}
     )
-
-    print(resolved_deps.colorize("  Sense-check stage recorded.", "green"))
-    if is_reuse:
-        print(resolved_deps.colorize("  Sense-check data preserved (no changes).", "dim"))
-        if cleared:
-            resolved_deps.print_cascade_clear_feedback(cleared, stages)
-    else:
-        print(resolved_deps.colorize("  Now confirm the sense-check.", "yellow"))
-        print(resolved_deps.colorize("    amussis plan triage --confirm sense-check", "dim"))
+    _emit_sense_check_recorded(
+        resolved_deps, is_reuse=is_reuse, cleared=cleared, stages=stages
+    )
 
 
 def cmd_stage_sense_check(

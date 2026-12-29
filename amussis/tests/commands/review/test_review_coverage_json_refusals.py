@@ -17,57 +17,19 @@ operator sees them. Every fixture project is throwaway state under
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
-from amussis.engine._state.schema import empty_state
-
-REPO_ROOT = Path(__file__).resolve().parents[4]
+from amussis.tests._cli_harness import run_cli, write_tree
+from amussis.tests.commands._project_state_fixtures import (
+    scanned_state,
+    write_state,
+)
 
 
 def _fixture_project(tmp_path: Path) -> Path:
-    root = tmp_path / "project"
-    (root / "src").mkdir(parents=True)
-    (root / "src" / "sample.py").write_text(
-        "def answer():\n    return 42\n", encoding="utf-8"
-    )
-    return root
-
-
-def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
-    env = dict(os.environ)
-    for key in (
-        "AMUSSIS_ROOT",
-        "AMUSSIS_OPERATOR_CONFIG",
-        "AMUSSIS_TRUST_PLUGINS",
-        "AMUSSIS_LOG_LEVEL",
-    ):
-        env.pop(key, None)
-    env["AMUSSIS_ROOT"] = str(root)
-    env["AMUSSIS_OPERATOR_CONFIG"] = str(tmp_path / "operator-config.json")
-    python_path = [str(REPO_ROOT)]
-    if env.get("PYTHONPATH"):
-        python_path.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(python_path)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["NO_COLOR"] = "1"
-    return env
-
-
-def _run_cli(
-    tmp_path: Path, root: Path, *args: str
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - fixed interpreter, no shell
-        [sys.executable, "-B", "-m", "amussis", *args],
-        cwd=root,
-        env=_cli_env(root, tmp_path),
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-        timeout=120,
-        check=False,
+    return write_tree(
+        tmp_path / "project",
+        {"src/sample.py": "def answer():\n    return 42\n"},
     )
 
 
@@ -87,7 +49,7 @@ def test_mode_conflict_answers_with_exactly_one_error_document(tmp_path: Path) -
     """``--coverage --merge`` is refused after dispatch, before any payload."""
     root = _fixture_project(tmp_path)
 
-    result = _run_cli(
+    result = run_cli(
         tmp_path, root, "review", "--coverage", "--merge", "--format", "json"
     )
 
@@ -105,7 +67,7 @@ def test_no_scan_answers_with_exactly_one_error_document(tmp_path: Path) -> None
     """The in-command scan gate's document must not be joined by a second."""
     root = _fixture_project(tmp_path)
 
-    result = _run_cli(tmp_path, root, "review", "--coverage", "--format", "json")
+    result = run_cli(tmp_path, root, "review", "--coverage", "--format", "json")
 
     assert result.returncode == 3, result.stdout + result.stderr
     error = _one_error_document(result.stdout)
@@ -124,7 +86,7 @@ def test_post_dispatch_failure_answers_with_exactly_one_error_document(
     outside = tmp_path / "elsewhere"
     outside.mkdir()
 
-    result = _run_cli(
+    result = run_cli(
         tmp_path,
         root,
         "review",
@@ -154,7 +116,7 @@ def test_non_coverage_review_refusal_emits_error_document(tmp_path: Path) -> Non
     """
     root = _fixture_project(tmp_path)
 
-    result = _run_cli(
+    result = run_cli(
         tmp_path,
         root,
         "review",
@@ -191,19 +153,9 @@ def test_corrupt_persisted_state_still_emits_standard_finite_json(
     ``NaN``/``Infinity`` (which Python writes by default but JSON forbids).
     """
     root = _fixture_project(tmp_path)
-    state_dir = root / ".amussis"
-    state_dir.mkdir()
-    state = empty_state()
-    state["scan_metadata"] = {
-        "source": "scan",
-        "python": {
-            "scan_path": ".",
-            "last_scan": "2026-01-01T00:00:00+00:00",
-            "scan_count": 2,
-            "deferred_scans_since_boundary": 0,
-            "last_deferred_scan": None,
-        },
-    }
+    state = scanned_state(
+        scan_count=2, last_scan="2026-01-01T00:00:00+00:00"
+    )
     state["dimension_coverage"] = {
         "naming_quality": {
             "files_read": ["a.py", "b.py", "c.py"],
@@ -222,9 +174,9 @@ def test_corrupt_persisted_state_still_emits_standard_finite_json(
             "wall_seconds": float("inf"),
         }
     }
-    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    write_state(root, state)
 
-    result = _run_cli(tmp_path, root, "review", "--coverage", "--format", "json")
+    result = run_cli(tmp_path, root, "review", "--coverage", "--format", "json")
 
     assert result.returncode == 0, result.stdout + result.stderr
     payload = json.loads(result.stdout, parse_constant=_reject_nonstandard_constant)

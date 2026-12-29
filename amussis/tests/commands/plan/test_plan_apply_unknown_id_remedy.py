@@ -11,9 +11,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from amussis.engine._state.schema import empty_state
 from amussis.engine.plan_state import empty_plan, save_plan
 from amussis.tests._cli_harness import run_cli, write_tree
+from amussis.tests.commands._project_state_fixtures import (
+    scanned_state,
+    write_state,
+)
 
 _ISSUE_ID = "detector::src/sample.py::new-finding"
 
@@ -23,19 +26,7 @@ def _seeded_project(tmp_path: Path) -> tuple[Path, Path]:
         tmp_path / "project",
         {"src/sample.py": "def answer():\n    return 42\n"},
     )
-    state_dir = root / ".amussis"
-    state_dir.mkdir()
-    state = empty_state()
-    state["scan_metadata"] = {
-        "source": "scan",
-        "python": {
-            "scan_path": ".",
-            "last_scan": "2026-01-01",
-            "scan_count": 1,
-            "deferred_scans_since_boundary": 0,
-            "last_deferred_scan": None,
-        },
-    }
+    state = scanned_state()
     state["work_items"][_ISSUE_ID] = {
         "id": _ISSUE_ID,
         "status": "open",
@@ -49,8 +40,7 @@ def _seeded_project(tmp_path: Path) -> tuple[Path, Path]:
         "origin": "scan",
         "reopen_count": 0,
     }
-    state_file = state_dir / "state.json"
-    state_file.write_text(json.dumps(state), encoding="utf-8")
+    state_file = write_state(root, state)
     save_plan(empty_plan(), state_file)
 
     payload = tmp_path / "payload.json"

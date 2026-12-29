@@ -6,9 +6,11 @@ from typing import Any
 
 from amussis import state as state_mod
 from amussis.base.rounding import rounded_confidence
+from amussis.engine.detectors.test_coverage.io import CoverageReadLoss
 from amussis.languages.framework import (
     PHASE_FAILURE_REASON,
     DetectorCoverageRecord,
+    DetectorCoverageStatus,
     LangRun,
     normalize_coverage_record,
     record_detector_coverage,
@@ -372,6 +374,52 @@ def unexecuted_detector_ids(lang: LangRun | None) -> frozenset[str]:
     if not isinstance(coverage, dict):
         return frozenset()
     return _phase_failure_ids(coverage, _declared_phase_ids(lang))
+
+
+_COVERAGE_READ_LOSS_DETECTOR = "test_coverage"
+_COVERAGE_READ_LOSS_REASON = "unreadable_files"
+
+
+def _record_coverage_read_loss(
+    lang: object, loss: CoverageReadLoss | None
+) -> None:
+    """Report the coverage files a scan could not read as reduced coverage.
+
+    ``read_coverage_file`` lives inside the heuristics, which have no channel
+    to the scan's coverage report; the ledger ``track_coverage_read_loss``
+    opens is that channel and this is where it is drained.  Without the drain
+    a scan that read only part of its population persisted the same
+    ``status: full / confidence: 1.0`` as one that read all of it, and the
+    files it could not open simply stopped being untested -- the score rose by
+    the amount of the code it had never looked at.
+
+    The framework's recorder owns both channels: it merges the record with a
+    hook-degradation record already held under this detector, writes the
+    canonical ``detector_coverage`` entry, and reconciles the runtime warning
+    list in place.
+    """
+    if loss is None or not loss.failures:
+        return
+
+    paths = sorted(loss.failures)
+    kinds = ", ".join(sorted({loss.failures[path] for path in paths}))
+    count = len(paths)
+    record = DetectorCoverageStatus(
+        detector=_COVERAGE_READ_LOSS_DETECTOR,
+        status="reduced",
+        confidence=loss.confidence,
+        summary=(
+            f"{count} file{'s' if count != 1 else ''} could not be read for test "
+            f"coverage ({kinds}); first: {paths[0]}."
+        ),
+        impact=(
+            "Test health is measured over the files that could be read, so "
+            "untested code in these files is not counted against the score."
+        ),
+        remediation="Fix the file permissions or remove the broken path, then rescan.",
+        reason=_COVERAGE_READ_LOSS_REASON,
+    )
+    record_detector_coverage(lang, record)
 
 
 __all__ = [

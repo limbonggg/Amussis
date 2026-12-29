@@ -28,6 +28,7 @@ from amussis.app.commands.review.preflight import review_rerun_preflight
 from amussis.app.commands.scan.cmd import _print_expired_provisional_overrides
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import safe_display
+from amussis.tests.commands.review._preflight_args import preflight_args
 
 _HOSTILE = "\x1b[2J\x1b[1;31mFAKE\x07\u202e\nx"
 _CLEAN = safe_display(_HOSTILE)
@@ -100,17 +101,6 @@ def test_assessments_summary_keeps_empty_store_early_return(capsys, payload):
     assert capsys.readouterr().out == ""
 
 
-def _make_args(**overrides) -> SimpleNamespace:
-    defaults = {
-        "force_review_rerun": False,
-        "dimensions": None,
-        "run_batches": False,
-        "external_start": False,
-    }
-    defaults.update(overrides)
-    return SimpleNamespace(**defaults)
-
-
 def _mock_queue_context(objective_count: int = 1) -> SimpleNamespace:
     snapshot = SimpleNamespace(
         objective_execution_count=objective_count,
@@ -124,7 +114,7 @@ def _mock_queue_context(objective_count: int = 1) -> SimpleNamespace:
 def _blocked_preflight(state: dict) -> CommandError:
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(1)):
         with pytest.raises(CommandError) as excinfo:
-            review_rerun_preflight(state, _make_args())
+            review_rerun_preflight(state, preflight_args())
     return excinfo.value
 
 
@@ -162,7 +152,7 @@ def test_preflight_scored_dimensions_still_gated_on_truthy_score(capsys):
     """An unstored/unscored name still does not open the rerun gate."""
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(3)):
         review_rerun_preflight(
-            {"subjective_assessments": {_HOSTILE: {"score": 0}}}, _make_args()
+            {"subjective_assessments": {_HOSTILE: {"score": 0}}}, preflight_args()
         )
     captured = capsys.readouterr()
     assert captured.err == ""
@@ -186,7 +176,7 @@ def test_preflight_cleared_markers_sanitizes_store_key(tmp_path, capsys):
     state = _stale_state(_HOSTILE)
     review_rerun_preflight(
         state,
-        _make_args(),
+        preflight_args(),
         state_file=tmp_path / "state.json",
         save_fn=lambda *_args: None,
     )
@@ -205,7 +195,7 @@ def test_preflight_cleared_markers_canonical_line_unchanged(tmp_path, capsys):
     saved: list[Path] = []
     review_rerun_preflight(
         state,
-        _make_args(),
+        preflight_args(),
         state_file=tmp_path / "state.json",
         save_fn=lambda _state, path: saved.append(path),
     )
@@ -226,7 +216,7 @@ def test_preflight_cleared_markers_only_prints_when_state_was_cleared(
     saved: list[Path] = []
     review_rerun_preflight(
         state,
-        _make_args(),
+        preflight_args(),
         state_file=tmp_path / "state.json",
         save_fn=lambda _state, path: saved.append(path),
     )

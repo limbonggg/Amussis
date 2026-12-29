@@ -55,6 +55,23 @@ def _depth_bar(depth: str, tier: str = "adapter") -> str:
     return "\u2588" * filled + "\u2591" * empty
 
 
+def _full_depth_tool_label(cfg: LangConfig, suffix: str) -> str:
+    tier = classify_integration_tier(cfg)
+    if tier == "deep":
+        return "custom detectors" + suffix
+    custom = custom_phase_labels(cfg)
+    if custom:
+        return ", ".join(custom) + suffix
+    return "native extractors" + suffix
+
+
+def _linting_label(present: list[str]) -> str | None:
+    for item in present:
+        if item.startswith("linting (") and item.endswith(")"):
+            return item[len("linting (") : -1]
+    return None
+
+
 def _get_tool_labels(cfg: LangConfig) -> str:
     """Extract the external-tool or detector labels for a language config.
 
@@ -65,22 +82,16 @@ def _get_tool_labels(cfg: LangConfig) -> str:
     """
     suffix = " (auto-fix)" if cfg.fixers else ""
     if cfg.integration_depth == "full":
-        tier = classify_integration_tier(cfg)
-        if tier == "deep":
-            return "custom detectors" + suffix
-        custom = custom_phase_labels(cfg)
-        if custom:
-            return ", ".join(custom) + suffix
-        return "native extractors" + suffix
+        return _full_depth_tool_label(cfg, suffix)
 
     report = capability_report(cfg)
     if report is None:
         return "none"
     present, _missing = report
-    for item in present:
-        if item.startswith("linting (") and item.endswith(")"):
-            return item[len("linting (") : -1] + suffix
-    return "none" + suffix
+    linting = _linting_label(present)
+    if linting is None:
+        return "none" + suffix
+    return linting + suffix
 
 
 def _collect_lang_configs() -> list[tuple[str, LangConfig]]:

@@ -7,6 +7,9 @@ import argparse
 import pytest
 
 import amussis.app.commands.resolve.living_plan as living_plan_mod
+from amussis.app.commands.resolve.living_plan_helpers import (
+    _resolved_id_cluster_candidates,
+)
 from amussis.engine.plan_ops import skip_items
 
 
@@ -49,6 +52,15 @@ def test_completed_cluster_names_returns_all_empty_clusters() -> None:
     assert living_plan_mod._completed_cluster_names(plan, ["a", "b", "c", "d"]) == [
         "epic/x",
         "epic/y",
+    ]
+
+
+def test_history_cluster_candidates_ignore_non_dict_cluster_entry() -> None:
+    clusters = {"epic/legacy": "corrupt"}
+    history = {"epic/legacy": ["a"]}
+
+    assert _resolved_id_cluster_candidates({}, clusters, history, "a") == [
+        "epic/legacy"
     ]
 
 
@@ -253,6 +265,38 @@ def test_update_living_plan_after_resolve_marks_all_completed_clusters_done(
     ]
 
 
+def _living_reconcile_flow_mocks(
+    monkeypatch,
+    plan: dict,
+    *,
+    reconcile,
+    invalidated=None,
+    purge=None,
+    target_strict=None,
+) -> None:
+    """Stub the living-plan resolve seams observed by the reconcile-flow tests."""
+    monkeypatch.setattr(living_plan_mod, "has_living_plan", lambda _p=None: True)
+    monkeypatch.setattr(living_plan_mod, "load_plan", lambda _p=None: plan)
+    monkeypatch.setattr(
+        living_plan_mod,
+        "purge_ids",
+        purge or (lambda _plan, _ids: 1),
+    )
+    monkeypatch.setattr(living_plan_mod, "auto_complete_steps", lambda _plan, **_kwargs: [])
+    monkeypatch.setattr(living_plan_mod, "append_log_entry", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        living_plan_mod, "add_uncommitted_issues", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        living_plan_mod, "invalidate_postflight_scan", lambda *_a, **_k: invalidated
+    )
+    monkeypatch.setattr(living_plan_mod, "save_plan", lambda _plan, _p=None: None)
+    monkeypatch.setattr(living_plan_mod, "queue_boundary_ready", lambda *_a, **_k: True)
+    if target_strict is not None:
+        monkeypatch.setattr(living_plan_mod, "target_strict_for_state", target_strict)
+    monkeypatch.setattr(living_plan_mod, "reconcile_plan", reconcile)
+
+
 def test_update_living_plan_after_resolve_reconciles_when_queue_drains(
     monkeypatch,
 ) -> None:
@@ -264,40 +308,28 @@ def test_update_living_plan_after_resolve_reconciles_when_queue_drains(
     state = {"subjective_integrity": {"target_score": 97.0}}
     seen: list[object] = []
 
-    monkeypatch.setattr(living_plan_mod, "has_living_plan", lambda _p=None: True)
-    monkeypatch.setattr(living_plan_mod, "load_plan", lambda _p=None: plan)
-
     def _purge(_plan, _ids):
         _plan["queue_order"] = []
         return 1
 
-    monkeypatch.setattr(living_plan_mod, "purge_ids", _purge)
-    monkeypatch.setattr(living_plan_mod, "auto_complete_steps", lambda _plan, **_kwargs: [])
-    monkeypatch.setattr(living_plan_mod, "append_log_entry", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        living_plan_mod, "add_uncommitted_issues", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(
-        living_plan_mod, "invalidate_postflight_scan", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(living_plan_mod, "save_plan", lambda _plan, _p=None: None)
-    monkeypatch.setattr(living_plan_mod, "queue_boundary_ready", lambda *_a, **_k: True)
-    monkeypatch.setattr(
-        living_plan_mod,
-        "target_strict_for_state",
-        lambda state, config=None: seen.append(("target", state, config)) or 97.0,
-    )
-    monkeypatch.setattr(
-        living_plan_mod,
-        "reconcile_plan",
-        lambda _plan, _state, *, target_strict: seen.append(
-            ("reconcile", target_strict, _state)
-        )
-        or type(
+    def _target(current_state, config=None):
+        seen.append(("target", current_state, config))
+        return 97.0
+
+    def _reconcile(_plan, _state, *, target_strict):
+        seen.append(("reconcile", target_strict, _state))
+        return type(
             "Result",
             (),
             {"lifecycle_phase_changed": False, "lifecycle_phase": "execute"},
-        )(),
+        )()
+
+    _living_reconcile_flow_mocks(
+        monkeypatch,
+        plan,
+        purge=_purge,
+        target_strict=_target,
+        reconcile=_reconcile,
     )
 
     living_plan_mod.update_living_plan_after_resolve(
@@ -320,24 +352,10 @@ def test_update_living_plan_after_resolve_skips_reconcile_without_state(
         "clusters": {},
     }
     seen: list[str] = []
-
-    monkeypatch.setattr(living_plan_mod, "has_living_plan", lambda _p=None: True)
-    monkeypatch.setattr(living_plan_mod, "load_plan", lambda _p=None: plan)
-    monkeypatch.setattr(living_plan_mod, "purge_ids", lambda _plan, _ids: 1)
-    monkeypatch.setattr(living_plan_mod, "auto_complete_steps", lambda _plan, **_kwargs: [])
-    monkeypatch.setattr(living_plan_mod, "append_log_entry", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        living_plan_mod, "add_uncommitted_issues", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(
-        living_plan_mod, "invalidate_postflight_scan", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(living_plan_mod, "save_plan", lambda _plan, _p=None: None)
-    monkeypatch.setattr(living_plan_mod, "queue_boundary_ready", lambda *_a, **_k: True)
-    monkeypatch.setattr(
-        living_plan_mod,
-        "reconcile_plan",
-        lambda *_a, **_k: seen.append("reconcile"),
+    _living_reconcile_flow_mocks(
+        monkeypatch,
+        plan,
+        reconcile=lambda *_a, **_k: seen.append("reconcile"),
     )
 
     living_plan_mod.update_living_plan_after_resolve(
@@ -360,40 +378,29 @@ def test_update_living_plan_after_resolve_reconciles_once_when_invalidated_and_d
     }
     seen: list[tuple[str, object]] = []
 
-    monkeypatch.setattr(living_plan_mod, "has_living_plan", lambda _p=None: True)
-    monkeypatch.setattr(living_plan_mod, "load_plan", lambda _p=None: plan)
-
     def _purge(_plan, _ids):
         _plan["queue_order"] = []
         return 1
 
-    monkeypatch.setattr(living_plan_mod, "purge_ids", _purge)
-    monkeypatch.setattr(living_plan_mod, "auto_complete_steps", lambda _plan, **_kwargs: [])
-    monkeypatch.setattr(living_plan_mod, "append_log_entry", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        living_plan_mod, "add_uncommitted_issues", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(
-        living_plan_mod, "invalidate_postflight_scan", lambda *_a, **_k: True
-    )
-    monkeypatch.setattr(living_plan_mod, "save_plan", lambda _plan, _p=None: None)
-    monkeypatch.setattr(living_plan_mod, "queue_boundary_ready", lambda *_a, **_k: True)
-    monkeypatch.setattr(
-        living_plan_mod,
-        "target_strict_for_state",
-        lambda state, config=None: seen.append(("target", state, config)) or 97.0,
-    )
-    monkeypatch.setattr(
-        living_plan_mod,
-        "reconcile_plan",
-        lambda _plan, _state, *, target_strict: seen.append(
-            ("reconcile", target_strict)
-        )
-        or type(
+    def _target(current_state, config=None):
+        seen.append(("target", current_state, config))
+        return 97.0
+
+    def _reconcile(_plan, _state, *, target_strict):
+        seen.append(("reconcile", target_strict))
+        return type(
             "Result",
             (),
             {"lifecycle_phase_changed": False, "lifecycle_phase": "execute"},
-        )(),
+        )()
+
+    _living_reconcile_flow_mocks(
+        monkeypatch,
+        plan,
+        invalidated=True,
+        purge=_purge,
+        target_strict=_target,
+        reconcile=_reconcile,
     )
 
     state = {"subjective_integrity": {"target_score": 97.0}}

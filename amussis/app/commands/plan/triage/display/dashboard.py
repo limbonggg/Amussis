@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 
-from amussis.app.commands.helpers.issue_id_display import short_issue_id
 from amussis.base.output.terminal import colorize, safe_block, safe_display
 from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.engine.plan_triage import TriageInput, build_triage_snapshot
@@ -29,26 +28,12 @@ from .primitives import (
     print_stage_progress,
     unclustered_issue_ids,
 )
+from .rows import (
+    active_cluster_row,
+    print_unclustered_issue_rows,
+    recurring_pattern_lines,
+)
 from amussis.base.coercions import coerce_mapping
-
-
-def _cluster_tags(cluster: dict) -> str:
-    """Build display tags for cluster metadata."""
-    desc = cluster.get("description") or ""
-    steps = cluster.get("action_steps", [])
-    auto = cluster.get("auto", False)
-    tags: list[str] = []
-    if auto:
-        tags.append("auto")
-    if desc:
-        tags.append("desc")
-    else:
-        tags.append("no desc")
-    if steps:
-        tags.append(f"{len(steps)} steps")
-    elif not auto:
-        tags.append("no steps")
-    return f" [{', '.join(tags)}]"
 
 
 def _print_active_clusters(active_clusters: dict[str, dict]) -> None:
@@ -57,10 +42,7 @@ def _print_active_clusters(active_clusters: dict[str, dict]) -> None:
         return
     print(colorize("\n  Current clusters:", "cyan"))
     for name, cluster in active_clusters.items():
-        count = len(cluster_issue_ids(cluster))
-        desc = cluster.get("description") or ""
-        desc_str = f" — {safe_display(desc, limit=0)}" if desc else ""
-        print(f"    {safe_display(name, limit=0)}: {count} items{_cluster_tags(cluster)}{desc_str}")
+        print(active_cluster_row(name, cluster, separator=" — ", include_manual=False))
 
 
 def _print_unclustered_issues(unclustered: list[str], open_issues: dict) -> None:
@@ -68,17 +50,7 @@ def _print_unclustered_issues(unclustered: list[str], open_issues: dict) -> None
     if not unclustered:
         return
     print(colorize(f"\n  {len(unclustered)} issues not yet in a cluster:", "yellow"))
-    for fid in unclustered[:10]:
-        issue = open_issues[fid]
-        detail = issue.get("detail")
-        dim = (detail or {}).get("dimension", "") if isinstance(detail, dict) else ""
-        short = safe_display(short_issue_id(fid), limit=0)
-        print(
-            f"    [{short}] [{safe_display(dim, limit=0)}] "
-            f"{safe_display(issue.get('summary', ''), limit=0)}"
-        )
-    if len(unclustered) > 10:
-        print(colorize(f"    ... and {len(unclustered) - 10} more", "dim"))
+    print_unclustered_issue_rows(unclustered, open_issues)
 
 
 def print_progress(plan: dict, open_issues: dict) -> None:
@@ -224,11 +196,8 @@ def _print_recurring_or_first_triage(
     """Render recurring-pattern warnings or first-triage guidance."""
     if recurring:
         print(colorize("\n  Recurring patterns detected:", "yellow"))
-        for dim, info in sorted(recurring.items()):
-            resolved_count = len(info["resolved"])
-            open_count = len(info["open"])
-            label = "potential loop" if open_count >= resolved_count else "root cause unaddressed"
-            print(colorize(f"    {dim}: {resolved_count} resolved, {open_count} still open — {label}", "yellow"))
+        for line in recurring_pattern_lines(recurring):
+            print(colorize(line, "yellow"))
         return
     if resolved:
         return

@@ -78,6 +78,50 @@ _ORGANIZE_UNCONFIRMED = (
 _STEP_ENRICH_KINDS = frozenset({"add_step", "update_step", "set_steps"})
 
 
+def _is_mutating_cluster_update_op(op: object) -> bool:
+    return (
+        isinstance(op, dict)
+        and op.get("kind") in _STEP_ENRICH_KINDS
+        and op.get("changed") is True
+    )
+
+
+def _cluster_update_detail_counts(detail: object) -> bool:
+    if not isinstance(detail, dict) or (
+        "ops" not in detail and "changed" not in detail
+    ):
+        return True
+    ops = detail.get("ops")
+    if detail.get("changed") is not True or not isinstance(ops, list):
+        return False
+    return any(_is_mutating_cluster_update_op(op) for op in ops)
+
+
+def _entry_timestamp_and_action(raw_entry: dict) -> tuple[str, str] | None:
+    if "timestamp" not in raw_entry or "action" not in raw_entry:
+        return None
+    timestamp = raw_entry["timestamp"]
+    action = raw_entry["action"]
+    if not isinstance(timestamp, str) or not isinstance(action, str):
+        return None
+    return timestamp, action
+
+
+def _is_countable_cluster_update_entry(
+    raw_entry: dict,
+    since: str | None,
+) -> bool:
+    identity = _entry_timestamp_and_action(raw_entry)
+    if identity is None:
+        return False
+    timestamp, action = identity
+    if since is not None and timestamp < since:
+        return False
+    if action != "cluster_update":
+        return False
+    return _cluster_update_detail_counts(raw_entry.get("detail"))
+
+
 def _count_mutating_cluster_updates_since(plan: dict, since: str | None) -> int:
     """Count ``cluster_update`` entries that provably mutated step content.
 
@@ -89,27 +133,7 @@ def _count_mutating_cluster_updates_since(plan: dict, since: str | None) -> int:
     """
     count = 0
     for raw_entry in ensure_execution_log(plan):
-        if "timestamp" not in raw_entry or "action" not in raw_entry:
-            continue
-        timestamp = raw_entry["timestamp"]
-        action = raw_entry["action"]
-        if not isinstance(timestamp, str) or not isinstance(action, str):
-            continue
-        if since is not None and timestamp < since:
-            continue
-        if action != "cluster_update":
-            continue
-        detail = raw_entry.get("detail")
-        if not isinstance(detail, dict) or ("ops" not in detail and "changed" not in detail):
-            count += 1
-            continue
-        ops = detail.get("ops")
-        if detail.get("changed") is True and isinstance(ops, list) and any(
-            isinstance(op, dict)
-            and op.get("kind") in _STEP_ENRICH_KINDS
-            and op.get("changed") is True
-            for op in ops
-        ):
+        if _is_countable_cluster_update_entry(raw_entry, since):
             count += 1
     return count
 
@@ -282,28 +306,21 @@ def _print_enrich_warnings(
         )
 
 
-def run_stage_enrich(
-    args: argparse.Namespace,
+def _validate_enrich_request(
     *,
-    services: TriageServices | None,
-    deps: EnrichStageDeps | None = None,
-) -> None:
-    """Record the ENRICH stage with validation and optional auto-confirm."""
-    resolved_deps = deps or _DEFAULT_ENRICH_DEPS
-    resolved_services, plan, state, stages, report, attestation = _resolve_enrich_stage_context(
-        args=args,
-        services=services,
-        deps=resolved_deps,
-    )
-
+    resolved_deps: EnrichStageDeps,
+    resolved_services: TriageServices,
+    plan: dict,
+    state: dict,
+    stages: dict,
+    report: str | None,
+    attestation: str | None,
+) -> tuple[str | None, bool, dict]:
     if not resolved_deps.has_triage_in_queue(plan):
         raise refuse_blocked("No planning stages in the queue — nothing to enrich.")
-
     existing_stage = coerce_mapping(stages.get("enrich"))
     report, is_reuse = resolved_deps.resolve_reusable_report(report, existing_stage)
-
     resolved_deps.require_organize_stage_for_enrich(stages)
-
     _require_confirmed_organize_stage(
         plan=plan,
         stages=stages,
@@ -311,7 +328,6 @@ def run_stage_enrich(
         services=resolved_services,
         deps=resolved_deps,
     )
-
     if not is_reuse:
         _require_cluster_update_activity(
             plan=plan,
@@ -320,13 +336,25 @@ def run_stage_enrich(
             attestation=attestation,
             deps=resolved_deps,
         )
+    return report, is_reuse, existing_stage
 
-    get_project_root = resolved_deps.get_project_root
-    if get_project_root is None:
-        from amussis.base.discovery.paths import get_project_root as _default_project_root
 
-        get_project_root = _default_project_root
+def _project_root_getter(deps: EnrichStageDeps) -> Callable[[], Path]:
+    if deps.get_project_root is not None:
+        return deps.get_project_root
+    from amussis.base.discovery.paths import get_project_root as _default_project_root
 
+    return _default_project_root
+
+
+def _evaluate_enrich_stage(
+    *,
+    plan: dict,
+    state: dict,
+    report: str | None,
+    deps: EnrichStageDeps,
+) -> tuple[str, int]:
+    get_project_root = _project_root_getter(deps)
     triage_ids = active_triage_issue_scope(plan, state)
     quality_report = evaluate_enrich_quality(
         plan,
@@ -341,15 +369,23 @@ def run_stage_enrich(
     )
     underspec = quality_report.failure("underspecified")
     total_bare = underspec.total if underspec else 0
-
     if underspec:
-        _refuse_underspecified_steps(underspec.rows, deps=resolved_deps)
+        _refuse_underspecified_steps(underspec.rows, deps=deps)
+    print(deps.colorize("  All steps have detail or issue_refs.", "green"))
+    _print_enrich_warnings(report=quality_report, deps=deps)
+    return deps.enrich_report_or_error(report), total_bare
 
-    print(resolved_deps.colorize("  All steps have detail or issue_refs.", "green"))
-    _print_enrich_warnings(report=quality_report, deps=resolved_deps)
 
-    report = resolved_deps.enrich_report_or_error(report)
-
+def _record_enrich_outcome(
+    *,
+    resolved_deps: EnrichStageDeps,
+    resolved_services: TriageServices,
+    plan: dict,
+    report: str,
+    total_bare: int,
+    existing_stage: dict,
+    is_reuse: bool,
+) -> tuple[list[str], dict]:
     meta = ensure_triage_meta(plan)
     stages = coerce_mapping(meta.get("triage_stages"))
     meta["triage_stages"] = stages
@@ -360,28 +396,82 @@ def run_stage_enrich(
         existing_stage=existing_stage,
         is_reuse=is_reuse,
     )
-
     save_plan_with_log(
         resolved_services,
         plan,
         "triage_enrich",
         detail={"shallow_count": total_bare, "reuse": is_reuse},
     )
+    return cleared, stages
 
+
+def _print_enrich_recorded(
+    *,
+    deps: EnrichStageDeps,
+    total_bare: int,
+    is_reuse: bool,
+    cleared: list[str],
+    stages: dict,
+) -> None:
     print(
-        resolved_deps.colorize(
+        deps.colorize(
             f"  Enrich stage recorded: {total_bare} step(s) still without detail.",
             "green",
         )
     )
     if is_reuse:
-        print(resolved_deps.colorize("  Enrich data preserved (no changes).", "dim"))
+        print(deps.colorize("  Enrich data preserved (no changes).", "dim"))
         if cleared:
-            resolved_deps.print_cascade_clear_feedback(cleared, stages)
+            deps.print_cascade_clear_feedback(cleared, stages)
     else:
-        print(resolved_deps.colorize("  Now confirm the enrichment.", "yellow"))
-        print(resolved_deps.colorize("    amussis plan triage --confirm enrich", "dim"))
+        print(deps.colorize("  Now confirm the enrichment.", "yellow"))
+        print(deps.colorize("    amussis plan triage --confirm enrich", "dim"))
 
+
+def run_stage_enrich(
+    args: argparse.Namespace,
+    *,
+    services: TriageServices | None,
+    deps: EnrichStageDeps | None = None,
+) -> None:
+    """Record the ENRICH stage with validation and optional auto-confirm."""
+    resolved_deps = deps or _DEFAULT_ENRICH_DEPS
+    resolved_services, plan, state, stages, report, attestation = _resolve_enrich_stage_context(
+        args=args,
+        services=services,
+        deps=resolved_deps,
+    )
+    report, is_reuse, existing_stage = _validate_enrich_request(
+        resolved_deps=resolved_deps,
+        resolved_services=resolved_services,
+        plan=plan,
+        state=state,
+        stages=stages,
+        report=report,
+        attestation=attestation,
+    )
+    report, total_bare = _evaluate_enrich_stage(
+        plan=plan,
+        state=state,
+        report=report,
+        deps=resolved_deps,
+    )
+    cleared, stages = _record_enrich_outcome(
+        resolved_deps=resolved_deps,
+        resolved_services=resolved_services,
+        plan=plan,
+        report=report,
+        total_bare=total_bare,
+        existing_stage=existing_stage,
+        is_reuse=is_reuse,
+    )
+    _print_enrich_recorded(
+        deps=resolved_deps,
+        total_bare=total_bare,
+        is_reuse=is_reuse,
+        cleared=cleared,
+        stages=stages,
+    )
     resolved_deps.print_agent_guidance(
         "Enrich recorded. Before confirming — check the subagent's"
         " work. Could a developer who has never seen this code"
