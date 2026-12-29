@@ -36,6 +36,7 @@ def _bounded_kill_root(
 
 def _start_bounded_io(
     proc: Any,
+    *,
     input_bytes: bytes | None,
     capture_output: bool,
     max_input_bytes: int,

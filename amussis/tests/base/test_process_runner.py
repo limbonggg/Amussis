@@ -291,7 +291,7 @@ def test_partial_io_start_failure_closes_streams_and_joins_started_writer(
     writer = cleaned[0][-1]
     assert writer is not None
     assert joined == [(writer, popen.stdin)]
-    assert getattr(writer, "ident", None) is not None or not writer.is_alive()
+    assert not writer.is_alive()
     assert "stdin" in closed
     assert "stdout" in closed
     assert "stderr" in closed

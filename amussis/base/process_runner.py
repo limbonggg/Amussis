@@ -302,6 +302,7 @@ def _bounded_spawn_command(
 
 def _complete_bounded_io(
     proc: Any,
+    *,
     drain_mode: bool,
     use_wait: bool,
     capture_output: bool,
@@ -426,7 +427,10 @@ def run_bounded(
     through the same cleanup (threaded/Windows boundary: trust doc).
     Windows taskkill root: *scan_root*, else child *cwd*, else cwd.
     """
-    input_bytes, cancel_token, result_args = _prepare_run_bounded(cmd, shell, timeout, max_output_bytes, max_input_bytes, input, encoding, errors)
+    input_bytes, cancel_token, result_args = _prepare_run_bounded(
+        cmd, shell, timeout, max_output_bytes, max_input_bytes, input,
+        encoding, errors,
+    )
     deadline = current_runtime_context().child_process_deadline
     effective_timeout = _resolve_effective_timeout(result_args, timeout, deadline)
     spawn_cmd = _bounded_spawn_command(cmd)
@@ -463,16 +467,49 @@ def run_bounded(
         err_stream = getattr(proc, "stderr", None)
         in_stream = getattr(proc, "stdin", None)
         drain_mode, use_wait = _start_bounded_io(
-            proc, input_bytes, capture_output, max_input_bytes, max_output_bytes,
-            stdout_state, stderr_state, stdin_state,
-            out_stream, err_stream, in_stream, writer_ref, threads,
-            _drain_stream,
+            proc,
+            input_bytes=input_bytes,
+            capture_output=capture_output,
+            max_input_bytes=max_input_bytes,
+            max_output_bytes=max_output_bytes,
+            stdout_state=stdout_state,
+            stderr_state=stderr_state,
+            stdin_state=stdin_state,
+            out_stream=out_stream,
+            err_stream=err_stream,
+            in_stream=in_stream,
+            writer_ref=writer_ref,
+            threads=threads,
+            drain_stream=_drain_stream,
         )
         writer = writer_ref[0]
-        stdout_value, stderr_value, out_truncated, err_truncated, expired = _complete_bounded_io(
-            proc, drain_mode, use_wait, capture_output, writer, in_stream, out_stream, err_stream,
-            threads, stdout_state, stderr_state, input_bytes, effective_timeout, cancel_event,
-            kill_root, result_args, max_output_bytes, encoding, errors, text,
+        (
+            stdout_value,
+            stderr_value,
+            out_truncated,
+            err_truncated,
+            expired,
+        ) = _complete_bounded_io(
+            proc,
+            drain_mode=drain_mode,
+            use_wait=use_wait,
+            capture_output=capture_output,
+            writer=writer,
+            in_stream=in_stream,
+            out_stream=out_stream,
+            err_stream=err_stream,
+            threads=threads,
+            stdout_state=stdout_state,
+            stderr_state=stderr_state,
+            input_bytes=input_bytes,
+            effective_timeout=effective_timeout,
+            cancel_event=cancel_event,
+            kill_root=kill_root,
+            result_args=result_args,
+            max_output_bytes=max_output_bytes,
+            encoding=encoding,
+            errors=errors,
+            text=text,
         )
     except subprocess.TimeoutExpired:
         raise
