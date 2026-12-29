@@ -25,6 +25,19 @@ import amussis.engine._work_queue.plan_policy as queue_policy_mod
 from amussis.state_score_snapshot import ScoreSnapshot
 
 
+def test_split_cluster_members_tolerates_null_issue_ids() -> None:
+    """A cluster with ``issue_ids: null`` degrades to no departed members.
+
+    ``coerce_sequence`` handles the null in one read but the departed scan
+    previously iterated the raw value and raised ``TypeError``.
+    """
+    changed, departed = auto_cluster_sync_mod._split_cluster_members(
+        {"issue_ids": None}, ["smells::a.py::x"]
+    )
+    assert changed is True
+    assert departed == []
+
+
 def test_sync_context_helpers_cover_policy_and_fallback_paths() -> None:
     policy = SimpleNamespace(has_objective_backlog=True)
     assert sync_context_mod.has_objective_backlog({}, policy) is True

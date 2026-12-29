@@ -103,10 +103,11 @@ def _group_clusterable_issues(
 def _split_cluster_members(
     cluster: dict, member_ids: list[str]
 ) -> tuple[bool, list[str]]:
-    existing_ids = set(coerce_sequence(cluster.get("issue_ids")))
+    existing_ids = coerce_sequence(cluster.get("issue_ids"))
     member_set = set(member_ids)
-    new_ids = [fid for fid in member_ids if fid not in existing_ids]
-    departed = [fid for fid in cluster.get("issue_ids", []) if fid not in member_set]
+    existing_id_set = set(existing_ids)
+    new_ids = [fid for fid in member_ids if fid not in existing_id_set]
+    departed = [fid for fid in existing_ids if fid not in member_set]
     return bool(new_ids or departed), departed
 
 
