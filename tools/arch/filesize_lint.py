@@ -62,6 +62,7 @@ import json
 from pathlib import Path
 
 from repo_root import repo_root
+from source_scan import iter_source_files as _scan_source_files
 
 REPO = repo_root(__file__)
 PKG = REPO / "amussis"
@@ -76,19 +77,12 @@ MAX_LINES = 500
 
 
 def iter_source_files(root: Path = PKG) -> list[Path]:
-    if not root.is_dir():
-        raise SystemExit(f"filesize_lint: package root {root} is missing")
-    out = []
-    for path in root.rglob("*.py"):
-        rel = path.relative_to(root)
-        if any(part in EXCLUDE_DIRS for part in rel.parts):
-            continue
-        out.append(path)
-    if not out:
-        raise SystemExit(
-            f"filesize_lint: no Python files under {root}; refusing an empty ratchet scan"
-        )
-    return sorted(out)
+    return _scan_source_files(
+        root,
+        exclude_dirs=frozenset(EXCLUDE_DIRS),
+        tool_name="filesize_lint",
+        empty_refusal="refusing an empty ratchet scan",
+    )
 
 
 def line_count(path: Path) -> int:
@@ -165,6 +159,57 @@ def verdict(
     return failures
 
 
+def _emit_baseline_write(current: dict[str, int]) -> int:
+    BASELINE.write_text(
+        json.dumps(current, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    print(f"wrote {BASELINE}")
+    print(f"  {len(current)} oversized module(s) over {MAX_LINES} lines")
+    for path, lines in sorted(current.items(), key=lambda kv: (-kv[1], kv[0])):
+        print(f"  {lines:5d}  {path}")
+    return 0
+
+
+def _emit_report(current: dict[str, int]) -> int:
+    total = sum(current.values())
+    print(f"TOTAL {len(current)} oversized module(s) / {total} lines over the {MAX_LINES}-line limit")
+    for path, lines in sorted(current.items(), key=lambda kv: (-kv[1], kv[0])):
+        print(f"  {lines:5d}  {path}")
+    return 0
+
+
+def _shrunk_paths(current: dict[str, int], baseline: dict[str, int]) -> list[str]:
+    return [
+        path
+        for path in sorted(set(current) & set(baseline))
+        if current[path] < baseline[path]
+    ]
+
+
+def _emit_shrunk(
+    shrunk: list[str],
+    current: dict[str, int],
+    baseline: dict[str, int],
+) -> None:
+    if not shrunk:
+        return
+    print(
+        f"  ratchet may tighten by {len(shrunk)} "
+        f"(regenerate the baseline):"
+    )
+    for path in shrunk[:10]:
+        print(f"    - {path} {baseline[path]} -> {current[path]}")
+
+
+def _emit_failures(failures: list[str]) -> bool:
+    if not failures:
+        return False
+    print(f"\nFAIL ({len(failures)}):")
+    for line in failures:
+        print(f"  {line}")
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--report", action="store_true")
@@ -175,44 +220,20 @@ def main(argv: list[str] | None = None) -> int:
     current = collect()
 
     if args.write_baseline:
-        BASELINE.write_text(
-            json.dumps(current, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
-        print(f"wrote {BASELINE}")
-        print(f"  {len(current)} oversized module(s) over {MAX_LINES} lines")
-        for path, lines in sorted(current.items(), key=lambda kv: (-kv[1], kv[0])):
-            print(f"  {lines:5d}  {path}")
-        return 0
+        return _emit_baseline_write(current)
 
     if args.report or not args.check:
-        total = sum(current.values())
-        print(f"TOTAL {len(current)} oversized module(s) / {total} lines over the {MAX_LINES}-line limit")
-        for path, lines in sorted(current.items(), key=lambda kv: (-kv[1], kv[0])):
-            print(f"  {lines:5d}  {path}")
-        return 0
+        return _emit_report(current)
 
     baseline = load_baseline()
     failures = verdict(current, baseline)
-    shrunk = [
-        path
-        for path in sorted(set(current) & set(baseline))
-        if current[path] < baseline[path]
-    ]
+    shrunk = _shrunk_paths(current, baseline)
     print(
         f"current={len(current)} oversized module(s), "
         f"baseline={len(baseline)} grandfathered"
     )
-    if shrunk:
-        print(
-            f"  ratchet may tighten by {len(shrunk)} "
-            f"(regenerate the baseline):"
-        )
-        for path in shrunk[:10]:
-            print(f"    - {path} {baseline[path]} -> {current[path]}")
-    if failures:
-        print(f"\nFAIL ({len(failures)}):")
-        for line in failures:
-            print(f"  {line}")
+    _emit_shrunk(shrunk, current, baseline)
+    if _emit_failures(failures):
         return 1
     print("\nOK: no new or grown oversized modules, no stale baseline entries")
     return 0
