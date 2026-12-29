@@ -13,8 +13,8 @@ from amussis.app.commands.review.importing import cmd as import_cmd_mod
 from amussis.base.search import query as search_query
 from amussis.intelligence.review.blind_packet import build_blind_packet
 from amussis.intelligence.review.importing import coverage as importing_coverage
-from amussis.intelligence.review.importing import policy as importing_policy
 from amussis.intelligence.review.importing.parse import load_import_issues_data
+from amussis.intelligence.review.importing.policy_helpers import _read_packet_bytes
 from amussis.intelligence.review.runtime import paths as runtime_paths
 
 
@@ -209,19 +209,19 @@ def test_read_packet_bytes_refuses_oversized_and_outside_packets(
 
     valid = packet_dir / "custom_packet.json"
     valid.write_bytes(b"{}")
-    assert importing_policy._read_packet_bytes(valid) == b"{}"
+    assert _read_packet_bytes(valid) == b"{}"
 
     legacy = tmp_path / ".amussis" / "review_packet_blind.json"
     legacy.write_bytes(b"{}")
-    assert importing_policy._read_packet_bytes(legacy) == b"{}"
+    assert _read_packet_bytes(legacy) == b"{}"
 
     oversized = packet_dir / "oversized_packet.json"
     oversized.write_bytes(b"x" * 33)
-    assert importing_policy._read_packet_bytes(oversized) is None
+    assert _read_packet_bytes(oversized) is None
 
     outside = tmp_path / "outside_packet.json"
     outside.write_bytes(b"{}")
-    assert importing_policy._read_packet_bytes(outside) is None
+    assert _read_packet_bytes(outside) is None
 
 
 @pytest.mark.parametrize(

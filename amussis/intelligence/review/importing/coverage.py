@@ -524,7 +524,9 @@ def persist_coverage_and_usage(
     if coverage:
         _write_coverage(
             state, coverage, expected_evidence,
-            packet_binding=packet_binding, scan_count=scan_count, imported_at=imported_at,
+            packet_binding=packet_binding,
+            scan_count=scan_count,
+            imported_at=imported_at,
         )
     if usage:
         _write_usage(state, usage, imported_at)

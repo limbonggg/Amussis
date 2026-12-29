@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from amussis.base.enums import Status, canonical_issue_status
+
 from .personas import persona_for_dimension
 from .prepare_batches_builders_helpers import (
     _batch_selected_dimensions,
@@ -131,7 +133,6 @@ def _protected_issue_files(
 ) -> tuple[set[str], str] | None:
     if not isinstance(issue, dict):
         return None
-    from amussis.base.enums import Status, canonical_issue_status
 
     if canonical_issue_status(issue.get("status")) != Status.OPEN:
         return None

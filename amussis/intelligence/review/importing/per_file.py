@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -249,7 +250,7 @@ def _auto_resolve_absent_reviews(
     review_issues: list[dict[str, Any]],
     diff: ScanDiff,
     reimported_files: set[str],
-    utc_now_fn: Any,
+    utc_now_fn: Callable[[], str],
 ) -> None:
     new_ids = {issue["id"] for issue in review_issues}
     auto_resolve_review_issues(
@@ -267,7 +268,7 @@ def _auto_resolve_absent_reviews(
 def _store_per_file_assessments(
     state: StateModel,
     assessments: dict[str, Any],
-    utc_now_fn: Any,
+    utc_now_fn: Callable[[], str],
 ) -> None:
     store_assessments(
         state,
@@ -285,7 +286,7 @@ def _finalize_per_file_import(
     skipped: list[dict[str, Any]],
     reviewed_files: list[str],
     resolved_project_root: Path,
-    utc_now_fn: Any,
+    utc_now_fn: Callable[[], str],
 ) -> ScanDiff:
     if skipped:
         diff["skipped"] = len(skipped)

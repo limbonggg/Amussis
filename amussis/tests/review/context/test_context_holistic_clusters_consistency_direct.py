@@ -29,6 +29,7 @@ def test_build_duplicate_clusters_handles_defaults_and_fallback_files() -> None:
     clusters = _build_duplicate_clusters(by_detector)
     assert len(clusters) == 2
     assert clusters[0]["cluster_size"] == 2
+    assert clusters[1]["name"] == "render_row"
     assert clusters[1]["files"] == ["src/c.py"]
 
 

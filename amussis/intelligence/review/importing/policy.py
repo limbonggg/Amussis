@@ -20,7 +20,6 @@ from amussis.intelligence.review.importing.contracts_types import (
 )
 from amussis.intelligence.review.importing.policy_helpers import (
     _is_sha256_hex,
-    _read_packet_bytes,
     _resolve_packet_identity,
     _resolve_packet_path,
     _untrusted_provenance,

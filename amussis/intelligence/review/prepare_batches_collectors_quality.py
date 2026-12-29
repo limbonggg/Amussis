@@ -121,8 +121,8 @@ def _type_shape_file_entries(ctx: HolisticContext) -> list[dict[str, str]]:
     return type_shape_files
 
 
-def _cycle_file_entries(ctx: HolisticContext) -> list[dict]:
-    cycle_files: list[dict] = []
+def _cycle_file_entries(ctx: HolisticContext) -> list[dict[str, str]]:
+    cycle_files: list[dict[str, str]] = []
     for summary in ctx.dependencies.get("cycle_summaries", []):
         for token in summary.split():
             if "/" in token and "." in token:

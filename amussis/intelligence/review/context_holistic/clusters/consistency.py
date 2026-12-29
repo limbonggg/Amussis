@@ -14,8 +14,10 @@ def _duplicate_cluster_entry(det_name: str, issue: Mapping[str, Any]) -> dict:
     detail.setdefault("function", "")
     detail.setdefault("files", [])
     kind = detail.get("kind", det_name)
-    name = detail.get(
-        "name", detail.get("function", issue.get("summary", "")[:60])
+    name = (
+        detail.get("name")
+        or detail.get("function")
+        or issue.get("summary", "")[:60]
     )
     files = detail.get("files", [])
     if not isinstance(files, list) or not files:

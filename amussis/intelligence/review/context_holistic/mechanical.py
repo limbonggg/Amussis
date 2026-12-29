@@ -171,8 +171,7 @@ def gather_mechanical_evidence(
 
 
 def _package_name(filepath: str) -> str:
-    parts = filepath.replace("\\", "/").split("/")
-    return parts[0] if parts else filepath
+    return filepath.replace("\\", "/").split("/")[0]
 
 
 def _issue_file_loc(issues: list[Mapping[str, Any]]) -> int:

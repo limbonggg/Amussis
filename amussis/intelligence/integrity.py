@@ -50,7 +50,8 @@ def _has_holistic_id_marker(candidate_id: str) -> bool:
 
 
 def _has_holistic_review_summary(summary: str) -> bool:
-    return "holistic" in summary and "review" in summary
+    normalized = summary.lower()
+    return "holistic" in normalized and "review" in normalized
 
 
 def is_holistic_subjective_issue(issue: dict, *, issue_id: str = "") -> bool:
