@@ -221,6 +221,33 @@ def _resolve_dimension_context(
     )
 
 
+def _base_holistic_payload(
+    lang: LangRuntimeContract,
+    dim_ctx: _DimensionContext,
+    selected_prompts: dict[str, dict[str, object]],
+    context: HolisticContext,
+    review_ctx: ReviewContext,
+    deps: HolisticPrepareDependencies,
+) -> dict[str, Any]:
+    return {
+        "command": "review",
+        "mode": "holistic",
+        "language": lang.name,
+        "dimensions": dim_ctx.dims,
+        "dimension_prompts": selected_prompts,
+        "lang_guidance": dim_ctx.lang_guide,
+        "holistic_context": context.to_dict(),
+        "review_context": deps.serialize_context_fn(review_ctx),
+        "system_prompt": dim_ctx.system_prompt,
+        "total_files": context.codebase_stats.get("total_files", 0),
+        "workflow": HOLISTIC_WORKFLOW,
+        "invalid_dimensions": {
+            "requested": dim_ctx.invalid_requested,
+            "default": dim_ctx.invalid_default,
+        },
+    }
+
+
 def prepare_holistic_review_payload(
     path: Path,
     lang: LangRuntimeContract,
@@ -274,23 +301,9 @@ def prepare_holistic_review_payload(
         dim_ctx.per_file_prompts,
     )
 
-    payload: dict[str, Any] = {
-        "command": "review",
-        "mode": "holistic",
-        "language": lang.name,
-        "dimensions": dim_ctx.dims,
-        "dimension_prompts": selected_prompts,
-        "lang_guidance": dim_ctx.lang_guide,
-        "holistic_context": context.to_dict(),
-        "review_context": deps.serialize_context_fn(review_ctx),
-        "system_prompt": dim_ctx.system_prompt,
-        "total_files": context.codebase_stats.get("total_files", 0),
-        "workflow": HOLISTIC_WORKFLOW,
-        "invalid_dimensions": {
-            "requested": dim_ctx.invalid_requested,
-            "default": dim_ctx.invalid_default,
-        },
-    }
+    payload = _base_holistic_payload(
+        lang, dim_ctx, selected_prompts, context, review_ctx, deps
+    )
 
     batches = _attach_issue_history_context(
         payload,
@@ -301,19 +314,7 @@ def prepare_holistic_review_payload(
         test_zone_files=test_zone_paths(lang),
     )
 
-    dim_contexts = coerce_mapping(state.get("dimension_contexts"))
-    if isinstance(dim_contexts, dict) and dim_contexts:
-        payload["dimension_contexts"] = _cap_packet_dimension_contexts(dim_contexts)
-        for batch_item in batches:
-            batch_dims = batch_item.get("dimensions", [])
-            if isinstance(batch_dims, list):
-                compact_contexts = _compact_batch_dimension_contexts(
-                    dimensions=batch_dims,
-                    all_contexts=dim_contexts,
-                )
-                if compact_contexts:
-                    batch_item["dimension_contexts"] = compact_contexts
-
+    _attach_dimension_contexts(payload, batches, state)
     payload["investigation_batches"] = batches
     return payload
 
@@ -356,6 +357,62 @@ def _cap_packet_dimension_contexts(
     return capped
 
 
+def _attach_dimension_contexts(
+    payload: dict[str, Any], batches: list[dict], state: StateModel
+) -> None:
+    dim_contexts = coerce_mapping(state.get("dimension_contexts"))
+    if not isinstance(dim_contexts, dict) or not dim_contexts:
+        return
+    payload["dimension_contexts"] = _cap_packet_dimension_contexts(dim_contexts)
+    for batch_item in batches:
+        _attach_batch_dimension_contexts(batch_item, dim_contexts)
+
+
+def _attach_batch_dimension_contexts(
+    batch_item: dict, all_contexts: dict[str, Any]
+) -> None:
+    batch_dims = batch_item.get("dimensions", [])
+    if not isinstance(batch_dims, list):
+        return
+    compact_contexts = _compact_batch_dimension_contexts(
+        dimensions=batch_dims,
+        all_contexts=all_contexts,
+    )
+    if compact_contexts:
+        batch_item["dimension_contexts"] = compact_contexts
+
+
+def _compact_insight(item: dict) -> dict[str, object]:
+    insight: dict[str, object] = {"header": str(item.get("header", "")).strip()}
+    if bool(item.get("settled", False)):
+        insight["settled"] = True
+    if bool(item.get("positive", False)):
+        insight["positive"] = True
+    return insight
+
+
+def _compact_insights(
+    raw_insights: list[Any],
+) -> tuple[list[dict[str, object]], int, int]:
+    headerful = [
+        item
+        for item in raw_insights
+        if isinstance(item, dict) and str(item.get("header", "")).strip()
+    ]
+    kept, omitted = _cap_insights(headerful)
+    return [_compact_insight(item) for item in kept], omitted, len(headerful)
+
+
+def _compact_context(
+    insights: list[dict[str, object]], *, omitted: int, header_count: int
+) -> dict[str, Any]:
+    context: dict[str, Any] = {"insights": insights}
+    if omitted:
+        context["insights_omitted"] = omitted
+        context["insight_count"] = header_count
+    return context
+
+
 def _compact_batch_dimension_contexts(
     *,
     dimensions: list[str],
@@ -377,28 +434,12 @@ def _compact_batch_dimension_contexts(
         raw_insights = raw_context.get("insights")
         if not isinstance(raw_insights, list):
             continue
-        headerful = [
-            item
-            for item in raw_insights
-            if isinstance(item, dict) and str(item.get("header", "")).strip()
-        ]
-        kept, omitted = _cap_insights(headerful)
-        insights: list[dict[str, object]] = []
-        for item in kept:
-            header = str(item.get("header", "")).strip()
-            insight: dict[str, object] = {"header": header}
-            if bool(item.get("settled", False)):
-                insight["settled"] = True
-            if bool(item.get("positive", False)):
-                insight["positive"] = True
-            insights.append(insight)
+        insights, omitted, header_count = _compact_insights(raw_insights)
         if not insights:
             continue
-        context: dict[str, Any] = {"insights": insights}
-        if omitted:
-            context["insights_omitted"] = omitted
-            context["insight_count"] = len(headerful)
-        compact[dimension] = context
+        compact[dimension] = _compact_context(
+            insights, omitted=omitted, header_count=header_count
+        )
     return compact
 
 

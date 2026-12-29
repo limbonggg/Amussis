@@ -7,32 +7,36 @@ from typing import Any
 from amussis.base.coercions import coerce_mapping
 
 
+def _duplicate_cluster_entry(det_name: str, issue: Mapping[str, Any]) -> dict:
+    detail = coerce_mapping(issue.get("detail"))
+    detail.setdefault("kind", det_name)
+    detail.setdefault("name", "")
+    detail.setdefault("function", "")
+    detail.setdefault("files", [])
+    kind = detail.get("kind", det_name)
+    name = (
+        detail.get("name")
+        or detail.get("function")
+        or issue.get("summary", "")[:60]
+    )
+    files = detail.get("files", [])
+    if not isinstance(files, list) or not files:
+        fallback = issue.get("file", "")
+        files = [fallback] if fallback else []
+    return {
+        "kind": kind,
+        "cluster_size": len(files) if files else 1,
+        "name": name,
+        "files": files[:10],
+    }
+
+
 def _build_duplicate_clusters(by_detector: dict[str, list[Mapping[str, Any]]]) -> list[dict]:
     """From dupes and boilerplate_duplication detectors."""
     results: list[dict] = []
     for det_name in ("dupes", "boilerplate_duplication"):
         for issue in by_detector.get(det_name, []):
-            detail = coerce_mapping(issue.get("detail"))
-            detail.setdefault("kind", det_name)
-            detail.setdefault("name", "")
-            detail.setdefault("function", "")
-            detail.setdefault("files", [])
-            kind = detail.get("kind", det_name)
-            name = detail.get(
-                "name", detail.get("function", issue.get("summary", "")[:60])
-            )
-            files = detail.get("files", [])
-            if not isinstance(files, list) or not files:
-                fallback = issue.get("file", "")
-                files = [fallback] if fallback else []
-            results.append(
-                {
-                    "kind": kind,
-                    "cluster_size": len(files) if files else 1,
-                    "name": name,
-                    "files": files[:10],
-                }
-            )
+            results.append(_duplicate_cluster_entry(det_name, issue))
     return results[:20]
 
 

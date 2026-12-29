@@ -268,6 +268,139 @@ def parse_holistic_import_payload(
     return payload.issues, payload.assessments, payload.reviewed_files
 
 
+def _apply_holistic_context_updates(
+    state: StateModel,
+    assessments: dict[str, Any] | None,
+    dimension_judgment: dict[str, Any] | None,
+    context_updates: dict[str, Any] | None,
+    *,
+    valid_dimensions: set[str],
+    utc_now_fn,
+) -> dict[str, Any]:
+    assessment_deltas: dict[str, Any] = {}
+    if assessments:
+        assessment_deltas = store_assessments(
+            state,
+            assessments,
+            source="holistic",
+            utc_now_fn=utc_now_fn,
+            dimension_judgment=dimension_judgment,
+        )
+    if isinstance(context_updates, dict):
+        store_context_updates(
+            state,
+            context_updates,
+            valid_dimensions=valid_dimensions,
+            utc_now_fn=utc_now_fn,
+        )
+        backfill_judgment_strengths(state, context_updates)
+    return assessment_deltas
+
+
+def _prepare_holistic_review_issues(
+    issues_list: list[ReviewIssuePayload],
+    assessments: dict[str, Any] | None,
+    holistic_prompts: dict[str, Any],
+    valid_dimensions: set[str],
+    lang_name: str,
+    *,
+    review_scope: dict[str, Any],
+    project_root: Path | str | None,
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[str],
+    set[str],
+]:
+    review_issues, skipped, dismissed_concerns = _validate_and_build_issues(
+        issues_list,
+        holistic_prompts,
+        lang_name,
+        project_root=resolve_import_project_root(project_root),
+    )
+    # Warn-only cross-dimension duplicate visibility: annotate likely
+    # duplicates in detail metadata; disposition stays with
+    # merge_decision's dimension gate (which never merges across
+    # dimensions). Warnings ride diff["warnings"] below.
+    cross_dimension_warnings = annotate_cross_dimension_duplicates(review_issues)
+    imported_dimensions = _collect_imported_dimensions(
+        issues_list=issues_list,
+        review_issues=review_issues,
+        assessments=assessments if isinstance(assessments, dict) else None,
+        review_scope=review_scope,
+        valid_dimensions=valid_dimensions,
+    )
+    return (
+        review_issues,
+        skipped,
+        dismissed_concerns,
+        cross_dimension_warnings,
+        imported_dimensions,
+    )
+
+
+def _merge_holistic_review_issues(
+    state: StateModel,
+    review_issues: list[dict[str, Any]],
+    *,
+    lang_name: str,
+    merge_potentials: dict[str, int],
+    ignore: list[str] | None,
+    ignore_metadata: dict[str, Any] | None,
+    reopen_count: int,
+) -> ScanDiff:
+    diff = merge_scan(
+        state,
+        review_issues,
+        options=MergeScanOptions(
+            lang=lang_name,
+            scan_path=scan_path_of(state, lang_name),
+            project_root=str(get_project_root()),
+            import_merge=True,
+            ignore=ignore,
+            ignore_metadata=ignore_metadata,
+            potentials=merge_potentials,
+            merge_potentials=True,
+            record_scan=False,
+        ),
+    )
+    if reopen_count:
+        diff["reopened"] = int(diff.get("reopened", 0) or 0) + reopen_count
+    return diff
+
+
+def _resolve_stale_holistic_import(
+    state: StateModel,
+    review_issues: list[dict[str, Any]],
+    diff: ScanDiff,
+    *,
+    issues_data: ReviewImportPayload,
+    utc_now_fn,
+    imported_dimensions: set[str],
+    scope_full_sweep: bool | None,
+    preserve_open_issue_ids: set[str] | None,
+    resolve_missing: bool,
+    expected_evidence: dict[str, tuple[list[str], int]] | None,
+) -> None:
+    new_ids = {issue["id"] for issue in review_issues}
+    dimension_coverage = issues_data.get("dimension_coverage")
+    _auto_resolve_stale_holistic(
+        state,
+        new_ids,
+        diff,
+        utc_now_fn,
+        imported_dimensions=imported_dimensions,
+        full_sweep_included=scope_full_sweep,
+        preserve_open_issue_ids=preserve_open_issue_ids,
+        resolve_missing=resolve_missing,
+        dimension_coverage=dimension_coverage
+        if isinstance(dimension_coverage, dict)
+        else None,
+        expected_evidence=expected_evidence,
+    )
+
+
 def import_holistic_issues(
     issues_data: ReviewImportPayload,
     state: StateModel,
@@ -290,10 +423,7 @@ def import_holistic_issues(
     the mutation and threads it here so the gate sees the same join the
     persisted coverage entries were written from.
     """
-    payload: ReviewImportEnvelope = parse_review_import_payload(
-        issues_data,
-        mode_name="Holistic",
-    )
+    payload: ReviewImportEnvelope = parse_review_import_payload(issues_data, mode_name="Holistic")
     issues_list = payload.issues
     assessments = payload.assessments
     reviewed_files = payload.reviewed_files
@@ -302,102 +432,40 @@ def import_holistic_issues(
     review_scope, scope_full_sweep = _resolve_holistic_review_scope(issues_data)
     holistic_prompts, valid_dimensions = _load_holistic_prompts(lang_name)
 
-    assessment_deltas: dict[str, Any] = {}
-    if assessments:
-        assessment_deltas = store_assessments(
-            state,
-            assessments,
-            source="holistic",
-            utc_now_fn=utc_now_fn,
-            dimension_judgment=dimension_judgment,
-        )
-
-    if isinstance(context_updates, dict):
-        store_context_updates(
-            state,
-            context_updates,
-            valid_dimensions=valid_dimensions,
-            utc_now_fn=utc_now_fn,
-        )
-        backfill_judgment_strengths(state, context_updates)
-
-    review_issues, skipped, dismissed_concerns = _validate_and_build_issues(
-        issues_list,
-        holistic_prompts,
-        lang_name,
-        project_root=resolve_import_project_root(project_root),
+    assessment_deltas = _apply_holistic_context_updates(
+        state, assessments, dimension_judgment, context_updates,
+        valid_dimensions=valid_dimensions, utc_now_fn=utc_now_fn,
     )
-    # Warn-only cross-dimension duplicate visibility: annotate likely
-    # duplicates in detail metadata; disposition stays with
-    # merge_decision's dimension gate (which never merges across
-    # dimensions). Warnings ride diff["warnings"] below.
-    cross_dimension_warnings = annotate_cross_dimension_duplicates(review_issues)
-    imported_dimensions = _collect_imported_dimensions(
-        issues_list=issues_list,
-        review_issues=review_issues,
-        assessments=assessments if isinstance(assessments, dict) else None,
-        review_scope=review_scope,
-        valid_dimensions=valid_dimensions,
+    (
+        review_issues, skipped, dismissed_concerns,
+        cross_dimension_warnings, imported_dimensions,
+    ) = _prepare_holistic_review_issues(
+        issues_list, assessments, holistic_prompts, valid_dimensions,
+        lang_name, review_scope=review_scope, project_root=project_root,
     )
-
-    rejected_dismissals = _store_concern_dismissals(
-        state, dismissed_concerns, utc_now_fn
-    )
-    merge_potentials_dict = _apply_import_potentials(
-        state, lang_name, review_issues
-    )
+    rejected_dismissals = _store_concern_dismissals(state, dismissed_concerns, utc_now_fn)
+    merge_potentials_dict = _apply_import_potentials(state, lang_name, review_issues)
     reopen_count = _reopen_quarantined_issues(state, review_issues)
-
-    diff = merge_scan(
-        state,
-        review_issues,
-        options=MergeScanOptions(
-            lang=lang_name,
-            scan_path=scan_path_of(state, lang_name),
-            project_root=str(get_project_root()),
-            import_merge=True,
-            ignore=ignore,
-            ignore_metadata=ignore_metadata,
-            potentials=merge_potentials_dict,
-            merge_potentials=True,
-            record_scan=False,
-        ),
+    diff = _merge_holistic_review_issues(
+        state, review_issues, lang_name=lang_name,
+        merge_potentials=merge_potentials_dict, ignore=ignore,
+        ignore_metadata=ignore_metadata, reopen_count=reopen_count,
     )
-    if reopen_count:
-        diff["reopened"] = int(diff.get("reopened", 0) or 0) + reopen_count
-
-    new_ids = {issue["id"] for issue in review_issues}
-    _auto_resolve_stale_holistic(
-        state,
-        new_ids,
-        diff,
-        utc_now_fn,
-        imported_dimensions=imported_dimensions,
-        full_sweep_included=scope_full_sweep,
+    _resolve_stale_holistic_import(
+        state, review_issues, diff, issues_data=issues_data,
+        utc_now_fn=utc_now_fn, imported_dimensions=imported_dimensions,
+        scope_full_sweep=scope_full_sweep,
         preserve_open_issue_ids=preserve_open_issue_ids,
-        resolve_missing=resolve_missing,
-        dimension_coverage=issues_data.get("dimension_coverage")
-        if isinstance(issues_data.get("dimension_coverage"), dict)
-        else None,
-        expected_evidence=expected_evidence,
+        resolve_missing=resolve_missing, expected_evidence=expected_evidence,
     )
-
     _apply_import_diagnostics(
-        diff,
-        skipped=skipped,
-        cross_dimension_warnings=cross_dimension_warnings,
-        assessment_deltas=assessment_deltas,
-        rejected_dismissals=rejected_dismissals,
+        diff, skipped=skipped, cross_dimension_warnings=cross_dimension_warnings,
+        assessment_deltas=assessment_deltas, rejected_dismissals=rejected_dismissals,
     )
     _finalize_holistic_import(
-        state,
-        diff,
-        reviewed_files=reviewed_files,
-        issues_list=issues_list,
-        assessments=assessments,
-        lang_name=lang_name,
-        review_scope=review_scope,
-        project_root=project_root,
+        state, diff, reviewed_files=reviewed_files,
+        issues_list=issues_list, assessments=assessments, lang_name=lang_name,
+        review_scope=review_scope, project_root=project_root,
         utc_now_fn=utc_now_fn,
     )
 

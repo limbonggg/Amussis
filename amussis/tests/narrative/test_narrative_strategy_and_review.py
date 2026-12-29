@@ -651,6 +651,13 @@ class TestComputeLanes:
         assert lanes["cleanup"]["run_first"] is False
 
 
+def _assert_mid_queue_scan_guidance(hint: str) -> None:
+    """Preserve the shared queue-first scan advice assertions exactly."""
+    assert "scan anytime mid-queue" in hint.lower()
+    assert "cycle boundary fires when the queue drains" in hint.lower()
+    assert "--measure-only" not in hint
+
+
 class TestComputeStrategyHint:
     def test_strong_fixer_and_parallel(self):
         fixer = {"recommendation": "strong", "coverage": 0.5}
@@ -707,9 +714,7 @@ class TestComputeStrategyHint:
         hint = _compute_strategy_hint(fixer, lanes, True, "middle_grind")
         assert "fixers first" in hint.lower()
         assert "parallelize" in hint.lower()
-        assert "scan anytime mid-queue" in hint.lower()
-        assert "cycle boundary fires when the queue drains" in hint.lower()
-        assert "--measure-only" not in hint
+        _assert_mid_queue_scan_guidance(hint)
         assert "rescan after" not in hint.lower()
         assert "then rescan" not in hint.lower()
 
@@ -718,9 +723,7 @@ class TestComputeStrategyHint:
         lanes = {"cleanup": {"run_first": False, "file_count": 10, "total_impact": 5.0}}
         hint = _compute_strategy_hint(fixer, lanes, False, "middle_grind")
         assert "fixers first" in hint.lower()
-        assert "scan anytime mid-queue" in hint.lower()
-        assert "cycle boundary fires when the queue drains" in hint.lower()
-        assert "--measure-only" not in hint
+        _assert_mid_queue_scan_guidance(hint)
         assert "rescan after" not in hint.lower()
         assert "then rescan" not in hint.lower()
 
@@ -732,9 +735,7 @@ class TestComputeStrategyHint:
         }
         hint = _compute_strategy_hint(fixer, lanes, True, "middle_grind")
         assert "parallelize" in hint.lower()
-        assert "scan anytime mid-queue" in hint.lower()
-        assert "cycle boundary fires when the queue drains" in hint.lower()
-        assert "--measure-only" not in hint
+        _assert_mid_queue_scan_guidance(hint)
         assert "rescan after" not in hint.lower()
 
     def test_queue_first_in_default_fallback(self):
@@ -742,9 +743,7 @@ class TestComputeStrategyHint:
         lanes = {}
         hint = _compute_strategy_hint(fixer, lanes, False, "middle_grind")
         assert "priority order" in hint.lower()
-        assert "scan anytime mid-queue" in hint.lower()
-        assert "cycle boundary fires when the queue drains" in hint.lower()
-        assert "--measure-only" not in hint
+        _assert_mid_queue_scan_guidance(hint)
         assert "rescan after each fix" not in hint.lower()
 
 

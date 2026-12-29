@@ -18,7 +18,10 @@ from amussis.app.commands.review.prepare import do_prepare as _do_prepare
 from amussis.app.commands.review.runtime.setup import setup_lang_concrete as _setup_lang
 from amussis.base.exception_sets import CommandError
 from amussis.engine.contracts.zones import Zone, ZoneRule
-from amussis.engine.state_api import potential_value
+from amussis.tests.review._review_payload_helpers import (
+    assert_review_potentials_preserved,
+    blind_provenance,
+)
 from amussis.intelligence.review import (
     import_holistic_issues,
     import_review_issues,
@@ -306,14 +309,9 @@ class TestCmdReviewPrepare:
                 "assessments": {"naming_quality": 100},
                 "dimension_judgment": {"naming_quality": {"dimension_character": "clean", "score_rationale": "evidence based fixture"}},
                 "dimension_notes": {"naming_quality": {"issues_preventing_higher_score": "residual debt"}},
-                "provenance": {
-                    "kind": "blind_review_batch_import",
-                    "blind": True,
-                    "runner": "claude",
-                    "packet_path": str(blind_packet),
-                    "packet_sha256": packet_hash,
-                    "packet_hmac": packet_hmac,
-                },
+                "provenance": blind_provenance(
+                    blind_packet, packet_hash, packet_hmac
+                ),
             }
             issues_file = tmp_path / "incoming_scores.json"
             issues_file.write_text(json.dumps(payload))
@@ -484,14 +482,9 @@ class TestCmdReviewPrepare:
                 "dimension_judgment": {"naming_quality": {"dimension_character": "clean", "score_rationale": "evidence based fixture"}},
                 "dimension_notes": {"naming_quality": {"issues_preventing_higher_score": "residual debt"}},
                 "issues": [],
-                "provenance": {
-                    "kind": "blind_review_batch_import",
-                    "blind": True,
-                    "runner": "claude",
-                    "packet_path": str(blind_packet),
-                    "packet_sha256": packet_hash,
-                    "packet_hmac": packet_hmac,
-                },
+                "provenance": blind_provenance(
+                    blind_packet, packet_hash, packet_hmac
+                ),
             }
             issues_file = tmp_path / "issues_attested_external.json"
             issues_file.write_text(json.dumps(payload))
@@ -535,14 +528,9 @@ class TestCmdReviewPrepare:
                 "dimension_judgment": {"naming_quality": {"dimension_character": "clean", "score_rationale": "evidence based fixture"}},
                 "dimension_notes": {"naming_quality": {"issues_preventing_higher_score": "residual debt"}},
                 "issues": [],
-                "provenance": {
-                    "kind": "blind_review_batch_import",
-                    "blind": True,
-                    "runner": "claude",
-                    "packet_path": str(blind_packet),
-                    "packet_sha256": packet_hash,
-                    "packet_hmac": packet_hmac,
-                },
+                "provenance": blind_provenance(
+                    blind_packet, packet_hash, packet_hmac
+                ),
             }
             issues_file = tmp_path / "validate_issues.json"
             issues_file.write_text(json.dumps(payload))
@@ -889,16 +877,12 @@ class TestAutoResolveOnReImport:
                 },
             ],
         }
-        import_holistic_issues(_as_review_payload(data), state, "typescript")
+        diff = import_holistic_issues(_as_review_payload(data), state, "typescript")
 
-        pots = state["potentials"]["typescript"]
-        assert pots["unused"] == 12
-        assert pots["smells"] == 40
-        review = pots.get("review")
-        assert potential_value(review) > 0
-        assert review["unit"] == "file"
-        assert review["scope"] == "project"
-        assert review["complete"] is True
+        assert diff["new"] == 1
+        assert_review_potentials_preserved(
+            state["potentials"]["typescript"], unused=12, smells=40
+        )
 
     def test_holistic_auto_resolve_on_reimport(self):
         state = build_empty_state()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import re
 from pathlib import Path
+from typing import Any
 
 from amussis.base.discovery.file_paths import rel_to_project
 
@@ -58,34 +59,28 @@ def _excerpt_from_content(content: str, *, max_lines: int = 30) -> str:
     return "".join(lines[:max_lines]) + f"\n... ({len(lines) - max_lines} more lines)"
 
 
-def _scan_file(
-    col: _AbstractionsCollector,
-    filepath: str,
-    content: str,
+def _record_util_file(
+    col: _AbstractionsCollector, rpath: str, loc: int, content: str
 ) -> None:
-    """Scan a single file and accumulate results into *col*."""
-    rpath = rel_to_project(filepath)
-    loc = len(content.splitlines())
     basename = Path(rpath).stem.lower()
     if basename in {"utils", "helpers", "util", "helper", "common", "misc"}:
         col.util_files.append(
             {"file": rpath, "loc": loc, "excerpt": _excerpt_from_content(content)}
         )
 
-    signatures = _DEF_SIGNATURE_RE.findall(content)
-    col.total_function_signatures += len(signatures)
 
-    ts_wrappers = [
-        (wrapper, target)
-        for wrapper, target in _TS_PASSTHROUGH_RE.findall(content)
-        if wrapper != target
-    ]
-
+def _record_interface_declarations(
+    col: _AbstractionsCollector, content: str, rpath: str
+) -> None:
     for match in _INTERFACE_RE.finditer(content):
         iface = match.group(1) or match.group(2)
         if iface:
             col.interface_declarations[iface].add(rpath)
 
+
+def _record_implementation_edges(
+    col: _AbstractionsCollector, content: str, rpath: str
+) -> None:
     for match in _IMPLEMENTS_RE.finditer(content):
         for iface in _extract_type_names(match.group(1)):
             col.implementations[iface].add(rpath)
@@ -94,6 +89,10 @@ def _scan_file(
         for iface in _extract_type_names(blob):
             col.implementations[iface].add(rpath)
 
+
+def _record_chain_hotspot(
+    col: _AbstractionsCollector, content: str, rpath: str
+) -> None:
     chain_matches = _CHAIN_RE.findall(content)
     max_chain_depth = max((token.count(".") for token in chain_matches), default=0)
     if max_chain_depth >= 3 or len(chain_matches) >= 6:
@@ -105,6 +104,13 @@ def _scan_file(
             }
         )
 
+
+def _record_wide_param_bags(
+    col: _AbstractionsCollector,
+    content: str,
+    rpath: str,
+    signatures: list[str],
+) -> None:
     wide_functions = sum(
         1 for params_blob in signatures if _count_signature_params(params_blob) >= 7
     )
@@ -118,22 +124,56 @@ def _scan_file(
             }
         )
 
+
+def _ts_passthrough_pairs(content: str) -> list[tuple[str, str]]:
+    return [
+        (wrapper, target)
+        for wrapper, target in _TS_PASSTHROUGH_RE.findall(content)
+        if wrapper != target
+    ]
+
+
+def _collect_python_structures(
+    col: _AbstractionsCollector,
+    filepath: str,
+    content: str,
+    rpath: str,
+    loc: int,
+) -> list[tuple[str, str]]:
     try:
         tree = ast.parse(content)
     except SyntaxError:
-        tree = None
+        return []
+    py_wrappers = _find_python_passthrough_wrappers(tree)
+    for entry in _find_delegation_heavy_classes(tree):
+        col.delegation_classes.append({"file": rpath, **entry})
+    facade_result = _find_facade_modules(tree, loc=loc)
+    if facade_result is not None:
+        col.facade_modules.append({"file": rpath, **facade_result})
+    _collect_typed_dict_defs(tree, col.typed_dict_defs)
+    _collect_tree_derivations(col, filepath, rpath, tree)
+    return py_wrappers
 
-    if tree is not None:
-        py_wrappers = _find_python_passthrough_wrappers(tree)
-        for entry in _find_delegation_heavy_classes(tree):
-            col.delegation_classes.append({"file": rpath, **entry})
-        facade_result = _find_facade_modules(tree, loc=loc)
-        if facade_result is not None:
-            col.facade_modules.append({"file": rpath, **facade_result})
-        _collect_typed_dict_defs(tree, col.typed_dict_defs)
-        _collect_tree_derivations(col, filepath, rpath, tree)
-    else:
-        py_wrappers = []
+
+def _scan_file(
+    col: _AbstractionsCollector,
+    filepath: str,
+    content: str,
+) -> None:
+    """Scan a single file and accumulate results into *col*."""
+    rpath = rel_to_project(filepath)
+    loc = len(content.splitlines())
+    _record_util_file(col, rpath, loc, content)
+
+    signatures = _DEF_SIGNATURE_RE.findall(content)
+    col.total_function_signatures += len(signatures)
+
+    ts_wrappers = _ts_passthrough_pairs(content)
+    _record_interface_declarations(col, content, rpath)
+    _record_implementation_edges(col, content, rpath)
+    _record_chain_hotspot(col, content, rpath)
+    _record_wide_param_bags(col, content, rpath, signatures)
+    py_wrappers = _collect_python_structures(col, filepath, content, rpath, loc)
 
     wrapper_pairs = py_wrappers + ts_wrappers
     if wrapper_pairs:
@@ -205,6 +245,66 @@ def _sort_and_trim(col: _AbstractionsCollector, derived: dict) -> None:
     col.facade_modules = col.facade_modules[:20]
 
 
+def _valid_wrapper_entry(entry: object) -> tuple[dict, int] | None:
+    if not isinstance(entry, dict):
+        return None
+    count = entry.get("count")
+    if (
+        not isinstance(entry.get("file"), str)
+        or not isinstance(count, int)
+        or isinstance(count, bool)
+    ):
+        return None
+    return entry, count
+
+
+def _positive_int(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def _valid_ratio_entries(entries: Any, ratio_key: str) -> list[dict]:
+    valid: list[dict] = []
+    for entry in entries or []:
+        if (
+            isinstance(entry, dict)
+            and isinstance(entry.get("file"), str)
+            and isinstance(entry.get(ratio_key), (int, float))
+        ):
+            valid.append(entry)
+    return valid
+
+
+def _entry_name_file(entry: object) -> tuple[str, str] | None:
+    if not isinstance(entry, dict):
+        return None
+    name, file = entry.get("name"), entry.get("file")
+    if isinstance(name, str) and isinstance(file, str) and name and file:
+        return name, file
+    return None
+
+
+def _name_file_pairs(entries: Any) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    for entry in entries or []:
+        pair = _entry_name_file(entry)
+        if pair is not None:
+            pairs.append(pair)
+    return pairs
+
+
+def _dict_entries(value: object) -> list[dict] | None:
+    if not isinstance(value, list):
+        return None
+    return [entry for entry in value if isinstance(entry, dict)]
+
+
+def _add_trait_files(target: dict[str, set[str]], entries: Any) -> None:
+    for name, file in _name_file_pairs(entries):
+        target[name].add(file)
+
+
 def _merge_hook_signals(col: _AbstractionsCollector, signals: dict) -> None:
     """Merge additive language-hook signals into the scan collector.
 
@@ -213,47 +313,26 @@ def _merge_hook_signals(col: _AbstractionsCollector, signals: dict) -> None:
     collectors authoritative for languages without a hook.
     """
     for entry in signals.get("wrappers_by_file") or []:
-        if not isinstance(entry, dict):
+        validated = _valid_wrapper_entry(entry)
+        if validated is None:
             continue
-        count = entry.get("count")
-        if (
-            not isinstance(entry.get("file"), str)
-            or not isinstance(count, int)
-            or isinstance(count, bool)
-        ):
-            continue
-        col.wrappers_by_file.append(entry)
+        wrapper_entry, count = validated
+        col.wrappers_by_file.append(wrapper_entry)
         col.total_wrappers += count
-    fn_total = signals.get("function_signatures")
-    if isinstance(fn_total, int) and not isinstance(fn_total, bool) and fn_total > 0:
+    fn_total = _positive_int(signals.get("function_signatures"))
+    if fn_total is not None:
         col.total_function_signatures += fn_total
-    for entry in signals.get("delegation_classes") or []:
-        if (
-            isinstance(entry, dict)
-            and isinstance(entry.get("file"), str)
-            and isinstance(entry.get("delegation_ratio"), (int, float))
-        ):
-            col.delegation_classes.append(entry)
-    for entry in signals.get("facade_modules") or []:
-        if (
-            isinstance(entry, dict)
-            and isinstance(entry.get("file"), str)
-            and isinstance(entry.get("re_export_ratio"), (int, float))
-        ):
-            col.facade_modules.append(entry)
-    for entry in signals.get("trait_declarations") or []:
-        if isinstance(entry, dict):
-            name, file = entry.get("name"), entry.get("file")
-            if isinstance(name, str) and isinstance(file, str) and name and file:
-                col.interface_declarations[name].add(file)
-    for entry in signals.get("trait_implementations") or []:
-        if isinstance(entry, dict):
-            name, file = entry.get("name"), entry.get("file")
-            if isinstance(name, str) and isinstance(file, str) and name and file:
-                col.implementations[name].add(file)
-    shapes = signals.get("type_shapes")
-    if isinstance(shapes, list):
-        col.type_shape_clusters = [entry for entry in shapes if isinstance(entry, dict)]
+    col.delegation_classes.extend(
+        _valid_ratio_entries(signals.get("delegation_classes"), "delegation_ratio")
+    )
+    col.facade_modules.extend(
+        _valid_ratio_entries(signals.get("facade_modules"), "re_export_ratio")
+    )
+    _add_trait_files(col.interface_declarations, signals.get("trait_declarations"))
+    _add_trait_files(col.implementations, signals.get("trait_implementations"))
+    shapes = _dict_entries(signals.get("type_shapes"))
+    if shapes is not None:
+        col.type_shape_clusters = shapes
 
 
 def _abstractions_context(file_contents: dict[str, str], hook=None) -> dict:

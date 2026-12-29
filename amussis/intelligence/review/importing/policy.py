@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import re
 from copy import copy
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal, TypeGuard
+from typing import Any, Literal
 
 from amussis.base.attestation import validate_substantive_attestation
-from amussis.base.discovery import backup_rotation
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel, AssessmentProvenanceModel,
 )
@@ -20,8 +18,12 @@ from amussis.intelligence.review.importing.contracts_types import (
     NormalizedReviewImportPayload,
     ReviewImportPayload,
 )
-from amussis.intelligence.review.importing.packet_read import (
-    read_sha256_matched_bytes,
+from amussis.intelligence.review.importing.policy_helpers import (
+    _is_sha256_hex,
+    _resolve_packet_identity,
+    _resolve_packet_path,
+    _untrusted_provenance,
+    packet_hmac_hex,
 )
 from amussis.intelligence.review.importing.retrospective import (
     _retrospective_contamination_errors,
@@ -32,9 +34,6 @@ from amussis.intelligence.review.packet.policy import (
 )
 from amussis.intelligence.review.runtime.paths import (
     legacy_blind_packet_path,
-    review_packet_dir,
-    review_packet_read_limit,
-    runtime_project_root,
 )
 
 ASSESSMENT_POLICY_KEY: Literal["_assessment_policy"] = "_assessment_policy"
@@ -55,73 +54,50 @@ ASSESSMENT_MODE_LABELS = {
 }
 
 
-def _is_sha256_hex(raw: object) -> TypeGuard[str]:
-    return (
-        isinstance(raw, str)
-        and len(raw) == 64
-        and all(ch in "0123456789abcdefABCDEF" for ch in raw)
-    )
+def _provenance_identity_reason(
+    provenance: dict[str, Any],
+) -> tuple[str, str | None]:
+    if not provenance:
+        return "", "missing provenance metadata"
+    kind = str(provenance.get("kind", "")).strip()
+    if kind != BLIND_PROVENANCE_KIND:
+        return "", f"unsupported provenance kind: {kind or '<missing>'}"
+    if provenance.get("blind") is not True:
+        return "", "provenance is not marked blind=true"
+    runner = str(provenance.get("runner", "")).strip().lower()
+    if not _RUNNER_TOKEN_RE.fullmatch(runner):
+        return runner, f"unsupported runner in provenance: {runner or '<missing>'}"
+    return runner, None
 
 
-def packet_hmac_hex(data: bytes, key: bytes) -> str:
-    """Return the HMAC-SHA256 of *data* under *key*, as lowercase hex."""
-    return hmac.new(key, data, hashlib.sha256).hexdigest()
+def _packet_path_hint(
+    provenance: dict[str, Any],
+) -> tuple[Path | None, str | None]:
+    raw_packet_path = provenance.get("packet_path")
+    if not isinstance(raw_packet_path, str) or not raw_packet_path.strip():
+        return None, None
+    packet_path = _resolve_packet_path(raw_packet_path)
+    if packet_path is None:
+        return None, "blind packet path outside the review packet directory"
+    return packet_path, None
 
 
-def _read_packet_bytes(path: Path) -> bytes | None:
-    """Read a provenance-named packet under the retained-dir and size caps."""
-    try:
-        resolved = path.resolve()
-        legacy = legacy_blind_packet_path().resolve()
-        packet_dir = review_packet_dir().resolve()
-        if resolved != legacy and not resolved.is_relative_to(packet_dir):
-            return None
-        if not resolved.is_file():
-            return None
-        return backup_rotation.read_document_bytes(
-            resolved, max_bytes=review_packet_read_limit()
+def _verify_packet_hmac(
+    provenance: dict[str, Any], packet_bytes: bytes
+) -> str | None:
+    packet_hmac = provenance.get("packet_hmac")
+    if not _is_sha256_hex(packet_hmac):
+        return "missing or invalid packet_hmac in provenance"
+    key = review_anchor_key()
+    if key is None:
+        return (
+            "blind packet HMAC key missing: run `amussis review --init-key` or set "
+            f"{REVIEW_ANCHOR_ENV} to at least 32 characters"
         )
-    except (OSError, RuntimeError, ValueError):
-        return None
-
-
-def _resolve_packet_path(raw_path: object) -> Path | None:
-    """Resolve a caller-supplied packet path inside the retained dir.
-
-    Packet identity is the SHA-256 content address everywhere.
-    A supplied path is accepted only as a *hint* confined to
-    ``review_packet_dir`` (or the legacy unstamped path); the bytes are
-    then matched by content (see ``_assessment_provenance_status``), so
-    two identity systems can no longer disagree about which packet a
-    submission used.
-    """
-    if not isinstance(raw_path, str):
-        return None
-    text = raw_path.strip()
-    if not text:
-        return None
-    try:
-        path = Path(text).expanduser()
-        resolved_path = path if path.is_absolute() else runtime_project_root() / path
-        resolved = resolved_path.resolve()
-        if resolved == legacy_blind_packet_path().resolve():
-            return resolved
-        if resolved.is_relative_to(review_packet_dir().resolve()):
-            return resolved
-    except (OSError, RuntimeError, ValueError):
-        return None
+    expected_hmac = packet_hmac_hex(packet_bytes, key)
+    if not hmac.compare_digest(expected_hmac, packet_hmac.lower()):
+        return "blind packet HMAC mismatch"
     return None
-
-
-def _read_sha_matched_packet_bytes(supplied_sha: str) -> bytes | None:
-    """Return retained blind-packet bytes whose SHA-256 is *supplied_sha*.
-
-    Content-addressed join: the stamped filename is only a
-    hint; identity is the bytes themselves. Delegates to the one shared
-    implementation (``packet_read.read_sha256_matched_bytes``) so provenance
-    and coverage can never disagree on which packet a SHA names.
-    """
-    return read_sha256_matched_bytes(review_packet_dir(), supplied_sha)
 
 
 def _assessment_provenance_status(
@@ -131,113 +107,30 @@ def _assessment_provenance_status(
 ) -> AssessmentProvenanceModel:
     """Evaluate whether assessments come from a trusted blind batch artifact."""
     provenance = issues_data["provenance"]
-    if not provenance:
-        return AssessmentProvenanceModel(
-            trusted=False,
-            reason="missing provenance metadata",
-            import_file=import_file,
-        )
-
-    kind = str(provenance.get("kind", "")).strip()
-    if kind != BLIND_PROVENANCE_KIND:
-        return AssessmentProvenanceModel(
-            trusted=False,
-            reason=f"unsupported provenance kind: {kind or '<missing>'}",
-            import_file=import_file,
-        )
-
-    if provenance.get("blind") is not True:
-        return AssessmentProvenanceModel(
-            trusted=False,
-            reason="provenance is not marked blind=true",
-            import_file=import_file,
-        )
-
-    runner = str(provenance.get("runner", "")).strip().lower()
-    if not _RUNNER_TOKEN_RE.fullmatch(runner):
-        return AssessmentProvenanceModel(
-            trusted=False,
-            reason=f"unsupported runner in provenance: {runner or '<missing>'}",
-            import_file=import_file,
-        )
-
+    runner, reason = _provenance_identity_reason(provenance)
+    if reason is not None:
+        return _untrusted_provenance(reason, import_file)
     packet_hash = provenance.get("packet_sha256")
     if not _is_sha256_hex(packet_hash):
-        return AssessmentProvenanceModel(
-            trusted=False,
-            reason="missing or invalid packet_sha256 in provenance",
-            import_file=import_file,
+        return _untrusted_provenance(
+            "missing or invalid packet_sha256 in provenance", import_file
         )
     packet_hash = packet_hash.lower()
-
-    raw_packet_path = provenance.get("packet_path")
-    packet_path: Path | None = None
-    if isinstance(raw_packet_path, str) and raw_packet_path.strip():
-        packet_path = _resolve_packet_path(raw_packet_path)
-        if packet_path is None:
-            return AssessmentProvenanceModel(
-                trusted=False,
-                reason="blind packet path outside the review packet directory",
-                import_file=import_file,
-            )
-
-    # Identity is the SHA content address. Resolve bytes by
-    # content match against the retained packets (the coverage join's
-    # rule); a path hint, when given, must name those same bytes.
-    packet_bytes = _read_sha_matched_packet_bytes(str(packet_hash))
-    if packet_bytes is None and packet_path is not None:
-        packet_bytes = _read_packet_bytes(packet_path)
-    if packet_bytes is None:
-        return AssessmentProvenanceModel(
-            trusted=False,
-            reason=(
-                "blind packet not found or unreadable: no retained packet "
-                f"matches packet_sha256 {str(packet_hash)[:12]}..."
-            ),
-            import_file=import_file,
-        )
-    observed_hash = hashlib.sha256(packet_bytes).hexdigest()
-    if observed_hash != packet_hash:
-        return AssessmentProvenanceModel(
-            trusted=False,
-            reason=(
-                "blind packet hash mismatch "
-                f"(expected {packet_hash[:12]}..., got {observed_hash[:12]}...)"
-            ),
-            import_file=import_file,
-        )
-    _matched_path = packet_path if packet_path is not None else legacy_blind_packet_path()
-
-    packet_hmac = provenance.get("packet_hmac")
-    if not _is_sha256_hex(packet_hmac):
-        return AssessmentProvenanceModel(
-            trusted=False,
-            reason="missing or invalid packet_hmac in provenance",
-            import_file=import_file,
-        )
-    key = review_anchor_key()
-    if key is None:
-        return AssessmentProvenanceModel(
-            trusted=False,
-            reason=(
-                "blind packet HMAC key missing: run `amussis review --init-key` or set "
-                f"{REVIEW_ANCHOR_ENV} to at least 32 characters"
-            ),
-            import_file=import_file,
-        )
-    expected_hmac = packet_hmac_hex(packet_bytes, key)
-    if not hmac.compare_digest(expected_hmac, packet_hmac.lower()):
-        return AssessmentProvenanceModel(
-            trusted=False,
-            reason="blind packet HMAC mismatch",
-            import_file=import_file,
-        )
-
+    packet_path, path_reason = _packet_path_hint(provenance)
+    if path_reason is not None:
+        return _untrusted_provenance(path_reason, import_file)
+    packet_bytes, bytes_reason = _resolve_packet_identity(packet_hash, packet_path)
+    if bytes_reason is not None:
+        return _untrusted_provenance(bytes_reason, import_file)
+    matched_path = packet_path if packet_path is not None else legacy_blind_packet_path()
+    hmac_reason = _verify_packet_hmac(provenance, packet_bytes)
+    if hmac_reason is not None:
+        return _untrusted_provenance(hmac_reason, import_file)
     return AssessmentProvenanceModel(
         trusted=True,
         reason="trusted blind subagent provenance",
         runner=runner,
-        packet_path=str(_matched_path),
+        packet_path=str(matched_path),
         packet_sha256=packet_hash,
         import_file=import_file,
     )
@@ -295,23 +188,59 @@ def _session_baseline_drift_errors(
     ]
 
 
-def apply_assessment_import_policy(
-    issues_data: NormalizedReviewImportPayload,
+def _attest_flag_error(
     *,
-    import_file: str,
     attested_external: bool,
     attested_attest: str | None,
     manual_override: bool,
     manual_attest: str | None,
-    trusted_assessment_source: bool,
-    trusted_assessment_label: str | None,
-    operator_attested: bool = False,
-    operator_attest: str | None = None,
-    drift_state: object = None,
-    drift_packet: object = None,
-    drift_project_root: Path | None = None,
+    operator_attested: bool,
+    operator_attest: str | None,
+) -> str | None:
+    if attested_external and validate_attested_external_attestation(attested_attest) is None:
+        return "--attested-external requires a non-empty --attest"
+    if operator_attested and validate_attested_external_attestation(operator_attest) is None:
+        return "--operator-attested requires a non-empty --attest"
+    if manual_override and validate_substantive_attestation(manual_attest) is None:
+        return "--manual-override requires --attest"
+    return None
+
+
+def _attested_external_outcome(
+    issues_data: NormalizedReviewImportPayload,
+    *,
+    policy: AssessmentImportPolicyModel,
+    provenance_status: AssessmentProvenanceModel,
+    attested_attest: str | None,
+    drift_state: object,
+    drift_packet: object,
+    drift_project_root: Path | None,
 ) -> tuple[NormalizedReviewImportPayload | None, list[str]]:
-    """Apply trust gating for assessment imports (issues import always allowed)."""
+    drift_errors = _session_baseline_drift_errors(
+        issues_data,
+        drift_state=drift_state,
+        drift_packet=drift_packet,
+        drift_project_root=drift_project_root,
+    )
+    if drift_errors:
+        return None, drift_errors
+    contamination_errors = _retrospective_contamination_errors(
+        issues_data, drift_packet=drift_packet
+    )
+    if contamination_errors:
+        return None, contamination_errors
+    return _apply_attested_external_policy(
+        issues_data,
+        policy=policy,
+        provenance_status=provenance_status,
+        attested_attest=attested_attest,
+    )
+
+
+def _import_policy_state(
+    issues_data: NormalizedReviewImportPayload,
+    import_file: str,
+) -> tuple[bool, AssessmentImportPolicyModel, AssessmentProvenanceModel]:
     assessments = issues_data["assessments"]
     has_assessments = bool(assessments)
     assessment_count = len(assessments) if has_assessments else 0
@@ -326,21 +255,26 @@ def apply_assessment_import_policy(
         reason="",
         provenance=provenance_status,
     )
+    return has_assessments, policy, provenance_status
 
-    # Validate an explicitly chosen score-import mode before anything can
-    # short-circuit: on an assessment-free payload the no-assessments return
-    # below would otherwise let a missing or junk --attest sail through as
-    # issues-only, degrading the flag the operator set into decoration.
-    if attested_external and validate_attested_external_attestation(attested_attest) is None:
-        return None, ["--attested-external requires a non-empty --attest"]
-    if operator_attested and validate_attested_external_attestation(operator_attest) is None:
-        return None, ["--operator-attested requires a non-empty --attest"]
-    if manual_override and validate_substantive_attestation(manual_attest) is None:
-        return None, ["--manual-override requires --attest"]
 
-    if not has_assessments:
-        return _attach_assessment_policy(issues_data, policy), []
-
+def _apply_selected_import_policy(
+    issues_data: NormalizedReviewImportPayload,
+    *,
+    policy: AssessmentImportPolicyModel,
+    provenance_status: AssessmentProvenanceModel,
+    trusted_assessment_source: bool,
+    trusted_assessment_label: str | None,
+    attested_external: bool,
+    attested_attest: str | None,
+    operator_attested: bool,
+    operator_attest: str | None,
+    manual_override: bool,
+    manual_attest: str | None,
+    drift_state: object,
+    drift_packet: object,
+    drift_project_root: Path | None,
+) -> tuple[NormalizedReviewImportPayload | None, list[str]]:
     if trusted_assessment_source:
         trusted_policy = replace(
             policy,
@@ -351,24 +285,14 @@ def apply_assessment_import_policy(
         return _attach_assessment_policy(issues_data, trusted_policy), []
 
     if attested_external:
-        drift_errors = _session_baseline_drift_errors(
-            issues_data,
-            drift_state=drift_state,
-            drift_packet=drift_packet,
-            drift_project_root=drift_project_root,
-        )
-        if drift_errors:
-            return None, drift_errors
-        contamination_errors = _retrospective_contamination_errors(
-            issues_data, drift_packet=drift_packet
-        )
-        if contamination_errors:
-            return None, contamination_errors
-        return _apply_attested_external_policy(
+        return _attested_external_outcome(
             issues_data,
             policy=policy,
             provenance_status=provenance_status,
             attested_attest=attested_attest,
+            drift_state=drift_state,
+            drift_packet=drift_packet,
+            drift_project_root=drift_project_root,
         )
 
     if operator_attested:
@@ -390,6 +314,63 @@ def apply_assessment_import_policy(
         issues_data,
         policy=policy,
         provenance_status=provenance_status,
+    )
+
+
+def apply_assessment_import_policy(
+    issues_data: NormalizedReviewImportPayload,
+    *,
+    import_file: str,
+    attested_external: bool,
+    attested_attest: str | None,
+    manual_override: bool,
+    manual_attest: str | None,
+    trusted_assessment_source: bool,
+    trusted_assessment_label: str | None,
+    operator_attested: bool = False,
+    operator_attest: str | None = None,
+    drift_state: object = None,
+    drift_packet: object = None,
+    drift_project_root: Path | None = None,
+) -> tuple[NormalizedReviewImportPayload | None, list[str]]:
+    """Apply trust gating for assessment imports (issues import always allowed)."""
+    has_assessments, policy, provenance_status = _import_policy_state(
+        issues_data, import_file
+    )
+
+    # Validate an explicitly chosen score-import mode before anything can
+    # short-circuit: on an assessment-free payload the no-assessments return
+    # below would otherwise let a missing or junk --attest sail through as
+    # issues-only, degrading the flag the operator set into decoration.
+    flag_error = _attest_flag_error(
+        attested_external=attested_external,
+        attested_attest=attested_attest,
+        manual_override=manual_override,
+        manual_attest=manual_attest,
+        operator_attested=operator_attested,
+        operator_attest=operator_attest,
+    )
+    if flag_error is not None:
+        return None, [flag_error]
+
+    if not has_assessments:
+        return _attach_assessment_policy(issues_data, policy), []
+
+    return _apply_selected_import_policy(
+        issues_data,
+        policy=policy,
+        provenance_status=provenance_status,
+        trusted_assessment_source=trusted_assessment_source,
+        trusted_assessment_label=trusted_assessment_label,
+        attested_external=attested_external,
+        attested_attest=attested_attest,
+        operator_attested=operator_attested,
+        operator_attest=operator_attest,
+        manual_override=manual_override,
+        manual_attest=manual_attest,
+        drift_state=drift_state,
+        drift_packet=drift_packet,
+        drift_project_root=drift_project_root,
     )
 
 

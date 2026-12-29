@@ -8,7 +8,7 @@ impact-ranked narrative action whose order is unrelated to the queue.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from amussis.engine.state_api import is_assessment_request
 from amussis.engine.work_queue import build_execution_queue
@@ -25,6 +25,29 @@ if TYPE_CHECKING:
     from amussis.state_io import StateModel
 
 
+def _queue_items(state: StateModel, plan: dict[str, Any]) -> list[WorkQueueItem]:
+    result = build_execution_queue(
+        state,
+        options=QueueBuildOptions(
+            status="open",
+            count=None,
+            plan=plan,
+            include_skipped=False,
+        ),
+    )
+    return list(result.get("items") or [])
+
+
+def _apply_cluster_view(
+    items: list[WorkQueueItem], plan: dict[str, Any], active_cluster: object
+) -> list[WorkQueueItem]:
+    if isinstance(active_cluster, str) and active_cluster:
+        if cluster_exists(plan, active_cluster):
+            return filter_cluster_focus(items, plan, active_cluster)
+        return items
+    return collapse_clusters(items, plan)
+
+
 def served_queue_head(
     state: StateModel,
     plan: PlanModel | None,
@@ -39,24 +62,10 @@ def served_queue_head(
     """
     if not isinstance(plan, dict) or not plan:
         return None
-    result = build_execution_queue(
-        state,
-        options=QueueBuildOptions(
-            status="open",
-            count=None,
-            plan=cast(dict[str, Any], plan),
-            include_skipped=False,
-        ),
-    )
-    items = list(result.get("items") or [])
+    items = _queue_items(state, plan)
     if not items:
         return None
-    active_cluster = plan.get("active_cluster")
-    if isinstance(active_cluster, str) and active_cluster:
-        if cluster_exists(plan, active_cluster):
-            items = filter_cluster_focus(items, plan, active_cluster)
-    else:
-        items = collapse_clusters(items, plan)
+    items = _apply_cluster_view(items, plan, plan.get("active_cluster"))
     return items[0] if items else None
 
 

@@ -87,6 +87,34 @@ def _contained_single_path(
     return identity[1], None
 
 
+def _related_files_input(issue: dict[str, Any]) -> object:
+    raw_related = issue.get("related_files")
+    if isinstance(raw_related, str) and raw_related.strip():
+        return [raw_related.strip()]
+    return raw_related
+
+
+def _contained_related_files(
+    raw_related: list,
+    *,
+    label: str,
+    root: Path,
+    errors: list[str],
+) -> list[str] | None:
+    contained_files: list[str] = []
+    seen_files: set[str] = set()
+    for index, raw_file in enumerate(raw_related):
+        normalized_file, reason = _normalize_file_entry(raw_file, project_root=root)
+        if normalized_file is None:
+            errors.append(f"{label}.related_files[{index}]: {reason}: {raw_file!r}")
+            continue
+        if normalized_file in seen_files:
+            continue
+        seen_files.add(normalized_file)
+        contained_files.append(normalized_file)
+    return contained_files or None
+
+
 def _validate_related_files(
     issue: dict[str, Any],
     *,
@@ -94,23 +122,11 @@ def _validate_related_files(
     root: Path | None,
     errors: list[str],
 ) -> list[str] | None:
-    related_files: list[str] | None
-    raw_related = issue.get("related_files")
-    if isinstance(raw_related, str) and raw_related.strip():
-        raw_related = [raw_related.strip()]
+    raw_related = _related_files_input(issue)
     if root is not None and isinstance(raw_related, list):
-        contained_files: list[str] = []
-        seen_files: set[str] = set()
-        for index, raw_file in enumerate(raw_related):
-            normalized_file, reason = _normalize_file_entry(raw_file, project_root=root)
-            if normalized_file is None:
-                errors.append(f"{label}.related_files[{index}]: {reason}: {raw_file!r}")
-                continue
-            if normalized_file in seen_files:
-                continue
-            seen_files.add(normalized_file)
-            contained_files.append(normalized_file)
-        related_files = contained_files or None
+        related_files = _contained_related_files(
+            raw_related, label=label, root=root, errors=errors
+        )
     else:
         related_files = _normalized_non_empty_text_list(issue.get("related_files"))
     if related_files is None:

@@ -74,44 +74,36 @@ def _validate_lang_config(lang_cfg: object) -> None:
         raise TypeError("lang config missing 'migration_pattern_pairs'")
 
 
-def _gather_migration_signals(
+def _scan_file_signals(
     file_contents: dict[str, str],
-    lang_cfg: MigrationLangConfig,
-    *,
+    mixed_exts: set[str],
     rel_fn: Callable[[str], str],
-) -> dict[str, object]:
+) -> tuple[dict[str, int], list[dict], dict[str, set[str]]]:
     deprecated_files: dict[str, int] = {}
     migration_todos: list[dict] = []
     stems_by_ext: dict[str, set[str]] = {}
-
-    mixed_exts = set(lang_cfg.migration_mixed_extensions or set())
-
     for filepath, content in file_contents.items():
         rpath = rel_fn(filepath)
-
         dep_count = len(DEPRECATION_MARKER_RE.findall(content))
         if dep_count > 0:
             deprecated_files[rpath] = dep_count
-
         for match in MIGRATION_TODO_RE.finditer(content):
             migration_todos.append({"file": rpath, "text": match.group(0)[:120]})
-
         path = Path(rpath)
-        stem = path.stem
-        ext = path.suffix
-        if ext in mixed_exts:
-            stems_by_ext.setdefault(stem, set()).add(ext)
+        if path.suffix in mixed_exts:
+            stems_by_ext.setdefault(path.stem, set()).add(path.suffix)
+    return deprecated_files, migration_todos, stems_by_ext
 
-    pairs = list(lang_cfg.migration_pattern_pairs or [])
 
+def _pattern_pair_results(
+    file_contents: dict[str, str],
+    pairs: list[tuple[str, re.Pattern[str], re.Pattern[str]]],
+) -> list[dict]:
     pattern_results: list[dict] = []
+    contents = file_contents.values()
     for name, old_re, new_re in pairs:
-        old_count = sum(
-            1 for content in file_contents.values() if old_re.search(content)
-        )
-        new_count = sum(
-            1 for content in file_contents.values() if new_re.search(content)
-        )
+        old_count = sum(1 for content in contents if old_re.search(content))
+        new_count = sum(1 for content in contents if new_re.search(content))
         if old_count > 0 and new_count > 0:
             pattern_results.append(
                 {
@@ -120,7 +112,21 @@ def _gather_migration_signals(
                     "new_count": new_count,
                 }
             )
+    return pattern_results
 
+
+def _gather_migration_signals(
+    file_contents: dict[str, str],
+    lang_cfg: MigrationLangConfig,
+    *,
+    rel_fn: Callable[[str], str],
+) -> dict[str, object]:
+    mixed_exts = set(lang_cfg.migration_mixed_extensions or set())
+    deprecated_files, migration_todos, stems_by_ext = _scan_file_signals(
+        file_contents, mixed_exts, rel_fn
+    )
+    pairs = list(lang_cfg.migration_pattern_pairs or [])
+    pattern_results = _pattern_pair_results(file_contents, pairs)
     mixed_stems = sorted(stem for stem, exts in stems_by_ext.items() if len(exts) >= 2)
 
     result: dict[str, object] = {}

@@ -28,15 +28,9 @@ cold path, and an eager ``__init__`` cost ~259 ms there.
 from __future__ import annotations
 
 from importlib import import_module
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from amussis.engine.contracts.issues import utc_now
-from amussis.engine.contracts.state_types import StateModel
-from amussis.intelligence.review.importing.contracts_types import ReviewImportPayload
-
 if TYPE_CHECKING:
-    from amussis.state_io import ScanDiff
     from amussis.intelligence.integrity import (
         is_holistic_subjective_issue,
         is_subjective_review_open,
@@ -59,6 +53,8 @@ if TYPE_CHECKING:
         get_lang_guidance,
     )
     from amussis.intelligence.review.dimensions.selection import resolve_dimensions
+    from amussis.intelligence.review.importing.holistic import import_holistic_issues
+    from amussis.intelligence.review.importing.per_file import import_review_issues
     from amussis.intelligence.review.personas import PERSONAS, Persona, assign_personas
     from amussis.intelligence.review.prepare import (
         HolisticReviewPrepareOptions,
@@ -89,6 +85,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "PERSONAS": ("amussis.intelligence.review.personas", "PERSONAS"),
     "Persona": ("amussis.intelligence.review.personas", "Persona"),
     "assign_personas": ("amussis.intelligence.review.personas", "assign_personas"),
+    "import_review_issues": (
+        "amussis.intelligence.review.importing.per_file",
+        "import_review_issues",
+    ),
+    "import_holistic_issues": (
+        "amussis.intelligence.review.importing.holistic",
+        "import_holistic_issues",
+    ),
     "is_subjective_review_open": ("amussis.intelligence.integrity", "is_subjective_review_open"),
     "is_holistic_subjective_issue": ("amussis.intelligence.integrity", "is_holistic_subjective_issue"),
     "subjective_review_open_breakdown": ("amussis.intelligence.integrity", "subjective_review_open_breakdown"),
@@ -115,60 +119,6 @@ def __getattr__(name: str) -> Any:
 
 def __dir__() -> list[str]:
     return sorted({*globals(), *_LAZY_EXPORTS})
-
-
-def import_review_issues(
-    issues_data: ReviewImportPayload,
-    state: StateModel,
-    lang_name: str,
-    *,
-    project_root: Path | str | None = None,
-    ignore: list[str] | None = None,
-    ignore_metadata: dict[str, Any] | None = None,
-    utc_now_fn=utc_now,
-) -> ScanDiff:
-    """Lazy wrapper to avoid import cycles during package initialization."""
-    from amussis.intelligence.review.importing.per_file import (
-        import_review_issues as _import_review_issues,
-    )
-
-    return _import_review_issues(
-        issues_data,
-        state,
-        lang_name,
-        project_root=project_root,
-        ignore=ignore,
-        ignore_metadata=ignore_metadata,
-        utc_now_fn=utc_now_fn,
-    )
-
-
-def import_holistic_issues(
-    issues_data: ReviewImportPayload,
-    state: StateModel,
-    lang_name: str,
-    *,
-    project_root: Path | str | None = None,
-    preserve_open_issue_ids: set[str] | None = None,
-    ignore: list[str] | None = None,
-    ignore_metadata: dict[str, Any] | None = None,
-    utc_now_fn=utc_now,
-) -> ScanDiff:
-    """Lazy wrapper to avoid import cycles during package initialization."""
-    from amussis.intelligence.review.importing.holistic import (
-        import_holistic_issues as _import_holistic_issues,
-    )
-
-    return _import_holistic_issues(
-        issues_data,
-        state,
-        lang_name,
-        project_root=project_root,
-        preserve_open_issue_ids=preserve_open_issue_ids,
-        ignore=ignore,
-        ignore_metadata=ignore_metadata,
-        utc_now_fn=utc_now_fn,
-    )
 
 
 __all__ = [

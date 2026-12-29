@@ -23,6 +23,29 @@ from amussis.engine.plan_ops import (
 )
 
 
+def _reference_dependency_metadata(cluster_data: dict) -> dict:
+    dependency_metadata = {}
+    if "depends_on_clusters" in cluster_data:
+        dependency_metadata["depends_on_clusters"] = list(
+            coerce_sequence(cluster_data.get("depends_on_clusters"))
+        )
+    for key in ("dependency_order", "priority", "execution_status"):
+        if cluster_data.get(key) is not None:
+            dependency_metadata[key] = cluster_data[key]
+    return dependency_metadata
+
+
+def _reference_plan_cluster(cluster_name: str, clusters: dict) -> dict:
+    cluster_data = coerce_mapping(clusters.get(cluster_name))
+    return {
+        "name": cluster_name,
+        "description": cluster_data.get("description"),
+        "total_items": len(cluster_issue_ids(cluster_data)),
+        "action_steps": coerce_sequence(cluster_data.get("action_steps")),
+        **_reference_dependency_metadata(cluster_data),
+    }
+
+
 def _reference_enrich(items: list[dict], plan: dict) -> None:
     """The pre-optimization implementation, kept as the equivalence oracle."""
     clusters: dict = coerce_mapping(plan.get("clusters"))
@@ -37,23 +60,9 @@ def _reference_enrich(items: list[dict], plan: dict) -> None:
         if note:
             item["plan_note"] = note
         if override.get("cluster"):
-            cluster_name = override["cluster"]
-            cluster_data = coerce_mapping(clusters.get(cluster_name))
-            dependency_metadata = {}
-            if "depends_on_clusters" in cluster_data:
-                dependency_metadata["depends_on_clusters"] = list(
-                    coerce_sequence(cluster_data.get("depends_on_clusters"))
-                )
-            for key in ("dependency_order", "priority", "execution_status"):
-                if cluster_data.get(key) is not None:
-                    dependency_metadata[key] = cluster_data[key]
-            item["plan_cluster"] = {
-                "name": cluster_name,
-                "description": cluster_data.get("description"),
-                "total_items": len(cluster_issue_ids(cluster_data)),
-                "action_steps": coerce_sequence(cluster_data.get("action_steps")),
-                **dependency_metadata,
-            }
+            item["plan_cluster"] = _reference_plan_cluster(
+                override["cluster"], clusters
+            )
 
 
 def _fixture(k: int) -> tuple[list[dict], dict]:

@@ -4,67 +4,10 @@ from __future__ import annotations
 
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
-def _state_with_unscored_dimensions(*dim_keys: str) -> dict:
-    dim_scores: dict = {}
-    assessments: dict = {}
-    for dim_key in dim_keys:
-        dim_scores[dim_key] = {
-            "score": 0,
-            "strict": 0,
-            "checks": 1,
-            "failing": 0,
-            "detectors": {
-                "subjective_assessment": {
-                    "dimension_key": dim_key,
-                    "placeholder": True,
-                }
-            },
-        }
-        assessments[dim_key] = {
-            "score": 0.0,
-            "source": "scan_reset_subjective",
-            "placeholder": True,
-        }
-    work_items: dict[str, dict] = {}
-    return {
-        "work_items": work_items,
-        "issues": work_items,
-        "scan_count": 1,
-        "dimension_scores": dim_scores,
-        "subjective_assessments": assessments,
-    }
-
-
-def _state_with_stale_dimensions(*dim_keys: str, score: float = 50.0) -> dict:
-    dim_scores: dict = {}
-    assessments: dict = {}
-    for dim_key in dim_keys:
-        dim_scores[dim_key] = {
-            "score": score,
-            "strict": score,
-            "checks": 1,
-            "failing": 0,
-            "detectors": {
-                "subjective_assessment": {
-                    "dimension_key": dim_key,
-                    "placeholder": False,
-                }
-            },
-        }
-        assessments[dim_key] = {
-            "score": score,
-            "needs_review_refresh": True,
-            "refresh_reason": "mechanical_issues_changed",
-            "stale_since": "2025-01-01T00:00:00+00:00",
-        }
-    work_items: dict[str, dict] = {}
-    return {
-        "work_items": work_items,
-        "issues": work_items,
-        "scan_count": 5,
-        "dimension_scores": dim_scores,
-        "subjective_assessments": assessments,
-    }
+from amussis.tests._state_fixtures import (
+    stale_subjective_state,
+    unscored_subjective_state,
+)
 
 
 def test_backlog_has_unique_ids_across_mixed_work_item_kinds() -> None:
@@ -135,7 +78,7 @@ def test_mixed_queue_execution_is_queue_backed() -> None:
     queued_review = "review::.::holistic::cross_module_architecture::cycle"
     unqueued_review = "review::.::holistic::cross_module_architecture::extra"
     queued_dimension = "subjective_review::.::design_coherence"
-    state = _state_with_unscored_dimensions("design_coherence")
+    state = unscored_subjective_state("design_coherence", work_items=True)
     _add_review_issue(state, queued_review, "cross_module_architecture")
     _add_review_issue(state, unqueued_review, "cross_module_architecture")
 
@@ -161,7 +104,7 @@ def test_assessment_phase_serves_only_owed_dimension_items() -> None:
     """Owed dimensions serve regardless of queue_order; completed ones do not."""
     queued_dimension = "subjective_review::.::design_coherence"
     other_dimension = "subjective_review::.::error_consistency"
-    state = _state_with_stale_dimensions("design_coherence", "error_consistency")
+    state = stale_subjective_state("design_coherence", "error_consistency")
 
     plan = empty_plan()
     plan["queue_order"] = [queued_dimension]

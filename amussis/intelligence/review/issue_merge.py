@@ -16,22 +16,27 @@ def normalize_word_set(text: str) -> set[str]:
     return {word for word in words if len(word) >= 3}
 
 
+def _merge_field_values(sources: tuple[object, object]) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for src in sources:
+        if not isinstance(src, list):
+            continue
+        for item in src:
+            value = str(item).strip()
+            if not value or value in seen:
+                continue
+            seen.add(value)
+            merged.append(value)
+    return merged
+
+
 def merge_list_fields(
     target: dict, source: dict, fields: Sequence[str]
 ) -> None:
     """Deduplicated merge of list *fields* from *source* into *target*."""
     for field in fields:
-        merged: list[str] = []
-        seen: set[str] = set()
-        for src in (target.get(field), source.get(field)):
-            if not isinstance(src, list):
-                continue
-            for item in src:
-                value = str(item).strip()
-                if not value or value in seen:
-                    continue
-                seen.add(value)
-                merged.append(value)
+        merged = _merge_field_values((target.get(field), source.get(field)))
         if merged:
             target[field] = merged
 

@@ -87,55 +87,93 @@ class _AbstractionsCollector:
     total_wrappers: int = 0
 
 
+def _record_ann_assign(summary: _FileDerivations, node: ast.AnnAssign) -> None:
+    if not isinstance(node.target, ast.Name):
+        return
+    ann_name = _annotation_name(node.annotation)
+    if ann_name is not None:
+        summary.typed_annotations.append((node.target.id, ann_name))
+
+
+def _record_annotated_args(
+    summary: _FileDerivations,
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> None:
+    for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+        if arg.annotation is None:
+            continue
+        ann_name = _annotation_name(arg.annotation)
+        if ann_name is not None:
+            summary.typed_annotations.append((arg.arg, ann_name))
+
+
+def _function_all_args(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> list[ast.arg]:
+    all_args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+    if node.args.vararg:
+        all_args.append(node.args.vararg)
+    if node.args.kwarg:
+        all_args.append(node.args.kwarg)
+    return all_args
+
+
+def _record_dict_any_annotations(
+    summary: _FileDerivations,
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> None:
+    for arg in _function_all_args(node):
+        if arg.annotation and _is_dict_str_any(arg.annotation):
+            summary.dict_any_annotations.append(
+                (node.name, arg.arg, arg.lineno, False)
+            )
+    if node.returns and _is_dict_str_any(node.returns):
+        summary.dict_any_annotations.append((node.name, "(return)", node.lineno, True))
+
+
+def _record_function_def(
+    summary: _FileDerivations,
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> None:
+    _record_annotated_args(summary, node)
+    _record_dict_any_annotations(summary, node)
+
+
+def _record_call(summary: _FileDerivations, node: ast.Call) -> None:
+    func = node.func
+    if not isinstance(func, ast.Attribute):
+        return
+    if func.attr not in _VIOLATION_METHODS or not isinstance(func.value, ast.Name):
+        return
+    summary.typed_calls.append(
+        (func.value.id, func.attr, _first_string_arg(node), node.lineno)
+    )
+
+
+def _record_compare(summary: _FileDerivations, node: ast.Compare) -> None:
+    if not all(isinstance(op, _EQUALITY_OPS) for op in node.ops):
+        return
+    values = tuple(
+        item.value
+        for item in (node.left, *node.comparators)
+        if isinstance(item, ast.Constant)
+    )
+    if values:
+        summary.enum_compares.append((values, node.lineno))
+
+
 def _reduce_tree(rpath: str, tree: ast.Module) -> _FileDerivations:
     """Reduce one parsed tree to the compact records later passes replay."""
     summary = _FileDerivations(rpath=rpath)
     for node in ast.walk(tree):
-        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            ann_name = _annotation_name(node.annotation)
-            if ann_name is not None:
-                summary.typed_annotations.append((node.target.id, ann_name))
+        if isinstance(node, ast.AnnAssign):
+            _record_ann_assign(summary, node)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
-                if arg.annotation is None:
-                    continue
-                ann_name = _annotation_name(arg.annotation)
-                if ann_name is not None:
-                    summary.typed_annotations.append((arg.arg, ann_name))
-            all_args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
-            if node.args.vararg:
-                all_args.append(node.args.vararg)
-            if node.args.kwarg:
-                all_args.append(node.args.kwarg)
-            for arg in all_args:
-                if arg.annotation and _is_dict_str_any(arg.annotation):
-                    summary.dict_any_annotations.append(
-                        (node.name, arg.arg, arg.lineno, False)
-                    )
-            if node.returns and _is_dict_str_any(node.returns):
-                summary.dict_any_annotations.append(
-                    (node.name, "(return)", node.lineno, True)
-                )
+            _record_function_def(summary, node)
         elif isinstance(node, ast.Call):
-            func = node.func
-            if (
-                isinstance(func, ast.Attribute)
-                and func.attr in _VIOLATION_METHODS
-                and isinstance(func.value, ast.Name)
-            ):
-                summary.typed_calls.append(
-                    (func.value.id, func.attr, _first_string_arg(node), node.lineno)
-                )
+            _record_call(summary, node)
         elif isinstance(node, ast.Compare):
-            if not all(isinstance(op, _EQUALITY_OPS) for op in node.ops):
-                continue
-            values = tuple(
-                item.value
-                for item in (node.left, *node.comparators)
-                if isinstance(item, ast.Constant)
-            )
-            if values:
-                summary.enum_compares.append((values, node.lineno))
+            _record_compare(summary, node)
     return summary
 
 
@@ -173,38 +211,70 @@ def _collect_tree_derivations(
     col.enum_defs.update(_collect_enum_defs({rpath: tree}))
 
 
+def _typed_vars(
+    summary: _FileDerivations, typed_dict_defs: set[str]
+) -> dict[str, str]:
+    typed_vars: dict[str, str] = {}
+    for var, ann_name in summary.typed_annotations:
+        if ann_name in typed_dict_defs:
+            typed_vars[var] = ann_name
+    return typed_vars
+
+
+def _group_typed_calls(
+    summary: _FileDerivations, typed_vars: dict[str, str]
+) -> dict[tuple[str, str, str | None], list[int]]:
+    groups: dict[tuple[str, str, str | None], list[int]] = {}
+    for var, method, field, lineno in summary.typed_calls:
+        td_name = typed_vars.get(var)
+        if td_name is None:
+            continue
+        groups.setdefault((td_name, method, field), []).append(lineno)
+    return groups
+
+
+def _typed_violation_entry(
+    summary: _FileDerivations,
+    key: tuple[str, str, str | None],
+    lines: list[int],
+) -> dict:
+    td_name, method, field = key
+    entry: dict[str, object] = {
+        "file": summary.rpath,
+        "typed_dict_name": td_name,
+        "violation_type": method,
+        "line": lines[0],
+        "count": len(lines),
+    }
+    if field is not None:
+        entry["field"] = field
+    return entry
+
+
+def _summary_typed_dict_violations(
+    summary: _FileDerivations, typed_dict_defs: set[str]
+) -> list[dict]:
+    typed_vars = _typed_vars(summary, typed_dict_defs)
+    if not typed_vars:
+        return []
+    groups = _group_typed_calls(summary, typed_vars)
+    return [
+        _typed_violation_entry(summary, key, lines)
+        for key, lines in groups.items()
+    ]
+
+
 def _typed_dict_usage_violations(col: _AbstractionsCollector) -> list[dict]:
     """Replay retained annotation/call records against the final TypedDict set."""
     if not col.typed_dict_defs:
         return []
 
+    typed_dict_names = set(col.typed_dict_defs)
     violations: list[dict] = []
     for summary in col.file_derivations.values():
-        typed_vars: dict[str, str] = {}
-        for var, ann_name in summary.typed_annotations:
-            if ann_name in col.typed_dict_defs:
-                typed_vars[var] = ann_name
-        if not typed_vars:
-            continue
-
-        groups: dict[tuple[str, str, str | None], list[int]] = {}
-        for var, method, field, lineno in summary.typed_calls:
-            td_name = typed_vars.get(var)
-            if td_name is None:
-                continue
-            groups.setdefault((td_name, method, field), []).append(lineno)
-
-        for (td_name, method, field), lines in groups.items():
-            entry: dict[str, object] = {
-                "file": summary.rpath,
-                "typed_dict_name": td_name,
-                "violation_type": method,
-                "line": lines[0],
-                "count": len(lines),
-            }
-            if field is not None:
-                entry["field"] = field
-            violations.append(entry)
+        violations.extend(
+            _summary_typed_dict_violations(summary, typed_dict_names)
+        )
     return violations
 
 
@@ -231,19 +301,61 @@ def _dict_any_annotations(
     return results
 
 
+def _enum_value_map(
+    enum_defs: dict[tuple[str, str], dict],
+) -> dict[object, list[tuple[str, str]]]:
+    value_to_enums: dict[object, list[tuple[str, str]]] = {}
+    for (_file, enum_name), info in enum_defs.items():
+        for member_name, value in info["members"].items():
+            if isinstance(value, str):
+                value_to_enums.setdefault(value, []).append((enum_name, member_name))
+            elif isinstance(value, int) and value not in _GENERIC_INT_VALUES:
+                value_to_enums.setdefault(value, []).append((enum_name, member_name))
+    return value_to_enums
+
+
+def _key_bypass_entries(
+    summary: _FileDerivations,
+    lineno: int,
+    key: object,
+    value_to_enums: dict[object, list[tuple[str, str]]],
+) -> list[dict]:
+    matches = value_to_enums.get(key)
+    if not matches:
+        return []
+    return [
+        {
+            "file": summary.rpath,
+            "line": lineno,
+            "enum_name": enum_name,
+            "member": member,
+            "raw_value": repr(key),
+        }
+        for enum_name, member in matches
+    ]
+
+
+def _compare_bypass_entries(
+    summary: _FileDerivations,
+    values: tuple[object, ...],
+    lineno: int,
+    value_to_enums: dict[object, list[tuple[str, str]]],
+) -> list[dict]:
+    results: list[dict] = []
+    for key in values:
+        results.extend(
+            _key_bypass_entries(summary, lineno, key, value_to_enums)
+        )
+    return results
+
+
 def _enum_bypass_patterns(col: _AbstractionsCollector) -> list[dict]:
     """Replay retained comparison records against the collected enum values."""
     if not col.enum_defs:
         return []
 
     enum_def_files: set[str] = {info["file"] for info in col.enum_defs.values()}
-    value_to_enums: dict[object, list[tuple[str, str]]] = {}
-    for (_file, enum_name), info in col.enum_defs.items():
-        for member_name, value in info["members"].items():
-            if isinstance(value, str):
-                value_to_enums.setdefault(value, []).append((enum_name, member_name))
-            elif isinstance(value, int) and value not in _GENERIC_INT_VALUES:
-                value_to_enums.setdefault(value, []).append((enum_name, member_name))
+    value_to_enums = _enum_value_map(col.enum_defs)
     if not value_to_enums:
         return []
 
@@ -252,19 +364,9 @@ def _enum_bypass_patterns(col: _AbstractionsCollector) -> list[dict]:
         if summary.rpath in enum_def_files:
             continue
         for values, lineno in summary.enum_compares:
-            for key in values:
-                if key not in value_to_enums:
-                    continue
-                for enum_name, member in value_to_enums[key]:
-                    results.append(
-                        {
-                            "file": summary.rpath,
-                            "line": lineno,
-                            "enum_name": enum_name,
-                            "member": member,
-                            "raw_value": repr(key),
-                        }
-                    )
+            results.extend(
+                _compare_bypass_entries(summary, values, lineno, value_to_enums)
+            )
     return results
 
 

@@ -3,9 +3,23 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+from amussis.base.enums import Status, canonical_issue_status
 
 from .personas import persona_for_dimension
+from .prepare_batches_builders_helpers import (
+    _batch_selected_dimensions,
+    _concern_evidence,
+    _concern_source_issues,
+    _concern_types,
+    _detector_from_source_id,
+    _dimension_batch,
+    _evidence_target_dimension,
+    _prioritize_protected,
+    _protected_set,
+    _valid_dimensions,
+)
 from .prepare_batches_collectors import _DIMENSION_FILE_MAPPING, _FILE_COLLECTORS
 from .prepare_batches_core import (
     _ensure_holistic_context,
@@ -45,13 +59,44 @@ def _dimension_quota(pool_size: int, cap: int) -> int:
     half = (pool_size + 1) // 2
     quota = min(EVIDENCE_DIMENSION_QUOTA, max(3, half))
     return min(quota, cap)
+
+
 _EVIDENCE_ERROR_MAX_CHARS = 200
-_EVIDENCE_KEYS = (
-    "evidence_files",
-    "evidence_collector",
-    "evidence_files_truncated",
-    "evidence_collector_error",
-)
+
+
+def _relevant_detectors_for_dimensions(dimensions: list[str]) -> set[str]:
+    from amussis.base.registry import dimension_to_detectors
+
+    dim_detectors = dimension_to_detectors()
+    relevant: set[str] = set()
+    for dim in dimensions:
+        relevant.update(dim_detectors.get(dim, ()))
+    return relevant
+
+
+def _open_finding_detector(issue: object) -> str | None:
+    if not isinstance(issue, dict):
+        return None
+    status = str(issue.get("status", "")).strip()
+    if status not in ("open", "reopened"):
+        return None
+    return str(issue.get("detector", "")).strip()
+
+
+def _tally_findings_by_detector(
+    issues: dict, relevant: set[str]
+) -> tuple[dict[str, int], dict[str, int]]:
+    from amussis.base.registry import JUDGMENT_DETECTORS
+
+    judgment: dict[str, int] = {}
+    mechanical: dict[str, int] = {}
+    for issue in issues.values():
+        detector = _open_finding_detector(issue)
+        if detector is None or detector not in relevant:
+            continue
+        target = judgment if detector in JUDGMENT_DETECTORS else mechanical
+        target[detector] = target.get(detector, 0) + 1
+    return judgment, mechanical
 
 
 def _count_findings_for_dimensions(
@@ -62,12 +107,7 @@ def _count_findings_for_dimensions(
 
     Returns (judgment_counts, mechanical_counts) keyed by detector name.
     """
-    from amussis.base.registry import JUDGMENT_DETECTORS, dimension_to_detectors
-
-    dim_detectors = dimension_to_detectors()
-    relevant: set[str] = set()
-    for dim in dimensions:
-        relevant.update(dim_detectors.get(dim, ()))
+    relevant = _relevant_detectors_for_dimensions(dimensions)
     if not relevant:
         return {}, {}
 
@@ -75,21 +115,39 @@ def _count_findings_for_dimensions(
     if not isinstance(issues, dict):
         return {}, {}
 
-    judgment: dict[str, int] = {}
-    mechanical: dict[str, int] = {}
-    for issue in issues.values():
-        if not isinstance(issue, dict):
-            continue
-        status = str(issue.get("status", "")).strip()
-        if status not in ("open", "reopened"):
-            continue
-        detector = str(issue.get("detector", "")).strip()
-        if detector not in relevant:
-            continue
-        target = judgment if detector in JUDGMENT_DETECTORS else mechanical
-        target[detector] = target.get(detector, 0) + 1
+    return _tally_findings_by_detector(issues, relevant)
 
-    return judgment, mechanical
+
+def _detector_to_dimensions() -> dict[str, set[str]]:
+    from amussis.base.registry import dimension_to_detectors
+
+    detector_dimensions: dict[str, set[str]] = {}
+    for dimension, detectors in dimension_to_detectors().items():
+        for detector in detectors:
+            detector_dimensions.setdefault(detector, set()).add(dimension)
+    return detector_dimensions
+
+
+def _protected_issue_files(
+    issue: object, detector_dimensions: dict[str, set[str]]
+) -> tuple[set[str], str] | None:
+    if not isinstance(issue, dict):
+        return None
+
+    if canonical_issue_status(issue.get("status")) != Status.OPEN:
+        return None
+    if issue.get("suppressed"):
+        return None
+    dimensions = detector_dimensions.get(str(issue.get("detector", "")).strip())
+    if not dimensions:
+        return None
+    raw_file = issue.get("file", "")
+    if not isinstance(raw_file, str):
+        return None
+    normalized = _normalize_file_path(raw_file.replace("\\", "/"))
+    if normalized is None:
+        return None
+    return dimensions, normalized
 
 
 def protected_files_by_dimension(
@@ -117,12 +175,7 @@ def protected_files_by_dimension(
     """
     if state is None:
         return {}
-    from amussis.base.registry import dimension_to_detectors
-
-    detector_dimensions: dict[str, set[str]] = {}
-    for dimension, detectors in dimension_to_detectors().items():
-        for detector in detectors:
-            detector_dimensions.setdefault(detector, set()).add(dimension)
+    detector_dimensions = _detector_to_dimensions()
     if not detector_dimensions:
         return {}
 
@@ -130,25 +183,12 @@ def protected_files_by_dimension(
     if not isinstance(issues, dict):
         return {}
 
-    from amussis.base.enums import Status, canonical_issue_status
-
     protected: dict[str, set[str]] = {}
     for issue in issues.values():
-        if not isinstance(issue, dict):
+        matched = _protected_issue_files(issue, detector_dimensions)
+        if matched is None:
             continue
-        if canonical_issue_status(issue.get("status")) != Status.OPEN:
-            continue
-        if issue.get("suppressed"):
-            continue
-        dimensions = detector_dimensions.get(str(issue.get("detector", "")).strip())
-        if not dimensions:
-            continue
-        raw_file = issue.get("file", "")
-        if not isinstance(raw_file, str):
-            continue
-        normalized = _normalize_file_path(raw_file.replace("\\", "/"))
-        if normalized is None:
-            continue
+        dimensions, normalized = matched
         for dimension in dimensions:
             protected.setdefault(dimension, set()).add(normalized)
     return protected
@@ -206,14 +246,14 @@ def filter_batches_to_dimensions(
 ) -> list[dict]:
     """Keep only batches whose dimension is in the active set."""
     del fallback_max_files
-    selected = [dimension for dimension in dimensions if isinstance(dimension, str) and dimension]
+    selected = _valid_dimensions(dimensions)
     if not selected:
         return []
     selected_set = set(selected)
     filtered: list[dict] = []
     covered: set[str] = set()
     for batch in batches:
-        batch_dims = [dim for dim in batch.get("dimensions", []) if dim in selected_set]
+        batch_dims = _batch_selected_dimensions(batch, selected_set)
         if not batch_dims:
             continue
         filtered.append({**batch, "dimensions": batch_dims})
@@ -221,14 +261,33 @@ def filter_batches_to_dimensions(
 
     missing = [dim for dim in selected if dim not in covered]
     for dim in missing:
-        filtered.append(
-            {
-                "name": dim,
-                "dimensions": [dim],
-                "why": f"{dim} review",
-            }
-        )
+        filtered.append(_dimension_batch(dim))
     return filtered
+
+
+def _collect_evidence_files(
+    family: str, ctx: Any
+) -> tuple[Any, str | None]:
+    try:
+        collector = _FILE_COLLECTORS[family]
+        return collector(ctx, max_files=None), None
+    except Exception as exc:  # noqa: BLE001 - prepare must not crash on evidence
+        message = f"{type(exc).__name__}: {exc}"
+        return None, message[:_EVIDENCE_ERROR_MAX_CHARS]
+
+
+def _record_evidence_files(
+    batch: dict,
+    files: Any,
+    ranked: list,
+    cap: int,
+) -> None:
+    quota = _dimension_quota(len(ranked), cap)
+    emitted = ranked[:quota] if len(ranked) > quota else ranked
+    batch["evidence_files"] = emitted
+    dropped = len(files) - len(emitted)
+    if dropped > 0:
+        batch["evidence_files_truncated"] = dropped
 
 
 def attach_evidence_manifest(
@@ -274,46 +333,83 @@ def attach_evidence_manifest(
     """
     ctx = _ensure_holistic_context(holistic_ctx)
     for batch in batches:
-        if any(key in batch for key in _EVIDENCE_KEYS):
-            continue
-        dimensions = batch.get("dimensions")
-        if not isinstance(dimensions, list) or len(dimensions) != 1:
-            continue
-        dimension = dimensions[0]
-        if not isinstance(dimension, str):
+        dimension = _evidence_target_dimension(batch)
+        if dimension is None:
             continue
         family = _DIMENSION_FILE_MAPPING.get(dimension)
         if family is None:
             continue
         batch["evidence_collector"] = family
-        try:
-            collector = _FILE_COLLECTORS[family]
-            files = collector(ctx, max_files=None)
-        except Exception as exc:  # noqa: BLE001 - prepare must not crash on evidence
+        files, error = _collect_evidence_files(family, ctx)
+        if error is not None:
             batch["evidence_files"] = []
-            message = f"{type(exc).__name__}: {exc}"
-            batch["evidence_collector_error"] = message[:_EVIDENCE_ERROR_MAX_CHARS]
+            batch["evidence_collector_error"] = error
             continue
         # Rank the full uncapped pool, then apply quota: the cap bounds
         # emission, never the pool the ranker sees, and the disclosure
         # counts every file the collector emitted but this dimension did
         # not receive (cap drops and quota drops alike).
         ranked = rank_evidence_for_dimension(dimension, files, ctx)
-        if protected_by_dimension:
-            protected = protected_by_dimension.get(dimension)
-            if protected:
-                # Stable partition in rank order: protected pool members
-                # first, then the rest. Files outside the pool are
-                # ignored — protection reorders, never invents.
-                ranked = [f for f in ranked if f in protected] + [
-                    f for f in ranked if f not in protected
-                ]
-        quota = _dimension_quota(len(ranked), cap)
-        emitted = ranked[:quota] if len(ranked) > quota else ranked
-        batch["evidence_files"] = emitted
-        dropped = len(files) - len(emitted)
-        if dropped > 0:
-            batch["evidence_files_truncated"] = dropped
+        ranked = _prioritize_protected(
+            ranked, _protected_set(protected_by_dimension, dimension)
+        )
+        _record_evidence_files(batch, files, ranked, cap)
+
+
+def _concern_signal(concern: Any, candidate: str) -> dict[str, object]:
+    evidence = _concern_evidence(concern)
+    summary = str(getattr(concern, "summary", "")).strip()
+    question = str(getattr(concern, "question", "")).strip()
+    concern_type = str(getattr(concern, "type", "")).strip()
+    fingerprint = str(getattr(concern, "fingerprint", "")).strip()
+    source_issues = _concern_source_issues(concern)
+    signal: dict[str, object] = {
+        "type": concern_type or "design_concern",
+        "file": candidate,
+        "summary": summary or "Mechanical concern requires subjective judgment",
+        "question": question or "Is this pattern intentional or debt?",
+        "evidence": evidence,
+    }
+    if fingerprint:
+        signal["fingerprint"] = fingerprint
+    if source_issues:
+        signal["finding_ids"] = list(source_issues)
+    return signal
+
+
+def _collect_concern_signals(
+    concerns: list, limit: int | None
+) -> tuple[list[dict[str, object]], int]:
+    seen: set[str] = set()
+    concern_signals: list[dict[str, object]] = []
+    dropped_signals = 0
+    file_count = 0
+    for concern in concerns:
+        candidate = _normalize_file_path(getattr(concern, "file", ""))
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        if limit is not None and file_count >= limit:
+            dropped_signals += 1
+            continue
+        file_count += 1
+        concern_signals.append(_concern_signal(concern, candidate))
+    return concern_signals, dropped_signals
+
+
+def _concern_detector_counts(concerns: list) -> dict[str, int]:
+    detector_counts: dict[str, int] = {}
+    seen_source_ids: set[str] = set()
+    for concern in concerns:
+        for sid in getattr(concern, "source_issues", ()):
+            sid_str = str(sid)
+            if sid_str in seen_source_ids:
+                continue
+            seen_source_ids.add(sid_str)
+            detector = _detector_from_source_id(sid_str)
+            if detector:
+                detector_counts[detector] = detector_counts.get(detector, 0) + 1
+    return detector_counts
 
 
 def batch_concerns(
@@ -333,67 +429,14 @@ def batch_concerns(
     if not concerns:
         return None
 
-    types = sorted({concern.type for concern in concerns if concern.type})
+    types = _concern_types(concerns)
     why_parts = ["mechanical detectors identified structural patterns needing judgment"]
     if types:
         why_parts.append(f"concern types: {', '.join(types)}")
 
     limit = max_files if isinstance(max_files, int) and max_files > 0 else None
-
-    files: list[str] = []
-    seen: set[str] = set()
-    concern_signals: list[dict[str, object]] = []
-    dropped_signals = 0
-    for concern in concerns:
-        candidate = _normalize_file_path(getattr(concern, "file", ""))
-        if not candidate or candidate in seen:
-            continue
-        seen.add(candidate)
-        if limit is not None and len(files) >= limit:
-            dropped_signals += 1
-            continue
-        files.append(candidate)
-
-
-        evidence_raw = getattr(concern, "evidence", ())
-        evidence = [
-            str(entry).strip()
-            for entry in evidence_raw
-            if isinstance(entry, str) and entry.strip()
-        ][:4]
-        summary = str(getattr(concern, "summary", "")).strip()
-        question = str(getattr(concern, "question", "")).strip()
-        concern_type = str(getattr(concern, "type", "")).strip()
-        fingerprint = str(getattr(concern, "fingerprint", "")).strip()
-        source_issues = tuple(
-            str(sid)
-            for sid in getattr(concern, "source_issues", ())
-            if isinstance(sid, str) and sid
-        )
-        signal: dict[str, object] = {
-            "type": concern_type or "design_concern",
-            "file": candidate,
-            "summary": summary or "Mechanical concern requires subjective judgment",
-            "question": question or "Is this pattern intentional or debt?",
-            "evidence": evidence,
-        }
-        if fingerprint:
-            signal["fingerprint"] = fingerprint
-        if source_issues:
-            signal["finding_ids"] = list(source_issues)
-        concern_signals.append(signal)
-
-    detector_counts: dict[str, int] = {}
-    seen_source_ids: set[str] = set()
-    for concern in concerns:
-        for sid in getattr(concern, "source_issues", ()):
-            sid_str = str(sid)
-            if sid_str in seen_source_ids:
-                continue
-            seen_source_ids.add(sid_str)
-            detector = sid_str.split("::", 1)[0] if "::" in sid_str else ""
-            if detector:
-                detector_counts[detector] = detector_counts.get(detector, 0) + 1
+    concern_signals, dropped_signals = _collect_concern_signals(concerns, limit)
+    detector_counts = _concern_detector_counts(concerns)
 
     result: dict[str, object] = {
         "name": "design_coherence",

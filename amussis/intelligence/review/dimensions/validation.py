@@ -62,6 +62,38 @@ def validate_string_list(value: object, *, context: str) -> list[str]:
     return out
 
 
+def _validate_optional_bool(
+    value: dict, key: str, *, context: str
+) -> bool | None:
+    raw = value.get(key)
+    if raw is None:
+        return None
+    if not isinstance(raw, bool):
+        raise ValueError(f"{context}.{key} must be a boolean")
+    return raw
+
+
+def _validate_display_name(value: dict, *, context: str) -> str | None:
+    raw = value.get("display_name")
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"{context}.display_name must be a non-empty string")
+    return raw.strip()
+
+
+def _validate_weight(value: dict, *, context: str) -> float | None:
+    raw = value.get("weight")
+    if raw is None:
+        return None
+    if not is_numeric(raw):
+        raise ValueError(f"{context}.weight must be a number")
+    number = float(raw)
+    if number < 0:
+        raise ValueError(f"{context}.weight must be >= 0")
+    return number
+
+
 def validate_prompt_meta(value: object, *, context: str) -> dict[str, object]:
     """Validate optional prompt-level metadata object."""
     if value is None:
@@ -77,34 +109,58 @@ def validate_prompt_meta(value: object, *, context: str) -> dict[str, object]:
     )
 
     out: dict[str, object] = {}
-
-    enabled = value.get("enabled_by_default")
+    enabled = _validate_optional_bool(value, "enabled_by_default", context=context)
     if enabled is not None:
-        if not isinstance(enabled, bool):
-            raise ValueError(f"{context}.enabled_by_default must be a boolean")
         out["enabled_by_default"] = enabled
-
-    display_name = value.get("display_name")
+    display_name = _validate_display_name(value, context=context)
     if display_name is not None:
-        if not isinstance(display_name, str) or not display_name.strip():
-            raise ValueError(f"{context}.display_name must be a non-empty string")
-        out["display_name"] = display_name.strip()
-
-    weight = value.get("weight")
+        out["display_name"] = display_name
+    weight = _validate_weight(value, context=context)
     if weight is not None:
-        if not is_numeric(weight):
-            raise ValueError(f"{context}.weight must be a number")
-        if float(weight) < 0:
-            raise ValueError(f"{context}.weight must be >= 0")
-        out["weight"] = float(weight)
-
-    reset_on_scan = value.get("reset_on_scan")
+        out["weight"] = weight
+    reset_on_scan = _validate_optional_bool(value, "reset_on_scan", context=context)
     if reset_on_scan is not None:
-        if not isinstance(reset_on_scan, bool):
-            raise ValueError(f"{context}.reset_on_scan must be a boolean")
         out["reset_on_scan"] = reset_on_scan
-
     return out
+
+
+def _parse_prompt_entry(
+    entry: object, *, dim_name: str, context: str
+) -> dict[str, object]:
+    if not isinstance(entry, dict):
+        raise ValueError(f"{context}.{dim_name} must be an object")
+    entry_context = f"{context}.{dim_name}"
+    validate_payload_keys(
+        entry,
+        required=set(_PROMPT_FIELDS),
+        optional=set(_PROMPT_OPTIONAL_FIELDS),
+        context=entry_context,
+    )
+    description = entry.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise ValueError(f"{entry_context}.description must be a non-empty string")
+    parsed_entry: dict[str, object] = {
+        "description": description,
+        "look_for": validate_string_list(
+            entry.get("look_for"), context=f"{entry_context}.look_for"
+        ),
+        "skip": validate_string_list(
+            entry.get("skip"), context=f"{entry_context}.skip"
+        ),
+    }
+    meta = validate_prompt_meta(entry.get("meta"), context=f"{entry_context}.meta")
+    if meta:
+        parsed_entry["meta"] = meta
+    return parsed_entry
+
+
+def _validate_prompt_dimension_name(dim_name: object, context: str) -> str:
+    if not isinstance(dim_name, str) or not dim_name.strip():
+        raise ValueError(
+            f"{context} contains an invalid dimension name: {dim_name!r}"
+        )
+    validate_canonical_dimension_name(dim_name, context=context)
+    return dim_name
 
 
 def validate_dimension_prompts(
@@ -115,43 +171,11 @@ def validate_dimension_prompts(
         raise ValueError(f"{context} must be a non-empty object")
 
     out: dict[str, dict[str, object]] = {}
-    for dim_name, entry in value.items():
-        if not isinstance(dim_name, str) or not dim_name.strip():
-            raise ValueError(
-                f"{context} contains an invalid dimension name: {dim_name!r}"
-            )
-        validate_canonical_dimension_name(dim_name, context=context)
-        if not isinstance(entry, dict):
-            raise ValueError(f"{context}.{dim_name} must be an object")
-
-        validate_payload_keys(
-            entry,
-            required=set(_PROMPT_FIELDS),
-            optional=set(_PROMPT_OPTIONAL_FIELDS),
-            context=f"{context}.{dim_name}",
+    for raw_name, entry in value.items():
+        dim_name = _validate_prompt_dimension_name(raw_name, context)
+        out[dim_name] = _parse_prompt_entry(
+            entry, dim_name=dim_name, context=context
         )
-
-        description = entry.get("description")
-        if not isinstance(description, str) or not description.strip():
-            raise ValueError(
-                f"{context}.{dim_name}.description must be a non-empty string"
-            )
-
-        parsed_entry: dict[str, object] = {
-            "description": description,
-            "look_for": validate_string_list(
-                entry.get("look_for"),
-                context=f"{context}.{dim_name}.look_for",
-            ),
-            "skip": validate_string_list(
-                entry.get("skip"),
-                context=f"{context}.{dim_name}.skip",
-            ),
-        }
-        meta = validate_prompt_meta(entry.get("meta"), context=f"{context}.{dim_name}.meta")
-        if meta:
-            parsed_entry["meta"] = meta
-        out[dim_name] = parsed_entry
     return out
 
 
@@ -182,6 +206,51 @@ def validate_system_prompt(value: object, *, context: str) -> str:
     return value
 
 
+def _validate_default_dimensions(
+    payload: dict, context_prefix: str, *, dims_key: str
+) -> list[str]:
+    if dims_key not in payload:
+        return []
+    return validate_dimensions_list(
+        payload.get(dims_key), context=f"{context_prefix}.{dims_key}"
+    )
+
+
+def _enabled_default_dimension_names(
+    prompts: dict[str, dict[str, object]],
+) -> list[str]:
+    names: list[str] = []
+    for dim_name, entry in prompts.items():
+        meta = entry.get("meta")
+        if isinstance(meta, dict) and meta.get("enabled_by_default") is True:
+            names.append(dim_name)
+    return names
+
+
+def _add_enabled_default_dimensions(
+    dims: list[str], prompts: dict[str, dict[str, object]]
+) -> None:
+    seen = set(dims)
+    for dim_name in _enabled_default_dimension_names(prompts):
+        if dim_name not in seen:
+            seen.add(dim_name)
+            dims.append(dim_name)
+
+
+def _ensure_dimension_prompts_present(
+    dims: list[str],
+    prompts: dict[str, dict[str, object]],
+    *,
+    context_prefix: str,
+    dims_key: str,
+) -> None:
+    missing = [dim for dim in dims if dim not in prompts]
+    if missing:
+        raise ValueError(
+            f"{context_prefix}.{dims_key} missing prompts: {sorted(missing)}"
+        )
+
+
 def parse_dimensions_payload(
     payload: dict,
     *,
@@ -192,16 +261,11 @@ def parse_dimensions_payload(
     validate_payload_keys(
         payload,
         required={"dimension_prompts", "system_prompt"},
-        optional={"default_dimensions"},
+        optional={dims_key},
         context=context_prefix,
     )
 
-    dims: list[str] = []
-    if dims_key in payload:
-        dims = validate_dimensions_list(
-            payload.get(dims_key),
-            context=f"{context_prefix}.{dims_key}",
-        )
+    dims = _validate_default_dimensions(payload, context_prefix, dims_key=dims_key)
     prompts = validate_dimension_prompts(
         payload.get("dimension_prompts"),
         context=f"{context_prefix}.dimension_prompts",
@@ -210,27 +274,15 @@ def parse_dimensions_payload(
         payload.get("system_prompt"),
         context=f"{context_prefix}.system_prompt",
     )
-
-    dims_seen = set(dims)
-    for dim_name, entry in prompts.items():
-        meta = entry.get("meta")
-        if isinstance(meta, dict) and meta.get("enabled_by_default") is True:
-            if dim_name not in dims_seen:
-                dims_seen.add(dim_name)
-                dims.append(dim_name)
-
+    _add_enabled_default_dimensions(dims, prompts)
     if not dims:
         raise ValueError(
             f"{context_prefix} must define at least one default dimension "
             "(either via default_dimensions or dimension_prompts.*.meta.enabled_by_default)"
         )
-
-    missing = [dim for dim in dims if dim not in prompts]
-    if missing:
-        raise ValueError(
-            f"{context_prefix}.{dims_key} missing prompts: {sorted(missing)}"
-        )
-
+    _ensure_dimension_prompts_present(
+        dims, prompts, context_prefix=context_prefix, dims_key=dims_key
+    )
     return dims, prompts, system_prompt
 
 

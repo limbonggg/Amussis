@@ -7,7 +7,7 @@ Split from ``prepare_batches_ranking`` for the module-size ratchet;
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from .prepare_batches_ranking_helpers import (
@@ -145,10 +145,12 @@ def _score_design_coherence(path: str, ctx: HolisticContext) -> float:
     says a file accumulates issues broadly. Deliberately NOT module-level
     I/O or mutable globals — those are initialization_coupling's rubric,
     and sharing them made this pair set-identical."""
-    score = 0.0
-    for entry in _items(ctx.abstractions, "wide_param_bags"):
-        if entry.get("file") == path:
-            score += 10.0 + _num(entry.get("wide_functions"))
+    score = _matching_score(
+        ctx.abstractions,
+        "wide_param_bags",
+        path,
+        lambda entry: 10.0 + _num(entry.get("wide_functions")),
+    )
     return (
         score
         + _complexity_scores(ctx).get(path, 0.0) * 0.1
@@ -156,29 +158,52 @@ def _score_design_coherence(path: str, ctx: HolisticContext) -> float:
     )
 
 
+def _matching_score(
+    section: Mapping[str, Any],
+    key: str,
+    path: str,
+    weight: Callable[[Mapping[str, Any]], float],
+) -> float:
+    total = 0.0
+    for entry in _items(section, key):
+        if entry.get("file") == path:
+            total += weight(entry)
+    return total
+
+
 def _score_initialization_coupling(path: str, ctx: HolisticContext) -> float:
     """Rubric: import-time side effects, module-level I/O, global singletons.
     Module-level I/O is the direct signal; mutable globals second."""
-    score = 0.0
-    for entry in _items(ctx.coupling, "module_level_io"):
-        if entry.get("file") == path:
-            score += 12.0
-    for entry in _items(ctx.scan_evidence, "mutable_globals"):
-        if entry.get("file") == path:
-            score += 10.0 + _num(entry.get("count"))
-    for entry in _items(ctx.errors, "mutable_globals"):
-        if entry.get("file") == path:
-            score += 10.0
+    score = _matching_score(
+        ctx.coupling,
+        "module_level_io",
+        path,
+        lambda _entry: 12.0,
+    )
+    score += _matching_score(
+        ctx.scan_evidence,
+        "mutable_globals",
+        path,
+        lambda entry: 10.0 + _num(entry.get("count")),
+    )
+    score += _matching_score(
+        ctx.errors,
+        "mutable_globals",
+        path,
+        lambda _entry: 10.0,
+    )
     return score
 
 
 def _score_test_strategy(path: str, ctx: HolisticContext) -> float:
     """Rubric: critical paths with zero coverage (high-importer files),
     test-production coupling. Critical-untested outranks test files."""
-    score = 0.0
-    for entry in _items(ctx.testing, "critical_untested"):
-        if entry.get("file") == path:
-            score += 12.0 + _num(entry.get("importers"))
+    score = _matching_score(
+        ctx.testing,
+        "critical_untested",
+        path,
+        lambda entry: 12.0 + _num(entry.get("importers")),
+    )
     if path in _paths(ctx.testing, "test_files"):
         score += 4.0
     return score
@@ -191,9 +216,12 @@ def _score_api_surface_coherence(path: str, ctx: HolisticContext) -> float:
     score = 0.0
     if path in _paths(ctx.api_surface, "sync_async_mix"):
         score += 12.0
-    for entry in _items(ctx.abstractions, "wide_param_bags"):
-        if entry.get("file") == path:
-            score += 8.0 + _num(entry.get("wide_functions"))
+    score += _matching_score(
+        ctx.abstractions,
+        "wide_param_bags",
+        path,
+        lambda entry: 8.0 + _num(entry.get("wide_functions")),
+    )
     if path in _paths(ctx.api_surface, "definition_files"):
         score += 2.0
     return score
@@ -203,16 +231,24 @@ def _score_mid_level_elegance(path: str, ctx: HolisticContext) -> float:
     """Rubric: handoffs across boundaries — explicit minimal I/O, one obvious
     translation place, predictable lifecycle propagation. Boundary
     violations and module-level I/O are the seam signals."""
-    score = 0.0
-    for entry in _items(ctx.coupling, "boundary_violations"):
-        if entry.get("file") == path:
-            score += 12.0
-    for entry in _items(ctx.coupling, "module_level_io"):
-        if entry.get("file") == path:
-            score += 8.0
-    for entry in _items(ctx.abstractions, "pass_through_wrappers"):
-        if entry.get("file") == path:
-            score += 4.0 + _num(entry.get("count")) * 0.5
+    score = _matching_score(
+        ctx.coupling,
+        "boundary_violations",
+        path,
+        lambda _entry: 12.0,
+    )
+    score += _matching_score(
+        ctx.coupling,
+        "module_level_io",
+        path,
+        lambda _entry: 8.0,
+    )
+    score += _matching_score(
+        ctx.abstractions,
+        "pass_through_wrappers",
+        path,
+        lambda entry: 4.0 + _num(entry.get("count")) * 0.5,
+    )
     return score
 
 
@@ -220,12 +256,18 @@ def _score_cross_module_architecture(path: str, ctx: HolisticContext) -> float:
     """Rubric: direction violations, cycles/hubs, shared mutable state,
     disproportionate subsystem size."""
     score = _score_dependency_health(path, ctx)
-    for entry in _items(ctx.architecture, "god_modules"):
-        if entry.get("file") == path:
-            score += _num(entry.get("importers")) * 0.5
-    for entry in _items(ctx.scan_evidence, "mutable_globals"):
-        if entry.get("file") == path:
-            score += 6.0
+    score += _matching_score(
+        ctx.architecture,
+        "god_modules",
+        path,
+        lambda entry: _num(entry.get("importers")) * 0.5,
+    )
+    score += _matching_score(
+        ctx.scan_evidence,
+        "mutable_globals",
+        path,
+        lambda _entry: 6.0,
+    )
     return score
 
 
@@ -285,10 +327,12 @@ def _score_authorization_consistency(path: str, ctx: HolisticContext) -> float:
 def _add_deferred_import_score(
     score: float, path: str, dependencies: Mapping[str, Any]
 ) -> float:
-    for entry in _items(dependencies, "deferred_import_density"):
-        if entry.get("file") == path:
-            score += 12.0 + _num(entry.get("count", entry.get("density")))
-    return score
+    return score + _matching_score(
+        dependencies,
+        "deferred_import_density",
+        path,
+        lambda entry: 12.0 + _num(entry.get("count", entry.get("density"))),
+    )
 
 
 def _add_cycle_summary_score(
@@ -303,19 +347,20 @@ def _add_cycle_summary_score(
 def _add_god_module_score(
     score: float, path: str, architecture: Mapping[str, Any]
 ) -> float:
-    for entry in _items(architecture, "god_modules"):
-        if entry.get("file") == path:
-            score += _num(entry.get("importers"))
-    return score
+    return score + _matching_score(
+        architecture,
+        "god_modules",
+        path,
+        lambda entry: _num(entry.get("importers")),
+    )
 
 
 def _add_boundary_violation_score(
     score: float, path: str, coupling: Mapping[str, Any]
 ) -> float:
-    for entry in _items(coupling, "boundary_violations"):
-        if entry.get("file") == path:
-            score += 6.0
-    return score
+    return score + _matching_score(
+        coupling, "boundary_violations", path, lambda _entry: 6.0
+    )
 
 
 def _score_dependency_health(path: str, ctx: HolisticContext) -> float:

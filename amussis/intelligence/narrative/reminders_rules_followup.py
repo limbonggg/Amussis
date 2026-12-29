@@ -18,6 +18,75 @@ from amussis.state_io import StateModel
 from amussis.intelligence.narrative.types import ReminderItem
 
 
+def _open_review_issues(scoped_issues: dict) -> list:
+    return [
+        issue
+        for issue in scoped_issues.values()
+        if issue.get("status") == "open" and issue.get("detector") == "review"
+    ]
+
+
+def _pending_review_reminders(scoped_issues: dict) -> list[ReminderItem]:
+    open_review = _open_review_issues(scoped_issues)
+    if not open_review:
+        return []
+    uninvestigated = [
+        issue
+        for issue in open_review
+        if not coerce_mapping(issue.get("detail")).get("investigation")
+    ]
+    if not uninvestigated:
+        return []
+    return [
+        {
+            "type": "review_issues_pending",
+            "message": (
+                f"{len(uninvestigated)} review work item(s) need investigation. "
+                "Run `amussis show review --status open` to see the work queue."
+            ),
+            "command": "amussis show review --status open",
+        }
+    ]
+
+
+def _rereview_reminder(
+    state: StateModel, command: str | None
+) -> list[ReminderItem]:
+    if command != "resolve" or not state.get("subjective_assessments"):
+        return []
+    return [
+        {
+            "type": "rereview_needed",
+            "message": (
+                "Subjective results may be stale after resolve. Re-run "
+                "`amussis review --prepare` to refresh, or reset with "
+                "`amussis scan --reset-subjective` before a clean rerun."
+            ),
+            "command": "amussis review --prepare",
+        }
+    ]
+
+
+def _review_not_run_reminder(
+    state: StateModel, strict_score: float | None
+) -> list[ReminderItem]:
+    if _review_cache_has_any_review(state):
+        return []
+    current_strict = strict_score or 0
+    if not (current_strict >= 80):
+        return []
+    return [
+        {
+            "type": "review_not_run",
+            "message": (
+                "Mechanical checks look good! Run a subjective design review "
+                "to catch issues linters miss: amussis review --prepare"
+            ),
+            "command": "amussis review --prepare",
+        }
+    ]
+
+
 def _review_queue_reminders(
     state: StateModel,
     scoped_issues: dict,
@@ -25,56 +94,9 @@ def _review_queue_reminders(
     strict_score: float | None,
 ) -> list[ReminderItem]:
     reminders: list[ReminderItem] = []
-    open_review = [
-        issue
-        for issue in scoped_issues.values()
-        if issue.get("status") == "open" and issue.get("detector") == "review"
-    ]
-    if open_review:
-        uninvestigated = [
-            issue
-            for issue in open_review
-            if not coerce_mapping(issue.get("detail")).get("investigation")
-        ]
-        if uninvestigated:
-            reminders.append(
-                {
-                    "type": "review_issues_pending",
-                    "message": (
-                        f"{len(uninvestigated)} review work item(s) need investigation. "
-                        "Run `amussis show review --status open` to see the work queue."
-                    ),
-                    "command": "amussis show review --status open",
-                }
-            )
-
-    if command == "resolve" and state.get("subjective_assessments"):
-        reminders.append(
-            {
-                "type": "rereview_needed",
-                "message": (
-                    "Subjective results may be stale after resolve. Re-run "
-                    "`amussis review --prepare` to refresh, or reset with "
-                    "`amussis scan --reset-subjective` before a clean rerun."
-                ),
-                "command": "amussis review --prepare",
-            }
-        )
-
-    if not _review_cache_has_any_review(state):
-        current_strict = strict_score or 0
-        if current_strict >= 80:
-            reminders.append(
-                {
-                    "type": "review_not_run",
-                    "message": (
-                        "Mechanical checks look good! Run a subjective design review "
-                        "to catch issues linters miss: amussis review --prepare"
-                    ),
-                    "command": "amussis review --prepare",
-                }
-            )
-
+    reminders.extend(_pending_review_reminders(scoped_issues))
+    reminders.extend(_rereview_reminder(state, command))
+    reminders.extend(_review_not_run_reminder(state, strict_score))
     return reminders
 
 def _review_cache_has_any_review(state: StateModel) -> bool:

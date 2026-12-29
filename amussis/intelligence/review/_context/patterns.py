@@ -26,6 +26,19 @@ FROM_IMPORT_RE = re.compile(
 )
 
 
+def _imported_token(part: str) -> str | None:
+    part = part.strip()
+    if not part:
+        return None
+    token = part.split()[0]
+    if token.startswith("(") or token == "\\":
+        return None
+    token = token.strip("()")
+    if token.isidentifier():
+        return token
+    return None
+
+
 def extract_imported_names(content: str) -> set[str]:
     """Extract imported symbol names from a file's import statements."""
     names: set[str] = set()
@@ -34,14 +47,8 @@ def extract_imported_names(content: str) -> set[str]:
         if raw is None:
             continue
         for part in raw.split(","):
-            part = part.strip()
-            if not part:
-                continue
-            token = part.split()[0]
-            if token.startswith("(") or token == "\\":
-                continue
-            token = token.strip("()")
-            if token.isidentifier():
+            token = _imported_token(part)
+            if token is not None:
                 names.add(token)
     return names
 

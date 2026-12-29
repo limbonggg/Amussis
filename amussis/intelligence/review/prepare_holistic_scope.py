@@ -34,6 +34,37 @@ def _looks_like_windows_drive(text: str) -> bool:
     return len(text) >= 2 and text[0].isalpha() and text[1] == ":"
 
 
+def _resolve_project_candidate(
+    filepath: str,
+    text: str,
+    root: Path,
+) -> Path | None:
+    candidate = Path(text)
+    if not candidate.is_absolute() and _looks_like_windows_drive(text):
+        return None
+    try:
+        resolved = (
+            candidate.resolve()
+            if candidate.is_absolute()
+            else (root / candidate).resolve()
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.debug("Skipping unresolvable review file path %r: %s", filepath, exc)
+        return None
+    return resolved
+
+
+def _relative_canonical_path(resolved: Path, root: Path) -> str | None:
+    try:
+        relative = resolved.relative_to(root)
+    except ValueError:
+        return None
+    canonical = relative.as_posix()
+    if not canonical or canonical in {".", ".."}:
+        return None
+    return canonical
+
+
 def canonical_project_path(
     filepath: object,
     *,
@@ -62,26 +93,10 @@ def canonical_project_path(
     if not text:
         return None
     root = (project_root or get_project_root()).resolve()
-    candidate = Path(text)
-    if not candidate.is_absolute() and _looks_like_windows_drive(text):
+    resolved = _resolve_project_candidate(filepath, text, root)
+    if resolved is None:
         return None
-    try:
-        resolved = (
-            candidate.resolve()
-            if candidate.is_absolute()
-            else (root / candidate).resolve()
-        )
-    except (OSError, RuntimeError, ValueError) as exc:
-        logger.debug("Skipping unresolvable review file path %r: %s", filepath, exc)
-        return None
-    try:
-        relative = resolved.relative_to(root)
-    except ValueError:
-        return None
-    canonical = relative.as_posix()
-    if not canonical or canonical in {".", ".."}:
-        return None
-    return canonical
+    return _relative_canonical_path(resolved, root)
 
 
 def _scan_containment_root(base_path: Path | None, project_root: Path) -> Path | None:
@@ -217,6 +232,44 @@ def _is_test_strategy_batch(batch: dict) -> bool:
     return isinstance(dimensions, list) and dimensions == ["test_strategy"]
 
 
+def _scoped_evidence_file(
+    filepath: object,
+    allowed_files: set[str],
+    *,
+    allow_test_zone: bool,
+    test_zone_files: frozenset[str] | None,
+) -> str | None:
+    canonical = _canonical_in_scope(filepath, allowed_files)
+    if canonical is not None:
+        return canonical
+    if not (allow_test_zone and test_zone_files):
+        return None
+    candidate = canonical_project_path(filepath)
+    if candidate is not None and candidate in test_zone_files:
+        return candidate
+    return None
+
+
+def _filtered_evidence_files(
+    evidence: list,
+    allowed_files: set[str],
+    *,
+    allow_test_zone: bool,
+    test_zone_files: frozenset[str] | None,
+) -> list[str]:
+    scoped_evidence: list[str] = []
+    for filepath in evidence:
+        canonical = _scoped_evidence_file(
+            filepath,
+            allowed_files,
+            allow_test_zone=allow_test_zone,
+            test_zone_files=test_zone_files,
+        )
+        if canonical is not None:
+            scoped_evidence.append(canonical)
+    return scoped_evidence
+
+
 def filter_evidence_to_scope(
     batch: dict,
     allowed_files: set[str],
@@ -243,19 +296,69 @@ def filter_evidence_to_scope(
     """
     scoped = dict(batch)
     evidence = scoped.get("evidence_files")
-    if isinstance(evidence, list):
-        allow_test_zone = _is_test_strategy_batch(scoped)
-        scoped_evidence: list[str] = []
-        for filepath in evidence:
-            canonical = _canonical_in_scope(filepath, allowed_files)
-            if canonical is None and allow_test_zone and test_zone_files:
-                candidate = canonical_project_path(filepath)
-                if candidate is not None and candidate in test_zone_files:
-                    canonical = candidate
-            if canonical is not None:
-                scoped_evidence.append(canonical)
-        scoped["evidence_files"] = scoped_evidence
+    if not isinstance(evidence, list):
+        return scoped
+    allow_test_zone = _is_test_strategy_batch(scoped)
+    scoped["evidence_files"] = _filtered_evidence_files(
+        evidence,
+        allowed_files,
+        allow_test_zone=allow_test_zone,
+        test_zone_files=test_zone_files,
+    )
     return scoped
+
+
+def _scope_concern_signal(
+    signal: object, allowed_files: set[str]
+) -> dict[str, Any] | None:
+    if not isinstance(signal, dict):
+        return None
+    canonical = _canonical_in_scope(signal.get("file"), allowed_files)
+    if canonical is None:
+        return None
+    if canonical != signal.get("file"):
+        return {**signal, "file": canonical}
+    return signal
+
+
+def _scope_concern_signals(
+    signals: list, allowed_files: set[str]
+) -> list[dict[str, Any]]:
+    scoped_signals: list[dict[str, Any]] = []
+    for signal in signals:
+        scoped = _scope_concern_signal(signal, allowed_files)
+        if scoped is not None:
+            scoped_signals.append(scoped)
+    return scoped_signals
+
+
+def _apply_concern_signals(batch: dict[str, Any], allowed_files: set[str]) -> None:
+    concern_signals = batch.get("concern_signals", [])
+    if not isinstance(concern_signals, list):
+        return
+    batch["concern_signals"] = _scope_concern_signals(concern_signals, allowed_files)
+    if "concern_signal_count" in batch:
+        batch["concern_signal_count"] = len(batch["concern_signals"])
+
+
+def _scope_batch(
+    raw_batch: object,
+    allowed_files: set[str],
+    test_zone_files: frozenset[str] | None,
+) -> dict[str, Any] | None:
+    if not isinstance(raw_batch, dict):
+        return None
+    batch = filter_evidence_to_scope(
+        raw_batch, allowed_files, test_zone_files=test_zone_files
+    )
+    _apply_concern_signals(batch, allowed_files)
+    issue_focus = filter_issue_focus_to_scope(
+        batch.get("historical_issue_focus"),
+        allowed_files,
+    )
+    if issue_focus is not None:
+        batch["historical_issue_focus"] = issue_focus
+    return batch if raw_batch.get("dimensions") else None
 
 
 def filter_batches_to_file_scope(
@@ -270,37 +373,8 @@ def filter_batches_to_file_scope(
 
     scoped_batches: list[dict[str, Any]] = []
     for raw_batch_obj in batches:
-        raw_batch: object = raw_batch_obj
-        if not isinstance(raw_batch, dict):
-            continue
-        batch = filter_evidence_to_scope(
-            raw_batch, allowed_files, test_zone_files=test_zone_files
-        )
-
-        concern_signals = batch.get("concern_signals", [])
-        if isinstance(concern_signals, list):
-            scoped_signals: list[dict[str, Any]] = []
-            for signal in concern_signals:
-                if not isinstance(signal, dict):
-                    continue
-                canonical = _canonical_in_scope(signal.get("file"), allowed_files)
-                if canonical is None:
-                    continue
-                if canonical != signal.get("file"):
-                    signal = {**signal, "file": canonical}
-                scoped_signals.append(signal)
-            batch["concern_signals"] = scoped_signals
-            if "concern_signal_count" in batch:
-                batch["concern_signal_count"] = len(batch["concern_signals"])
-
-        issue_focus = filter_issue_focus_to_scope(
-            batch.get("historical_issue_focus"),
-            allowed_files,
-        )
-        if issue_focus is not None:
-            batch["historical_issue_focus"] = issue_focus
-
-        if raw_batch.get("dimensions"):
+        batch = _scope_batch(raw_batch_obj, allowed_files, test_zone_files)
+        if batch is not None:
             scoped_batches.append(batch)
     return scoped_batches
 
