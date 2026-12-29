@@ -36,15 +36,19 @@ def test_phase_structural_uses_lang_thresholds(monkeypatch, tmp_path: Path):
         captured["large_threshold"] = threshold
         return [], 0
 
-    def _fake_detect_complexity(path, *, signals, file_finder, threshold=15):
+    def _fake_detect_complexity(
+        path, *, signals, file_finder, threshold=15, **kwargs
+    ):
         captured["complexity_threshold"] = threshold
         return [], 0
 
     monkeypatch.setattr(
-        "amussis.engine.detectors.large.detect_large_files", _fake_detect_large
+        "amussis.languages._framework.base.shared_phases_structural.detect_large_files",
+        _fake_detect_large,
     )
     monkeypatch.setattr(
-        "amussis.engine.detectors.complexity.detect_complexity", _fake_detect_complexity
+        "amussis.languages._framework.base.shared_phases_structural.detect_complexity",
+        _fake_detect_complexity,
     )
     monkeypatch.setattr(
         "amussis.engine.detectors.gods.detect_gods", lambda *a, **k: ([], 0)
