@@ -8,7 +8,7 @@ from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_text
 from amussis.base.enums import issue_status_tokens
-from amussis.base.registry import DETECTORS
+from amussis.base.registry import DETECTORS, DetectorMeta
 from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.plan_state import ACTION_TYPE_AUTO_FIX, is_triage_id
 from amussis.engine.contracts.issues import (
@@ -80,6 +80,36 @@ def review_issue_weight(item: WorkQueueItem | dict[str, Any]) -> float:
     return float(weight)
 
 
+def _glob_scope_matches(scope: str, candidates: tuple[str, ...]) -> bool:
+    return any(fnmatch(candidate, scope) for candidate in candidates)
+
+
+def _subjective_scope_matches(
+    lowered: str, item_id: str, dimension: str, summary: str
+) -> bool:
+    return (
+        lowered in item_id.lower()
+        or lowered in dimension.lower()
+        or lowered in summary.lower()
+    )
+
+
+def _hash_scope_matches(lowered: str, item_id: str) -> bool:
+    return (
+        item_id.lower().endswith("::" + lowered)
+        or _OCCURRENCE_SUFFIX_RE.sub("", item_id.rsplit("::", 1)[-1]).lower()
+        == lowered
+    )
+
+
+def _path_scope_matches(scope: str, detector: str, filepath: str) -> bool:
+    return (
+        detector == scope
+        or filepath == scope
+        or filepath.startswith(scope.rstrip("/") + "/")
+    )
+
+
 def scope_matches(item: WorkQueueItem | dict[str, Any], scope: str | None) -> bool:
     """Apply show-style pattern matching against a queue item."""
     if not scope:
@@ -93,34 +123,18 @@ def scope_matches(item: WorkQueueItem | dict[str, Any], scope: str | None) -> bo
     kind = coerce_text(item.get("kind"))
 
     if "*" in scope:
-        return any(
-            fnmatch(candidate, scope)
-            for candidate in (item_id, filepath, detector, dimension, summary)
+        return _glob_scope_matches(
+            scope, (item_id, filepath, detector, dimension, summary)
         )
-
     if "::" in scope:
         return item_id.startswith(scope)
 
     lowered = scope.lower()
     if kind == "subjective_dimension":
-        return (
-            lowered in item_id.lower()
-            or lowered in dimension.lower()
-            or lowered in summary.lower()
-        )
-
+        return _subjective_scope_matches(lowered, item_id, dimension, summary)
     if len(lowered) >= 8 and re.fullmatch(r"[0-9a-f]+", lowered):
-        return (
-            item_id.lower().endswith("::" + lowered)
-            or _OCCURRENCE_SUFFIX_RE.sub("", item_id.rsplit("::", 1)[-1]).lower()
-            == lowered
-        )
-
-    return (
-        detector == scope
-        or filepath == scope
-        or filepath.startswith(scope.rstrip("/") + "/")
-    )
+        return _hash_scope_matches(lowered, item_id)
+    return _path_scope_matches(scope, detector, filepath)
 
 
 def workflow_stage_name(item: WorkQueueItem | dict[str, Any]) -> str:
@@ -160,28 +174,46 @@ def supported_fixers_for_item(
     return {fixer for fixer in fixers if isinstance(fixer, str)}
 
 
+def _available_autofixers(
+    item: WorkQueueItem,
+    meta: DetectorMeta | None,
+    supported_fixers: set[str] | None,
+) -> list[str]:
+    if meta is None or meta.action_type != "auto_fix" or not meta.fixers:
+        return []
+    return [
+        fixer
+        for fixer in meta.fixers
+        if supported_fixers is not None
+        and fixer in supported_fixers
+        and fixer_matches_issue(item, fixer)
+    ]
+
+
+def _assessment_primary_command(item: WorkQueueItem) -> str | None:
+    if not is_assessment_request(item):
+        return None
+    dim_key = (coerce_mapping(item.get("detail"))).get("dimension", "")
+    if dim_key:
+        return (
+            "amussis review --prepare --dimensions "
+            f"{quote_shell_arg(str(dim_key))}"
+        )
+    return "amussis review --prepare"
+
+
 def primary_command_for_issue(
     item: WorkQueueItem, *, supported_fixers: set[str] | None = None
 ) -> str:
     detector = item.get("detector", "")
-    meta = DETECTORS.get(detector)
-    if meta and meta.action_type == "auto_fix" and meta.fixers:
-        available_fixers = [
-            fixer
-            for fixer in meta.fixers
-            if supported_fixers is not None and fixer in supported_fixers
-            and fixer_matches_issue(item, fixer)
-        ]
-        if available_fixers:
-            return f"amussis autofix {available_fixers[0]} --dry-run"
-    if is_assessment_request(item):
-        dim_key = (coerce_mapping(item.get("detail"))).get("dimension", "")
-        if dim_key:
-            return (
-                "amussis review --prepare --dimensions "
-                f"{quote_shell_arg(str(dim_key))}"
-            )
-        return "amussis review --prepare"
+    available_fixers = _available_autofixers(
+        item, DETECTORS.get(detector), supported_fixers
+    )
+    if available_fixers:
+        return f"amussis autofix {available_fixers[0]} --dry-run"
+    assessment_command = _assessment_primary_command(item)
+    if assessment_command is not None:
+        return assessment_command
     item_id = quote_shell_arg(str(item.get("id", "")))
     return (
         f"amussis plan resolve {item_id} "

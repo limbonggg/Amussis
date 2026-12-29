@@ -5,28 +5,35 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import cast
 
-from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.engine._plan.lifecycle import LifecycleSignals, derive_display_phase
-from amussis.engine.contracts.issues import counts_toward_objective_backlog
-from amussis.engine.contracts.state_reads import (
-    scan_path_of,
-    subjective_synthesis_suppressed,
+from amussis.engine._work_queue.snapshot_helpers import (
+    _UNSET,
+    _PhaseInputs,
+    _execution_ids,
+    _fresh_boundary_with_plan,
+    _objective_backlog_count,
+    _objective_execution_count,
+    _phase_inputs_for_plan,
+    _plan_lifecycle_state,
+    _queue_backed_or,
+    _resolve_effective_plan,
+    _resolve_effective_scan_path,
+    _resolve_option_value,
+    _review_postflight_items,
+    _scan_phase_items,
+    _suppress_postflight_signals,
 )
-from amussis.engine.contracts.state_types import StateModel
-from amussis.engine.scan_path_option import _ScanPathFromState
 from amussis.engine._work_queue.snapshot_partitions import (
     _build_item_partitions,
-    _is_fresh_boundary,
     _option_value,
     _Partitions,
-    _queued_work_ids,
 )
 from amussis.engine._work_queue.types import WorkQueueItem
+from amussis.engine.contracts.state_reads import subjective_synthesis_suppressed
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.plan_state import (
     PlanModel,
-    WORKFLOW_DEFERRED_DISPOSITION_ID,
-    WORKFLOW_RUN_SCAN_ID,
     live_planned_queue_ids as _live_planned_queue_ids,
 )
 
@@ -72,34 +79,18 @@ def _phase_for_snapshot(
     reassessment_blockers: list[WorkQueueItem] | None = None,
     subjective_suppressed: bool = False,
 ) -> str:
-    from amussis.engine.plan_ops import (
-        current_lifecycle_phase,
-        has_promoted_execution_candidate,
-    )
+    from amussis.engine.plan_ops import has_promoted_execution_candidate
 
     has_execution = bool(anchored_execution_items or explicit_queue_items)
-    execution_ids = {
-        str(item.get("id", ""))
-        for item in (*anchored_execution_items, *explicit_queue_items)
-        if item.get("id")
-    }
-    raw_phase = None
-    if isinstance(plan, dict):
-        plan_model: PlanModel = cast(PlanModel, plan)
-        raw_phase = current_lifecycle_phase(plan_model)
-    persisted_phase = None
-    if isinstance(plan, dict) and isinstance(plan.get("refresh_state"), dict):
-        persisted_phase = plan["refresh_state"].get("lifecycle_phase")
+    execution_ids = _execution_ids(anchored_execution_items, explicit_queue_items)
+    raw_phase, persisted_phase = _plan_lifecycle_state(plan)
     if subjective_suppressed:
         # Subjective lanes never outrank mechanical work under an
         # objective/CI profile, whatever phase was persisted before.
         initial_review_items = []
         postflight_assessment_items = []
-    suppress_postflight_signals = has_execution and (
-        subjective_suppressed
-        or persisted_phase == "execute"
-        or raw_phase == "execute"
-        or raw_phase is None
+    suppress_postflight_signals = _suppress_postflight_signals(
+        has_execution, subjective_suppressed, persisted_phase, raw_phase
     )
     prefer_scan = raw_phase == "execute" and not has_execution
     if suppress_postflight_signals:
@@ -197,31 +188,19 @@ def _execution_items_for_phase(
     )
 
     if phase == LIFECYCLE_PHASE_REVIEW_INITIAL:
-        return queue_backed_items if queue_backed_items is not None else initial_review_items
+        return _queue_backed_or(queue_backed_items, initial_review_items)
     if phase == LIFECYCLE_PHASE_EXECUTE:
         return explicit_queue_items
     if phase == LIFECYCLE_PHASE_SCAN:
-        deferred_items = [
-            item
-            for item in scan_items
-            if item.get("id") == WORKFLOW_DEFERRED_DISPOSITION_ID
-        ]
-        if deferred_items:
-            return deferred_items
-        return [item for item in scan_items if item.get("id") == WORKFLOW_RUN_SCAN_ID]
+        return _scan_phase_items(scan_items)
     if phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT:
-        return (
-            queue_backed_items
-            if queue_backed_items is not None
-            else postflight_assessment_items
-        )
+        return _queue_backed_or(queue_backed_items, postflight_assessment_items)
     if phase == LIFECYCLE_PHASE_REVIEW_POSTFLIGHT:
-        if postflight_assessment_items and reassessment_blockers:
-            return reassessment_blockers
-        return (
-            queue_backed_items
-            if queue_backed_items is not None
-            else postflight_review_items
+        return _review_postflight_items(
+            postflight_assessment_items,
+            reassessment_blockers,
+            queue_backed_items,
+            postflight_review_items,
         )
     if phase == LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT:
         return postflight_workflow_items
@@ -254,7 +233,83 @@ def _build_backlog(
     return backlog
 
 
-_UNSET = object()
+def _resolve_snapshot_phase(
+    effective_plan: PlanModel | None,
+    *,
+    fresh_boundary: bool,
+    state: StateModel,
+    p: _Partitions,
+    inputs: _PhaseInputs,
+) -> str:
+    return _phase_for_snapshot(
+        effective_plan,
+        fresh_boundary=fresh_boundary,
+        initial_review_items=inputs.initial_review_items,
+        anchored_execution_items=p.anchored_execution_items,
+        explicit_queue_items=p.explicit_queue_items,
+        scan_items=p.scan_items,
+        postflight_assessment_items=inputs.postflight_assessment_items,
+        postflight_review_items=inputs.postflight_review_items,
+        postflight_workflow_items=p.postflight_workflow_items,
+        triage_items=p.triage_items,
+        reassessment_blockers=p.reassessment_blockers,
+        subjective_suppressed=subjective_synthesis_suppressed(state),
+    )
+
+
+def _resolve_execution_items(
+    phase: str, p: _Partitions, inputs: _PhaseInputs
+) -> list[WorkQueueItem]:
+    return _execution_items_for_phase(
+        phase,
+        explicit_queue_items=p.explicit_queue_items,
+        initial_review_items=inputs.initial_review_items,
+        scan_items=p.scan_items,
+        postflight_assessment_items=inputs.postflight_assessment_items,
+        postflight_review_items=inputs.postflight_review_items,
+        postflight_workflow_items=p.postflight_workflow_items,
+        triage_items=p.triage_items,
+        reassessment_blockers=p.reassessment_blockers,
+        queue_backed_items=inputs.queue_backed_items,
+    )
+
+
+def _assemble_queue_snapshot(
+    p: _Partitions,
+    *,
+    phase: str,
+    execution_items: list[WorkQueueItem],
+    effective_plan: PlanModel | None,
+) -> QueueSnapshot:
+    execution_ids = {item.get("id", "") for item in execution_items}
+    backlog_items = _build_backlog(p, execution_ids)
+    objective_backlog_count = _objective_backlog_count(
+        p.objective_items, execution_ids
+    )
+    return QueueSnapshot(
+        phase=phase,
+        all_objective_items=tuple(p.objective_items),
+        all_initial_review_items=tuple(p.initial_review_items),
+        all_postflight_assessment_items=tuple(p.postflight_assessment_items),
+        all_postflight_review_items=tuple(p.postflight_review_items),
+        all_scan_items=tuple(p.scan_items),
+        all_postflight_workflow_items=tuple(p.postflight_workflow_items),
+        all_postflight_triage_items=tuple(p.triage_items),
+        execution_items=tuple(execution_items),
+        backlog_items=tuple(backlog_items),
+        objective_in_scope_count=len(p.objective_items),
+        planned_objective_count=len(p.explicit_objective_items),
+        objective_execution_count=_objective_execution_count(execution_items),
+        objective_backlog_count=objective_backlog_count,
+        subjective_initial_count=len(p.initial_review_items),
+        assessment_postflight_count=len(p.postflight_assessment_items),
+        subjective_postflight_count=len(p.subjective_postflight_items),
+        workflow_postflight_count=len(p.postflight_workflow_items),
+        triage_pending_count=len(p.triage_items),
+        has_unplanned_objective_blockers=len(p.explicit_objective_items)
+        < len(p.objective_items),
+        plan_tracks_work=bool(_live_planned_queue_ids(effective_plan)),
+    )
 
 
 def build_queue_snapshot(
@@ -276,151 +331,34 @@ def build_queue_snapshot(
     every consumer of a single invocation.
     """
     context = _option_value(options, "context", None)
-    effective_plan = cast(
-        "PlanModel | None",
-        (
-            context.plan
-            if context is not None
-            else (plan if plan is not None else _option_value(options, "plan", None))
-        ),
-    )
-    effective_scan_path = (
-        scan_path
-        if scan_path is not _UNSET
-        else _option_value(options, "scan_path", scan_path_of(state))
-    )
-    if isinstance(effective_scan_path, _ScanPathFromState):
-        effective_scan_path = scan_path_of(state)
-
+    effective_plan = _resolve_effective_plan(options, plan, context)
+    effective_scan_path = _resolve_effective_scan_path(state, options, scan_path)
     p = _build_item_partitions(
         state,
         effective_plan=effective_plan,
         scan_path=cast(str | None, effective_scan_path),
         scope=cast(
             str | None,
-            scope if scope is not _UNSET else _option_value(options, "scope", None),
+            _resolve_option_value(options, scope, "scope", None),
         ),
-        chronic=bool(
-            chronic
-            if chronic is not _UNSET
-            else _option_value(options, "chronic", False)
-        ),
+        chronic=bool(_resolve_option_value(options, chronic, "chronic", False)),
         target_strict=target_strict,
     )
-
-    fresh_boundary = _is_fresh_boundary(effective_plan)
-    if effective_plan is not None:
-        queue_order = coerce_sequence(effective_plan.get("queue_order"))
-        skipped_ids = set(coerce_mapping(effective_plan.get("skipped")))
-        queued_ids = {
-            issue_id
-            for issue_id in queue_order
-            if isinstance(issue_id, str) and issue_id not in skipped_ids
-        }
-        fresh_boundary = fresh_boundary or any(
-            item.get("id", "") in queued_ids for item in p.initial_review_items
-        )
-        fresh_boundary = fresh_boundary or bool(p.initial_review_items)
-
-    queued_work_ids = _queued_work_ids(effective_plan)
-    queue_backed_items: list[WorkQueueItem] | None = None
-    phase_initial_review_items = p.initial_review_items
-    phase_postflight_assessment_items = p.postflight_assessment_items
-    phase_postflight_review_items = p.postflight_review_items
-    if queued_work_ids:
-        # Canonical assessment requests are owed work regardless of
-        # queue_order membership (dimensions left the queue); they are
-        # never gated by retired synthetic ids. Queue-backed lanes
-        # serve them alongside explicit queue items.
-        phase_postflight_review_items = [
-            item
-            for item in p.postflight_review_items
-            if str(item.get("id", "")) not in queued_work_ids
-            and not (
-                item.get("kind") == "issue"
-                and str(item.get("detector", "")) == "subjective_review"
-            )
-        ]
-        queue_backed_items = list(p.explicit_queue_items)
-        seen_backed_ids = {str(item.get("id", "")) for item in queue_backed_items}
-        for item in (*p.initial_review_items, *p.postflight_assessment_items):
-            item_id = str(item.get("id", ""))
-            if item_id and item_id not in seen_backed_ids:
-                seen_backed_ids.add(item_id)
-                queue_backed_items.append(item)
-        # Initial-review items lead their phase: they must sort ahead
-        # of queue-ordered objectives, whose stamped plan positions
-        # would otherwise win now that retired mirrors (which carried
-        # those positions) are gone from queue_order. Postflight
-        # assessment items keep plan order behind queued findings.
-        _lane_ids = {
-            str(item.get("id", "")) for item in p.initial_review_items
-        }
-        queue_backed_items.sort(
-            key=lambda item: 0 if str(item.get("id", "")) in _lane_ids else 1
-        )
-
-    phase = _phase_for_snapshot(
+    fresh_boundary = _fresh_boundary_with_plan(effective_plan, p.initial_review_items)
+    inputs = _phase_inputs_for_plan(p, effective_plan)
+    phase = _resolve_snapshot_phase(
         effective_plan,
         fresh_boundary=fresh_boundary,
-        initial_review_items=phase_initial_review_items,
-        anchored_execution_items=p.anchored_execution_items,
-        explicit_queue_items=p.explicit_queue_items,
-        scan_items=p.scan_items,
-        postflight_assessment_items=phase_postflight_assessment_items,
-        postflight_review_items=phase_postflight_review_items,
-        postflight_workflow_items=p.postflight_workflow_items,
-        triage_items=p.triage_items,
-        reassessment_blockers=p.reassessment_blockers,
-        subjective_suppressed=subjective_synthesis_suppressed(state),
+        state=state,
+        p=p,
+        inputs=inputs,
     )
-    execution_items = _execution_items_for_phase(
-        phase,
-        explicit_queue_items=p.explicit_queue_items,
-        initial_review_items=phase_initial_review_items,
-        scan_items=p.scan_items,
-        postflight_assessment_items=phase_postflight_assessment_items,
-        postflight_review_items=phase_postflight_review_items,
-        postflight_workflow_items=p.postflight_workflow_items,
-        triage_items=p.triage_items,
-        reassessment_blockers=p.reassessment_blockers,
-        queue_backed_items=queue_backed_items,
-    )
-
-    execution_ids = {item.get("id", "") for item in execution_items}
-    backlog_items = _build_backlog(p, execution_ids)
-    objective_backlog_count = sum(
-        1 for item in p.objective_items if item.get("id", "") not in execution_ids
-    )
-
-    return QueueSnapshot(
+    execution_items = _resolve_execution_items(phase, p, inputs)
+    return _assemble_queue_snapshot(
+        p,
         phase=phase,
-        all_objective_items=tuple(p.objective_items),
-        all_initial_review_items=tuple(p.initial_review_items),
-        all_postflight_assessment_items=tuple(p.postflight_assessment_items),
-        all_postflight_review_items=tuple(p.postflight_review_items),
-        all_scan_items=tuple(p.scan_items),
-        all_postflight_workflow_items=tuple(p.postflight_workflow_items),
-        all_postflight_triage_items=tuple(p.triage_items),
-        execution_items=tuple(execution_items),
-        backlog_items=tuple(backlog_items),
-        objective_in_scope_count=len(p.objective_items),
-        planned_objective_count=len(p.explicit_objective_items),
-        objective_execution_count=sum(
-            1
-            for item in execution_items
-            if item.get("kind") in {"issue", "cluster"}
-            and counts_toward_objective_backlog(item)
-        ),
-        objective_backlog_count=objective_backlog_count,
-        subjective_initial_count=len(p.initial_review_items),
-        assessment_postflight_count=len(p.postflight_assessment_items),
-        subjective_postflight_count=len(p.subjective_postflight_items),
-        workflow_postflight_count=len(p.postflight_workflow_items),
-        triage_pending_count=len(p.triage_items),
-        has_unplanned_objective_blockers=len(p.explicit_objective_items)
-        < len(p.objective_items),
-        plan_tracks_work=bool(_live_planned_queue_ids(effective_plan)),
+        execution_items=execution_items,
+        effective_plan=effective_plan,
     )
 
 

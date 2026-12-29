@@ -280,52 +280,64 @@ def __getattr__(name: str) -> object:
     return getattr(import_module(module_name), attr)
 
 
-def triage_phase_banner(
-    plan: PlanModel,
-    state: dict | None = None,
-    *,
-    snapshot: TriageSnapshot | None = None,
-) -> str:
-    """Return a banner string describing triage status."""
-    ensure_plan_defaults(plan)
-    meta = coerce_mapping(plan.get("epic_triage_meta"))
-    run_hint = (
-        "Run: amussis plan triage --stage-prompt strategize "
-        "(staged manual workflow)"
+def _stale_pending_banner_applies(
+    plan: PlanModel, resolved_state: dict, snapshot: TriageSnapshot
+) -> bool:
+    return bool(
+        resolved_state
+        and snapshot.is_triage_stale
+        and is_mid_cycle(plan)
+        and has_objective_backlog(resolved_state, None)
     )
-    resolved_state = state or {}
-    resolved_snapshot = snapshot or build_triage_snapshot(plan, resolved_state)
 
-    if not resolved_snapshot.has_triage_in_queue:
-        if (
-            resolved_state
-            and resolved_snapshot.is_triage_stale
-            and is_mid_cycle(plan)
-            and has_objective_backlog(resolved_state, None)
-        ):
-            return (
-                "TRIAGE PENDING — review issues changed since last triage and will "
-                "activate after objective work is complete."
-            )
-        undispositioned = len(resolved_snapshot.undispositioned_ids)
-        # RECOVERY means a started triage left items undispositioned. On a first
-        # cycle the coverage fallback makes every open item look undispositioned,
-        # but nothing has started — that is the stale/RECOMMENDED case below.
-        if undispositioned and (
-            resolved_snapshot.triage_has_run or resolved_snapshot.cycle_active
-        ):
-            return (
-                "TRIAGE RECOVERY NEEDED — "
-                f"{undispositioned} review work item(s) still need cluster/skip dispositions. "
-                f"{run_hint}"
-            )
-        if resolved_snapshot.is_triage_stale or meta.get("triage_recommended"):
-            return (
-                "TRIAGE RECOMMENDED — review work items changed since last triage. "
-                f"{run_hint}"
-            )
-        return ""
 
+def _undispositioned_recovery(
+    undispositioned: int, snapshot: TriageSnapshot
+) -> bool:
+    return bool(
+        undispositioned and (snapshot.triage_has_run or snapshot.cycle_active)
+    )
+
+
+def _triage_recommended(snapshot: TriageSnapshot, meta: dict) -> bool:
+    return snapshot.is_triage_stale or bool(meta.get("triage_recommended"))
+
+
+def _banner_without_queued_triage(
+    plan: PlanModel,
+    resolved_state: dict,
+    resolved_snapshot: TriageSnapshot,
+    meta: dict,
+    run_hint: str,
+) -> str:
+    if _stale_pending_banner_applies(plan, resolved_state, resolved_snapshot):
+        return (
+            "TRIAGE PENDING — review issues changed since last triage and will "
+            "activate after objective work is complete."
+        )
+    undispositioned = len(resolved_snapshot.undispositioned_ids)
+    # RECOVERY means a started triage left items undispositioned. On a first
+    # cycle the coverage fallback makes every open item look undispositioned,
+    # but nothing has started — that is the stale/RECOMMENDED case below.
+    if _undispositioned_recovery(undispositioned, resolved_snapshot):
+        return (
+            "TRIAGE RECOVERY NEEDED — "
+            f"{undispositioned} review work item(s) still need cluster/skip dispositions. "
+            f"{run_hint}"
+        )
+    if _triage_recommended(resolved_snapshot, meta):
+        return (
+            "TRIAGE RECOMMENDED — review work items changed since last triage. "
+            f"{run_hint}"
+        )
+    return ""
+
+
+def _banner_with_queued_triage(
+    resolved_state: dict,
+    resolved_snapshot: TriageSnapshot,
+    run_hint: str,
+) -> str:
     if resolved_state and has_objective_backlog(resolved_state, None):
         undispositioned = len(resolved_snapshot.undispositioned_ids)
         if undispositioned:
@@ -349,6 +361,29 @@ def triage_phase_banner(
         "TRIAGE MODE — review work items need analysis before fixing. "
         f"{run_hint}"
     )
+
+
+def triage_phase_banner(
+    plan: PlanModel,
+    state: dict | None = None,
+    *,
+    snapshot: TriageSnapshot | None = None,
+) -> str:
+    """Return a banner string describing triage status."""
+    ensure_plan_defaults(plan)
+    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    run_hint = (
+        "Run: amussis plan triage --stage-prompt strategize "
+        "(staged manual workflow)"
+    )
+    resolved_state = state or {}
+    resolved_snapshot = snapshot or build_triage_snapshot(plan, resolved_state)
+
+    if not resolved_snapshot.has_triage_in_queue:
+        return _banner_without_queued_triage(
+            plan, resolved_state, resolved_snapshot, meta, run_hint
+        )
+    return _banner_with_queued_triage(resolved_state, resolved_snapshot, run_hint)
 
 __all__ = [
     "TRIAGE_CMD_CLUSTER_ADD",

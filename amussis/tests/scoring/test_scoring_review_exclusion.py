@@ -13,29 +13,10 @@ from amussis.engine._scoring.results.core import (
     compute_health_score,
     compute_score_bundle,
 )
-
-
-def _issue(
-    detector: str,
-    *,
-    status: str = "open",
-    confidence: str = "high",
-    file: str = "a.py",
-    zone: str = "production",
-    detail: dict | None = None,
-) -> dict:
-    return {
-        "detector": detector,
-        "status": status,
-        "confidence": confidence,
-        "file": file,
-        "zone": zone,
-        "detail": detail or {},
-    }
-
-
-def _issues_dict(*issues: dict) -> dict:
-    return {str(i): f for i, f in enumerate(issues)}
+from amussis.tests.scoring._issue_factories import issues_dict as _issues_dict
+from amussis.tests.scoring._issue_factories import (
+    make_issue_with_empty_detail as _issue,
+)
 
 
 class TestReviewIssuesExcludedFromScoring:

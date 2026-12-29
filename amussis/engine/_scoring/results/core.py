@@ -10,6 +10,7 @@ from amussis.engine._scoring.detection import detector_stats_by_mode, potential_
 from amussis.engine._scoring.policy.core import (
     DIMENSIONS,
     SCORING_MODES,
+    Dimension,
     ScoreMode,
     is_failure,
 )
@@ -52,6 +53,63 @@ class _ModeTotals(TypedDict):
     detectors: dict[str, dict]
 
 
+def _new_dimension_totals() -> dict[ScoreMode, _ModeTotals]:
+    return {
+        mode: {
+            "checks": 0,
+            "failing": 0,
+            "weighted_failures": 0.0,
+            "pass_rates": [],
+            "detectors": {},
+        }
+        for mode in SCORING_MODES
+    }
+
+
+def _accumulate_detector_totals(
+    totals: dict[ScoreMode, _ModeTotals],
+    detector: str,
+    potential: int,
+    detector_stats: dict[ScoreMode, tuple[float, int, float]],
+) -> None:
+    for mode in SCORING_MODES:
+        pass_rate, failing, weighted = detector_stats[mode]
+        totals[mode]["checks"] += potential
+        totals[mode]["failing"] += failing
+        totals[mode]["weighted_failures"] += weighted
+        # Bounded per-detector pass rates enter the dimension mean;
+        # raw potential units are never pooled across detectors, so
+        # one detector's volume cannot swamp another's collapse.
+        totals[mode]["pass_rates"].append(pass_rate)
+        totals[mode]["detectors"][detector] = {
+            "potential": potential,
+            "pass_rate": pass_rate,
+            "failing": failing,
+            "weighted_failures": weighted,
+        }
+
+
+def _record_dimension_score(
+    results: dict[ScoreMode, dict[str, dict]],
+    dim: Dimension,
+    totals: dict[ScoreMode, _ModeTotals],
+) -> None:
+    for mode in SCORING_MODES:
+        total_checks = totals[mode]["checks"]
+        pass_rates = totals[mode]["pass_rates"]
+        if total_checks <= 0 or not pass_rates:
+            continue
+        dim_score = (sum(pass_rates) / len(pass_rates)) * 100
+        rounded_score = display_score(dim_score)
+        results[mode][dim.name] = {
+            "score": rounded_score,
+            "tier": dim.tier,
+            "checks": total_checks,
+            "failing": totals[mode]["failing"],
+            "detectors": totals[mode]["detectors"],
+        }
+
+
 def compute_dimension_scores_by_mode(
     issues: dict,
     potentials: dict[str, int],
@@ -63,53 +121,14 @@ def compute_dimension_scores_by_mode(
     results: dict[ScoreMode, dict[str, dict]] = {mode: {} for mode in SCORING_MODES}
 
     for dim in DIMENSIONS:
-        totals: dict[ScoreMode, _ModeTotals] = {
-            mode: {
-                "checks": 0,
-                "failing": 0,
-                "weighted_failures": 0.0,
-                "pass_rates": [],
-                "detectors": {},
-            }
-            for mode in SCORING_MODES
-        }
-
+        totals = _new_dimension_totals()
         for detector in dim.detectors:
             potential = potential_value(potentials.get(detector))
             if potential <= 0:
                 continue
-
             detector_stats = detector_stats_by_mode(detector, issues, potential)
-            for mode in SCORING_MODES:
-                pass_rate, failing, weighted = detector_stats[mode]
-                totals[mode]["checks"] += potential
-                totals[mode]["failing"] += failing
-                totals[mode]["weighted_failures"] += weighted
-                # Bounded per-detector pass rates enter the dimension mean;
-                # raw potential units are never pooled across detectors, so
-                # one detector's volume cannot swamp another's collapse.
-                totals[mode]["pass_rates"].append(pass_rate)
-                totals[mode]["detectors"][detector] = {
-                    "potential": potential,
-                    "pass_rate": pass_rate,
-                    "failing": failing,
-                    "weighted_failures": weighted,
-                }
-
-        for mode in SCORING_MODES:
-            total_checks = totals[mode]["checks"]
-            pass_rates = totals[mode]["pass_rates"]
-            if total_checks <= 0 or not pass_rates:
-                continue
-            dim_score = (sum(pass_rates) / len(pass_rates)) * 100
-            rounded_score = display_score(dim_score)
-            results[mode][dim.name] = {
-                "score": rounded_score,
-                "tier": dim.tier,
-                "checks": total_checks,
-                "failing": totals[mode]["failing"],
-                "detectors": totals[mode]["detectors"],
-            }
+            _accumulate_detector_totals(totals, detector, potential, detector_stats)
+        _record_dimension_score(results, dim, totals)
 
     for mode in SCORING_MODES:
         append_subjective_dimensions(

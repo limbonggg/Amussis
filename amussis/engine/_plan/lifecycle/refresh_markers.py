@@ -60,23 +60,15 @@ def _is_real_queue_issue(issue_id: str) -> bool:
     return not any(str(issue_id).startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
 
 
-def _touches_objective_issue(
-    *,
-    issue_ids: Iterable[str] | None,
-    state: StateModel | None,
-) -> bool:
-    if issue_ids is None:
-        return True
-
-    real_issue_ids = [
+def _real_issue_ids(issue_ids: Iterable[str]) -> list[str]:
+    return [
         issue_id for issue_id in issue_ids if _is_real_queue_issue(str(issue_id))
     ]
-    if not real_issue_ids:
-        return False
-    if not isinstance(state, dict):
-        return True
 
-    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+
+def _real_issue_ids_touch_objective(
+    real_issue_ids: list[str], issues: Mapping[str, Any]
+) -> bool:
     objective_seen = False
     for issue_id in real_issue_ids:
         issue = issues.get(issue_id)
@@ -85,6 +77,41 @@ def _touches_objective_issue(
         if counts_toward_objective_backlog(issue):
             objective_seen = True
     return objective_seen
+
+
+def _touches_objective_issue(
+    *,
+    issue_ids: Iterable[str] | None,
+    state: StateModel | None,
+) -> bool:
+    if issue_ids is None:
+        return True
+
+    real_issue_ids = _real_issue_ids(issue_ids)
+    if not real_issue_ids:
+        return False
+    if not isinstance(state, dict):
+        return True
+
+    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+    return _real_issue_ids_touch_objective(real_issue_ids, issues)
+
+
+def _has_plan_work(plan: PlanModel | Mapping[str, Any]) -> bool:
+    queue_order = coerce_sequence(plan["queue_order"])
+    return any(
+        isinstance(item_id, str)
+        and (item_id.startswith("workflow::") or item_id.startswith("triage::"))
+        for item_id in queue_order
+    )
+
+
+def _effective_legacy_mode(
+    plan: PlanModel | Mapping[str, Any], migrated: str
+) -> str:
+    if migrated == "plan" and plan["plan_start_scores"] and not _has_plan_work(plan):
+        return "execute"
+    return migrated
 
 
 def migrate_legacy_phase(plan: PlanModel | Mapping[str, Any]) -> bool:
@@ -102,16 +129,7 @@ def migrate_legacy_phase(plan: PlanModel | Mapping[str, Any]) -> bool:
     migrated = _LEGACY_PHASE_TO_MODE.get(phase)
     if migrated is None:
         return False
-
-    if migrated == "plan" and plan["plan_start_scores"]:
-        queue_order = coerce_sequence(plan["queue_order"])
-        has_plan_work = any(
-            isinstance(item_id, str)
-            and (item_id.startswith("workflow::") or item_id.startswith("triage::"))
-            for item_id in queue_order
-        )
-        if not has_plan_work:
-            migrated = "execute"
+    migrated = _effective_legacy_mode(plan, migrated)
 
     refresh_state[_LIFECYCLE_PHASE_KEY] = migrated
     return True
@@ -153,6 +171,13 @@ def postflight_scan_pending(plan: PlanModel) -> bool:
     return not isinstance(refresh_state.get(_POSTFLIGHT_SCAN_KEY), int)
 
 
+def _normalized_scan_count(scan_count: int | None) -> int:
+    try:
+        return int(scan_count or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def mark_postflight_scan_completed(
     plan: PlanModel,
     *,
@@ -160,10 +185,7 @@ def mark_postflight_scan_completed(
 ) -> bool:
     """Record that the scan stage completed for the current refresh cycle."""
     refresh_state = _refresh_state(plan)
-    try:
-        normalized_scan_count = int(scan_count or 0)
-    except (TypeError, ValueError):
-        normalized_scan_count = 0
+    normalized_scan_count = _normalized_scan_count(scan_count)
     if refresh_state.get(_POSTFLIGHT_SCAN_KEY) == normalized_scan_count:
         return False
     refresh_state[_POSTFLIGHT_SCAN_KEY] = normalized_scan_count
@@ -176,10 +198,7 @@ def subjective_review_completed_for_scan(
     scan_count: int | None,
 ) -> bool:
     """Return True when postflight subjective review finished for *scan_count*."""
-    try:
-        normalized_scan_count = int(scan_count or 0)
-    except (TypeError, ValueError):
-        normalized_scan_count = 0
+    normalized_scan_count = _normalized_scan_count(scan_count)
     refresh_state = _raw_refresh_state(plan)
     if not isinstance(refresh_state, dict):
         return False
@@ -193,10 +212,7 @@ def mark_subjective_review_completed(
 ) -> bool:
     """Record that subjective review completed for the current postflight scan."""
     refresh_state = _refresh_state(plan)
-    try:
-        normalized_scan_count = int(scan_count or 0)
-    except (TypeError, ValueError):
-        normalized_scan_count = 0
+    normalized_scan_count = _normalized_scan_count(scan_count)
     if refresh_state.get(_SUBJECTIVE_REVIEW_KEY) == normalized_scan_count:
         return False
     refresh_state[_SUBJECTIVE_REVIEW_KEY] = normalized_scan_count
@@ -215,17 +231,11 @@ def carry_forward_subjective_review(
         return False
     if _SUBJECTIVE_REVIEW_KEY not in refresh_state:
         return False
-    try:
-        normalized_old_postflight = int(old_postflight_scan_count or 0)
-    except (TypeError, ValueError):
-        normalized_old_postflight = 0
     marker = refresh_state.get(_SUBJECTIVE_REVIEW_KEY)
+    normalized_old_postflight = _normalized_scan_count(old_postflight_scan_count)
     if marker != normalized_old_postflight:
         return False
-    try:
-        normalized_new_scan_count = int(new_scan_count or 0)
-    except (TypeError, ValueError):
-        normalized_new_scan_count = 0
+    normalized_new_scan_count = _normalized_scan_count(new_scan_count)
     if marker == normalized_new_scan_count:
         return False
     refresh_state[_SUBJECTIVE_REVIEW_KEY] = normalized_new_scan_count

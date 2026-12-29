@@ -67,6 +67,17 @@ def _rewrite_list_field(
         container[field] = rewritten
 
 
+def _rename_entry_fields(
+    entry: object, fields: tuple[str, ...], rename: Callable[[str], str]
+) -> None:
+    if not isinstance(entry, dict):
+        return
+    for field in fields:
+        value = entry.get(field)
+        if isinstance(value, str) and value:
+            entry[field] = rename(value)
+
+
 def _rewrite_id_map(
     container: dict[str, Any],
     fields: tuple[str, ...],
@@ -76,11 +87,7 @@ def _rewrite_id_map(
     renamed: dict[str, Any] = {}
     for key, entry in list(container.items()):
         new_key = rename(key) if isinstance(key, str) else key
-        if isinstance(entry, dict):
-            for field in fields:
-                value = entry.get(field)
-                if isinstance(value, str) and value:
-                    entry[field] = rename(value)
+        _rename_entry_fields(entry, fields, rename)
         renamed[new_key] = entry
     container.clear()
     container.update(renamed)
@@ -101,55 +108,79 @@ def _rewrite_entry_list_fields(
                 entry[field] = rewritten
 
 
+def _rewrite_ledger_entry_issue_id(
+    entry: object, rename: Callable[[str], str]
+) -> None:
+    if not isinstance(entry, dict):
+        return
+    issue_id = entry.get("issue_id")
+    if isinstance(issue_id, str) and issue_id:
+        entry["issue_id"] = rename(issue_id)
+
+
+def _rewrite_ledger_issue_ids(ledger: object, rename: Callable[[str], str]) -> None:
+    if not isinstance(ledger, list):
+        return
+    for entry in ledger:
+        _rewrite_ledger_entry_issue_id(entry, rename)
+
+
 def rewrite_triage_stage_refs(stage: dict[str, Any],
                               rename: Callable[[str], str]) -> None:
     """Rewrite cited ids and ledger issue refs inside one stage payload.
 
     Ledger ``target`` values name clusters, not issues, and stay put.
     """
-    cited = _rekey_list(stage.get("cited_ids"), rename)
-    if cited is not None:
-        stage["cited_ids"] = cited
-    ledger = stage.get("disposition_ledger")
-    if isinstance(ledger, list):
-        for entry in ledger:
-            if isinstance(entry, dict):
-                issue_id = entry.get("issue_id")
-                if isinstance(issue_id, str) and issue_id:
-                    entry["issue_id"] = rename(issue_id)
+    _rewrite_list_field(stage, "cited_ids", rename)
+    _rewrite_ledger_issue_ids(stage.get("disposition_ledger"), rename)
 
 
-def rewrite_meta_refs(meta: dict[str, Any],
-                      rename: Callable[[str], str]) -> None:
-    """Rewrite every live id surface inside one epic-triage meta block."""
+def _rewrite_meta_id_lists(meta: dict[str, Any], rename: Callable[[str], str]) -> None:
     for key in _META_ID_LISTS:
-        rewritten = _rekey_list(meta.get(key), rename)
-        if rewritten is not None:
-            meta[key] = rewritten
+        _rewrite_list_field(meta, key, rename)
+
+
+def _rewrite_meta_dispositions(
+    meta: dict[str, Any], rename: Callable[[str], str]
+) -> None:
     dispositions = meta.get("issue_dispositions")
     if isinstance(dispositions, dict):
         _rewrite_id_map(dispositions, (), rename)
-    stages = meta.get("triage_stages")
-    if isinstance(stages, dict):
-        for stage in stages.values():
-            if isinstance(stage, dict):
-                rewrite_triage_stage_refs(stage, rename)
+
+
+def _rewrite_stage_map(stages: object, rename: Callable[[str], str]) -> None:
+    if not isinstance(stages, dict):
+        return
+    for stage in stages.values():
+        if isinstance(stage, dict):
+            rewrite_triage_stage_refs(stage, rename)
+
+
+def _rewrite_meta_stages(meta: dict[str, Any], rename: Callable[[str], str]) -> None:
+    _rewrite_stage_map(meta.get("triage_stages"), rename)
     last_triage = meta.get("last_triage")
     if isinstance(last_triage, dict):
-        last_stages = last_triage.get("stages")
-        if isinstance(last_stages, dict):
-            for stage in last_stages.values():
-                if isinstance(stage, dict):
-                    rewrite_triage_stage_refs(stage, rename)
+        _rewrite_stage_map(last_triage.get("stages"), rename)
+
+
+def _rewrite_meta_defer_state(
+    meta: dict[str, Any], rename: Callable[[str], str]
+) -> None:
     # ``triage_defer_state.deferred_review_ids`` is the durable deferred
     # review-id set (sync/defer_policy.next_defer_state); rewritten like
     # every other live id list. Stale queue-shaped keys are not read there.
     defer_state = meta.get("triage_defer_state")
     if isinstance(defer_state, dict):
-        for key in ("deferred_review_ids",):
-            rewritten = _rekey_list(defer_state.get(key), rename)
-            if rewritten is not None:
-                defer_state[key] = rewritten
+        _rewrite_list_field(defer_state, "deferred_review_ids", rename)
+
+
+def rewrite_meta_refs(meta: dict[str, Any],
+                      rename: Callable[[str], str]) -> None:
+    """Rewrite every live id surface inside one epic-triage meta block."""
+    _rewrite_meta_id_lists(meta, rename)
+    _rewrite_meta_dispositions(meta, rename)
+    _rewrite_meta_stages(meta, rename)
+    _rewrite_meta_defer_state(meta, rename)
 
 
 def _rewrite_plan_id_lists(plan: dict[str, Any],

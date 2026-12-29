@@ -14,6 +14,66 @@ from amussis.engine._scoring.results.health import compute_health_score
 from amussis.base.rounding import display_score
 
 
+def _target_dimension(detector: str) -> Dimension | None:
+    for dim in DIMENSIONS:
+        if detector in dim.detectors:
+            return dim
+    return None
+
+
+def _channel_detectors(
+    dimension_scores: dict, dim_name: str, score_key: str
+) -> tuple[dict, dict] | None:
+    dim_data = dimension_scores[dim_name]
+    data = coerce_mapping(dim_data)
+    detectors = data.get("detectors")
+    if not isinstance(detectors, dict):
+        return None
+    if score_key == "strict" and not isinstance(data.get("strict_detectors"), dict):
+        return None
+    return dim_data, detectors
+
+
+def _detector_weights(
+    detectors: dict, detector: str
+) -> tuple[float, float] | None:
+    det_data = detectors.get(detector)
+    old_weighted = coerce_number(coerce_mapping(det_data).get("weighted_failures"))
+    if old_weighted is None:
+        return None
+    failing = coerce_number(coerce_mapping(det_data).get("failing"))
+    if failing is None or failing <= 0:
+        failing = coerce_number(coerce_mapping(det_data).get("count"))
+    if failing is None or failing <= 0:
+        return None
+    return old_weighted, failing
+
+
+def _dimension_pass_rates(
+    target_dim: Dimension,
+    detectors: dict,
+    detector: str,
+    new_weighted: float,
+) -> list[float] | None:
+    pass_rates: list[float] = []
+    for det in target_dim.detectors:
+        det_values = detectors.get(det)
+        if not det_values:
+            continue
+        det_potential = coerce_number(coerce_mapping(det_values).get("potential"))
+        det_weighted = coerce_number(
+            coerce_mapping(det_values).get("weighted_failures")
+        )
+        if det_potential is None or det_weighted is None:
+            return None
+        if det == detector:
+            det_weighted = new_weighted
+        if det_potential <= 0:
+            continue
+        pass_rates.append(max(0.0, (det_potential - det_weighted) / det_potential))
+    return pass_rates or None
+
+
 def compute_score_impact(
     dimension_scores: dict,
     potentials: dict[str, int],
@@ -46,26 +106,15 @@ def compute_score_impact(
     """
     if score_key == "verified_strict_score":
         return 0.0
-    target_dim = None
-    for dim in DIMENSIONS:
-        if detector in dim.detectors:
-            target_dim = dim
-            break
+    target_dim = _target_dimension(detector)
     if target_dim is None or target_dim.name not in dimension_scores:
         return 0.0
-
-    potential = potential_value(potentials.get(detector))
-    if potential <= 0:
+    if potential_value(potentials.get(detector)) <= 0:
         return 0.0
-
-    dim_data = dimension_scores[target_dim.name]
-    detectors = coerce_mapping(dim_data).get("detectors")
-    if not isinstance(detectors, dict):
+    channel = _channel_detectors(dimension_scores, target_dim.name, score_key)
+    if channel is None:
         return 0.0
-    if score_key == "strict" and not isinstance(
-        coerce_mapping(dim_data).get("strict_detectors"), dict
-    ):
-        return 0.0
+    dim_data, detectors = channel
     # Opt out of the aggregate channel clamp: this simulation
     # deliberately mixes the current channel's score with a hypothetical
     # per-detector improvement, and clamping the simulated aggregate to the
@@ -75,38 +124,20 @@ def compute_score_impact(
     old_score = compute_health_score(
         dimension_scores, score_key=score_key, _enforce_channel_ordering=False
     )
-
-    det_data = detectors.get(detector)
-    old_weighted = coerce_number(coerce_mapping(det_data).get("weighted_failures"))
-    if old_weighted is None:
+    weights = _detector_weights(detectors, detector)
+    if weights is None:
         return 0.0
-
-    failing = coerce_number(coerce_mapping(det_data).get("failing"))
-    if failing is None or failing <= 0:
-        failing = coerce_number(coerce_mapping(det_data).get("count"))
-    if failing is None or failing <= 0:
-        return 0.0
+    old_weighted, failing = weights
     sample = float(int(failing))
     avg_weight = old_weighted / max(1.0, sample)
     new_weighted = max(0.0, old_weighted - issues_to_fix * avg_weight)
 
     # The dimension score is the mean of bounded per-detector pass rates,
     # so the estimate moves that mean — never a pooled raw-unit ratio.
-    pass_rates: list[float] = []
-    for det in target_dim.detectors:
-        det_values = detectors.get(det)
-        if not det_values:
-            continue
-        det_potential = coerce_number(coerce_mapping(det_values).get("potential"))
-        det_weighted = coerce_number(coerce_mapping(det_values).get("weighted_failures"))
-        if det_potential is None or det_weighted is None:
-            return 0.0
-        if det == detector:
-            det_weighted = new_weighted
-        if det_potential <= 0:
-            continue
-        pass_rates.append(max(0.0, (det_potential - det_weighted) / det_potential))
-    if not pass_rates:
+    pass_rates = _dimension_pass_rates(
+        target_dim, detectors, detector, new_weighted
+    )
+    if pass_rates is None:
         return 0.0
 
     new_dim_score = (sum(pass_rates) / len(pass_rates)) * 100

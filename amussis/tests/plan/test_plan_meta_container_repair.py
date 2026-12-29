@@ -17,8 +17,6 @@ invented, and a valid list is never touched.
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from amussis.base.repair import discarded_shape
@@ -29,23 +27,16 @@ from amussis.engine._plan.sync.triage import sync_triage_needed
 from amussis.engine._plan.sync.triage_start_policy import decide_triage_start
 from amussis.engine._plan.triage.prompt import collect_triage_input
 from amussis.engine.plan_state import load_plan, resolve_plan_load_status
+from amussis.tests.plan._meta_repair_fixtures import (
+    CORRUPT_CONTAINERS,
+    META_ID_LIST_KEYS,
+    assert_valid_plan_loads_without_repair,
+    write_plan,
+)
 
 # ``active_triage_issue_ids`` is deliberately exempt from container
 # repair: corruption must survive load so the frozen-scope
 # validator fails closed instead of silently widening triage.
-META_ID_LIST_KEYS = (
-    "triaged_ids",
-    "synthesized_ids",
-    "dismissed_ids",
-    "undispositioned_issue_ids",
-)
-
-CORRUPT_CONTAINERS = (
-    pytest.param(None, id="null"),
-    pytest.param(42, id="number"),
-    pytest.param("review::a.py::x", id="string"),
-    pytest.param({"review::a.py::x": True}, id="object"),
-)
 
 
 def _state() -> dict:
@@ -63,14 +54,10 @@ def _state() -> dict:
     }
 
 
-def _write(path, payload: dict) -> None:
-    path.write_text(json.dumps(payload))
-
-
 def _load(tmp_path, payload: dict) -> dict:
     """Write a plan payload and load it through the real load path."""
     path = tmp_path / "plan.json"
-    _write(path, payload)
+    write_plan(path, payload)
     return load_plan(path)
 
 
@@ -138,7 +125,7 @@ def test_a_corrupt_container_loads_and_the_repair_is_visible(
 ) -> None:
     """The plan loads, the container is ``[]``, and the user is told."""
     path = tmp_path / "plan.json"
-    _write(path, {"version": 8, "epic_triage_meta": {"triaged_ids": corrupt}})
+    write_plan(path, {"version": 8, "epic_triage_meta": {"triaged_ids": corrupt}})
 
     status = resolve_plan_load_status(path)
 
@@ -154,17 +141,13 @@ def test_a_corrupt_container_loads_and_the_repair_is_visible(
 
 def test_a_valid_container_loads_without_a_repair_warning(tmp_path, capsys) -> None:
     """A healthy plan is neither rewritten nor reported."""
-    path = tmp_path / "plan.json"
-    _write(
-        path,
+    plan = assert_valid_plan_loads_without_repair(
+        tmp_path,
+        capsys,
         {"version": 8, "epic_triage_meta": {"triaged_ids": ["review::a.py::x"]}},
+        ["review::a.py::x"],
     )
-
-    plan = load_plan(path)
-
     assert plan["epic_triage_meta"]["triaged_ids"] == ["review::a.py::x"]
-    assert "repaired" not in capsys.readouterr().err.lower()
-    assert not list(tmp_path.glob("plan.json.corrupted*"))
 
 
 def test_the_stale_policy_reader_survives_the_repaired_container(tmp_path) -> None:

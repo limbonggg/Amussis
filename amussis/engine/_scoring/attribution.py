@@ -37,19 +37,23 @@ from amussis.base.coercions import coerce_number
 from amussis.engine._scoring.attribution_diff import (
     DetectorDelta as DetectorDelta,
     MAX_DETECTOR_ROWS as MAX_DETECTOR_ROWS,
-    _LEFT_POPULATION,
     _bounded_rows,
-    _classify,
-    _delta_rows,
-    _failing_counts,
     _items,
     _potentials,
     scoring_item_snapshot as scoring_item_snapshot,
 )
+from amussis.engine._scoring.attribution_helpers import (
+    _AttributionDiff,
+    _Signal as _Signal,
+    _collect_movements,
+    _denominator_reason,
+    _failing_delta_reason,
+    _prepare_attribution_diff,
+    _scope_reason,
+    _truncated_row_counts,
+)
 from amussis.engine._scoring.attribution_math import (
-    _EPSILON,
     _channel_dimensions,
-    _detector_rows,
     _movement_effects,
     _persisted_dimensions,
     _score_pair,
@@ -210,24 +214,114 @@ def compute_score_attribution(
     after_potentials = _potentials(current_potentials)
     score_mode = _score_mode(mode)
     carried = _score_baseline(previous_score)
-
-    (
-        transitions,
-        new_findings,
-        resolved_findings,
-        reopened,
-        suppressed,
-        scope_by_detector,
-        vanished_by_detector,
-        verified_by_detector,
-    ) = _classify(before_items, after_items, score_mode)
-
-    failing_rows = _delta_rows(
-        _failing_counts(before_items, score_mode),
-        _failing_counts(after_items, score_mode),
+    diff = _prepare_attribution_diff(
+        before_items,
+        after_items,
+        before_potentials,
+        after_potentials,
+        score_mode,
     )
-    denominator_rows = _delta_rows(before_potentials, after_potentials)
 
+    before_mechanical, after_mechanical, score_before, score_after = (
+        _attribution_bases(
+            before_items,
+            after_items,
+            before_potentials,
+            after_potentials,
+            score_mode,
+            previous_dimension_scores,
+            current_dimension_scores,
+            carried,
+            current_score,
+        )
+    )
+
+    effects = _movement_effects(before_mechanical, after_mechanical)
+    movers = _attribution_movers(
+        effects,
+        diff,
+        before_mechanical,
+        after_mechanical,
+        before_potentials,
+        after_potentials,
+        score_moved=score_before != score_after,
+    )
+    return _attribution_result(
+        score_before=score_before,
+        score_after=score_after,
+        diff=diff,
+        effects=effects,
+        movers=movers,
+        mode=score_mode,
+    )
+
+
+def _attribution_movers(
+    effects: Mapping[str, float],
+    diff: _AttributionDiff,
+    before_mechanical: Mapping[str, dict],
+    after_mechanical: Mapping[str, dict],
+    before_potentials: Mapping[str, int],
+    after_potentials: Mapping[str, int],
+    *,
+    score_moved: bool,
+) -> tuple[Mover, ...]:
+    return _top_movers(
+        effects=effects,
+        failing_rows=diff.failing_rows,
+        denominator_rows=diff.denominator_rows,
+        before_dimensions=before_mechanical,
+        after_dimensions=after_mechanical,
+        before_potentials=before_potentials,
+        after_potentials=after_potentials,
+        scope_by_detector=diff.scope_by_detector,
+        vanished_by_detector=diff.vanished_by_detector,
+        verified_by_detector=diff.verified_by_detector,
+        score_moved=score_moved,
+    )
+
+
+def _attribution_result(
+    *,
+    score_before: float,
+    score_after: float,
+    diff: _AttributionDiff,
+    effects: Mapping[str, float],
+    movers: tuple[Mover, ...],
+    mode: ScoreMode,
+) -> ScoreAttribution:
+    bounded_failing, dropped_failing = _bounded_rows(diff.failing_rows, effects)
+    bounded_denominator, dropped_denominator = _bounded_rows(
+        diff.denominator_rows, effects
+    )
+    return ScoreAttribution(
+        score_before=score_before,
+        score_after=score_after,
+        net_delta=round(score_after - score_before, 1),
+        failing_delta_by_detector=bounded_failing,
+        denominator_movement=bounded_denominator,
+        transitions=diff.transitions,
+        new_findings=diff.new_findings,
+        resolved_findings=diff.resolved_findings,
+        reopened=diff.reopened,
+        suppressed=diff.suppressed,
+        top_movers=movers,
+        mode=mode,
+        truncated=_truncated_row_counts(dropped_failing, dropped_denominator),
+    )
+
+
+def _attribution_bases(
+    before_items: dict[str, Mapping[str, Any]],
+    after_items: dict[str, Mapping[str, Any]],
+    before_potentials: Mapping[str, int],
+    after_potentials: Mapping[str, int],
+    score_mode: ScoreMode,
+    previous_dimension_scores: object,
+    current_dimension_scores: object,
+    carried: float | None,
+    current_score: object,
+) -> tuple[dict[str, dict], dict[str, dict], float, float]:
     before_dimensions = _channel_dimensions(before_items, before_potentials)
     after_dimensions = _channel_dimensions(after_items, after_potentials)
     before_mechanical = _seed_from_persisted(
@@ -247,46 +341,7 @@ def compute_score_attribution(
             after_mechanical,
             carried,
         )
-
-    effects = _movement_effects(before_mechanical, after_mechanical)
-    movers = _top_movers(
-        effects=effects,
-        failing_rows=failing_rows,
-        denominator_rows=denominator_rows,
-        before_dimensions=before_mechanical,
-        after_dimensions=after_mechanical,
-        before_potentials=before_potentials,
-        after_potentials=after_potentials,
-        scope_by_detector=scope_by_detector,
-        vanished_by_detector=vanished_by_detector,
-        verified_by_detector=verified_by_detector,
-        score_moved=score_before != score_after,
-    )
-    bounded_failing, dropped_failing = _bounded_rows(failing_rows, effects)
-    bounded_denominator, dropped_denominator = _bounded_rows(denominator_rows, effects)
-
-    return ScoreAttribution(
-        score_before=score_before,
-        score_after=score_after,
-        net_delta=round(score_after - score_before, 1),
-        failing_delta_by_detector=bounded_failing,
-        denominator_movement=bounded_denominator,
-        transitions=transitions,
-        new_findings=new_findings,
-        resolved_findings=resolved_findings,
-        reopened=reopened,
-        suppressed=suppressed,
-        top_movers=movers,
-        mode=score_mode,
-        truncated={
-            key: value
-            for key, value in (
-                ("failing_detectors", dropped_failing),
-                ("denominator_detectors", dropped_denominator),
-            )
-            if value
-        },
-    )
+    return before_mechanical, after_mechanical, score_before, score_after
 
 
 def _score_baseline(value: object) -> float | None:
@@ -303,19 +358,29 @@ def _score_mode(mode: object) -> ScoreMode:
     return DEFAULT_ATTRIBUTION_MODE
 
 
-@dataclass(frozen=True)
-class _Signal:
-    detector: str
-    failing_before: int
-    failing_after: int
-    potential_before: int
-    potential_after: int
-    weighted_before: float
-    weighted_after: float
-    effect: float
-    scope_kinds: dict[str, int] = field(default_factory=dict)
-    vanished: int = 0
-    verified: int = 0
+def _selected_movements(
+    movements: list[_Signal], *, score_moved: bool
+) -> list[_Signal]:
+    if not score_moved:
+        return []
+    ranked = [
+        signal for signal in movements if abs(signal.effect) >= _MIN_MOVER_POINTS
+    ]
+    if ranked:
+        return ranked[:MAX_TOP_MOVERS]
+    return [
+        signal for signal in movements if _round_points(signal.effect) != 0
+    ][:1]
+
+
+def _to_mover(signal: _Signal) -> Mover:
+    return Mover(
+        detector=signal.detector,
+        direction="up" if signal.effect > 0 else "down",
+        effect=_round_points(signal.effect),
+        reason=_reason(signal),
+        kind=_mover_kind(signal),
+    )
 
 
 def _top_movers(
@@ -332,84 +397,20 @@ def _top_movers(
     verified_by_detector: Mapping[str, int],
     score_moved: bool,
 ) -> tuple[Mover, ...]:
-    before_rows = _detector_rows(before_dimensions)
-    after_rows = _detector_rows(after_dimensions)
-    movements: list[_Signal] = []
-    for detector in (
-        set(effects)
-        | set(failing_rows)
-        | set(denominator_rows)
-        | set(before_rows)
-        | set(after_rows)
-    ):
-        failing = failing_rows.get(detector)
-        failing_before = failing.before if failing else 0
-        failing_after = failing.after if failing else 0
-        denominator = denominator_rows.get(detector)
-        potential_before = (
-            denominator.before
-            if denominator
-            else before_potentials.get(detector, 0)
-        )
-        potential_after = (
-            denominator.after if denominator else after_potentials.get(detector, 0)
-        )
-        before_row = before_rows.get(detector)
-        after_row = after_rows.get(detector)
-        weighted_before = before_row.weighted if before_row is not None else 0.0
-        weighted_after = after_row.weighted if after_row is not None else 0.0
-        effect = effects.get(detector, 0.0)
-        moved = (
-            failing_before != failing_after
-            or potential_before != potential_after
-            or abs(weighted_after - weighted_before) > _EPSILON
-        )
-        if not moved:
-            continue
-        movements.append(
-            _Signal(
-                detector=detector,
-                failing_before=failing_before,
-                failing_after=failing_after,
-                potential_before=potential_before,
-                potential_after=potential_after,
-                weighted_before=weighted_before,
-                weighted_after=weighted_after,
-                effect=effect,
-                scope_kinds=dict(scope_by_detector.get(detector, {})),
-                vanished=vanished_by_detector.get(detector, 0),
-                verified=verified_by_detector.get(detector, 0),
-            )
-        )
-    movements.sort(
-        key=lambda signal: (
-            -abs(signal.effect),
-            -abs(signal.failing_after - signal.failing_before),
-            -abs(signal.potential_after - signal.potential_before),
-            signal.detector,
-        )
+    movements = _collect_movements(
+        effects,
+        failing_rows,
+        denominator_rows,
+        before_dimensions,
+        after_dimensions,
+        before_potentials,
+        after_potentials,
+        scope_by_detector,
+        vanished_by_detector,
+        verified_by_detector,
     )
-    if not score_moved:
-        return ()
-    ranked = [
-        signal for signal in movements if abs(signal.effect) >= _MIN_MOVER_POINTS
-    ]
-    if ranked:
-        selected = ranked[:MAX_TOP_MOVERS]
-    else:
-        selected = [
-            signal for signal in movements if _round_points(signal.effect) != 0
-        ][:1]
-    return tuple(
-        Mover(
-            detector=signal.detector,
-            direction="up" if signal.effect > 0 else "down",
-            effect=_round_points(signal.effect),
-            reason=_reason(signal),
-            kind=_mover_kind(signal),
-        )
-        for signal in selected
-    )
+    selected = _selected_movements(movements, score_moved=score_moved)
+    return tuple(_to_mover(signal) for signal in selected)
 
 
 def _mover_kind(signal: _Signal) -> str:
@@ -423,33 +424,14 @@ def _mover_kind(signal: _Signal) -> str:
 def _reason(signal: _Signal) -> str:
     parts: list[str] = []
     if signal.scope_kinds:
-        kind, count = max(signal.scope_kinds.items(), key=lambda item: (item[1], item[0]))
-        if kind == _LEFT_POPULATION:
-            parts.append(f"{count} finding(s) left the scored population")
-        else:
-            parts.append(f"{count} finding(s) left scan scope ({kind})")
+        parts.append(_scope_reason(signal.scope_kinds))
     else:
-        delta = signal.failing_after - signal.failing_before
-        if delta != 0:
-            text = (
-                f"{-delta} fewer failing finding(s)"
-                if delta < 0
-                else f"{delta} more failing finding(s)"
-            )
-            evidence: list[str] = []
-            if signal.verified:
-                evidence.append(f"{signal.verified} verified resolution(s)")
-            if signal.vanished:
-                evidence.append(f"{signal.vanished} vanished without verification")
-            if evidence:
-                text += " (" + "; ".join(evidence) + ")"
-            parts.append(text)
-        elif signal.verified:
-            parts.append(f"{signal.verified} resolution(s) verified")
-    if signal.potential_after != signal.potential_before:
-        parts.append(
-            f"denominator {signal.potential_before} -> {signal.potential_after}"
-        )
+        failing_reason = _failing_delta_reason(signal)
+        if failing_reason is not None:
+            parts.append(failing_reason)
+    denominator_reason = _denominator_reason(signal)
+    if denominator_reason is not None:
+        parts.append(denominator_reason)
     if not parts:
         parts.append("scoring weight changed")
     return _truncate("; ".join(parts), MAX_REASON_CHARS)

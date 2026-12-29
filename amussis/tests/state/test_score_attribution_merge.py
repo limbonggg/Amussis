@@ -13,12 +13,16 @@ import json
 
 
 import amussis.engine._state.merge as merge_mod
-from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.merge_history import refresh_scan_history_scores
 from amussis.state import MergeScanOptions, empty_state
-
-SCAN_ONE_POTENTIALS = {"unused": 20, "cycles": 20, "dupes": 10}
-SCAN_TWO_POTENTIALS = {"unused": 20, "cycles": 12, "dupes": 10}
+from amussis.tests._score_attribution_fixtures import (
+    SCAN_ONE_POTENTIALS,
+    SCAN_TWO_POTENTIALS,
+    issue as _issue,
+    merge_scan,
+    scan_one as _scan_one,
+    scan_two as _scan_two,
+)
 
 _SCORE_KEYS = (
     "overall_score",
@@ -31,49 +35,17 @@ _SCORE_KEYS = (
 )
 
 
-def _issue(detector: str, file: str, name: str) -> dict:
-    return make_issue(
-        detector,
-        file,
-        name,
-        tier=3,
-        confidence="medium",
-        summary="synthetic finding",
-    )
-
-
-def _scan_one() -> list[dict]:
-    return (
-        [_issue("unused", "a.py", f"n{index}") for index in range(2)]
-        + [_issue("unused", "b.py", f"n{index}") for index in range(2)]
-        + [_issue("cycles", "billing/x.py", f"n{index}") for index in range(3)]
-    )
-
-
-def _scan_two() -> list[dict]:
-    return [_issue("unused", "b.py", f"n{index}") for index in range(2)] + [
-        _issue("dupes", "dup.py", "n0")
-    ]
-
-
 def _merge_first(state: dict) -> dict:
-    return merge_mod.merge_scan(
-        state,
-        _scan_one(),
-        MergeScanOptions(lang="python", potentials=dict(SCAN_ONE_POTENTIALS)),
-    )
+    return merge_scan(state, _scan_one())
 
 
 def _merge_second(state: dict) -> dict:
-    return merge_mod.merge_scan(
+    return merge_scan(
         state,
         _scan_two(),
-        MergeScanOptions(
-            lang="python",
-            potentials=dict(SCAN_TWO_POTENTIALS),
-            exclude=("billing/",),
-            attested_excludes=("billing/",),
-        ),
+        potentials=dict(SCAN_TWO_POTENTIALS),
+        exclude=("billing/",),
+        attested_excludes=("billing/",),
     )
 
 

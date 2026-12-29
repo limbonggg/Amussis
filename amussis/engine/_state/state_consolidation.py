@@ -38,6 +38,7 @@ import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -364,6 +365,76 @@ def _rewrite_embedded_plan_refs(state: StateModel, state_path: Path) -> None:
     rewrite_plan_refs(plan, v4_rename_for(state_path))
 
 
+def _consolidate_under_held_lock(
+    state_path: Path,
+    sources: list[tuple[Path, dict[str, Any]]],
+    skipped: int,
+    digests: dict[Path, str],
+    *,
+    load_plain: Callable[[Path], StateModel],
+) -> StateModel | None:
+    target = _plain_load(load_plain, state_path)
+    if target.get("_forward_incompatible"):
+        return None
+    outcome = merge_sibling_documents(cast(dict[str, Any], target), sources)
+    _rewrite_embedded_plan_refs(target, state_path)
+    # Queue + report once per source. Blocked sources are reported here but
+    # never queued: their losing records survive only in the sibling file.
+    queued = _queue_rotations(sources, digests, outcome.blocked)
+    if queued:
+        _report(state_path.name, queued, skipped)
+    _report_blocked(outcome)
+    return target
+
+
+def _merge_state_for_consolidation(
+    state: StateModel,
+    *,
+    state_path: Path,
+    siblings: list[Path],
+    normalize_source: Callable[[dict[str, Any]], Any] | None,
+    result_box: dict[str, Any],
+) -> StateModel:
+    # Runs inside the door's lock: queue (never rotate here — the merged write
+    # has not happened yet), and the door drains the queue after that write,
+    # still under the lock.
+    fresh, fresh_skipped, fresh_digests = _prepared_sources(siblings, normalize_source)
+    outcome = merge_sibling_documents(cast(dict[str, Any], state), fresh)
+    _rewrite_embedded_plan_refs(state, state_path)
+    result_box["outcome"] = outcome
+    result_box["skipped"] = fresh_skipped
+    result_box["queued"] = _queue_rotations(fresh, fresh_digests, outcome.blocked)
+    return state
+
+
+def _run_consolidation_mutation(
+    mutate: Callable[..., Any],
+    merge_fn: Callable[..., Any],
+    state_path: Path,
+    queue_mark: int,
+) -> bool:
+    token = _SUPPRESS.set(True)
+    try:
+        mutate(merge_fn, state_path)
+    except ForwardIncompatibleWriteRefused:
+        _drop_pending_rotations_since(queue_mark)
+        return False
+    except Exception as exc:  # best-effort on the load path; retry next load
+        # The door never drained (its write failed or its mutator raised):
+        # drop the queued rotations so a later transaction's mark cannot
+        # strand them, and retry the merge on a later load.
+        _drop_pending_rotations_since(queue_mark)
+        logger.warning("Sibling consolidation for %s deferred: %s", state_path, exc)
+        stderr_best_effort(
+            f"  ⚠ Sibling state consolidation deferred ({type(exc).__name__}); "
+            "per-language state files still on disk will be merged on a later load."
+        )
+        return False
+    finally:
+        _SUPPRESS.reset(token)
+    return True
+
+
 def consolidate_on_load(
     state_path: Path,
     *,
@@ -384,63 +455,25 @@ def consolidate_on_load(
     sources, skipped, digests = _prepared_sources(siblings, normalize_source)
     if not sources:
         return None
-
     if _state_lock_held(state_path):
-        target = _plain_load(load_plain, state_path)
-        if target.get("_forward_incompatible"):
-            return None
-        outcome = merge_sibling_documents(cast(dict[str, Any], target), sources)
-        _rewrite_embedded_plan_refs(target, state_path)
-        # Merge on every load (consistent view); queue + report once per
-        # source. Blocked sources are reported here but never queued:
-        # their losing records survive only in the sibling file.
-        queued = _queue_rotations(sources, digests, outcome.blocked)
-        if queued:
-            _report(state_path.name, queued, skipped)
-        _report_blocked(outcome)
-        return target
+        return _consolidate_under_held_lock(
+            state_path, sources, skipped, digests, load_plain=load_plain
+        )
 
     result_box: dict[str, Any] = {"outcome": None, "skipped": 0, "queued": 0}
-
-    def _merge(state: StateModel) -> StateModel:
-        # Runs inside the door's lock: queue (never rotate here — the
-        # merged write has not happened yet), and the door drains the
-        # queue after that write, still under the lock.
-        fresh, fresh_skipped, fresh_digests = _prepared_sources(
-            siblings, normalize_source
-        )
-        outcome = merge_sibling_documents(cast(dict[str, Any], state), fresh)
-        _rewrite_embedded_plan_refs(state, state_path)
-        result_box["outcome"] = outcome
-        result_box["skipped"] = fresh_skipped
-        result_box["queued"] = _queue_rotations(
-            fresh, fresh_digests, outcome.blocked
-        )
-        return state
-
+    merge_fn = partial(
+        _merge_state_for_consolidation,
+        state_path=state_path,
+        siblings=siblings,
+        normalize_source=normalize_source,
+        result_box=result_box,
+    )
     # The mutate's inner load must stay plain: _merge performs the single
     # merge (and single report) from fresh reads, or the held-lock branch
     # would merge+report first and _merge would count every record again.
     queue_mark = pending_rotation_mark()
-    token = _SUPPRESS.set(True)
-    try:
-        mutate(_merge, state_path)
-    except ForwardIncompatibleWriteRefused:
-        _drop_pending_rotations_since(queue_mark)
+    if not _run_consolidation_mutation(mutate, merge_fn, state_path, queue_mark):
         return None
-    except Exception as exc:  # best-effort on the load path; retry next load
-        # The door never drained (its write failed or its mutator
-        # raised): drop the queued rotations so a later transaction's
-        # mark cannot strand them, and retry the merge on a later load.
-        _drop_pending_rotations_since(queue_mark)
-        logger.warning("Sibling consolidation for %s deferred: %s", state_path, exc)
-        stderr_best_effort(
-            f"  ⚠ Sibling state consolidation deferred ({type(exc).__name__}); "
-            "per-language state files still on disk will be merged on a later load."
-        )
-        return None
-    finally:
-        _SUPPRESS.reset(token)
     _report(state_path.name, int(result_box["queued"]), int(result_box["skipped"]))
     if result_box["outcome"] is not None:
         _report_blocked(cast(MergeOutcome, result_box["outcome"]))

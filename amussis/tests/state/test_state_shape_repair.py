@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -20,26 +19,11 @@ from amussis.engine._state.schema import (
     normalize_and_repair,
 )
 from amussis.state_io import load_state
-
-
-def _item(item_id: str) -> dict[str, Any]:
-    return {
-        "id": item_id,
-        "detector": "unused_import",
-        "tier": 2,
-        "status": "open",
-        "file": "a.py",
-        "confidence": "high",
-        "summary": "s",
-    }
+from amussis.tests.state.test_state_integrity import _item, _quarantined
 
 
 def _write(path: Path, payload: object) -> None:
     path.write_text(json.dumps(payload))
-
-
-def _quarantined(tmp_path: Path) -> list[Path]:
-    return sorted(tmp_path.glob("state.json.corrupted*"))
 
 
 def test_non_dict_work_items_is_reported_and_quarantined(tmp_path, capsys):

@@ -52,6 +52,18 @@ def _path_present(path: Path) -> bool:
     return True
 
 
+def _existing_sqlite_db_path(db_path: Path) -> Path | None:
+    if is_in_state_dir(db_path):
+        return db_path
+    try:
+        header = support.read_sqlite_header(db_path)
+    except FileNotFoundError:
+        return None
+    if header is not None and header.application_id == support.SQLITE_APPLICATION_ID:
+        return db_path
+    return None
+
+
 def _active_sqlite_db_path(state_path: Path) -> Path | None:
     """Resolve the active SQLite database for ``state_path``, or None for JSON."""
     if _is_json_backend_forced():
@@ -68,15 +80,7 @@ def _active_sqlite_db_path(state_path: Path) -> Path | None:
         return db_path
     if not _path_present(db_path):
         return None
-    if is_in_state_dir(db_path):
-        return db_path
-    try:
-        header = support.read_sqlite_header(db_path)
-    except FileNotFoundError:
-        return None
-    if header is not None and header.application_id == support.SQLITE_APPLICATION_ID:
-        return db_path
-    return None
+    return _existing_sqlite_db_path(db_path)
 
 
 def _use_sqlite_for(state_path: Path) -> bool:
@@ -166,6 +170,56 @@ def _load_state_raw(
     return load_json(state_path)
 
 
+def _save_sqlite_state(
+    db_path: Path,
+    parsed_state: Mapping[str, Any],
+    digest: str,
+) -> None:
+    try:
+        sqlite_store.save_state_sqlite(db_path, parsed_state, content_sha256=digest)
+    except StateStorageCorruptError:
+        if not support.is_owned_sqlite_file(db_path):
+            raise
+        quarantined = support.quarantine_owned_sqlite(db_path)
+        if quarantined is not None:
+            logger.warning(
+                "Quarantined corrupt SQLite state and retrying with a "
+                "fresh database."
+            )
+        sqlite_store.save_state_sqlite(db_path, parsed_state, content_sha256=digest)
+
+
+def _write_json_mirror(
+    state_path: Path,
+    content: str,
+    safe_write_text: Callable[..., None],
+) -> None:
+    try:
+        safe_write_text(state_path, content, durable=True)
+    except OSError:
+        logger.warning(
+            "SQLite state committed, but JSON mirror could not be written."
+        )
+        print(
+            "  Warning: SQLite state saved, but JSON mirror could not be written.",
+            file=sys.stderr,
+        )
+
+
+def _write_sqlite_state(
+    state_path: Path,
+    content: str,
+    db_path: Path,
+    safe_write_text: Callable[..., None],
+) -> None:
+    parsed_state = json.loads(content)
+    if not isinstance(parsed_state, Mapping):
+        raise ValueError("state JSON root must be an object")
+    digest = support.state_content_sha256(parsed_state)
+    _save_sqlite_state(db_path, parsed_state, digest)
+    _write_json_mirror(state_path, content, safe_write_text)
+
+
 def _write_state_file(
     state_path: Path,
     content: str,
@@ -181,36 +235,7 @@ def _write_state_file(
         if rotate_backup and state_path.exists():
             take_backup_once(state_path)
         if db_path is not None:
-            parsed_state = json.loads(content)
-            if not isinstance(parsed_state, Mapping):
-                raise ValueError("state JSON root must be an object")
-            digest = support.state_content_sha256(parsed_state)
-            try:
-                sqlite_store.save_state_sqlite(
-                    db_path, parsed_state, content_sha256=digest
-                )
-            except StateStorageCorruptError:
-                if not support.is_owned_sqlite_file(db_path):
-                    raise
-                quarantined = support.quarantine_owned_sqlite(db_path)
-                if quarantined is not None:
-                    logger.warning(
-                        "Quarantined corrupt SQLite state and retrying with a "
-                        "fresh database."
-                    )
-                sqlite_store.save_state_sqlite(
-                    db_path, parsed_state, content_sha256=digest
-                )
-            try:
-                safe_write_text(state_path, content, durable=True)
-            except OSError:
-                logger.warning(
-                    "SQLite state committed, but JSON mirror could not be written."
-                )
-                print(
-                    "  Warning: SQLite state saved, but JSON mirror could not be written.",
-                    file=sys.stderr,
-                )
+            _write_sqlite_state(state_path, content, db_path, safe_write_text)
         else:
             safe_write_text(state_path, content, durable=True)
     except (OSError, sqlite3.Error) as ex:
@@ -219,42 +244,53 @@ def _write_state_file(
         raise
 
 
+def _sqlite_content_digest(db_path: Path, content: str) -> str | None:
+    try:
+        parsed = json.loads(content)
+        if not isinstance(parsed, Mapping):
+            return None
+        target_digest = support.state_content_sha256(parsed)
+        stored_hash = sqlite_store.read_content_sha256_sqlite(db_path)
+    except StateStorageForwardIncompatibleError:
+        raise
+    except (
+        StateStorageCorruptError,
+        StateStorageOwnershipError,
+        StateStorageReadOnlyError,
+        OSError,
+        sqlite3.Error,
+        ValueError,
+    ):
+        return None
+    if stored_hash != target_digest:
+        return None
+    return target_digest
+
+
+def _json_mirror_matches(state_path: Path, target_digest: str) -> bool:
+    try:
+        mirror = json.loads(read_document_text(state_path))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False
+    if not isinstance(mirror, Mapping):
+        return False
+    try:
+        return support.state_content_sha256(mirror) == target_digest
+    except (TypeError, ValueError):
+        return False
+
+
 def _content_is_on_disk(state_path: Path, content: str) -> bool:
     """True when the active store(s) already hold the same canonical state."""
     db_path = _active_sqlite_db_path(state_path)
-    if db_path is not None:
-        if not _path_present(db_path):
-            return False
+    if db_path is None:
         try:
-            parsed = json.loads(content)
-            if not isinstance(parsed, Mapping):
-                return False
-            target_digest = support.state_content_sha256(parsed)
-            stored_hash = sqlite_store.read_content_sha256_sqlite(db_path)
-        except StateStorageForwardIncompatibleError:
-            raise
-        except (
-            StateStorageCorruptError,
-            StateStorageOwnershipError,
-            StateStorageReadOnlyError,
-            OSError,
-            sqlite3.Error,
-            ValueError,
-        ):
-            return False
-        if stored_hash != target_digest:
-            return False
-        try:
-            mirror = json.loads(read_document_text(state_path))
+            return read_document_text(state_path) == content
         except (OSError, UnicodeDecodeError, ValueError):
             return False
-        if not isinstance(mirror, Mapping):
-            return False
-        try:
-            return support.state_content_sha256(mirror) == target_digest
-        except (TypeError, ValueError):
-            return False
-    try:
-        return read_document_text(state_path) == content
-    except (OSError, UnicodeDecodeError, ValueError):
+    if not _path_present(db_path):
         return False
+    digest = _sqlite_content_digest(db_path, content)
+    if digest is None:
+        return False
+    return _json_mirror_matches(state_path, digest)

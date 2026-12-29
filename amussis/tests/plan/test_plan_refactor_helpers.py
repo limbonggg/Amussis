@@ -26,11 +26,13 @@ from amussis.engine._plan.schema.skip_policy import (
 )
 
 
-def test_skip_policy_maps_and_requirements():
+def test_skip_kind_from_flags_maps_each_flag_combination():
     assert skip_kind_from_flags(permanent=False, false_positive=False) == "temporary"
     assert skip_kind_from_flags(permanent=True, false_positive=False) == "permanent"
     assert skip_kind_from_flags(permanent=True, false_positive=True) == "false_positive"
 
+
+def test_skip_kind_attestation_and_note_requirements():
     assert skip_kind_requires_attestation("temporary") is False
     assert skip_kind_requires_attestation("permanent") is True
     assert skip_kind_requires_attestation("false_positive") is True
@@ -39,6 +41,8 @@ def test_skip_policy_maps_and_requirements():
     assert skip_kind_requires_note("permanent") is True
     assert skip_kind_requires_note("false_positive") is False
 
+
+def test_skip_kind_state_status_and_reopen_requests():
     assert skip_kind_state_status("temporary") == "deferred"
     assert skip_kind_state_status("permanent") == "wontfix"
     assert skip_kind_state_status("false_positive") == "false_positive"
@@ -48,14 +52,18 @@ def test_skip_policy_maps_and_requirements():
     assert skip_kind_needs_state_reopen("permanent") is True
     assert skip_kind_needs_state_reopen("false_positive") is True
     assert skip_kind_needs_state_reopen("triaged_out") is True
-    assert skip_kind_needs_state_reopen("triage_observe_auto") is True
 
+
+def test_triage_observe_auto_is_pending_only():
     # Observe-auto is pending only: a bare observe verdict must not map
     # to a completing state status (explicit false_positive does).
     assert skip_kind_state_status("triage_observe_auto") is None
     assert skip_kind_requires_attestation("triage_observe_auto") is False
     assert skip_kind_requires_note("triage_observe_auto") is False
+    assert skip_kind_needs_state_reopen("triage_observe_auto") is True
 
+
+def test_skip_kind_constants_pin_supported_kinds():
     assert tuple(USER_SKIP_KINDS) == ("temporary", "permanent", "false_positive")
     assert VALID_SKIP_KINDS == {
         "temporary",

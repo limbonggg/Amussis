@@ -3,26 +3,27 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.base.enums import Status, resolved_statuses
+from amussis.base.enums import resolved_statuses
 from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
 from amussis.engine._plan.operations.cluster.semantics import (
     ACTION_TYPE_MANUAL_FIX,
     EXECUTION_POLICY_PLANNED_ONLY,
     EXECUTION_STATUS_ACTIVE,
     EXECUTION_STATUS_DONE,
-    cluster_is_active,
     infer_cluster_execution_status,
 )
+from amussis.engine._plan.operations.cluster_ops_helpers import (
+    _filter_cluster_step_refs,
+    _remove_member_ids,
+    _sync_one_manual_cluster,
+)
 from amussis.engine._plan.operations.lifecycle import clear_focus_if_cluster_empty
-from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.operations.queue import move_items
 from amussis.engine.contracts.plan_types import (
-    EPIC_PREFIX,
     Cluster,
     PlanModel,
 )
 from amussis.engine._plan.schema import ensure_plan_defaults
-from amussis.engine._plan.schema.skip_policy import skip_kind_state_status
 from amussis.engine._plan.triage.protection import guarded_protected_ids
 from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.contracts.state_types import StateModel
@@ -197,22 +198,8 @@ def remove_from_cluster(
     cluster = _cluster_or_raise(plan, cluster_name)
     member_ids: list[str] = cluster["issue_ids"]
     removed_ids = set(issue_ids)
-    remove_counts: dict[str, int] = {}
-    for fid in issue_ids:
-        remove_counts[fid] = remove_counts.get(fid, 0) + 1
+    count = _remove_member_ids(member_ids, issue_ids)
     now = utc_now()
-    count = 0
-    if remove_counts:
-        kept_members: list[str] = []
-        for fid in member_ids:
-            remaining = remove_counts.get(fid, 0)
-            if remaining > 0:
-                remove_counts[fid] = remaining - 1
-                count += 1
-            else:
-                kept_members.append(fid)
-        if count:
-            member_ids[:] = kept_members
     for fid in issue_ids:
         _clear_cluster_override(
             plan,
@@ -220,25 +207,9 @@ def remove_from_cluster(
             cluster_name=cluster_name,
             timestamp=now,
         )
-
-    steps: object = cluster.get("action_steps")
-    if isinstance(steps, list):
-        for step in steps:
-            if not isinstance(step, dict):
-                continue
-            refs = step.get("issue_refs")
-            if not isinstance(refs, list):
-                continue
-            filtered_refs = [
-                ref for ref in refs
-                if isinstance(ref, str) and ref not in removed_ids
-            ]
-            if filtered_refs != refs:
-                step["issue_refs"] = filtered_refs
-
+    _filter_cluster_step_refs(cluster, removed_ids)
     if count > 0 and cluster.get("auto"):
         cluster["user_modified"] = True
-
     cluster["updated_at"] = now
     clear_focus_if_cluster_empty(plan)
     return count
@@ -351,14 +322,6 @@ def clusters_holding(plan: PlanModel, issue_ids: list[str]) -> set[str]:
     }
 
 
-_DURABLE_SKIP_STATUSES = frozenset({Status.FALSE_POSITIVE, Status.WONTFIX})
-
-
-def _has_durable_skip(plan: PlanModel, issue_id: str) -> bool:
-    entry = coerce_mapping(plan["skipped"]).get(issue_id, {})
-    return skip_kind_state_status(str(entry.get("kind", ""))) in _DURABLE_SKIP_STATUSES
-
-
 def sync_manual_cluster_statuses(
     plan: PlanModel,
     state: StateModel,
@@ -413,62 +376,19 @@ def sync_manual_cluster_statuses(
     for name, cluster in clusters.items():
         if only_names is not None and name not in only_names:
             continue
-        is_epic = name.startswith(EPIC_PREFIX)
-        if cluster.get("auto") or (is_epic and not include_epic):
-            continue
-        issue_ids = coerce_sequence(cluster.get("issue_ids"))
-        if not issue_ids:
-            continue
-        issue_list = [fid for fid in issue_ids if isinstance(fid, str)]
-        if len(issue_list) != len(issue_ids):
-            # Malformed membership (non-string ids): never complete or
-            # reactivate on partial evidence — all([]) would be vacuous.
-            continue
-        if cluster_is_active(cluster):
-            all_resolved = all(
-                fid in issues
-                and (
-                    coerce_mapping(issues.get(fid)).get("status") in resolved
-                    or _has_durable_skip(plan, fid)
-                )
-                for fid in issue_list
-            )
-            if not all_resolved:
-                continue
-            cluster["execution_status"] = EXECUTION_STATUS_DONE
+        did_complete, did_reactivate = _sync_one_manual_cluster(
+            plan,
+            cluster,
+            issues,
+            name,
+            actor=actor,
+            include_epic=include_epic,
+            resolved=resolved,
+        )
+        if did_complete:
             completed.append(name)
-            append_log_entry(
-                plan,
-                "cluster_done",
-                issue_ids=issue_ids,
-                cluster_name=name,
-                actor=actor,
-                detail={"reason": "all items resolved in state"},
-            )
-            if plan.get("active_cluster") == name:
-                plan["active_cluster"] = None
-        elif (
-            not is_epic
-            and infer_cluster_execution_status(cluster) == EXECUTION_STATUS_DONE
-        ):
-            actionable = [
-                fid
-                for fid in issue_list
-                if coerce_mapping(issues.get(fid)).get("status") == Status.OPEN
-                and not _has_durable_skip(plan, fid)
-            ]
-            if not actionable:
-                continue
-            cluster["execution_status"] = EXECUTION_STATUS_ACTIVE
+        if did_reactivate:
             reactivated.append(name)
-            append_log_entry(
-                plan,
-                "cluster_reactivated",
-                issue_ids=actionable,
-                cluster_name=name,
-                actor=actor,
-                detail={"reason": "cluster members actionable again"},
-            )
     return completed, reactivated
 
 

@@ -6,6 +6,7 @@ import contextlib
 import json
 import logging
 from collections.abc import Callable, Generator
+from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
@@ -52,11 +53,12 @@ from amussis.base.output.fallbacks import (
     log_best_effort_failure,
     stderr_best_effort,
 )
+from amussis.base.repair import report_repair
 from amussis.base.text_utils import is_numeric
 from amussis.engine.plan_state import PlanLoadStatus, PlanModel
 from amussis.engine.plan_state import empty_plan, ensure_plan_defaults
 from amussis.engine.plan_state import load_plan as load_plan_state
-from amussis.engine.plan_state import resolve_plan_load_status, validate_plan
+from amussis.engine.plan_state import validate_plan
 from amussis.engine._state.recovery import (
     has_saved_plan_without_scan,
     reconstruct_state_from_saved_plan,
@@ -77,24 +79,31 @@ from amussis.engine._state.schema import (
     normalize_and_repair,
     validate_state_invariants,
 )
-from amussis.engine.plan_state import rewrite_plan_refs
 from amussis.engine._state import persistence_io, state_consolidation
 from amussis.engine._state.persistence_io import load_state_json
 from amussis.engine._state.detector_cache import load_detector_cache, save_detector_cache
-from amussis.engine._state.plan_fold import _archive_legacy_plan, _fold_legacy_plan
+from amussis.engine._state.plan_fold import _archive_legacy_plan
 from amussis.engine._state.plan_fold import (
     _legacy_plan_source,
     _normalize_plan_subdocument,
     forward_incompatible_refusal,
 )
-from amussis.engine._state.plan_fold import _plan_has_content
-from amussis.engine._state.rename_map import v4_rename_for
 from amussis.engine._state.persistence_paths import _is_tool_owned_state_file
 from amussis.engine._state.persistence_paths import detector_cache_path, is_addressable_state_path
 from amussis.engine._state.persistence_paths import is_in_state_dir, is_state_artifact_name
 from amussis.engine._state.persistence_paths import resolve_state_path, state_dir_anchor
 from amussis.engine._state.persistence_validation import declared_version as _declared_version
-from amussis.engine._state.versioning import coerce_declared_version
+from amussis.engine._state.persistence_helpers import (
+    _RecoveryHooks,
+    _fold_loaded_plan,
+    _has_explicit_plan_key,
+    _has_unreadable_version,
+    _load_missing_state,
+    _load_parsed_state,
+    _plan_needs_saved_plan,
+    _recover_corrupt_primary,
+    _should_skip_reconstruction,
+)
 from amussis.engine._state.persistence_validation import parses_as_state_document
 logger = logging.getLogger(__name__)
 
@@ -162,14 +171,8 @@ def _file_lock(lock_path: Path, *, timeout: float) -> Generator[None, None, None
             yield
 
 
-def _stderr_best_effort(message: str) -> None:
-    """Bind the shared emission policy to this module's logger."""
-    stderr_best_effort(message)
-
-
-def _log_best_effort(level: int, message: str) -> None:
-    """Bind the shared emission policy to this module's logger."""
-    log_best_effort(logger, level, message)
+_stderr_best_effort = stderr_best_effort
+_log_best_effort = partial(log_best_effort, logger)
 
 
 def _quarantine_copy(state_path: Path) -> Path | None:
@@ -230,11 +233,14 @@ def _quarantine_rename(state_path: Path) -> Path | None:
 
 def _report_repair(report: RepairReport, state_path: Path, quarantine: Path | None) -> None:
     """Make a repair visible. A silent repair is the same bug as a silent wipe."""
-    preserved = f"; original preserved at {quarantine}" if quarantine else ""
-    summary = report.summary()
-    _stderr_best_effort(f"  ⚠ State file repaired ({summary}){preserved}.")
-    _log_best_effort(
-        logging.WARNING, f"Repaired state {state_path} ({summary}){preserved}"
+    report_repair(
+        report,
+        state_path,
+        quarantine,
+        label="State",
+        noun="state",
+        stderr=_stderr_best_effort,
+        log=_log_best_effort,
     )
 
 
@@ -255,19 +261,17 @@ def _normalize_loaded_state(
         raise ValueError("state file root must be a JSON object")
 
     had_plan_key = "plan" in data
-    raw_version = data.get("version")
-    version_bad = "version" in data and coerce_declared_version(raw_version) is None
+    version_bad = _has_unreadable_version(data)
     migration = migrate_state_version(data)
     if source_file is not None:
-        _fold_legacy_plan(
-            data, source_file, migration.start,
-            had_plan_key=had_plan_key, read_only=read_only,
-            declared_version_unreadable=version_bad,
+        _fold_loaded_plan(
+            data,
+            source_file,
+            start_version=migration.start,
+            had_plan_key=had_plan_key,
+            read_only=read_only,
+            version_bad=version_bad,
         )
-        if migration.start < 4:
-            plan = data.get("plan")
-            if isinstance(plan, dict):
-                rewrite_plan_refs(plan, v4_rename_for(source_file))
     report = normalize_and_repair(data)
     _normalize_plan_subdocument(data, source_file, strict=strict_plan, report=report)
     normalized = cast(StateModel, data)
@@ -276,14 +280,20 @@ def _normalize_loaded_state(
     validate_state_invariants(normalized)
 
     if report.changed():
-        if source_file is not None and not read_only:
-            _report_repair(report, source_file, _quarantine_copy(source_file))
-        else:
-            _log_best_effort(
-                logging.WARNING,
-                f"Repaired in-memory state payload ({report.summary()})",
-            )
+        _report_loaded_repair(report, source_file, read_only)
     return normalized
+
+
+def _report_loaded_repair(
+    report: RepairReport, source_file: Path | None, read_only: bool
+) -> None:
+    if source_file is not None and not read_only:
+        _report_repair(report, source_file, _quarantine_copy(source_file))
+        return
+    _log_best_effort(
+        logging.WARNING,
+        f"Repaired in-memory state payload ({report.summary()})",
+    )
 
 
 def _load_forward_incompatible(data: dict[str, Any], state_path: Path) -> StateModel:
@@ -316,42 +326,52 @@ def _load_forward_incompatible(data: dict[str, Any], state_path: Path) -> StateM
     return state
 
 
-def _reconstruct_from_saved_plan_if_available(
-    state_path: Path, state: StateModel, *, read_only: bool = False
+def _degraded_reconstruction_result(
+    state_path: Path, state: StateModel, error_kind: str | None
 ) -> StateModel:
-    if state.get("_forward_incompatible"):
-        return state
-    if state.get("work_items") and scan_source(state) != "plan_reconstruction":
-        return state
+    _log_best_effort(
+        logging.WARNING,
+        f"Saved plan load degraded during state recovery for {state_path}:"
+        f" {error_kind}",
+    )
+    return _empty_or_state(state)
 
-    plan = cast(dict[str, Any] | None, state.get("plan"))
-    explicit_empty = bool(state.get("_plan_key_present")) and state_path.exists()
-    if not isinstance(plan, dict) or (
-        not _plan_has_content(plan) and not explicit_empty
-    ):
-        plan_status = _saved_plan_load_status(state_path, read_only=read_only)
-        if plan_status.degraded:
-            _log_best_effort(
-                logging.WARNING,
-                f"Saved plan load degraded during state recovery for {state_path}:"
-                f" {plan_status.error_kind}",
-            )
-            if scan_source(state) == "plan_reconstruction":
-                return _normalize_loaded_state(empty_state())
-            return state
-        plan = cast(dict[str, Any] | None, plan_status.plan)
+
+def _empty_or_state(state: StateModel) -> StateModel:
+    if scan_source(state) == "plan_reconstruction":
+        return _normalize_loaded_state(empty_state())
+    return state
+
+
+def _reconstruct_with_plan(
+    state: StateModel, plan: object
+) -> StateModel:
     if not isinstance(plan, dict):
-        if scan_source(state) == "plan_reconstruction":
-            return _normalize_loaded_state(empty_state())
-        return state
+        return _empty_or_state(state)
     if has_saved_plan_without_scan(state, plan):
         base = empty_state()
         base["plan"] = cast(PlanModel, plan)
         reconstructed = reconstruct_state_from_saved_plan(base, plan)
         return _normalize_loaded_state(reconstructed)
-    if scan_source(state) == "plan_reconstruction":
-        return _normalize_loaded_state(empty_state())
-    return state
+    return _empty_or_state(state)
+
+
+def _reconstruct_from_saved_plan_if_available(
+    state_path: Path, state: StateModel, *, read_only: bool = False
+) -> StateModel:
+    if _should_skip_reconstruction(state):
+        return state
+
+    plan = cast(dict[str, Any] | None, state.get("plan"))
+    explicit_empty = _has_explicit_plan_key(state, state_path)
+    if _plan_needs_saved_plan(plan, explicit_empty):
+        plan_status = _saved_plan_load_status(state_path, read_only=read_only)
+        if plan_status.degraded:
+            return _degraded_reconstruction_result(
+                state_path, state, plan_status.error_kind
+            )
+        plan = cast(dict[str, Any] | None, plan_status.plan)
+    return _reconstruct_with_plan(state, plan)
 
 
 def _saved_plan_load_status(state_path: Path, *, read_only: bool = False) -> PlanLoadStatus:
@@ -394,15 +414,6 @@ def _try_load_backup(state_path: Path) -> StateModel | None:
         return None
 
 
-def _is_failed_forward_fresh(state: StateModel) -> bool:
-    """True only for _load_forward_incompatible's failed-normalize fresh
-    return: flagged empty_state at CURRENT_VERSION. A genuine future
-    payload keeps its declared future version, so valid forward loads pass."""
-    return state.get("_forward_incompatible") is True and (
-        state.get("version") == CURRENT_VERSION and not state.get("work_items")
-    )
-
-
 def load_state(path: Path | None = None) -> StateModel:
     """Load state from disk, repairing what can be repaired.
 
@@ -431,134 +442,23 @@ def load_state(path: Path | None = None) -> StateModel:
     )
     if consolidated is not None:
         return consolidated
+    hooks = _RecoveryHooks(
+        normalize_loaded_state=_normalize_loaded_state,
+        reconstruct=_reconstruct_from_saved_plan_if_available,
+        try_backup=_try_load_backup,
+        quarantine_copy=_quarantine_copy,
+        quarantine_rename=_quarantine_rename,
+        log=_log_best_effort,
+        stderr=_stderr_best_effort,
+        load_forward_incompatible=_load_forward_incompatible,
+    )
     if not persistence_io._state_exists(state_path):
-        plan_path = _legacy_plan_source(state_path)
-        if plan_path.exists():
-            _stderr_best_effort(
-                f"  ⚠ State file missing ({state_path.name}); attempting"
-                f" recovery from {plan_path.name}."
-            )
-            status = resolve_plan_load_status(plan_path)
-            if status.plan is not None:
-                base = empty_state()
-                base["plan"] = status.plan
-                return _reconstruct_from_saved_plan_if_available(state_path, base)
-        return _reconstruct_from_saved_plan_if_available(state_path, empty_state())
-
+        return _load_missing_state(state_path, hooks)
     try:
         data = persistence_io._load_state_raw(state_path, load_state_json)
     except JSON_PARSE_EXCEPTIONS as ex:
-        backup = backup_path(state_path)
-        if backup.exists():
-            _log_best_effort(
-                logging.WARNING,
-                f"Primary state load failed for {state_path};"
-                f" attempting backup {backup}: {type(ex).__name__}",
-            )
-        normalized_backup = _try_load_backup(state_path)
-        if normalized_backup is not None and _is_failed_forward_fresh(
-            normalized_backup
-        ):
-            normalized_backup = None  # flagged-fresh substitute, not a recovery
-
-        if normalized_backup is not None:
-            quarantine = _quarantine_copy(state_path)
-            preserved = (
-                f"; corrupt copy preserved at {quarantine}"
-                if quarantine is not None
-                else ""
-            )
-            _log_best_effort(
-                logging.WARNING,
-                f"Recovered state from backup {backup} after primary load"
-                f" failure at {state_path}",
-            )
-            _stderr_best_effort(
-                f"  ⚠ State file corrupted ({type(ex).__name__}), loaded from"
-                f" backup{preserved}."
-            )
-            return _reconstruct_from_saved_plan_if_available(
-                state_path,
-                normalized_backup,
-            )
-
-        _log_best_effort(
-            logging.ERROR,
-            f"State file load failed for {state_path} and backup recovery was"
-            f" unavailable. Falling back to empty state: {type(ex).__name__}",
-        )
-        _stderr_best_effort(
-            f"  ⚠ State file corrupted ({type(ex).__name__}). Starting fresh."
-        )
-        quarantine = _quarantine_rename(state_path)
-        if quarantine is None:
-            preserved_copy = _quarantine_copy(state_path)
-            _log_best_effort(
-                logging.ERROR,
-                f"Corrupted state file retained at original path: {state_path}"
-                + (f"; bytes preserved at {preserved_copy}" if preserved_copy else ""),
-            )
-            _stderr_best_effort(
-                "  ⚠ Corrupted state file left at its original path"
-                + (f"; a copy of its bytes is at {preserved_copy}" if preserved_copy else "")
-                + "."
-            )
-        return _reconstruct_from_saved_plan_if_available(state_path, empty_state())
-
-    if _declared_version(data) > CURRENT_VERSION:
-        return _reconstruct_from_saved_plan_if_available(
-            state_path,
-            _load_forward_incompatible(data, state_path),
-        )
-
-    try:
-        normalized = _normalize_loaded_state(data, source_file=state_path, strict_plan=True)
-        return _reconstruct_from_saved_plan_if_available(state_path, normalized)
-    except (ValueError, TypeError, AttributeError, KeyError) as normalize_ex:
-        normalized_backup = _try_load_backup(state_path)
-        if normalized_backup is not None and _is_failed_forward_fresh(normalized_backup):
-            normalized_backup = None  # flagged-fresh substitute, not a recovery
-        if normalized_backup is not None:
-            quarantine = _quarantine_copy(state_path)
-            preserved = (
-                f"; defective copy preserved at {quarantine}"
-                if quarantine is not None
-                else ""
-            )
-            _log_best_effort(
-                logging.WARNING,
-                f"Recovered state from backup {backup_path(state_path)} after"
-                f" invariant failure at {state_path}: {type(normalize_ex).__name__}",
-            )
-            _stderr_best_effort(
-                f"  ⚠ State invariants invalid ({type(normalize_ex).__name__}),"
-                f" loaded from backup{preserved}."
-            )
-            return _reconstruct_from_saved_plan_if_available(
-                state_path,
-                normalized_backup,
-            )
-        try:
-            salvaged = _normalize_loaded_state(
-                persistence_io._load_state_raw(state_path, load_state_json),
-                source_file=state_path,
-            )
-            return _reconstruct_from_saved_plan_if_available(state_path, salvaged)
-        except JSON_PARSE_EXCEPTIONS + (TypeError, AttributeError, KeyError):
-            pass
-        _log_best_effort(
-            logging.ERROR,
-            f"State invariants invalid for {state_path}; quarantining and"
-            f" starting fresh: {type(normalize_ex).__name__}",
-        )
-        _stderr_best_effort(
-            f"  ⚠ State invariants invalid ({type(normalize_ex).__name__})."
-            " Starting fresh."
-        )
-        quarantine = _quarantine_copy(state_path)
-        if quarantine is None:
-            _quarantine_rename(state_path)
-        return _reconstruct_from_saved_plan_if_available(state_path, empty_state())
+        return _recover_corrupt_primary(state_path, ex, hooks)
+    return _load_parsed_state(state_path, data, hooks)
 
 
 def _coerce_integrity_target(value: object) -> float | None:

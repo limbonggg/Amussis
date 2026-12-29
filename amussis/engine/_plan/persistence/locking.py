@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -14,7 +15,7 @@ from amussis.base.output.fallbacks import (
     log_best_effort,
     stderr_best_effort,
 )
-from amussis.base.repair import RepairReport
+from amussis.base.repair import RepairReport, report_repair
 from amussis.base.runtime_state import current_runtime_context
 
 logger = logging.getLogger(__name__)
@@ -85,25 +86,22 @@ def plan_lock(path: Path | None = None, *, timeout: float = 30.0) -> Iterator[No
         yield
 
 
-def _stderr_best_effort(message: str) -> None:
-    """Bind the shared emission policy to this module's logger."""
-    stderr_best_effort(message)
-
-
-def _log_best_effort(level: int, message: str) -> None:
-    """Bind the shared emission policy to this module's logger."""
-    log_best_effort(logger, level, message)
+_stderr_best_effort = stderr_best_effort
+_log_best_effort = partial(log_best_effort, logger)
 
 
 def _report_plan_repair(
     report: RepairReport, plan_path: Path, quarantine: Path | None
 ) -> None:
     """Make a plan repair visible. A silent repair is the same bug as a silent wipe."""
-    preserved = f"; original preserved at {quarantine}" if quarantine else ""
-    summary = report.summary()
-    _stderr_best_effort(f"  ⚠ Plan file repaired ({summary}){preserved}.")
-    _log_best_effort(
-        logging.WARNING, f"Repaired plan {plan_path} ({summary}){preserved}"
+    report_repair(
+        report,
+        plan_path,
+        quarantine,
+        label="Plan",
+        noun="plan",
+        stderr=_stderr_best_effort,
+        log=_log_best_effort,
     )
 
 

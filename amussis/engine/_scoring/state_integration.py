@@ -16,13 +16,8 @@ from amussis.base.coercions import coerce_mapping, coerce_number
 from amussis.base.enums import issue_status_tokens
 from amussis.base.rounding import display_score
 from amussis.engine._scoring.detection import (
-    build_score_evidence,
-    complete_detector_ids,
-    detector_stats_by_mode,
-    incomplete_entry_scopes,
     merge_potentials,
     potential_value,
-    scorable_potentials,
 )
 from amussis.engine._scoring.policy.core import detector_policy
 from amussis.engine._scoring.results.core import compute_score_bundle
@@ -30,9 +25,8 @@ from amussis.engine._scoring.state_integration_denominators import (
     _active_findings_by_detector as _active_findings_by_detector,
     _drop_unmeasured_subjective_dimensions,
     _loc_weight_denominator as _loc_weight_denominator,
-    _scoring_integrity_reason,
     _subjective_pool,
-    _synthesize_denominators,
+    _synthesize_denominators as _synthesize_denominators,
 )
 from amussis.engine._scoring.state_integration_dimensions import (
     _publish_aggregate_scores,
@@ -44,18 +38,18 @@ from amussis.engine._scoring.state_integration_dimensions import (
     _materialize_dimension_scores,
     _measured_subjective_dimensions,
 )
+from amussis.engine._scoring.state_integration_helpers import (
+    _build_objective_evidence,
+    _prepare_subjective_integrity,
+    _rebuilt_strict_detectors,
+    _resolve_merged_potentials,
+    _stored_strict_score,
+)
 from amussis.engine._scoring.subjective.core import placeholder_assessment
 from amussis.engine._scoring.state_coverage import (
     publish_scan_coverage_confidence as _publish_scan_coverage_confidence,
 )
-from amussis.engine._scoring.state_integration_subjective import (
-    _apply_subjective_integrity_policy,
-    _normalize_integrity_target,
-    _subjective_integrity_baseline,
-)
-from amussis.engine.contracts.issues import is_scoring_excluded_detector
 from amussis.engine.contracts.state_reads import (
-    scan_metadata_by_lang,
     scan_source,
     work_items_of,
 )
@@ -186,8 +180,8 @@ def rebuild_strict_dimension_payload(
     detectors = dim_data.get("detectors")
     if not isinstance(detectors, dict) or not detectors:
         return None
-    stored_strict = dim_data.get("strict")
-    if isinstance(stored_strict, bool) or not isinstance(stored_strict, (int, float)):
+    stored_strict = _stored_strict_score(dim_data)
+    if stored_strict is None:
         return None
 
     # The stored strict score is computed over the full known-open inventory
@@ -197,29 +191,7 @@ def rebuild_strict_dimension_payload(
     if not issues:
         return None
 
-    rebuilt: dict[str, dict] = {}
-    total_failing = 0
-    pass_rates: list[float] = []
-    for detector, meta in detectors.items():
-        if not isinstance(meta, dict):
-            continue
-        potential = _coerce_potential(meta.get("potential"))
-        if potential <= 0:
-            continue
-        pass_rate, failing, weighted = detector_stats_by_mode(
-            detector,
-            issues,
-            potential,
-        )["strict"]
-        rebuilt[detector] = {
-            "potential": potential,
-            "pass_rate": pass_rate,
-            "failing": failing,
-            "weighted_failures": weighted,
-        }
-        total_failing += failing
-        pass_rates.append(pass_rate)
-
+    rebuilt, total_failing, pass_rates = _rebuilt_strict_detectors(detectors, issues)
     if not pass_rates:
         return None
     # The dimension score is the mean of per-detector pass rates, the same
@@ -286,6 +258,51 @@ def _publish_nothing_measured(state: StateModel) -> None:
 
 
 
+def _first_measurement_state(state: StateModel) -> bool:
+    return (
+        not coerce_mapping(state.get("dimension_scores"))
+        and not work_items_of(state)
+        and _holds_measured_assessment(state)
+    )
+
+
+def _reset_without_measurement(
+    state: StateModel, first_measurement: bool
+) -> bool:
+    _reset_scoring_integrity(state)
+    if first_measurement:
+        return False
+    _publish_nothing_measured(state)
+    return True
+
+
+def _initial_merged_potentials(
+    state: StateModel,
+    pots: dict[str, Any],
+    first_measurement: bool,
+) -> dict[str, int] | None:
+    if not pots and _reset_without_measurement(state, first_measurement):
+        return None
+    merged = merge_potentials(pots)
+    if not merged and _reset_without_measurement(state, first_measurement):
+        return None
+    return merged
+
+
+def _has_active_checks(merged: dict[str, int]) -> bool:
+    return any(
+        (count or 0) > 0 and _can_contribute_to_score(detector)
+        for detector, count in merged.items()
+    )
+
+
+def _has_measured_assessment(scored_assessments: dict) -> bool:
+    return any(
+        not placeholder_assessment(payload)
+        for payload in scored_assessments.values()
+    )
+
+
 def _update_objective_health(
     state: StateModel,
     issues: dict,
@@ -294,117 +311,37 @@ def _update_objective_health(
 ) -> None:
     """Compute canonical score tuple from current detector issues/potentials."""
     pots = coerce_mapping(state.get("potentials"))
-    # Evidence is read directly from the persisted records on every
-    # recompute: measured volume counts complete headlines only, while the
-    # dimension payloads below may still carry synthesized/incomplete
-    # denominators for sample computations.
-    declared_by_lang = {
-        lang: entry.get("declared_detectors")
-        for lang, entry in scan_metadata_by_lang(state).items()
-    }
-    evidence = build_score_evidence(pots, declared_by_lang)
-    cast(dict[str, Any], state)["score_evidence"] = evidence
+    evidence = _build_objective_evidence(state, pots)
     # A measured review with no denominators, no prior rows and no tracked
     # work is still a measurement: score it through the bundle instead of
     # letting the nothing-measured branch claim a perfect 100. Anything with
     # history keeps the documented republish/carry path in charge.
-    first_measurement = (
-        not coerce_mapping(state.get("dimension_scores"))
-        and not work_items_of(state)
-        and _holds_measured_assessment(state)
+    first_measurement = _first_measurement_state(state)
+    merged = _initial_merged_potentials(state, pots, first_measurement)
+    if merged is None:
+        return
+    resolved = _resolve_merged_potentials(merged, pots, issues)
+    evidence["synthesized_detectors"] = resolved.synthesized
+    state["scoring_integrity"] = resolved.integrity
+
+    subjective_assessments, integrity_meta = _prepare_subjective_integrity(
+        state, subjective_integrity_target
     )
-    if not pots:
-        _reset_scoring_integrity(state)
-        if not first_measurement:
-            _publish_nothing_measured(state)
-            return
-
-    merged = merge_potentials(pots)
-    if not merged:
-        _reset_scoring_integrity(state)
-        if not first_measurement:
-            _publish_nothing_measured(state)
-            return
-
-    merged = {
-        detector: count
-        for detector, count in merged.items()
-        if not is_scoring_excluded_detector(detector)
-    }
-
-    # Incomplete headlines never certify a clean pass: an incomplete entry
-    # (a narrowed first scan, an unconfirmed detector, a legacy wrap)
-    # contributes its scoped denominator only while its detector carries
-    # counted findings, where synthesis below marks the basis degraded.
-    # Clean, it abstains from the vote entirely instead of voting a
-    # subtree's perfect pass rate into a project headline — per entry, so
-    # a complete headline in one language neither inflates from nor
-    # blesses an incomplete sibling in another.
-    active_findings = _active_findings_by_detector(issues)
-    incomplete_scopes = incomplete_entry_scopes(pots)
-    if incomplete_scopes:
-        merged = {
-            detector: count
-            for detector, count in merge_potentials(
-                scorable_potentials(
-                    pots,
-                    detectors_with_findings=set(active_findings),
-                )
-            ).items()
-            if not is_scoring_excluded_detector(detector)
-        }
-
-    complete_detectors = complete_detector_ids(pots)
-    merged_before_synthesis = dict(merged)
-    merged, unscored_detectors = _synthesize_denominators(
-        merged,
-        issues,
-        eligible_detectors=complete_detectors - set(incomplete_scopes),
-        active_findings=active_findings,
-    )
-    evidence["synthesized_detectors"] = sorted(unscored_detectors)
-    state["scoring_integrity"] = {
-        "degraded": bool(unscored_detectors),
-        "unscored_detectors": dict(unscored_detectors),
-        "reason": _scoring_integrity_reason(
-            unscored_detectors,
-            incomplete_scopes,
-            merged_before_synthesis,
-            complete_detectors,
-        ),
-    }
-
-    subjective_assessments = state.get("subjective_assessments") or None
-    integrity_target = _normalize_integrity_target(subjective_integrity_target)
-    integrity_meta = _subjective_integrity_baseline(integrity_target)
-    if subjective_assessments and integrity_target is not None:
-        subjective_assessments, integrity_meta = _apply_subjective_integrity_policy(
-            subjective_assessments,
-            target=integrity_target,
-        )
     mutable = cast(dict[str, Any], state)
     mutable["subjective_integrity"] = integrity_meta
-
-    has_active_checks = any(
-        (count or 0) > 0 and _can_contribute_to_score(detector)
-        for detector, count in merged.items()
-    )
+    has_active_checks = _has_active_checks(resolved.merged)
     scored_assessments, allowed_dimensions = _subjective_pool(
         state,
         subjective_assessments,
     )
-    measured_assessments = {
-        name: payload
-        for name, payload in scored_assessments.items()
-        if not placeholder_assessment(payload)
-    }
-    if not has_active_checks and not measured_assessments:
+    has_measured = _has_measured_assessment(scored_assessments)
+    if not has_active_checks and not has_measured:
         _publish_nothing_measured(state)
         return
 
     bundle = compute_score_bundle(
         issues,
-        merged,
+        resolved.merged,
         subjective_assessments=scored_assessments,
         allowed_subjective_dimensions=allowed_dimensions,
     )
@@ -417,13 +354,8 @@ def _update_objective_health(
     # the incomplete set either.
     _mark_partial_scope_dimensions(
         state,
-        set(incomplete_scopes)
-        | {
-            detector
-            for detector in unscored_detectors
-            if detector not in merged_before_synthesis
-        },
-        incomplete_scopes,
+        resolved.partial_scope_ids,
+        resolved.incomplete_scopes,
     )
 
 def recompute_stats(

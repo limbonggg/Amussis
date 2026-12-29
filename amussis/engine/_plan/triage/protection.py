@@ -279,6 +279,32 @@ def _clear_override_cluster_refs(
     return acted
 
 
+def _strip_auto_cluster_ids(
+    cluster: object, protected_ids: set[str]
+) -> set[str]:
+    acted: set[str] = set()
+    if not isinstance(cluster, MutableMapping) or not cluster.get("auto"):
+        return acted
+    issue_ids = cluster.get("issue_ids")
+    if not isinstance(issue_ids, list):
+        return acted
+    acted.update(i for i in issue_ids if i in protected_ids)
+    cluster["issue_ids"] = [
+        issue_id
+        for issue_id in issue_ids
+        if issue_id not in protected_ids
+    ]
+    return acted
+
+
+def _is_empty_auto_cluster(cluster: object) -> bool:
+    return (
+        isinstance(cluster, Mapping)
+        and bool(cluster.get("auto"))
+        and not cluster.get("issue_ids")
+    )
+
+
 def _clear_auto_cluster_refs(
     plan: MutableMapping[str, object],
     protected_ids: set[str],
@@ -289,22 +315,43 @@ def _clear_auto_cluster_refs(
     if not isinstance(clusters, Mapping):
         return acted
     for cluster in clusters.values():
-        if not isinstance(cluster, MutableMapping) or not cluster.get("auto"):
-            continue
-        issue_ids = cluster.get("issue_ids")
-        if not isinstance(issue_ids, list):
-            continue
-        acted.update(i for i in issue_ids if i in protected_ids)
-        cluster["issue_ids"] = [
-            issue_id
-            for issue_id in issue_ids
-            if issue_id not in protected_ids
-        ]
+        acted.update(_strip_auto_cluster_ids(cluster, protected_ids))
 
     active_cluster = plan.get("active_cluster")
     active = clusters.get(active_cluster) if isinstance(active_cluster, str) else None
-    if isinstance(active, Mapping) and active.get("auto") and not active.get("issue_ids"):
+    if _is_empty_auto_cluster(active):
         plan["active_cluster"] = None
+    return acted
+
+
+def _reopen_state_issue(
+    issue_map: MutableMapping[str, object],
+    issue_id: str,
+    automated_ids: set[str],
+) -> bool:
+    issue = issue_map.get(issue_id)
+    if not isinstance(issue, MutableMapping):
+        return False
+    status = issue.get("status")
+    if status == Status.TRIAGED_OUT or (
+        issue_id in automated_ids and status == Status.FALSE_POSITIVE
+    ):
+        issue["status"] = Status.OPEN
+        return True
+    return False
+
+
+def _reopen_in_issue_map(
+    issue_map: object,
+    protected_ids: set[str],
+    automated_ids: set[str],
+) -> set[str]:
+    if not isinstance(issue_map, MutableMapping):
+        return set()
+    acted: set[str] = set()
+    for issue_id in protected_ids:
+        if _reopen_state_issue(issue_map, issue_id, automated_ids):
+            acted.add(issue_id)
     return acted
 
 
@@ -318,18 +365,7 @@ def _reopen_protected_state_issues(
     if state is None:
         return acted
     for issue_map in (state.get("work_items"), state.get("issues")):
-        if not isinstance(issue_map, MutableMapping):
-            continue
-        for issue_id in protected_ids:
-            issue = issue_map.get(issue_id)
-            if not isinstance(issue, MutableMapping):
-                continue
-            status = issue.get("status")
-            if status == Status.TRIAGED_OUT or (
-                issue_id in automated_ids and status == Status.FALSE_POSITIVE
-            ):
-                acted.add(issue_id)
-                issue["status"] = Status.OPEN
+        acted.update(_reopen_in_issue_map(issue_map, protected_ids, automated_ids))
     return acted
 
 

@@ -47,6 +47,19 @@ def _build_prod_module_index(production_files: set[str]) -> dict[str, str]:
     )
 
 
+def _graph_tested_file_imports(
+    graph: dict, test_file: str, production_files: set[str]
+) -> set[str]:
+    entry = graph.get(test_file)
+    if entry is None:
+        return set()
+    return {
+        imported
+        for imported in entry.get("imports", set())
+        if imported in production_files
+    }
+
+
 def _graph_tested_imports(
     graph: dict,
     test_files: set[str],
@@ -59,14 +72,7 @@ def _graph_tested_imports(
     """Follow import graph edges from test files to find directly-tested production files."""
     tested: set[str] = set()
     for tf in test_files:
-        entry = graph.get(tf)
-        graph_mapped: set[str] = set()
-        if entry is not None:
-            for imp in entry.get("imports", set()):
-                if imp in production_files:
-                    graph_mapped.add(imp)
-            tested |= graph_mapped
-
+        tested |= _graph_tested_file_imports(graph, tf, production_files)
         tested |= _parse_test_imports(
             tf,
             production_files,
@@ -100,6 +106,26 @@ def _expand_barrel_targets(
     return extra
 
 
+def _facade_import_targets(
+    filepath: str,
+    entry: dict,
+    production_files: set[str],
+    has_logic,
+) -> set[str]:
+    read_result = read_coverage_file(
+        filepath, context="coverage_import_mapping_facade_logic"
+    )
+    if not read_result.ok:
+        return set()
+    if has_logic(filepath, read_result.content):
+        return set()
+    return {
+        imported
+        for imported in entry.get("imports", set())
+        if imported in production_files
+    }
+
+
 def _expand_facade_targets(
     *,
     tested: set[str],
@@ -119,16 +145,9 @@ def _expand_facade_targets(
         entry = graph.get(f)
         if entry is None:
             continue
-        read_result = read_coverage_file(
-            f, context="coverage_import_mapping_facade_logic"
+        facade_targets |= _facade_import_targets(
+            f, entry, production_files, has_logic
         )
-        if not read_result.ok:
-            continue
-        content = read_result.content
-        if not has_logic(f, content):
-            for imp in entry.get("imports", set()):
-                if imp in production_files:
-                    facade_targets.add(imp)
     return facade_targets
 
 

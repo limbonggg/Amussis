@@ -9,27 +9,8 @@ letting a detector that only partially reported coverage verify a resolution.
 from __future__ import annotations
 
 from amussis.state import MergeScanOptions, empty_state, merge_scan
+from amussis.tests.state._merge_helpers import add_issue as _add
 from amussis.tests.state.test_state import _make_raw_issue
-
-
-def _add(
-    state,
-    issue_id: str,
-    detector: str,
-    *,
-    file: str = "src/a.py",
-    lang: str = "python",
-    status: str = "open",
-):
-    issue = _make_raw_issue(
-        issue_id,
-        detector=detector,
-        file=file,
-        lang=lang,
-        status=status,
-    )
-    state["work_items"][issue["id"]] = issue
-    return issue
 
 
 def _current(

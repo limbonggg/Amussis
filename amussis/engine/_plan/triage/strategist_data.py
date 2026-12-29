@@ -106,6 +106,42 @@ def _open_review_and_resolved_review_issues(
     return open_review, resolved_review
 
 
+def _scan_history(state: StateModel) -> list[Any]:
+    return coerce_sequence(state.get("scan_history"))
+
+
+def _dimension_scores(state: StateModel) -> dict[str, Any]:
+    return coerce_mapping(state.get("dimension_scores"))
+
+
+def _plan_sequence(plan: PlanModel, key: str) -> list[Any]:
+    return coerce_sequence(plan.get(key))
+
+
+def _open_issue_count(work_items: dict[str, Any] | None) -> int:
+    count = 0
+    for issue in (work_items or {}).values():
+        if isinstance(issue, dict) and str(issue.get("status", "")) == Status.OPEN:
+            count += 1
+    return count
+
+
+def _cycle_start_score(plan: PlanModel) -> float | None:
+    plan_start = coerce_mapping(plan.get("plan_start_scores"))
+    prev_start = coerce_mapping(plan.get("previous_plan_start_scores"))
+    start_strict = _as_float(plan_start.get("strict")) if plan_start else None
+    prev_strict = _as_float(prev_start.get("strict")) if prev_start else None
+    candidates = [
+        value for value in (start_strict, prev_strict) if value is not None
+    ]
+    return max(candidates, default=None)
+
+
+def _scan_count(state: StateModel, scan_history: list[Any]) -> int:
+    total = scan_count_total(state)
+    return total if total is not None else len(scan_history)
+
+
 def collect_strategist_input(
     state: StateModel,
     plan: PlanModel,
@@ -113,53 +149,44 @@ def collect_strategist_input(
     lookback_scans: int = 5,
     progression_events: list[dict[str, Any]] | None = None,
 ) -> StrategistInput:
-    scan_history = state.get("scan_history", []) if isinstance(state.get("scan_history"), list) else []
+    scan_history = _scan_history(state)
     work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
+    work_items_map = work_items
+    dimension_scores = _dimension_scores(state)
     open_review, resolved_review = _open_review_and_resolved_review_issues(state)
     recurring = detect_recurring_patterns(open_review, resolved_review)
     progression = progression_events or []
     completed_clusters = completed_cluster_summary_from_progression(progression)
-
     inventory = lifecycle_inventory(state, plan)
 
-    _plan_start = coerce_mapping(plan.get("plan_start_scores"))
-    _prev_start = coerce_mapping(plan.get("previous_plan_start_scores"))
-    _start_strict = _as_float(_plan_start.get("strict")) if _plan_start else None
-    _prev_strict = _as_float(_prev_start.get("strict")) if _prev_start else None
-    _cycle_start = max(filter(None, [_start_strict, _prev_strict]), default=None)
-
     return StrategistInput(
-        score_trajectory=score_trajectory(scan_history, window=lookback_scans, cycle_start_score=_cycle_start),
+        score_trajectory=score_trajectory(
+            scan_history,
+            window=lookback_scans,
+            cycle_start_score=_cycle_start_score(plan),
+        ),
         dimension_trajectories=dimension_trajectories(
             scan_history,
-            coerce_mapping(state.get("dimension_scores")) if isinstance(state.get("dimension_scores"), dict) else {},
-            work_items if isinstance(work_items, dict) else {},
+            dimension_scores,
+            work_items_map,
             window=lookback_scans,
         ),
-        file_churn=file_churn_hotspots(work_items if isinstance(work_items, dict) else {}),
-        rework_loops=rework_loop_detection(work_items if isinstance(work_items, dict) else {}),
+        file_churn=file_churn_hotspots(work_items_map),
+        rework_loops=rework_loop_detection(work_items_map),
         completed_clusters=completed_clusters,
         execution_patterns=execution_pattern_analysis(
-            coerce_sequence(plan.get("execution_log")) if isinstance(plan.get("execution_log"), list) else []
+            _plan_sequence(plan, "execution_log")
         ),
         debt_trajectory=wontfix_debt_trajectory(
-            scan_history,
-            work_items if isinstance(work_items, dict) else {},
-            coerce_mapping(state.get("dimension_scores")) if isinstance(state.get("dimension_scores"), dict) else {},
+            scan_history, work_items_map, dimension_scores
         ),
         commit_history=commit_history_analysis(
-            coerce_sequence(plan.get("commit_log")) if isinstance(plan.get("commit_log"), list) else []
+            _plan_sequence(plan, "commit_log")
         ),
         recurring_patterns=recurring,
-        current_dimension_scores=coerce_mapping(state.get("dimension_scores")) if isinstance(state.get("dimension_scores"), dict) else {},
-        open_issue_count=sum(
-            1
-            for issue in (work_items or {}).values()
-            if isinstance(issue, dict) and str(issue.get("status", "")) == Status.OPEN
-        ),
-        scan_count=(
-            total if (total := scan_count_total(state)) is not None else len(scan_history)
-        ),
+        current_dimension_scores=dimension_scores,
+        open_issue_count=_open_issue_count(work_items),
+        scan_count=_scan_count(state, scan_history),
         backlog_by_dimension=inventory["backlog_by_dimension"],
         skipped_by_reason=inventory["skipped_by_reason"],
         deferred_count=inventory["deferred_count"],

@@ -74,6 +74,55 @@ def scorecard_dimension_cli_keys(name: str, data: dict) -> list[str]:
     return ordered
 
 
+def _numeric_or_zero(value: object) -> float:
+    return coerce_number(value, default=0.0) or 0.0
+
+
+def _is_placeholder(score: float, data: dict, assessment_meta: dict) -> bool:
+    if assessment_meta.get("placeholder"):
+        return True
+    return (
+        score == 0
+        and _numeric_or_zero(data.get("failing")) == 0
+        and _numeric_or_zero(data.get("checks")) == 0
+    )
+
+
+def _subjective_entry_stale(
+    data: dict,
+    *,
+    include_data_stale: bool,
+    dim_key: str,
+    assessments: dict,
+) -> bool:
+    if include_data_stale and data.get("stale"):
+        return True
+    assessment = assessments.get(dim_key) if dim_key else None
+    return isinstance(assessment, dict) and bool(
+        assessment.get("needs_review_refresh")
+    )
+
+
+def _is_subjective_data(
+    name: object, data: dict, display_names: set[str]
+) -> bool:
+    detectors = coerce_mapping(data.get("detectors"))
+    return (
+        "subjective_assessment" in detectors
+        or str(name).strip().lower() in display_names
+    )
+
+
+def _resolve_dim_scores(
+    state: dict, dim_scores: dict | None
+) -> dict | None:
+    if dim_scores is None:
+        dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
+    if not isinstance(dim_scores, dict) or not dim_scores:
+        return None
+    return dim_scores
+
+
 def _subjective_entry(
     name: str,
     data: dict,
@@ -91,20 +140,13 @@ def _subjective_entry(
     score = 0.0 if score_value is None else score_value
     strict = coerce_percent(data["strict"]) if "strict" in data else score
     assessment_meta = _subjective_meta(data)
-    placeholder = bool(
-        assessment_meta.get("placeholder")
-        or (
-            score == 0
-            and (coerce_number(data.get("failing"), default=0.0) or 0.0) == 0
-            and (coerce_number(data.get("checks"), default=0.0) or 0.0) == 0
-        )
-    )
+    placeholder = _is_placeholder(score, data, assessment_meta)
     dim_key = assessment_meta.get("dimension_key", "") or dimension_cli_key(name)
-    stale = bool(data.get("stale")) if include_data_stale else False
-    stale = stale or bool(
-        dim_key
-        and isinstance(assessments.get(dim_key), dict)
-        and assessments[dim_key].get("needs_review_refresh")
+    stale = _subjective_entry_stale(
+        data,
+        include_data_stale=include_data_stale,
+        dim_key=dim_key,
+        assessments=assessments,
     )
     return {
         "name": name,
@@ -133,24 +175,18 @@ def all_subjective_entries(
     hiding.  Use this for *enumeration* (work-queue construction, stale/
     under-target detection) where every individual dimension must be visible.
     """
-    if dim_scores is None:
-        dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
-    if not isinstance(dim_scores, dict) or not dim_scores:
+    scores = _resolve_dim_scores(state, dim_scores)
+    if scores is None:
         return []
 
     assessments = coerce_mapping(state.get("subjective_assessments"))
     subjective_display_names = {display.lower() for display in DISPLAY_NAMES.values()}
 
     entries: list[dict] = []
-    for name, data in dim_scores.items():
+    for name, data in scores.items():
         if not isinstance(data, dict):
             continue
-        detectors = coerce_mapping(data.get("detectors"))
-        is_subjective = (
-            "subjective_assessment" in detectors
-            or str(name).strip().lower() in subjective_display_names
-        )
-        if not is_subjective:
+        if not _is_subjective_data(name, data, subjective_display_names):
             continue
         entries.append(
             _subjective_entry(
@@ -182,13 +218,7 @@ def scorecard_subjective_entries(
 
     entries: list[dict] = []
     for name, data in rows:
-        detectors = coerce_mapping(data.get("detectors"))
-        lowered_name = str(name).strip().lower()
-        is_subjective = (
-            "subjective_assessment" in detectors
-            or lowered_name in subjective_display_names
-        )
-        if not is_subjective:
+        if not _is_subjective_data(name, data, subjective_display_names):
             continue
         entries.append(
             _subjective_entry(
@@ -199,6 +229,54 @@ def scorecard_subjective_entries(
             )
         )
     return entries
+
+
+def _row_score_and_strict(data: dict) -> tuple[float, float]:
+    score_value = coerce_percent(data.get("score"))
+    score = 0.0 if score_value is None else score_value
+    strict_value = coerce_percent(data["strict"]) if "strict" in data else score
+    strict = 0.0 if strict_value is None else strict_value
+    return score, strict
+
+
+def _row_tier(data: dict, tier_default: int) -> int:
+    return (
+        int(coerce_number(data.get("tier"), default=float(tier_default)))
+        or tier_default
+    )
+
+
+def _base_dimension_entry(
+    name: str, data: dict, subjective: bool
+) -> dict[str, object]:
+    score, strict = _row_score_and_strict(data)
+    tier_default = 4 if subjective else 3
+    return {
+        "name": name,
+        "score": score,
+        "strict": strict,
+        "checks": int(coerce_number(data.get("checks"), default=0.0)),
+        "failing": int(coerce_number(data.get("failing"), default=0.0)),
+        "tier": _row_tier(data, tier_default),
+        "subjective": subjective,
+    }
+
+
+def _string_list(value: object) -> list[str]:
+    items = value if isinstance(value, (list, tuple)) else ()
+    return [str(item) for item in items if isinstance(item, str) and item]
+
+
+def _partial_scope_fields(data: dict) -> dict[str, object]:
+    return {
+        "partial_detectors": _string_list(data.get("partial_detectors")),
+        "partial_scopes": _string_list(data.get("partial_scopes")),
+    }
+
+
+def _add_subjective_fields(entry: dict, sub: dict) -> None:
+    entry["placeholder"] = bool(sub.get("placeholder"))
+    entry["cli_keys"] = list(sub.get("cli_keys", []))
 
 
 def scorecard_dimensions_payload(
@@ -213,48 +291,13 @@ def scorecard_dimensions_payload(
     }
     payload: list[dict] = []
     for name, data in scorecard_dimension_rows(state, dim_scores=dim_scores):
-        score = coerce_percent(data.get("score"))
-        score = 0.0 if score is None else score
-        strict_value = coerce_percent(data["strict"]) if "strict" in data else score
-        strict = 0.0 if strict_value is None else strict_value
         subjective = name in subjective_by_name
-        tier_default = 4 if subjective else 3
-        entry = {
-            "name": name,
-            "score": score,
-            "strict": strict,
-            "checks": int(coerce_number(data.get("checks"), default=0.0)),
-            "failing": int(coerce_number(data.get("failing"), default=0.0)),
-            "tier": int(coerce_number(data.get("tier"), default=float(tier_default)))
-            or tier_default,
-            "subjective": subjective,
-        }
+        entry = _base_dimension_entry(name, data, subjective)
         if subjective:
-            sub = subjective_by_name[name]
-            entry["placeholder"] = bool(sub.get("placeholder"))
-            entry["cli_keys"] = list(sub.get("cli_keys", []))
+            _add_subjective_fields(entry, subjective_by_name[name])
         if data.get("partial_scope"):
             entry["partial_scope"] = True
-            partial_detectors: object = data.get("partial_detectors")
-            partial_scopes: object = data.get("partial_scopes")
-            entry["partial_detectors"] = [
-                str(d)
-                for d in (
-                    partial_detectors
-                    if isinstance(partial_detectors, (list, tuple))
-                    else ()
-                )
-                if isinstance(d, str) and d
-            ]
-            entry["partial_scopes"] = [
-                str(s)
-                for s in (
-                    partial_scopes
-                    if isinstance(partial_scopes, (list, tuple))
-                    else ()
-                )
-                if isinstance(s, str) and s
-            ]
+            entry.update(_partial_scope_fields(data))
         payload.append(entry)
     return payload
 

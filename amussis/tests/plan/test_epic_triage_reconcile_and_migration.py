@@ -8,74 +8,47 @@ from amussis.engine._plan.schema import (
     ensure_plan_defaults,
     triage_clusters,
 )
-
-
-def _state_with_review_issues(*ids: str) -> dict:
-    """Build minimal state with open review issues."""
-    issues = {}
-    for fid in ids:
-        issues[fid] = {
-            "status": "open",
-            "detector": "review",
-            "file": "test.py",
-            "summary": f"Review issue {fid}",
-            "confidence": "medium",
-            "tier": 2,
-            "detail": {"dimension": "abstraction_fitness"},
-        }
-    return {"issues": issues, "scan_count": 5, "dimension_scores": {}}
-
-
-def _state_empty() -> dict:
-    return {"issues": {}, "scan_count": 1, "dimension_scores": {}}
+from amussis.tests.plan._epic_triage_fixtures import (
+    empty_state,
+    epic_cluster,
+    review_state,
+)
 
 
 class TestReconcileWithEpics:
     def test_removes_dead_issues_from_epics(self):
         plan = empty_plan()
-        plan["clusters"]["epic/test"] = {
-            "name": "epic/test",
-            "thesis": "x",
-            "direction": "delete",
-            "issue_ids": ["r1", "r2"],
-            "dismissed": [],
-            "status": "pending",
-            "auto": True,
-            "cluster_key": "epic::epic/test",
-        }
-        state = _state_with_review_issues("r1")
+        plan["clusters"]["epic/test"] = epic_cluster(
+            "epic/test",
+            issue_ids=["r1", "r2"],
+            dismissed=[],
+            status="pending",
+        )
+        state = review_state("r1")
         result = reconcile_plan_after_scan(plan, state)
         assert plan["clusters"]["epic/test"]["issue_ids"] == ["r1"]
         assert result.changes > 0
 
     def test_deletes_empty_epics(self):
         plan = empty_plan()
-        plan["clusters"]["epic/dead"] = {
-            "name": "epic/dead",
-            "thesis": "x",
-            "direction": "delete",
-            "issue_ids": ["r1"],
-            "dismissed": [],
-            "status": "pending",
-            "auto": True,
-            "cluster_key": "epic::epic/dead",
-        }
-        state = _state_empty()
+        plan["clusters"]["epic/dead"] = epic_cluster(
+            "epic/dead",
+            issue_ids=["r1"],
+            dismissed=[],
+            status="pending",
+        )
+        state = empty_state()
         reconcile_plan_after_scan(plan, state)
         assert "epic/dead" not in plan["clusters"]
 
     def test_marks_completed_epics(self):
         plan = empty_plan()
-        plan["clusters"]["epic/done"] = {
-            "name": "epic/done",
-            "thesis": "x",
-            "direction": "delete",
-            "issue_ids": ["r1"],
-            "dismissed": ["r2"],
-            "status": "pending",
-            "auto": True,
-            "cluster_key": "epic::epic/done",
-        }
+        plan["clusters"]["epic/done"] = epic_cluster(
+            "epic/done",
+            issue_ids=["r1"],
+            dismissed=["r2"],
+            status="pending",
+        )
         state = {"issues": {
             "r2": {"status": "open", "detector": "review"},
         }}
@@ -96,16 +69,12 @@ class TestOperationsCompat:
     def test_set_focus_with_epic(self):
         from amussis.engine._plan.operations.lifecycle import set_focus
         plan = empty_plan()
-        plan["clusters"]["epic/test"] = {
-            "name": "epic/test",
-            "thesis": "x",
-            "direction": "delete",
-            "issue_ids": ["r1"],
-            "auto": True,
-            "cluster_key": "epic::epic/test",
-            "created_at": "2025-01-01",
-            "updated_at": "2025-01-01",
-        }
+        plan["clusters"]["epic/test"] = epic_cluster(
+            "epic/test",
+            issue_ids=["r1"],
+            created_at="2025-01-01",
+            updated_at="2025-01-01",
+        )
         set_focus(plan, "epic/test")
         assert plan["active_cluster"] == "epic/test"
         assert "epic/test" in plan["clusters"]

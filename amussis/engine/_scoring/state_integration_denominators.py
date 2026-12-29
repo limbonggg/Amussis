@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Set as AbstractSet
+from typing import NamedTuple
 
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._scoring.detection import (
@@ -18,7 +19,12 @@ from amussis.engine._scoring.detection import (
     _loc_file_weight,
     issue_scoring_zone,
 )
-from amussis.engine._scoring.policy.core import ScoreMode, detector_policy, is_failure
+from amussis.engine._scoring.policy.core import (
+    DetectorScoringPolicy,
+    ScoreMode,
+    detector_policy,
+    is_failure,
+)
 from amussis.engine._scoring.state_integration_dimensions import (
     _detector_payload,
     _subjective_dimension_assessment_key,
@@ -43,6 +49,14 @@ _SYNTHESIS_MODES: tuple[ScoreMode, ...] = (
     "strict",
     "verified_strict",
 )
+
+
+class _DetectorCounts(NamedTuple):
+    """Counted findings and distinct files carrying them for one detector."""
+
+    findings: int
+    files: int
+
 
 def _scorecard_dimensions(state: StateModel) -> set[str] | None:
     """The subjective dimensions this language's scorecard defines, if known."""
@@ -178,6 +192,42 @@ def _loc_weight_denominator(detector: str, issues: dict) -> int | None:
             )
     return max(1, round(sum(weight_by_file.values())))
 
+def _synthesized_denominator(
+    detector: str,
+    policy: DetectorScoringPolicy,
+    counts: _DetectorCounts,
+    issues: dict,
+) -> int | None:
+    if policy.use_loc_weight:
+        return _loc_weight_denominator(detector, issues)
+    if policy.file_based:
+        return counts.files
+    return counts.findings
+
+
+def _synthesize_detector(
+    detector: str,
+    current: int,
+    counts: _DetectorCounts,
+    issues: dict,
+    merged: dict[str, int],
+    synthesized: dict[str, int],
+) -> None:
+    policy = detector_policy(detector)
+    denominator = _synthesized_denominator(detector, policy, counts, issues)
+    if denominator is None:
+        return
+    if current > 0:
+        # Incomplete headline: its value remains the payload denominator
+        # for sample computations, but it is not truthful measured
+        # evidence, so the detector is still recorded as synthesized
+        # (degraded) with the denominator actually in use.
+        synthesized[detector] = current
+        return
+    merged[detector] = denominator
+    synthesized[detector] = denominator
+
+
 def _synthesize_denominators(
     merged: dict[str, int],
     issues: dict,
@@ -256,22 +306,14 @@ def _synthesize_denominators(
             eligible_detectors is None or detector in eligible_detectors
         ):
             continue
-        policy = detector_policy(detector)
-        if policy.use_loc_weight:
-            denominator = _loc_weight_denominator(detector, issues)
-            if denominator is None:
-                continue
-        else:
-            denominator = file_count if policy.file_based else finding_count
-        if current > 0:
-            # Incomplete headline: its value remains the payload denominator
-            # for sample computations, but it is not truthful measured
-            # evidence, so the detector is still recorded as synthesized
-            # (degraded) with the denominator actually in use.
-            synthesized[detector] = current
-            continue
-        merged[detector] = denominator
-        synthesized[detector] = denominator
+        _synthesize_detector(
+            detector,
+            current,
+            _DetectorCounts(finding_count, file_count),
+            issues,
+            merged,
+            synthesized,
+        )
     return merged, synthesized
 
 def _drop_unmeasured_subjective_dimensions(state: StateModel) -> bool:

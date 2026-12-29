@@ -52,6 +52,62 @@ def _is_readonly_failure(exc: sqlite3.Error) -> bool:
     return code is not None and code & 0xFF == _SQLITE_READONLY
 
 
+def _connect_read_only_or_raise(path: Path, *, immutable: bool) -> sqlite3.Connection:
+    try:
+        return _connect_read_only(path, immutable=immutable)
+    except (sqlite3.Error, OSError) as exc:
+        raise StateStorageReadOnlyError(
+            f"Could not open SQLite state {path} read-only: {exc}"
+        ) from exc
+
+
+def _open_immutable_read_only(path: Path) -> sqlite3.Connection:
+    conn = _connect_read_only_or_raise(path, immutable=True)
+    try:
+        _configure_read_only(conn)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def _open_read_only_connection(path: Path) -> sqlite3.Connection:
+    conn = _connect_read_only_or_raise(path, immutable=False)
+    try:
+        _configure_read_only(conn)
+        conn.execute(_READ_PROBE_SQL).fetchone()
+    except sqlite3.OperationalError as exc:
+        conn.close()
+        if not _is_readonly_failure(exc) or has_sqlite_sidecars(path):
+            raise
+        return _open_immutable_read_only(path)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def _open_read_write_connection(path: Path) -> sqlite3.Connection:
+    try:
+        conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
+    except (sqlite3.Error, OSError) as exc:
+        raise StateStorageReadOnlyError(
+            f"Could not open SQLite state {path} for writing: {exc}"
+        ) from exc
+    try:
+        mode = conn.execute("PRAGMA journal_mode = WAL").fetchone()
+        if not mode or str(mode[0]).lower() != "wal":
+            raise StateStorageReadOnlyError(
+                f"SQLite WAL journal mode is unavailable for {path}"
+            )
+        conn.execute("PRAGMA synchronous = FULL")
+        conn.execute("PRAGMA foreign_keys = ON")
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
 def open_sqlite_connection(db_path: Path, *, read_only: bool) -> sqlite3.Connection:
     """Open a validated connection, closing it if any PRAGMA setup fails.
 
@@ -74,50 +130,5 @@ def open_sqlite_connection(db_path: Path, *, read_only: bool) -> sqlite3.Connect
     """
     path = Path(db_path)
     if read_only:
-        try:
-            conn = _connect_read_only(path, immutable=False)
-        except (sqlite3.Error, OSError) as exc:
-            raise StateStorageReadOnlyError(
-                f"Could not open SQLite state {path} read-only: {exc}"
-            ) from exc
-        try:
-            _configure_read_only(conn)
-            conn.execute(_READ_PROBE_SQL).fetchone()
-        except sqlite3.OperationalError as exc:
-            conn.close()
-            if not _is_readonly_failure(exc) or has_sqlite_sidecars(path):
-                raise
-            try:
-                conn = _connect_read_only(path, immutable=True)
-            except (sqlite3.Error, OSError) as exc2:
-                raise StateStorageReadOnlyError(
-                    f"Could not open SQLite state {path} read-only: {exc2}"
-                ) from exc2
-            try:
-                _configure_read_only(conn)
-            except BaseException:
-                conn.close()
-                raise
-        except BaseException:
-            conn.close()
-            raise
-        return conn
-
-    try:
-        conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
-    except (sqlite3.Error, OSError) as exc:
-        raise StateStorageReadOnlyError(
-            f"Could not open SQLite state {path} for writing: {exc}"
-        ) from exc
-    try:
-        mode = conn.execute("PRAGMA journal_mode = WAL").fetchone()
-        if not mode or str(mode[0]).lower() != "wal":
-            raise StateStorageReadOnlyError(
-                f"SQLite WAL journal mode is unavailable for {path}"
-            )
-        conn.execute("PRAGMA synchronous = FULL")
-        conn.execute("PRAGMA foreign_keys = ON")
-    except BaseException:
-        conn.close()
-        raise
-    return conn
+        return _open_read_only_connection(path)
+    return _open_read_write_connection(path)

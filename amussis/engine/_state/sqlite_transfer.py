@@ -107,11 +107,7 @@ def _backup_sqlite(target: Path, backup: Path) -> None:
         os.replace(staged, backup)
         support.fsync_directory(parent)
     finally:
-        for child in temp_dir.glob("*"):
-            with contextlib.suppress(OSError):
-                child.unlink()
-        with contextlib.suppress(OSError):
-            temp_dir.rmdir()
+        _cleanup_temp_dir(temp_dir)
 
 
 def _backup_json(target: Path) -> Path:
@@ -120,23 +116,15 @@ def _backup_json(target: Path) -> Path:
     return backup
 
 
-def _prepare_existing_target(
-    target_db: Path,
-    digest: str,
-    *,
-    force: bool,
-    load_state_sqlite: LoadState,
-) -> bool:
-    """Return True when the existing target already holds the same state."""
-    if not target_db.exists():
-        return False
-    if target_db.stat().st_size == 0:
-        if not support.is_in_state_dir(target_db):
-            raise StateStorageOwnershipError(
-                f"Refusing to replace unowned empty file at {target_db}"
-            )
-        support.quarantine_owned_sqlite(target_db)
-        return False
+def _handle_empty_target(target_db: Path) -> None:
+    if not support.is_in_state_dir(target_db):
+        raise StateStorageOwnershipError(
+            f"Refusing to replace unowned empty file at {target_db}"
+        )
+    support.quarantine_owned_sqlite(target_db)
+
+
+def _validate_sqlite_header(target_db: Path) -> bool:
     header = support.read_sqlite_header(target_db)
     if header is None:
         if not support.is_in_state_dir(target_db):
@@ -164,12 +152,38 @@ def _prepare_existing_target(
             )
         support.quarantine_owned_sqlite(target_db)
         return False
+    return True
+
+
+def _existing_state_or_quarantine(
+    target_db: Path, load_state_sqlite: LoadState
+) -> dict[str, Any] | None:
     try:
-        existing = load_state_sqlite(target_db)
+        return load_state_sqlite(target_db)
     except StateStorageCorruptError:
         if not support.is_owned_sqlite_file(target_db):
             raise
         support.quarantine_owned_sqlite(target_db)
+        return None
+
+
+def _prepare_existing_target(
+    target_db: Path,
+    digest: str,
+    *,
+    force: bool,
+    load_state_sqlite: LoadState,
+) -> bool:
+    """Return True when the existing target already holds the same state."""
+    if not target_db.exists():
+        return False
+    if target_db.stat().st_size == 0:
+        _handle_empty_target(target_db)
+        return False
+    if not _validate_sqlite_header(target_db):
+        return False
+    existing = _existing_state_or_quarantine(target_db, load_state_sqlite)
+    if existing is None:
         return False
     if support.state_content_sha256(existing) == digest:
         return True
@@ -180,6 +194,59 @@ def _prepare_existing_target(
         )
     _backup_sqlite(target_db, target_db.with_name(f"{target_db.name}.bak"))
     return False
+
+
+def _old_target_mode(target: Path) -> int | None:
+    if not target.exists():
+        return None
+    try:
+        return target.stat().st_mode & 0o7777
+    except OSError:
+        return None
+
+
+def _stage_migration(
+    staged: Path,
+    raw: dict[str, Any],
+    digest: str,
+    *,
+    save_state_sqlite: SaveState,
+    load_state_sqlite: LoadState,
+) -> None:
+    save_state_sqlite(staged, raw, content_sha256=digest)
+    loaded = load_state_sqlite(staged)
+    if support.state_content_sha256(loaded) != digest:
+        raise StateStorageCorruptError(
+            f"Staged migration at {staged} did not round-trip byte-equally"
+        )
+    _checkpoint_staged(staged)
+
+
+def _cleanup_temp_dir(temp_dir: Path) -> None:
+    for child in temp_dir.glob("*"):
+        with contextlib.suppress(OSError):
+            child.unlink()
+    with contextlib.suppress(OSError):
+        temp_dir.rmdir()
+
+
+def _replace_staged_target(
+    staged: Path, target: Path, old_mode: int | None
+) -> None:
+    if old_mode is not None:
+        os.chmod(staged, old_mode)
+    parked = _park_sidecars(target)
+    replaced = False
+    try:
+        os.replace(staged, target)
+        replaced = True
+        _drop_parked(parked)
+        parked = []
+        support.fsync_directory(target.parent)
+    except BaseException:
+        if not replaced:
+            _restore_parked(parked)
+        raise
 
 
 def migrate_json_to_sqlite(
@@ -205,61 +272,34 @@ def migrate_json_to_sqlite(
     ):
         return target
 
-    old_mode = None
-    if target.exists():
-        try:
-            old_mode = target.stat().st_mode & 0o7777
-        except OSError:
-            old_mode = None
+    old_mode = _old_target_mode(target)
     temp_dir = Path(
         tempfile.mkdtemp(dir=str(target.parent), prefix=f".{target.name}.")
     )
     staged = temp_dir / target.name
-    parked: list[tuple[Path, Path]] = []
-    replaced = False
     try:
-        save_state_sqlite(staged, raw, content_sha256=digest)
-        loaded = load_state_sqlite(staged)
-        if support.state_content_sha256(loaded) != digest:
-            raise StateStorageCorruptError(
-                f"Staged migration at {staged} did not round-trip byte-equally"
-            )
-        _checkpoint_staged(staged)
-        if old_mode is not None:
-            os.chmod(staged, old_mode)
-        parked = _park_sidecars(target)
-        os.replace(staged, target)
-        replaced = True
-        _drop_parked(parked)
-        parked = []
-        support.fsync_directory(target.parent)
-    except BaseException:
-        if not replaced:
-            _restore_parked(parked)
-        raise
+        _stage_migration(
+            staged,
+            raw,
+            digest,
+            save_state_sqlite=save_state_sqlite,
+            load_state_sqlite=load_state_sqlite,
+        )
+        _replace_staged_target(staged, target, old_mode)
     finally:
-        for child in temp_dir.glob("*"):
-            with contextlib.suppress(OSError):
-                child.unlink()
-        with contextlib.suppress(OSError):
-            temp_dir.rmdir()
+        _cleanup_temp_dir(temp_dir)
     return target
 
 
-def export_sqlite_to_json(
-    db_path: Path,
-    target_json: Path | None,
-    *,
-    compact: bool = False,
-    force: bool = False,
-    load_state_sqlite: LoadState,
-) -> Path:
-    source_db = Path(db_path)
-    target = (
+def _export_target_path(source_db: Path, target_json: Path | None) -> Path:
+    return (
         Path(target_json)
         if target_json is not None
         else source_db.with_suffix(".json")
     )
+
+
+def _validate_export_target(source_db: Path, target: Path) -> None:
     if source_db.resolve() == target.resolve():
         raise StateStoragePathError(
             f"Export target and SQLite source are the same path: {target}"
@@ -272,22 +312,42 @@ def export_sqlite_to_json(
         raise UntrustedStateDirectoryError(
             f"JSON state export target is not a regular file: {target}"
         )
+
+
+def _backup_conflicting_json(
+    target: Path, state: Mapping[str, Any], *, force: bool
+) -> None:
+    existing: object = None
+    try:
+        existing = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        existing = None
+    if isinstance(existing, Mapping) and _same_state(existing, state):
+        return
+    if not force:
+        raise StateMigrationConflictError(
+            f"JSON state at {target} already contains different data; "
+            "pass --force to replace it (a .bak backup is written first)"
+        )
+    _backup_json(target)
+
+
+def export_sqlite_to_json(
+    db_path: Path,
+    target_json: Path | None,
+    *,
+    compact: bool = False,
+    force: bool = False,
+    load_state_sqlite: LoadState,
+) -> Path:
+    source_db = Path(db_path)
+    target = _export_target_path(source_db, target_json)
+    _validate_export_target(source_db, target)
     state = load_state_sqlite(source_db)
     content = (support.dump_compact(state) if compact else support.dump_pretty(state)) + "\n"
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
-        existing: object = None
-        try:
-            existing = json.loads(target.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            existing = None
-        if not (isinstance(existing, Mapping) and _same_state(existing, state)):
-            if not force:
-                raise StateMigrationConflictError(
-                    f"JSON state at {target} already contains different data; "
-                    "pass --force to replace it (a .bak backup is written first)"
-                )
-            _backup_json(target)
+        _backup_conflicting_json(target, state, force=force)
     safe_write_text(target, content, durable=True)
     return target
 

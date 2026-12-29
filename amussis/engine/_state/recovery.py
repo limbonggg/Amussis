@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
@@ -135,6 +135,29 @@ def _append_review_id(
     ordered.append(normalized)
 
 
+def _append_review_ids(
+    ordered: list[str],
+    seen: set[str],
+    issue_ids: object,
+) -> None:
+    for issue_id in coerce_sequence(issue_ids):
+        _append_review_id(ordered, seen, issue_id)
+
+
+def _collect_cluster_review_ids(
+    clusters: Mapping[str, object],
+    ordered: list[str],
+    seen: set[str],
+) -> None:
+    for cluster in clusters.values():
+        if not isinstance(cluster, dict):
+            continue
+        _append_review_ids(ordered, seen, cluster.get("issue_ids"))
+        for step in coerce_sequence(cluster.get("action_steps")):
+            if isinstance(step, dict):
+                _append_review_ids(ordered, seen, step.get("issue_refs"))
+
+
 def saved_plan_review_ids(
     plan: dict | None,
     *,
@@ -151,25 +174,12 @@ def saved_plan_review_ids(
 
     ordered: list[str] = []
     seen: set[str] = set()
+    _append_review_ids(ordered, seen, plan.get("queue_order"))
 
-    for issue_id in coerce_sequence(plan.get("queue_order")):
-        _append_review_id(ordered, seen, issue_id)
-
-    if not include_clusters:
-        return ordered
-
-    clusters = coerce_mapping(plan.get("clusters"))
-
-    for cluster in clusters.values():
-        if not isinstance(cluster, dict):
-            continue
-        for issue_id in coerce_sequence(cluster.get("issue_ids")):
-            _append_review_id(ordered, seen, issue_id)
-        for step in coerce_sequence(cluster.get("action_steps")):
-            if not isinstance(step, dict):
-                continue
-            for issue_id in coerce_sequence(step.get("issue_refs")):
-                _append_review_id(ordered, seen, issue_id)
+    if include_clusters:
+        _collect_cluster_review_ids(
+            coerce_mapping(plan.get("clusters")), ordered, seen
+        )
 
     return ordered
 
@@ -235,6 +245,72 @@ def _hydrate_saved_issue_ids(
     return recovered
 
 
+def _recovered_skip_issue(
+    issue_id: str,
+    recovered_issues: dict[str, WorkItem],
+) -> WorkItem:
+    issue = recovered_issues.get(issue_id)
+    if not isinstance(issue, dict):
+        issue = _recovered_item_from_id(issue_id)
+        recovered_issues[issue_id] = issue
+    return issue
+
+
+class _SkipResolution(NamedTuple):
+    """Per-entry skip facts shared by status application and attestation."""
+
+    entry: dict
+    kind: str
+    target_status: str | None
+    now: str
+
+
+def _apply_skip_attestation(
+    issue: WorkItem, resolution: _SkipResolution
+) -> None:
+    if resolution.target_status in {Status.WONTFIX, Status.FALSE_POSITIVE}:
+        issue["resolved_at"] = issue.get("resolved_at") or resolution.now
+        issue["resolution_attestation"] = {
+            "kind": "plan_skip_recovery",
+            "skip_kind": resolution.kind,
+            "attestation": resolution.entry.get("attestation"),
+        }
+
+
+def _mark_recovered_skip_detail(issue: WorkItem, kind: str) -> None:
+    detail = issue.setdefault("detail", {})
+    if isinstance(detail, dict):
+        detail["recovered_skip_kind"] = kind
+        detail["recovered_from_plan"] = True
+
+
+def _apply_skip_entry(
+    issue_id: str,
+    entry: dict,
+    recovered_issues: dict[str, WorkItem],
+    now: str,
+) -> bool:
+    from amussis.engine._plan.schema.skip_policy import skip_kind_state_status
+
+    kind = str(entry.get("kind") or "temporary")
+    target_status = skip_kind_state_status(kind)
+    if not target_status:
+        return False
+    issue = _recovered_skip_issue(issue_id, recovered_issues)
+    changed = issue.get("status") != target_status
+    if changed:
+        issue["status"] = target_status
+    note = entry.get("note") or entry.get("reason")
+    if note:
+        issue["note"] = str(note)
+    _apply_skip_attestation(
+        issue, _SkipResolution(entry, kind, target_status, now)
+    )
+    _mark_recovered_skip_detail(issue, kind)
+    ensure_work_item_semantics(issue)
+    return changed
+
+
 def reconcile_saved_plan_skips(state: Mapping[str, Any], plan: dict | None) -> tuple[dict[str, Any], int]:
     """Restore state statuses for issue IDs preserved only in plan.skipped."""
     skipped = saved_plan_skipped_entries(plan)
@@ -242,41 +318,12 @@ def reconcile_saved_plan_skips(state: Mapping[str, Any], plan: dict | None) -> t
         return cast(dict[str, Any], state), 0
 
     recovered = dict(state)
-    issues = work_items_of(state)
-    recovered_issues: dict[str, WorkItem] = dict(issues)
-    changed = 0
+    recovered_issues: dict[str, WorkItem] = dict(work_items_of(state))
     now = utc_now()
-
-    from amussis.engine._plan.schema.skip_policy import skip_kind_state_status
-
+    changed = 0
     for issue_id, entry in skipped.items():
-        kind = str(entry.get("kind") or "temporary")
-        target_status = skip_kind_state_status(kind)
-        if not target_status:
-            continue
-        issue: WorkItem | None = recovered_issues.get(issue_id)
-        if not isinstance(issue, dict):
-            issue = _recovered_item_from_id(issue_id)
-            recovered_issues[issue_id] = issue
-        previous_status = issue.get("status")
-        if previous_status != target_status:
-            issue["status"] = target_status
+        if _apply_skip_entry(issue_id, entry, recovered_issues, now):
             changed += 1
-        note = entry.get("note") or entry.get("reason")
-        if note:
-            issue["note"] = str(note)
-        if target_status in {Status.WONTFIX, Status.FALSE_POSITIVE}:
-            issue["resolved_at"] = issue.get("resolved_at") or now
-            issue["resolution_attestation"] = {
-                "kind": "plan_skip_recovery",
-                "skip_kind": kind,
-                "attestation": entry.get("attestation"),
-            }
-        detail = issue.setdefault("detail", {})
-        if isinstance(detail, dict):
-            detail["recovered_skip_kind"] = kind
-            detail["recovered_from_plan"] = True
-        ensure_work_item_semantics(issue)
 
     recovered["work_items"] = recovered_issues
     recovered["issues"] = recovered_issues

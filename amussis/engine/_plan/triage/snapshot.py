@@ -99,14 +99,18 @@ def _normalized_issue_id_list(raw_ids: object) -> list[str]:
     return normalized
 
 
+def _is_plan_review_id(issue_id: object) -> bool:
+    if not isinstance(issue_id, str) or is_synthetic_id(issue_id):
+        return False
+    return issue_id.startswith("review::") or issue_id.startswith("concerns::")
+
+
 def plan_review_ids(plan: PlanModel) -> list[str]:
     """Return review/concerns IDs currently represented in queue_order."""
     return [
         issue_id
         for issue_id in coerce_sequence(plan.get("queue_order"))
-        if isinstance(issue_id, str)
-        and not is_synthetic_id(issue_id)
-        and (issue_id.startswith("review::") or issue_id.startswith("concerns::"))
+        if _is_plan_review_id(issue_id)
     ]
 
 

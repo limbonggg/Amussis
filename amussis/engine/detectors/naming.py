@@ -27,6 +27,49 @@ def _classify_convention(filename: str) -> str | None:
     return None
 
 
+def _collect_dir_conventions(
+    files: list[str],
+    skip_names: set[str],
+    skip_dirs: set[str],
+) -> dict[str, dict[str, list[str]]]:
+    dir_files: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for filepath in files:
+        p = Path(filepath)
+        dirname = str(p.parent)
+        rdir = rel_to_project(dirname)
+        filename = p.name
+        if filename in skip_names or rdir in skip_dirs:
+            continue
+        convention = _classify_convention(filename)
+        if convention:
+            dir_files[dirname][convention].append(filename)
+    return dir_files
+
+
+def _naming_outliers(
+    dirname: str,
+    sorted_conventions: list[tuple[str, list[str]]],
+    total: int,
+) -> list[dict]:
+    majority_name, majority_files = sorted_conventions[0]
+    entries: list[dict] = []
+    for conv_name, conv_files in sorted_conventions[1:]:
+        if len(conv_files) < 5 or len(conv_files) / total < 0.15:
+            continue
+        entries.append(
+            {
+                "directory": rel_to_project(dirname),
+                "majority": majority_name,
+                "majority_count": len(majority_files),
+                "minority": conv_name,
+                "minority_count": len(conv_files),
+                "total_files": total,
+                "outliers": sorted(conv_files)[:10],
+            }
+        )
+    return entries
+
+
 def detect_naming_inconsistencies(
     path: Path,
     file_finder,
@@ -40,52 +83,17 @@ def detect_naming_inconsistencies(
     all_skip_names = skip_names or set()
     all_skip_dirs = skip_dirs or set()
     files = file_finder(path)
+    dir_files = _collect_dir_conventions(files, all_skip_names, all_skip_dirs)
 
-    dir_files: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
-
-    for filepath in files:
-        p = Path(filepath)
-        dirname = str(p.parent)
-        rdir = rel_to_project(dirname)
-        filename = p.name
-
-        if filename in all_skip_names:
-            continue
-        if rdir in all_skip_dirs:
-            continue
-
-        convention = _classify_convention(filename)
-        if convention:
-            dir_files[dirname][convention].append(filename)
-
-    entries = []
+    entries: list[dict] = []
     for dirname, conventions in dir_files.items():
         if len(conventions) < 2:
             continue
-
         sorted_conventions = sorted(
             conventions.items(), key=lambda x: (-len(x[1]), x[0])
         )
-        majority_name, majority_files = sorted_conventions[0]
         total = sum(len(fs) for fs in conventions.values())
-
-        for conv_name, conv_files in sorted_conventions[1:]:
-            if len(conv_files) < 5:
-                continue
-            if len(conv_files) / total < 0.15:
-                continue
-
-            entries.append(
-                {
-                    "directory": rel_to_project(dirname),
-                    "majority": majority_name,
-                    "majority_count": len(majority_files),
-                    "minority": conv_name,
-                    "minority_count": len(conv_files),
-                    "total_files": total,
-                    "outliers": sorted(conv_files)[:10],
-                }
-            )
+        entries.extend(_naming_outliers(dirname, sorted_conventions, total))
 
     return sorted(
         entries,

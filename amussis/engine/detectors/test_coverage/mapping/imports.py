@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
+
+from amussis.base.output.fallbacks import log_best_effort_failure
 
 from .._lang_loader import (
     _load_lang_test_coverage_module,
@@ -15,6 +18,8 @@ from ..io import (
     pass_reader,
     read_coverage_file,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _infer_lang_name(test_files: set[str], production_files: set[str]) -> str | None:
@@ -108,6 +113,55 @@ def _accepts_keyword(hook: object, keyword: str) -> bool:
         return False
 
 
+def _is_usable_context(
+    context: object,
+    mod: object,
+    production_files: set[str],
+) -> bool:
+    return (
+        isinstance(context, _ImportResolutionContext)
+        and context.production_files is production_files
+        and context.mod is mod
+    )
+
+
+def _find_existing_context(
+    existing_entries: object,
+    mod: object,
+    production_files: set[str],
+) -> _ImportResolutionContext | None:
+    if not isinstance(existing_entries, list):
+        return None
+    for entry_mod, entry_context in existing_entries:
+        if entry_mod is mod and entry_context.production_files is production_files:
+            if _is_usable_context(entry_context, mod, production_files):
+                return entry_context
+            return None
+    return None
+
+
+def _build_path_index(mod: object, production_files: set[str]) -> object | None:
+    builder = getattr(mod, "build_resolution_index", None)
+    return builder(production_files) if callable(builder) else None
+
+
+def _store_context(
+    read_text_fn: Callable[[str], str | None],
+    existing_entries: object,
+    mod: object,
+    context: _ImportResolutionContext,
+) -> None:
+    if isinstance(existing_entries, list):
+        existing_entries.append((mod, context))
+        return
+    try:
+        setattr(read_text_fn, _CONTEXT_ATTR, [(mod, context)])
+    except (AttributeError, TypeError) as exc:
+        log_best_effort_failure(
+            logger, "store import-resolution context on the pass reader", exc
+        )
+
+
 def _resolution_context(
     mod: object,
     production_files: set[str],
@@ -123,34 +177,15 @@ def _resolution_context(
     if read_text_fn is None:
         return None
     existing_entries = getattr(read_text_fn, _CONTEXT_ATTR, None)
-    existing: _ImportResolutionContext | None = None
-    if isinstance(existing_entries, list):
-        for entry_mod, entry_context in existing_entries:
-            if (
-                entry_mod is mod
-                and entry_context.production_files is production_files
-            ):
-                existing = entry_context
-                break
-    if (
-        isinstance(existing, _ImportResolutionContext)
-        and existing.production_files is production_files
-        and existing.mod is mod
-    ):
+    existing = _find_existing_context(existing_entries, mod, production_files)
+    if existing is not None:
         return existing
-    builder = getattr(mod, "build_resolution_index", None)
-    path_index = builder(production_files) if callable(builder) else None
+    path_index = _build_path_index(mod, production_files)
     barrel_resolver = getattr(mod, "resolve_barrel_reexports", None)
     if path_index is None and not _accepts_keyword(barrel_resolver, "memo"):
         return None
     context = _ImportResolutionContext(mod, production_files, path_index)
-    if isinstance(existing_entries, list):
-        existing_entries.append((mod, context))
-    else:
-        try:
-            setattr(read_text_fn, _CONTEXT_ATTR, [(mod, context)])
-        except (AttributeError, TypeError):
-            pass
+    _store_context(read_text_fn, existing_entries, mod, context)
     return context
 
 
@@ -203,6 +238,67 @@ def _resolve_barrel_reexports(
     return resolver(filepath, production_files, **kwargs)
 
 
+def _fallback_module_lookup(
+    spec: str, prod_by_module: dict[str, str]
+) -> str | None:
+    cleaned = spec.lstrip("./").replace("/", ".")
+    parts = cleaned.split(".")
+    for i in range(len(parts), 0, -1):
+        candidate = ".".join(parts[:i])
+        if candidate in prod_by_module:
+            return prod_by_module[candidate]
+    return None
+
+
+def _barrel_expansion(
+    resolved: str,
+    production_files: set[str],
+    lang_name: str | None,
+    reader: Callable[[str], str | None],
+    resolution_context: _ImportResolutionContext | None,
+) -> set[str]:
+    return _resolve_barrel_reexports(
+        resolved,
+        production_files,
+        lang_name,
+        read_text_fn=reader,
+        resolution_context=resolution_context,
+    )
+
+
+def _resolved_spec_files(
+    spec: str,
+    *,
+    test_path: str,
+    production_files: set[str],
+    prod_by_module: dict[str, str],
+    lang_name: str | None,
+    mod: object,
+    reader: Callable[[str], str | None],
+    resolution_context: _ImportResolutionContext | None,
+) -> set[str]:
+    resolved = _resolve_import(
+        spec,
+        test_path,
+        production_files,
+        lang_name,
+        read_text_fn=reader,
+        resolution_context=resolution_context,
+    )
+    if resolved:
+        return {resolved} | _barrel_expansion(
+            resolved, production_files, lang_name, reader, resolution_context
+        )
+    if not getattr(mod, "ALLOW_MODULE_NAME_FALLBACK", True):
+        return set()
+    fallback = _fallback_module_lookup(spec, prod_by_module)
+    if not fallback:
+        return set()
+    return {fallback} | _barrel_expansion(
+        fallback, production_files, lang_name, reader, resolution_context
+    )
+
+
 def _parse_test_imports(
     test_path: str,
     production_files: set[str],
@@ -237,45 +333,16 @@ def _parse_test_imports(
         if not spec or spec in seen:
             continue
         seen.add(spec)
-
-        resolved = _resolve_import(
+        tested |= _resolved_spec_files(
             spec,
-            test_path,
-            production_files,
-            lang_name,
-            read_text_fn=reader,
+            test_path=test_path,
+            production_files=production_files,
+            prod_by_module=prod_by_module,
+            lang_name=lang_name,
+            mod=mod,
+            reader=reader,
             resolution_context=resolution_context,
         )
-        if resolved:
-            tested.add(resolved)
-            tested |= _resolve_barrel_reexports(
-                resolved,
-                production_files,
-                lang_name,
-                read_text_fn=reader,
-                resolution_context=resolution_context,
-            )
-            continue
-
-        if not getattr(mod, "ALLOW_MODULE_NAME_FALLBACK", True):
-            continue
-
-        cleaned = spec.lstrip("./").replace("/", ".")
-        parts = cleaned.split(".")
-        for i in range(len(parts), 0, -1):
-            candidate = ".".join(parts[:i])
-            if candidate in prod_by_module:
-                resolved = prod_by_module[candidate]
-                tested.add(resolved)
-                tested |= _resolve_barrel_reexports(
-                    resolved,
-                    production_files,
-                    lang_name,
-                    read_text_fn=reader,
-                    resolution_context=resolution_context,
-                )
-                break
-
     return tested
 
 

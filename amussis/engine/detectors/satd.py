@@ -46,10 +46,7 @@ def _line_has_comment_context(line: str) -> bool:
     return any(introducer in line for introducer in _COMMENT_INTRODUCERS)
 
 
-def _scan_file_markers(
-    filepath: str, path: Path, patterns: dict[str, re.Pattern[str]]
-) -> dict | None:
-    """Return the per-file SATD entry, or None when the file has no markers."""
+def _read_marker_text(filepath: str, path: Path) -> str | None:
     try:
         resolved = resolve_scan_file(filepath, scan_root=path)
         with resolved.open("rb") as handle:
@@ -61,24 +58,47 @@ def _scan_file_markers(
         return None
     if b"\x00" in raw[:_BINARY_PROBE_BYTES]:
         return None
-    text = raw.decode("utf-8", errors="replace")
+    return raw.decode("utf-8", errors="replace")
+
+
+def _line_marker_hits(
+    line: str,
+    patterns: dict[str, re.Pattern[str]],
+    markers: tuple[str, ...],
+) -> dict[str, int] | None:
+    stripped = line.lstrip()
+    starts_with_marker = any(
+        patterns[marker].match(stripped) is not None for marker in markers
+    )
+    if not starts_with_marker and not _line_has_comment_context(line):
+        return None
+    hits: dict[str, int] = {}
+    for marker in markers:
+        count = len(patterns[marker].findall(line))
+        if count:
+            hits[marker] = count
+    return hits or None
+
+
+def _scan_file_markers(
+    filepath: str, path: Path, patterns: dict[str, re.Pattern[str]]
+) -> dict | None:
+    """Return the per-file SATD entry, or None when the file has no markers."""
+    text = _read_marker_text(filepath, path)
+    if text is None:
+        return None
 
     counts: dict[str, int] = {}
     first_line: int | None = None
     markers = tuple(patterns)
     for line_number, line in enumerate(text.splitlines(), start=1):
-        stripped = line.lstrip()
-        starts_with_marker = any(
-            patterns[marker].match(stripped) is not None for marker in markers
-        )
-        if not starts_with_marker and not _line_has_comment_context(line):
+        hits = _line_marker_hits(line, patterns, markers)
+        if hits is None:
             continue
-        for marker in markers:
-            hits = len(patterns[marker].findall(line))
-            if hits:
-                counts[marker] = counts.get(marker, 0) + hits
-                if first_line is None:
-                    first_line = line_number
+        for marker, count in hits.items():
+            counts[marker] = counts.get(marker, 0) + count
+        if first_line is None:
+            first_line = line_number
     if not counts:
         return None
     return {

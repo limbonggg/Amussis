@@ -22,6 +22,10 @@ from amussis.engine._plan.schema import (
     empty_plan,
     validate_plan,
 )
+from amussis.tests._state_fixtures import (
+    assert_fresh_start_plan_load,
+    state_with_review_item,
+)
 
 
 def _plan_with_kind(kind: Any) -> dict[str, Any]:
@@ -52,11 +56,7 @@ def test_unhashable_skip_kind_degrades_to_a_fresh_plan(tmp_path, kind: Any) -> N
 
     status = resolve_plan_load_status(path)
 
-    assert status.degraded is True
-    assert status.error_kind == "ValueError"
-    assert status.recovery == "fresh_start"
-    assert status.plan is not None
-    assert status.plan["queue_order"] == []
+    assert_fresh_start_plan_load(status)
     assert status.plan["skipped"] == {}
 
 
@@ -88,23 +88,13 @@ def test_state_command_degrades_instead_of_tracebacking(
     start, the warning is actionable, and the command completes.
     """
     from amussis import cli
-    from amussis.engine._state.schema import empty_state
 
     state_dir = tmp_path / ".amussis"
     state_dir.mkdir()
     issue_id = "review::src/app.rs::ownership"
-    state = empty_state()
-    state["last_scan"] = "2026-01-01T00:00:00+00:00"
-    state["work_items"][issue_id] = {
-        "id": issue_id,
-        "status": "open",
-        "detector": "review",
-        "file": "src/app.rs",
-        "summary": "ownership defect",
-        "confidence": "high",
-        "tier": 3,
-        "detail": {"dimension": "design_coherence"},
-    }
+    state = state_with_review_item(
+        issue_id, file="src/app.rs", summary="ownership defect"
+    )
     state.pop("plan", None)  # the sibling plan.json stays authoritative
     (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
     (state_dir / "plan.json").write_text(

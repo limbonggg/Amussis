@@ -76,6 +76,7 @@ from amussis.engine._state.resolution import (
     normalize_resolution_status,
     normalize_verdict_reason,
 )
+from amussis.engine._state.versioning import coerce_declared_version
 from amussis.engine.potential_api import incomplete_scope_qualification
 from amussis.engine._state.schema_scores import (
     ScoreSnapshot,
@@ -376,6 +377,7 @@ __all__ = [
     "blocking_open_ids",
     "build_score_evidence",
     "coerce_assessment_score",
+    "coerce_declared_version",
     "compute_health_score",
     "compute_score_impact",
     "detector_policy",

@@ -44,46 +44,57 @@ def _try_make_concern(
     )
 
 
+def _judgment_findings(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        finding
+        for finding in issues
+        if finding.get("detector", "") in JUDGMENT_DETECTORS
+    ]
+
+
+def _has_file_signal(
+    judgment_dets: set[str], elevated: bool, mechanical_count: int
+) -> bool:
+    if len(judgment_dets) >= 2 or elevated:
+        return True
+    return len(judgment_dets) >= 1 and mechanical_count >= 3
+
+
+def _file_concern(
+    file: str,
+    judgment: list[dict[str, Any]],
+    all_issues: list[dict[str, Any]],
+    dismissals: dict[str, Any],
+) -> Concern | None:
+    judgment_dets = {finding.get("detector", "") for finding in judgment}
+    elevated = _has_elevated_signals(judgment)
+    if not _has_file_signal(judgment_dets, elevated, len(all_issues)):
+        return None
+
+    signals = _extract_signals(judgment)
+    concern_type = _classify(judgment_dets, signals)
+    return _try_make_concern(
+        concern_type=concern_type,
+        file=file,
+        fp_keys=tuple(sorted(judgment_dets)),
+        all_ids=tuple(sorted(finding.get("id", "") for finding in judgment)),
+        dismissals=dismissals,
+        summary=_build_summary(concern_type, judgment_dets, signals),
+        evidence=_build_evidence(judgment, signals),
+        question=_build_question(judgment_dets, signals),
+    )
+
+
 def _file_concerns(state: StateModel, dismissals: dict[str, Any]) -> list[Concern]:
     """Build per-file concerns from aggregated judgment detector signals."""
-    by_file = _group_by_file(state)
     concerns: list[Concern] = []
-
-    for file, all_issues in by_file.items():
-        judgment = [
-            finding
-            for finding in all_issues
-            if finding.get("detector", "") in JUDGMENT_DETECTORS
-        ]
+    for file, all_issues in _group_by_file(state).items():
+        judgment = _judgment_findings(all_issues)
         if not judgment:
             continue
-
-        judgment_dets = {finding.get("detector", "") for finding in judgment}
-        elevated = _has_elevated_signals(judgment)
-
-        mechanical_count = len(all_issues)
-        if len(judgment_dets) < 2 and not elevated:
-            if not (len(judgment_dets) >= 1 and mechanical_count >= 3):
-                continue
-
-        signals = _extract_signals(judgment)
-        concern_type = _classify(judgment_dets, signals)
-        all_ids = tuple(sorted(finding.get("id", "") for finding in judgment))
-        fp_keys = tuple(sorted(judgment_dets))
-
-        concern = _try_make_concern(
-            concern_type=concern_type,
-            file=file,
-            fp_keys=fp_keys,
-            all_ids=all_ids,
-            dismissals=dismissals,
-            summary=_build_summary(concern_type, judgment_dets, signals),
-            evidence=_build_evidence(judgment, signals),
-            question=_build_question(judgment_dets, signals),
-        )
+        concern = _file_concern(file, judgment, all_issues, dismissals)
         if concern is not None:
             concerns.append(concern)
-
     return concerns
 
 
@@ -146,56 +157,76 @@ def _cross_file_patterns(state: StateModel, dismissals: dict[str, Any]) -> list[
     return concerns
 
 
+def _smell_finding_identity(finding: dict[str, Any]) -> tuple[str, str]:
+    detail = coerce_mapping(finding.get("detail"))
+    smell_id = detail.get("smell_id", "")
+    return smell_id, finding.get("file", "")
+
+
+def _smell_occurrences(
+    state: StateModel,
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    smell_files: dict[str, list[str]] = defaultdict(list)
+    smell_ids_map: dict[str, list[str]] = defaultdict(list)
+    for finding in _actionable_open_issues(state):
+        if finding.get("detector") != "smells":
+            continue
+        smell_id, filepath = _smell_finding_identity(finding)
+        if smell_id and filepath and filepath != ".":
+            smell_files[smell_id].append(filepath)
+            smell_ids_map[smell_id].append(finding.get("id", ""))
+    return smell_files, smell_ids_map
+
+
+def _systemic_smell_concern(
+    smell_id: str,
+    unique_files: list[str],
+    all_ids: tuple[str, ...],
+    dismissals: dict[str, Any],
+) -> Concern | None:
+    return _try_make_concern(
+        concern_type="systemic_smell",
+        file=unique_files[0],
+        fp_file=smell_id,
+        fp_keys=(smell_id,),
+        all_ids=all_ids,
+        dismissals=dismissals,
+        summary=(
+            f"'{smell_id}' appears in {len(unique_files)} files — "
+            "likely a systemic pattern"
+        ),
+        evidence=(
+            f"Smell: {smell_id}",
+            f"Affected files ({len(unique_files)}): {', '.join(unique_files[:10])}",
+        ),
+        question=(
+            f"The smell '{smell_id}' appears across {len(unique_files)} files. "
+            "Is this a codebase-wide convention that should be addressed "
+            "systemically (lint rule, shared utility, architecture change), "
+            "or are these independent occurrences?"
+        ),
+    )
+
+
 def _systemic_smell_patterns(
     state: StateModel,
     dismissals: dict[str, Any],
 ) -> list[Concern]:
     """Build systemic concerns when a single smell appears across many files."""
-    smell_files: dict[str, list[str]] = defaultdict(list)
-    smell_ids_map: dict[str, list[str]] = defaultdict(list)
-
-    for finding in _actionable_open_issues(state):
-        if finding.get("detector") != "smells":
-            continue
-        detail = coerce_mapping(finding.get("detail"))
-        smell_id = detail.get("smell_id", "") if isinstance(detail, dict) else ""
-        filepath = finding.get("file", "")
-        if smell_id and filepath and filepath != ".":
-            smell_files[smell_id].append(filepath)
-            smell_ids_map[smell_id].append(finding.get("id", ""))
-
+    smell_files, smell_ids_map = _smell_occurrences(state)
     concerns: list[Concern] = []
     for smell_id, files in smell_files.items():
         unique_files = sorted(set(files))
         if len(unique_files) < MIN_FILES_FOR_SMELL_PATTERN:
             continue
-
-        all_ids = tuple(sorted(smell_ids_map[smell_id]))
-        concern = _try_make_concern(
-            concern_type="systemic_smell",
-            file=unique_files[0],
-            fp_file=smell_id,
-            fp_keys=(smell_id,),
-            all_ids=all_ids,
-            dismissals=dismissals,
-            summary=(
-                f"'{smell_id}' appears in {len(unique_files)} files — "
-                "likely a systemic pattern"
-            ),
-            evidence=(
-                f"Smell: {smell_id}",
-                f"Affected files ({len(unique_files)}): {', '.join(unique_files[:10])}",
-            ),
-            question=(
-                f"The smell '{smell_id}' appears across {len(unique_files)} files. "
-                "Is this a codebase-wide convention that should be addressed "
-                "systemically (lint rule, shared utility, architecture change), "
-                "or are these independent occurrences?"
-            ),
+        concern = _systemic_smell_concern(
+            smell_id,
+            unique_files,
+            tuple(sorted(smell_ids_map[smell_id])),
+            dismissals,
         )
         if concern is not None:
             concerns.append(concern)
-
     return concerns
 
 

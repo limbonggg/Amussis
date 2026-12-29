@@ -11,6 +11,7 @@ from amussis.engine._plan.triage.protection import (
     EPIC_TRIAGE_META_CORRUPT_KEY,
     PROTECTED_REVIEW_ISSUE_IDS_KEY,
 )
+from amussis.engine._plan.schema.cluster_filters import filter_cluster_issue_ids
 from amussis.engine._plan.schema.normalize_helpers import (
     _cluster_issue_excluded,
     _repair_cluster_issue_ids,
@@ -104,20 +105,9 @@ def _drop_retired_subjective_skips(plan: dict[str, Any]) -> None:
 
 
 def _drop_retired_subjective_members(plan: dict[str, Any]) -> None:
-    clusters = plan.get("clusters")
-    if not isinstance(clusters, dict):
-        return
-    for cluster in clusters.values():
-        if not isinstance(cluster, dict):
-            continue
-        issue_ids = cluster.get("issue_ids")
-        if not isinstance(issue_ids, list):
-            continue
-        cluster["issue_ids"] = [
-            issue_id
-            for issue_id in issue_ids
-            if not _is_retired_subjective(issue_id)
-        ]
+    filter_cluster_issue_ids(
+        plan, lambda issue_id: not _is_retired_subjective(issue_id)
+    )
 
 
 def _drop_retired_subjective_ids(

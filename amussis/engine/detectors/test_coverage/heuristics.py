@@ -69,33 +69,52 @@ def _expand_direct_test_targets(
         return set()
 
 
+def _runtime_entrypoint_hook_result(
+    filepath: str,
+    lang_name: str,
+    content: str,
+) -> bool | None:
+    mod = _load_lang_test_coverage_module(lang_name)
+    hook = getattr(mod, "is_runtime_entrypoint", None)
+    if not callable(hook):
+        return None
+    try:
+        return bool(hook(filepath, content))
+    except (TypeError, ValueError):
+        logger.debug(
+            "runtime_entrypoint hook failed for %s", filepath, exc_info=True
+        )
+        note_hook_execution_failure("is_runtime_entrypoint", filepath)
+        return None
+
+
+def _is_deno_serve_entrypoint(lowered: str) -> bool:
+    if "serve((" not in lowered and "serve (" not in lowered:
+        return False
+    return (
+        "deno.land/std/http/server" in lowered
+        or "jsr:@std/http/server" in lowered
+    )
+
+
+def _is_typescript_runtime_entrypoint(lowered_path: str, lowered: str) -> bool:
+    if "/supabase/functions/" in lowered_path and lowered_path.endswith("/index.ts"):
+        return True
+    return _is_deno_serve_entrypoint(lowered)
+
+
 def _is_runtime_entrypoint(filepath: str, lang_name: str) -> bool:
     """Best-effort runtime entrypoint detection for no-tests classification."""
     read_result = read_coverage_file(filepath, context="runtime_entrypoint")
     if not read_result.ok:
         return False
     content = read_result.content
-
-    mod = _load_lang_test_coverage_module(lang_name)
-    hook = getattr(mod, "is_runtime_entrypoint", None)
-    if callable(hook):
-        try:
-            return bool(hook(filepath, content))
-        except (TypeError, ValueError):
-            logger.debug(
-                "runtime_entrypoint hook failed for %s", filepath, exc_info=True
-            )
-            note_hook_execution_failure("is_runtime_entrypoint", filepath)
-
-    lowered_path = filepath.replace("\\", "/").lower()
-    lowered = content.lower()
-    if lang_name == "typescript":
-        if "/supabase/functions/" in lowered_path and lowered_path.endswith("/index.ts"):
-            return True
-        if "serve((" in lowered or "serve (" in lowered:
-            if (
-                "deno.land/std/http/server" in lowered
-                or "jsr:@std/http/server" in lowered
-            ):
-                return True
-    return False
+    hook_result = _runtime_entrypoint_hook_result(filepath, lang_name, content)
+    if hook_result is not None:
+        return hook_result
+    if lang_name != "typescript":
+        return False
+    return _is_typescript_runtime_entrypoint(
+        filepath.replace("\\", "/").lower(),
+        content.lower(),
+    )

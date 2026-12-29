@@ -20,28 +20,19 @@ from typing import get_type_hints
 import pytest
 
 from amussis.engine._scoring.state_integration import _update_objective_health
-from amussis.engine._state.schema import empty_state
 from amussis.engine.contracts.state_types import DimensionScore
 from amussis.engine.contracts.state_types_issues import ScoreConfidenceDetector
-
-_PRIOR_FILE_HEALTH = {
-    "score": 40.0,
-    "strict": 40.0,
-    "verified_strict_score": 40.0,
-    "checks": 400,
-    "failing": 240,
-    "tier": 1,
-    "detectors": {"structural": {"potential": 400}},
-}
+from amussis.tests.scoring._scoring_support import (
+    PRIOR_FILE_HEALTH_MINIMAL as _PRIOR_FILE_HEALTH,
+    state_with_prior_file_health,
+)
 
 def _declared_keys() -> set[str]:
     return set(get_type_hints(DimensionScore))
 
 def _measured_and_carried_payloads() -> dict[str, dict]:
     """Return one payload of each kind, produced by the real scoring path."""
-    state = empty_state()
-    state["potentials"] = {"python": {"unused": 400}}
-    state["dimension_scores"] = {"File health": dict(_PRIOR_FILE_HEALTH)}
+    state = state_with_prior_file_health(prior_health=_PRIOR_FILE_HEALTH)
 
     _update_objective_health(state, {})
 

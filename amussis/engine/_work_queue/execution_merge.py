@@ -38,6 +38,68 @@ def _review_board_active(
     )
 
 
+def _triaged_ids(plan: PlanModel | None) -> set[str]:
+    return set(
+        (coerce_mapping((plan or {}).get("epic_triage_meta"))).get("triaged_ids", []) or []
+    )
+
+
+def _allowed_while_review_active(
+    item_id: str, review_ids: set[str], triaged_ids: set[str]
+) -> bool:
+    """Triage owns execution: only the board and triaged objectives run."""
+    return item_id in review_ids or item_id in triaged_ids
+
+
+def _queued_non_review_items(
+    all_issue_items: list[WorkQueueItem],
+    *,
+    explicit_queue_ids: set[str],
+    assessment_request_ids: set[str],
+    review_board_active: bool,
+    review_ids: set[str],
+    triaged_ids: set[str],
+) -> list[WorkQueueItem]:
+    items: list[WorkQueueItem] = []
+    for item in all_issue_items:
+        item_id = item.get("id", "")
+        if item_id not in explicit_queue_ids:
+            continue
+        if item_id in assessment_request_ids:
+            continue
+        if review_board_active and not _allowed_while_review_active(
+            item_id, review_ids, triaged_ids
+        ):
+            continue
+        items.append(item)
+    return items
+
+
+def _filter_objective_items(
+    items: list[WorkQueueItem],
+    *,
+    review_ids: set[str],
+    triaged_ids: set[str],
+) -> list[WorkQueueItem]:
+    return [
+        item
+        for item in items
+        if _allowed_while_review_active(item.get("id", ""), review_ids, triaged_ids)
+    ]
+
+
+def _dedupe_execution_items(items: list[WorkQueueItem]) -> list[WorkQueueItem]:
+    candidates: list[WorkQueueItem] = []
+    seen: set[str] = set()
+    for item in items:
+        item_id = str(item.get("id", ""))
+        if not item_id or item_id in seen:
+            continue
+        seen.add(item_id)
+        candidates.append(item)
+    return candidates
+
+
 def _merge_execution_candidates(
     *,
     all_issue_items: list[WorkQueueItem],
@@ -54,45 +116,26 @@ def _merge_execution_candidates(
     ``build_queue_snapshot``; persisted execute keeps its historical gate.
     """
     explicit_queue_ids = _live_planned_queue_ids(plan)
-    triaged_ids = set(
-        (coerce_mapping((plan or {}).get("epic_triage_meta"))).get("triaged_ids", []) or []
-    )
+    triaged_ids = _triaged_ids(plan)
     review_ids = executable_review_ids or set()
     review_board_active = _review_board_active(
         plan, state, executable_review_ids or set()
     )
-
-    def _allowed_while_review_active(item_id: str) -> bool:
-        """Triage owns execution: only the board and triaged objectives run."""
-        return item_id in review_ids or item_id in triaged_ids
-
-    queued_non_review_items = [
-        item
-        for item in all_issue_items
-        if item.get("id", "") in explicit_queue_ids
-        and item.get("id", "") not in assessment_request_ids
-        and not (
-            review_board_active
-            and not _allowed_while_review_active(item.get("id", ""))
-        )
-    ]
-
+    queued_non_review_items = _queued_non_review_items(
+        all_issue_items,
+        explicit_queue_ids=explicit_queue_ids,
+        assessment_request_ids=assessment_request_ids,
+        review_board_active=review_board_active,
+        review_ids=review_ids,
+        triaged_ids=triaged_ids,
+    )
     if review_board_active:
-        explicit_objective_items = [
-            item
-            for item in explicit_objective_items
-            if _allowed_while_review_active(item.get("id", ""))
-        ]
-
-    execution_candidates: list[WorkQueueItem] = []
-    seen_execution_ids: set[str] = set()
-    for item in [*explicit_objective_items, *queued_non_review_items]:
-        item_id = str(item.get("id", ""))
-        if not item_id or item_id in seen_execution_ids:
-            continue
-        seen_execution_ids.add(item_id)
-        execution_candidates.append(item)
-
+        explicit_objective_items = _filter_objective_items(
+            explicit_objective_items, review_ids=review_ids, triaged_ids=triaged_ids
+        )
+    execution_candidates = _dedupe_execution_items(
+        [*explicit_objective_items, *queued_non_review_items]
+    )
     anchored_execution_items = [
         item
         for item in execution_candidates

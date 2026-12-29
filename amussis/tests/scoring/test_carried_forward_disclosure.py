@@ -19,46 +19,15 @@ from amussis.engine._scoring.results.core import compute_health_score
 from amussis.engine._scoring.results.health import compute_health_breakdown
 from amussis.engine._scoring.state_integration import _update_objective_health
 from amussis.engine._state.schema import empty_state
-
-_PRIOR_FILE_HEALTH = {
-    "score": 40.0,
-    "strict": 40.0,
-    "verified_strict_score": 40.0,
-    "checks": 400,
-    "failing": 240,
-    "tier": 1,
-    "detectors": {
-        "structural": {
-            "potential": 400,
-            "pass_rate": 0.4,
-            "failing": 240,
-            "weighted_failures": 240.0,
-        }
-    },
-}
-
-def _state_with_prior_file_health() -> dict:
-    state = empty_state()
-    state["potentials"] = {"python": {"unused": 400}}
-    state["dimension_scores"] = {"File health": dict(_PRIOR_FILE_HEALTH)}
-    return state
-
-def _open_unused_issue() -> dict:
-    return {
-        "unused_1": {
-            "detector": "unused",
-            "status": "open",
-            "confidence": "high",
-            "file": "a.py",
-            "zone": "production",
-            "tier": 2,
-        }
-    }
-
-def _entry(breakdown: dict, name: str) -> dict:
-    matches = [entry for entry in breakdown["entries"] if entry["name"] == name]
-    assert len(matches) == 1, f"{name!r} appears {len(matches)} times in the breakdown"
-    return matches[0]
+from amussis.tests.scoring._scoring_support import (
+    PRIOR_FILE_HEALTH as _PRIOR_FILE_HEALTH,
+    assert_carried_file_health,
+    assert_empty_scores_read_perfect,
+    entry as _entry,
+    legacy_verified_dims,
+    open_unused_issue as _open_unused_issue,
+    state_with_prior_file_health as _state_with_prior_file_health,
+)
 
 def test_carried_forward_dimension_is_marked_and_stays_at_full_weight():
     state = _state_with_prior_file_health()
@@ -179,10 +148,7 @@ def test_a_prior_scans_coverage_metadata_is_stripped_on_every_carry_path():
 
     _update_objective_health(state, {})
 
-    carried = state["dimension_scores"]["File health"]
-    assert carried["carried_forward"] is True
-    assert carried["status"] == "carried_forward"
-    assert carried["score"] == 40.0
+    carried = assert_carried_file_health(state)
     assert "coverage_status" not in carried
     assert "coverage_confidence" not in carried
     assert "coverage_impacts" not in carried
@@ -549,11 +515,9 @@ def test_first_scan_with_no_denominators_still_reads_perfect():
 
     _update_objective_health(state, {})
 
-    assert state["dimension_scores"] == {}
+    assert_empty_scores_read_perfect(state)
     assert state["overall_score"] == 100.0
-    assert state["objective_score"] == 100.0
-    assert state["strict_score"] == 100.0
-    assert state["verified_strict_score"] == 100.0
+    assert state["dimension_scores"] == {}
 
 def test_negative_check_count_recovers_the_real_sample_size():
     """A negative count is not a sample size; the potentials still know it.
@@ -768,14 +732,7 @@ def test_missing_verified_strict_score_never_borrows_the_lenient_score():
 
     # The aggregate fallback alone (no carry ran) reads the same value:
     # verified resolves one step down to strict, never two steps to lenient.
-    legacy = {
-        "File health": {
-            "score": 100.0,
-            "strict": 40.0,
-            "checks": 400,
-            "detectors": {"structural": {"potential": 400}},
-        }
-    }
+    legacy = legacy_verified_dims()
     assert compute_health_score(legacy, score_key="verified_strict_score") == 40.0
     assert compute_health_score(legacy, score_key="verified_strict_score") <= (
         compute_health_score(legacy, score_key="strict")

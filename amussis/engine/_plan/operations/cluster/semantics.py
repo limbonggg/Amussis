@@ -50,6 +50,25 @@ def _action_text(cluster: MutableMapping[str, Any] | dict[str, Any]) -> str:
     return str(cluster.get("action") or "").strip()
 
 
+def _is_autofix_dry_run(action: str) -> bool:
+    return action.startswith("amussis autofix ") and "--dry-run" in action
+
+
+def _detector_action_type(action: str, detector: str) -> str | None:
+    meta = DETECTORS.get(detector)
+    if meta is None:
+        return None
+    if (
+        meta.action_type == ACTION_TYPE_AUTO_FIX
+        and action
+        and not _is_autofix_dry_run(action)
+    ):
+        return ACTION_TYPE_REFACTOR
+    if meta.action_type in VALID_ACTION_TYPES:
+        return meta.action_type
+    return None
+
+
 def infer_cluster_action_type(
     cluster: MutableMapping[str, Any] | dict[str, Any],
     *,
@@ -61,22 +80,30 @@ def infer_cluster_action_type(
         return explicit
 
     action = _action_text(cluster)
-    if action.startswith("amussis autofix ") and "--dry-run" in action:
+    if _is_autofix_dry_run(action):
         return ACTION_TYPE_AUTO_FIX
     if action == "amussis move":
         return ACTION_TYPE_REORGANIZE
 
-    meta = DETECTORS.get(detector)
-    if meta is not None:
-        if meta.action_type == ACTION_TYPE_AUTO_FIX and action and (
-            not action.startswith("amussis autofix ")
-            or "--dry-run" not in action
-        ):
-            return ACTION_TYPE_REFACTOR
-        if meta.action_type in VALID_ACTION_TYPES:
-            return meta.action_type
+    detector_type = _detector_action_type(action, detector)
+    if detector_type is not None:
+        return detector_type
 
     return ACTION_TYPE_MANUAL_FIX
+
+
+def _detector_execution_policy(
+    cluster: MutableMapping[str, Any] | dict[str, Any],
+    detector: str,
+) -> str | None:
+    if not cluster.get("auto") or not detector:
+        return None
+    meta = DETECTORS.get(detector)
+    if meta is None:
+        return None
+    if meta.auto_queue:
+        return EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE
+    return EXECUTION_POLICY_PLANNED_ONLY
 
 
 def infer_cluster_execution_policy(
@@ -88,12 +115,9 @@ def infer_cluster_execution_policy(
     explicit = str(cluster.get("execution_policy") or "").strip()
     if explicit in VALID_EXECUTION_POLICIES:
         return explicit
-    if cluster.get("auto") and detector:
-        meta = DETECTORS.get(detector)
-        if meta is not None:
-            if meta.auto_queue:
-                return EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE
-            return EXECUTION_POLICY_PLANNED_ONLY
+    detector_policy = _detector_execution_policy(cluster, detector)
+    if detector_policy is not None:
+        return detector_policy
     if (
         cluster.get("auto")
         and infer_cluster_action_type(cluster, detector=detector) == ACTION_TYPE_AUTO_FIX
@@ -117,41 +141,42 @@ def infer_cluster_execution_status(
     return EXECUTION_STATUS_REVIEW
 
 
+def _has_explicit_semantics(cluster: MutableMapping[str, Any]) -> bool:
+    if str(cluster.get("action_type") or "").strip() in VALID_ACTION_TYPES:
+        return True
+    if str(cluster.get("execution_policy") or "").strip() in VALID_EXECUTION_POLICIES:
+        return True
+    return str(cluster.get("execution_status") or "").strip() in VALID_EXECUTION_STATUSES
+
+
+def _should_skip_normalization(cluster: MutableMapping[str, Any], detector: str) -> bool:
+    if _has_explicit_semantics(cluster):
+        return False
+    if not cluster.get("auto") or detector:
+        return False
+    action = _action_text(cluster)
+    return not (_is_autofix_dry_run(action) or action == "amussis move")
+
+
 def normalize_cluster_semantics(
     cluster: MutableMapping[str, Any],
     *,
     detector: str = "",
 ) -> bool:
     """Populate canonical semantic fields and report whether anything changed."""
-    explicit_action_type = str(cluster.get("action_type") or "").strip()
-    explicit_execution_policy = str(cluster.get("execution_policy") or "").strip()
-    explicit_execution_status = str(cluster.get("execution_status") or "").strip()
-    if (
-        explicit_action_type not in VALID_ACTION_TYPES
-        and explicit_execution_policy not in VALID_EXECUTION_POLICIES
-        and explicit_execution_status not in VALID_EXECUTION_STATUSES
-        and cluster.get("auto")
-        and not detector
-    ):
-        action = _action_text(cluster)
-        if action != "amussis move" and not (
-            action.startswith("amussis autofix ") and "--dry-run" in action
-        ):
-            return False
+    if _should_skip_normalization(cluster, detector):
+        return False
 
-    action_type = infer_cluster_action_type(cluster, detector=detector)
-    execution_policy = infer_cluster_execution_policy(cluster, detector=detector)
-    execution_status = infer_cluster_execution_status(cluster)
+    updates = (
+        ("action_type", infer_cluster_action_type(cluster, detector=detector)),
+        ("execution_policy", infer_cluster_execution_policy(cluster, detector=detector)),
+        ("execution_status", infer_cluster_execution_status(cluster)),
+    )
     changed = False
-    if cluster.get("action_type") != action_type:
-        cluster["action_type"] = action_type
-        changed = True
-    if cluster.get("execution_policy") != execution_policy:
-        cluster["execution_policy"] = execution_policy
-        changed = True
-    if cluster.get("execution_status") != execution_status:
-        cluster["execution_status"] = execution_status
-        changed = True
+    for field, value in updates:
+        if cluster.get(field) != value:
+            cluster[field] = value
+            changed = True
     return changed
 
 

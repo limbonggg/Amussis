@@ -165,13 +165,10 @@ class TestNoFalseFullClaim:
         from amussis.app.cli_support.parser import create_parser
 
         buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            try:
-                create_parser(
-                    langs=["python"], detector_names=["det"]
-                ).parse_args(["plan", "--help"])
-            except SystemExit:
-                pass
+        with contextlib.redirect_stdout(buf), pytest.raises(SystemExit):
+            create_parser(
+                langs=["python"], detector_names=["det"]
+            ).parse_args(["plan", "--help"])
         text = buf.getvalue()
         assert "full prioritized markdown" not in text, (
             f"{flag_group}: help claims 'full prioritized markdown' but the "

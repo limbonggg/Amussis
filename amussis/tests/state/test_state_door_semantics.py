@@ -34,18 +34,7 @@ from amussis.engine._state.persistence import (
 )
 from amussis.engine.contracts.state_reads import scan_count_for_lang
 from amussis.engine._state.schema import empty_state
-
-
-def _item(item_id: str) -> dict:
-    return {
-        "id": item_id,
-        "detector": "unused_import",
-        "tier": 2,
-        "status": "open",
-        "file": "a.py",
-        "confidence": "high",
-        "summary": "s",
-    }
+from amussis.tests.state.test_state_integrity import _item
 
 
 def _seed_state(path: Path) -> None:

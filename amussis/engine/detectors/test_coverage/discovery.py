@@ -118,6 +118,58 @@ def _discover_scorable_and_tests(
     return production_files, test_files, scorable, potential
 
 
+def _runtime_entrypoint_issue(
+    filepath: str, loc: int, importer_count: int
+) -> dict:
+    return {
+        "file": filepath,
+        "name": "runtime_entrypoint_no_direct_tests",
+        "tier": 3,
+        "confidence": "medium",
+        "summary": (
+            f"Runtime entrypoint ({loc} LOC, {importer_count} importers) — "
+            "externally invoked; no direct tests found"
+        ),
+        "detail": {
+            "kind": "runtime_entrypoint_no_direct_tests",
+            "loc": loc,
+            "importer_count": importer_count,
+            "loc_weight": _loc_weight(loc),
+        },
+    }
+
+
+def _untested_tier_and_kind(
+    importer_count: int, complexity: float
+) -> tuple[int, str]:
+    is_critical = importer_count >= 10 or complexity >= _COMPLEXITY_TIER_UPGRADE
+    if is_critical:
+        return 2, "untested_critical"
+    return 3, "untested_module"
+
+
+def _untested_module_issue(
+    filepath: str, loc: int, importer_count: int, complexity: float
+) -> dict:
+    tier, kind = _untested_tier_and_kind(importer_count, complexity)
+    detail: dict = {
+        "kind": kind,
+        "loc": loc,
+        "importer_count": importer_count,
+        "loc_weight": _loc_weight(loc),
+    }
+    if complexity >= _COMPLEXITY_TIER_UPGRADE:
+        detail["complexity_score"] = complexity
+    return {
+        "file": filepath,
+        "name": "",
+        "tier": tier,
+        "confidence": "high",
+        "summary": f"Untested module ({loc} LOC, {importer_count} importers) — no test files found",
+        "detail": detail,
+    }
+
+
 def _no_tests_issues(
     scorable: set[str],
     graph: dict,
@@ -125,57 +177,21 @@ def _no_tests_issues(
     complexity_map: dict[str, float] | None = None,
 ) -> list[dict]:
     """Generate issues when there are zero test files."""
-    cmap = complexity_map or {}
+    cmap: dict[str, float] = complexity_map or {}
     loc_by_file = {f: _file_loc(f) for f in scorable}
     by_loc = sorted(scorable, key=lambda f: (-loc_by_file[f], f))
-    entries = []
+    entries: list[dict] = []
     for filepath in by_loc[:_MAX_NO_TESTS_ENTRIES]:
         loc = loc_by_file[filepath]
         importer_count = graph.get(filepath, {}).get("importer_count", 0)
-        is_runtime_entry = _is_runtime_entrypoint(filepath, lang_name)
-        if is_runtime_entry:
+        if _is_runtime_entrypoint(filepath, lang_name):
+            entries.append(_runtime_entrypoint_issue(filepath, loc, importer_count))
+        else:
             entries.append(
-                {
-                    "file": filepath,
-                    "name": "runtime_entrypoint_no_direct_tests",
-                    "tier": 3,
-                    "confidence": "medium",
-                    "summary": (
-                        f"Runtime entrypoint ({loc} LOC, {importer_count} importers) — "
-                        "externally invoked; no direct tests found"
-                    ),
-                    "detail": {
-                        "kind": "runtime_entrypoint_no_direct_tests",
-                        "loc": loc,
-                        "importer_count": importer_count,
-                        "loc_weight": _loc_weight(loc),
-                    },
-                }
+                _untested_module_issue(
+                    filepath, loc, importer_count, cmap.get(filepath, 0)
+                )
             )
-            continue
-        complexity = cmap.get(filepath, 0)
-        is_complex = complexity >= _COMPLEXITY_TIER_UPGRADE
-        is_critical = importer_count >= 10 or is_complex
-        tier = 2 if is_critical else 3
-        kind = "untested_critical" if is_critical else "untested_module"
-        detail: dict = {
-            "kind": kind,
-            "loc": loc,
-            "importer_count": importer_count,
-            "loc_weight": _loc_weight(loc),
-        }
-        if is_complex:
-            detail["complexity_score"] = complexity
-        entries.append(
-            {
-                "file": filepath,
-                "name": "",
-                "tier": tier,
-                "confidence": "high",
-                "summary": f"Untested module ({loc} LOC, {importer_count} importers) — no test files found",
-                "detail": detail,
-            }
-        )
     if len(by_loc) > _MAX_NO_TESTS_ENTRIES:
         entries.append(
             _untested_tail_rollup(

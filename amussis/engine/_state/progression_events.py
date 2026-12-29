@@ -10,14 +10,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from amussis.base.coercions import (
-    coerce_mapping,
-    coerce_number,
-    coerce_percent,
-    coerce_sequence,
-)
+from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.enums import Status
-from amussis.engine.contracts.issues import is_synthetic_id
+from amussis.engine._state.progression_events_helpers import (
+    _apply_prev_dimension_deltas,
+    _cluster_summaries,
+    _extract_dimension_notes,
+    _extract_issue_summaries,
+    _extract_provenance,
+    _queue_bucket,
+    _skipped_queue_ids,
+    _verdict_counts,
+)
 from amussis.engine.contracts.issues import utc_now
 from amussis.engine.contracts.state_reads import scan_count_for_lang, work_items_of
 
@@ -72,39 +76,13 @@ def extract_review_payload_detail(
 
     Returns (dimension_notes_summary, review_issue_summaries, provenance).
     """
-    dim_notes: dict[str, str] = {}
-    issue_summaries: list[dict[str, str]] = []
-    prov: dict[str, str] = {}
     if not isinstance(import_payload, dict):
-        return dim_notes, issue_summaries, prov
-
-    raw_notes = import_payload.get("dimension_notes")
-    if isinstance(raw_notes, dict):
-        for dim_key, note_data in raw_notes.items():
-            if not isinstance(note_data, dict):
-                continue
-            evidence = note_data.get("evidence")
-            if isinstance(evidence, list) and evidence:
-                dim_notes[dim_key] = str(evidence[0])[:200]
-
-    raw_issues = import_payload.get("issues")
-    if isinstance(raw_issues, list):
-        for issue in raw_issues[:50]:
-            if isinstance(issue, dict):
-                issue_summaries.append({
-                    "dimension": str(issue.get("dimension", "")),
-                    "summary": str(issue.get("summary", ""))[:200],
-                    "confidence": str(issue.get("confidence", "")),
-                })
-
-    raw_prov = import_payload.get("provenance")
-    if isinstance(raw_prov, dict):
-        for prov_key in ("kind", "runner", "packet_sha256"):
-            val = raw_prov.get(prov_key)
-            if isinstance(val, str) and val:
-                prov[prov_key] = val
-
-    return dim_notes, issue_summaries, prov
+        return {}, [], {}
+    return (
+        _extract_dimension_notes(import_payload),
+        _extract_issue_summaries(import_payload),
+        _extract_provenance(import_payload),
+    )
 
 
 def _open_issue_count(state: dict[str, Any]) -> int:
@@ -119,17 +97,14 @@ def _queue_summary(plan: dict[str, Any] | None) -> dict[str, int]:
     if not isinstance(plan, dict):
         return {}
     order = plan.get("queue_order")
-    skipped = plan.get("skipped")
     if not isinstance(order, list):
         return {}
-    skipped_ids = set(skipped.keys()) if isinstance(skipped, dict) else set()
+    skipped_ids = _skipped_queue_ids(plan)
     summary: dict[str, int] = {}
     for item in order:
         if not isinstance(item, str) or item in skipped_ids:
             continue
-        bucket = "objective"
-        if is_synthetic_id(item):
-            bucket = item.split("::", 1)[0] or "synthetic"
+        bucket = _queue_bucket(item)
         summary[bucket] = summary.get(bucket, 0) + 1
     return summary
 
@@ -244,19 +219,7 @@ def build_scan_complete_event(
         "execution_summary": execution_summary or {},
         "deferred": bool(deferred),
     }
-    if prev_dimension_scores:
-        payload["prev_dimension_scores"] = prev_dimension_scores
-    if prev_dimension_scores:
-        current_dims = payload["dimension_scores"]
-        deltas: dict[str, float] = {}
-        for dim_key, cur in current_dims.items():
-            prev_dim = prev_dimension_scores.get(dim_key, {})
-            cur_strict = coerce_number(cur.get("strict"))
-            prev_strict = coerce_number(prev_dim.get("strict"))
-            if cur_strict is not None and prev_strict is not None:
-                deltas[dim_key] = round(cur_strict - prev_strict, 2)
-        if deltas:
-            payload["dimension_deltas"] = deltas
+    _apply_prev_dimension_deltas(payload, prev_dimension_scores)
     if resolved_ids:
         payload["resolved_ids"] = resolved_ids
     if skipped_ids:
@@ -339,30 +302,9 @@ def build_triage_complete_event(
     phase_before: str | None,
     phase_after: str | None,
 ) -> dict[str, Any]:
-    dispositions = (
-        coerce_mapping(coerce_mapping(plan.get("epic_triage_meta")).get("issue_dispositions"))
-    )
-    verdict_counts: dict[str, int] = {}
-    if isinstance(dispositions, dict):
-        for disp in dispositions.values():
-            verdict = disp.get("verdict") if isinstance(disp, dict) else None
-            if isinstance(verdict, str):
-                verdict_counts[verdict] = verdict_counts.get(verdict, 0) + 1
-
+    verdict_counts = _verdict_counts(plan)
     skip_count = len(coerce_mapping(plan.get("skipped")))
-
-    cluster_summaries: list[dict[str, Any]] = []
-    for name, cluster in clusters.items():
-        if not isinstance(cluster, dict):
-            continue
-        issue_ids = coerce_sequence(cluster.get("issue_ids"))
-        if not issue_ids:
-            continue
-        cluster_summaries.append({
-            "name": name,
-            "thesis": str(cluster.get("thesis") or cluster.get("description") or "")[:200],
-            "issue_count": len(issue_ids),
-        })
+    cluster_summaries = _cluster_summaries(clusters)
 
     return _make_envelope(
         "triage_complete",

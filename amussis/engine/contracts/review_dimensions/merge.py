@@ -5,6 +5,27 @@ from __future__ import annotations
 from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 
 
+def _prompt_display_name(meta: dict) -> str | None:
+    display_name = meta.get("display_name")
+    if isinstance(display_name, str) and display_name.strip():
+        return display_name.strip()
+    return None
+
+
+def _prompt_weight(meta: dict) -> float | None:
+    weight = meta.get("weight")
+    if isinstance(weight, (int, float)) and not isinstance(weight, bool):
+        return max(0.0, float(weight))
+    return None
+
+
+def _prompt_bool(meta: dict, key: str) -> bool | None:
+    value = meta.get(key)
+    if isinstance(value, bool):
+        return value
+    return None
+
+
 def extract_prompt_meta(entry: object) -> dict[str, object]:
     """Extract optional metadata fields from a prompt payload entry."""
     if not isinstance(entry, dict):
@@ -13,23 +34,16 @@ def extract_prompt_meta(entry: object) -> dict[str, object]:
     if not isinstance(meta, dict):
         return {}
 
+    fields = (
+        ("display_name", _prompt_display_name(meta)),
+        ("weight", _prompt_weight(meta)),
+        ("enabled_by_default", _prompt_bool(meta, "enabled_by_default")),
+        ("reset_on_scan", _prompt_bool(meta, "reset_on_scan")),
+    )
     out: dict[str, object] = {}
-    display_name = meta.get("display_name")
-    if isinstance(display_name, str) and display_name.strip():
-        out["display_name"] = display_name.strip()
-
-    weight = meta.get("weight")
-    if isinstance(weight, (int, float)) and not isinstance(weight, bool):
-        out["weight"] = max(0.0, float(weight))
-
-    enabled = meta.get("enabled_by_default")
-    if isinstance(enabled, bool):
-        out["enabled_by_default"] = enabled
-
-    reset_on_scan = meta.get("reset_on_scan")
-    if isinstance(reset_on_scan, bool):
-        out["reset_on_scan"] = reset_on_scan
-
+    for key, value in fields:
+        if value is not None:
+            out[key] = value
     return out
 
 

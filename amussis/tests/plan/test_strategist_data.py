@@ -58,6 +58,15 @@ def test_score_trajectory_detects_improving_stable_and_declining() -> None:
     assert declining.worst_scan_delta == -5.0
 
 
+def test_collect_strategist_input_keeps_zero_cycle_start_score() -> None:
+    strategist_input = collect_strategist_input(
+        {},
+        {"plan_start_scores": {"strict": 0.0}},
+    )
+
+    assert strategist_input.score_trajectory.cycle_start_score == 0.0
+
+
 def test_dimension_trajectories_marks_stagnant_and_counts_investment() -> None:
     history = [
         {"dimension_scores": {"naming": {"strict": 60.0}, "architecture": {"strict": 72.0}}},

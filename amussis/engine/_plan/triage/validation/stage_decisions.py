@@ -20,6 +20,64 @@ from amussis.engine._plan.triage.playbook import (
 from .decision_messages import DecisionMessage
 
 
+def _emit_refusal(
+    emit: Callable[[DecisionMessage], None],
+    heading: str,
+    hint: str | None,
+) -> None:
+    emit(DecisionMessage(text=heading, color="red"))
+    if hint:
+        emit(DecisionMessage(text=hint, color="dim"))
+
+
+def _stage_record_incomplete(stage_record: object, require_confirmation: bool) -> bool:
+    if not isinstance(stage_record, dict):
+        return True
+    return bool(require_confirmation and not stage_record.get("confirmed_at"))
+
+
+def _refuse_blocking_prerequisite(
+    prerequisite,
+    stages: dict,
+    *,
+    flow_stage: str,
+    messages: dict[str, tuple[str, str]],
+    emit: Callable[[DecisionMessage], None],
+) -> bool:
+    stage_record = stages.get(prerequisite.stage_name)
+    if not _stage_record_incomplete(stage_record, prerequisite.require_confirmation):
+        return False
+    pair = messages.get(prerequisite.stage_name)
+    if pair is None:
+        _emit_refusal(
+            emit,
+            f"  Cannot {flow_stage}: {prerequisite.stage_name} stage not complete.",
+            f"  Run: {triage_manual_stage_command(prerequisite.stage_name)}",
+        )
+    else:
+        _emit_refusal(emit, *pair)
+    return True
+
+
+def _refuse_blocked_reason(progress, emit: Callable[[DecisionMessage], None]) -> None:
+    hint = f"  Run: {progress.next_command}" if progress.next_command else None
+    _emit_refusal(emit, f"  {progress.blocked_reason}", hint)
+
+
+def _refuse_gap(
+    flow_stage: str,
+    gap: str,
+    progress,
+    emit: Callable[[DecisionMessage], None],
+) -> None:
+    hint = f"  Run: {progress.next_command}" if progress.next_command else None
+    _emit_refusal(
+        emit,
+        f"  Cannot {flow_stage}: {gap} stage not complete.",
+        hint,
+    )
+
+
 def require_prerequisite(
     stages: dict,
     *,
@@ -47,42 +105,31 @@ def require_prerequisite(
     if flow_stage in stages or progress.current_stage == flow_stage:
         return True
 
-    def _refuse(heading: str, hint: str | None) -> bool:
-        emit(DecisionMessage(text=heading, color="red"))
-        if hint:
-            emit(DecisionMessage(text=hint, color="dim"))
-        return False
-
     for prerequisite in TRIAGE_STAGE_PREREQUISITES.get(flow_stage, ()):
-        stage_record = stages.get(prerequisite.stage_name)
-        needs_confirmation = (
-            prerequisite.require_confirmation
-            and isinstance(stage_record, dict)
-            and not stage_record.get("confirmed_at")
-        )
-        if not isinstance(stage_record, dict) or needs_confirmation:
-            pair = messages.get(prerequisite.stage_name)
-            if pair is None:
-                return _refuse(
-                    f"  Cannot {flow_stage}: {prerequisite.stage_name} stage not complete.",
-                    f"  Run: {triage_manual_stage_command(prerequisite.stage_name)}",
-                )
-            return _refuse(*pair)
+        if _refuse_blocking_prerequisite(
+            prerequisite,
+            stages,
+            flow_stage=flow_stage,
+            messages=messages,
+            emit=emit,
+        ):
+            return False
 
     if progress.blocked_reason:
-        return _refuse(
-            f"  {progress.blocked_reason}",
-            f"  Run: {progress.next_command}" if progress.next_command else None,
-        )
+        _refuse_blocked_reason(progress, emit)
+        return False
 
     gap = progress.current_stage
     if gap is not None:
-        return _refuse(
-            f"  Cannot {flow_stage}: {gap} stage not complete.",
-            f"  Run: {progress.next_command}" if progress.next_command else None,
-        )
+        _refuse_gap(flow_stage, gap, progress, emit)
+        return False
 
-    return _refuse(f"Cannot {flow_stage}: prerequisites are not satisfied.", None)
+    _emit_refusal(
+        emit,
+        f"Cannot {flow_stage}: prerequisites are not satisfied.",
+        None,
+    )
+    return False
 
 
 __all__ = ["require_prerequisite"]

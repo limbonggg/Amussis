@@ -275,13 +275,17 @@ def _parse_line_element(line_elem: Any) -> tuple[int, int] | None:
     return line_no, hits
 
 
+def _iter_nested_line_elements(lines_elem: Any) -> Iterator[Any]:
+    for line_elem in lines_elem:
+        if _local_tag(line_elem.tag) == "line":
+            yield line_elem
+
+
 def _iter_class_line_elements(class_elem: Any) -> Iterator[Any]:
     for child in class_elem:
         tag = _local_tag(child.tag)
         if tag == "lines":
-            for line_elem in child:
-                if _local_tag(line_elem.tag) == "line":
-                    yield line_elem
+            yield from _iter_nested_line_elements(child)
         elif tag == "line":
             yield child
 

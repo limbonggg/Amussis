@@ -133,6 +133,34 @@ def _cap_detector_groups(
     return capped_by_detector, hidden_by_detector
 
 
+def _detector_first_priority(
+    capped_by_detector: dict[str, list[dict]], detector: str
+) -> tuple[int, int, str]:
+    items = capped_by_detector[detector]
+    return _issue_priority_key(items[0]) if items else (9, 9, "")
+
+
+def _take_round_robin_round(
+    surfaced: list[dict],
+    detector_order: list[str],
+    capped_by_detector: dict[str, list[dict]],
+    consumed: dict[str, int],
+    global_budget: int,
+) -> bool:
+    progressed = False
+    for detector in detector_order:
+        idx = consumed[detector]
+        detector_items = capped_by_detector[detector]
+        if idx >= len(detector_items):
+            continue
+        surfaced.append(detector_items[idx])
+        consumed[detector] = idx + 1
+        progressed = True
+        if len(surfaced) >= global_budget:
+            break
+    return progressed
+
+
 def _round_robin_global_budget(
     capped_by_detector: dict[str, list[dict]], global_budget: int
 ) -> tuple[list[dict], dict[str, int]]:
@@ -142,27 +170,16 @@ def _round_robin_global_budget(
     detector_order = sorted(
         capped_by_detector.keys(),
         key=lambda detector: (
-            _issue_priority_key(capped_by_detector[detector][0])
-            if capped_by_detector[detector]
-            else (9, 9, ""),
+            _detector_first_priority(capped_by_detector, detector),
             detector,
         ),
     )
     consumed: dict[str, int] = {detector: 0 for detector in detector_order}
 
     while len(surfaced) < global_budget:
-        progressed = False
-        for detector in detector_order:
-            idx = consumed[detector]
-            detector_items = capped_by_detector[detector]
-            if idx >= len(detector_items):
-                continue
-            surfaced.append(detector_items[idx])
-            consumed[detector] = idx + 1
-            progressed = True
-            if len(surfaced) >= global_budget:
-                break
-        if not progressed:
+        if not _take_round_robin_round(
+            surfaced, detector_order, capped_by_detector, consumed, global_budget
+        ):
             break
 
     for detector, detector_items in capped_by_detector.items():

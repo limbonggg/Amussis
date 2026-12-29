@@ -169,34 +169,55 @@ class _DetectorRow:
     detector_count: int
 
 
+def _float_or_zero(value: float | None) -> float:
+    return float(value) if value is not None else 0.0
+
+
+def _detector_pass_rate(
+    meta: Mapping, potential_value: float, weighted_value: float
+) -> float:
+    pass_rate = coerce_number(meta.get("pass_rate"))
+    if pass_rate is not None:
+        return float(pass_rate)
+    if potential_value > 0:
+        return max(0.0, (potential_value - weighted_value) / potential_value)
+    return 0.0
+
+
+def _detector_row(
+    name: str,
+    meta: Mapping,
+    *,
+    check_count: float,
+    detector_count: int,
+) -> _DetectorRow:
+    potential_value = _float_or_zero(coerce_number(meta.get("potential")))
+    weighted_value = _float_or_zero(coerce_number(meta.get("weighted_failures")))
+    return _DetectorRow(
+        dimension=name,
+        potential=potential_value,
+        weighted=weighted_value,
+        checks=check_count,
+        pass_rate=_detector_pass_rate(meta, potential_value, weighted_value),
+        detector_count=detector_count,
+    )
+
+
 def _detector_rows(dimensions: Mapping[str, dict]) -> dict[str, _DetectorRow]:
     rows: dict[str, _DetectorRow] = {}
     for name, dimension in dimensions.items():
-        checks = coerce_number(coerce_mapping(dimension).get("checks"))
+        dimension_map = coerce_mapping(dimension)
+        checks = coerce_number(dimension_map.get("checks"))
         check_count = float(checks) if checks is not None and checks > 0 else 0.0
-        detectors = coerce_mapping(coerce_mapping(dimension).get("detectors"))
+        detectors = coerce_mapping(dimension_map.get("detectors"))
         for detector, meta in detectors.items():
-            if not isinstance(meta, Mapping):
-                continue
-            potential = coerce_number(meta.get("potential"))
-            weighted = coerce_number(meta.get("weighted_failures"))
-            potential_value = float(potential) if potential is not None else 0.0
-            weighted_value = float(weighted) if weighted is not None else 0.0
-            pass_rate = coerce_number(meta.get("pass_rate"))
-            if pass_rate is None:
-                pass_rate = (
-                    max(0.0, (potential_value - weighted_value) / potential_value)
-                    if potential_value > 0
-                    else 0.0
+            if isinstance(meta, Mapping):
+                rows[str(detector)] = _detector_row(
+                    str(name),
+                    meta,
+                    check_count=check_count,
+                    detector_count=len(detectors),
                 )
-            rows[str(detector)] = _DetectorRow(
-                dimension=str(name),
-                potential=potential_value,
-                weighted=weighted_value,
-                checks=check_count,
-                pass_rate=float(pass_rate),
-                detector_count=len(detectors),
-            )
     return rows
 
 

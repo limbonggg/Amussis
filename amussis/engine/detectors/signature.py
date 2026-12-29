@@ -99,6 +99,63 @@ def _signature_group_keys(name: str) -> list[tuple[str, str]]:
     return keys
 
 
+def _is_variance_candidate(fn: FunctionInfo) -> bool:
+    if fn.name in _ALLOWLIST or fn.name.startswith("test_"):
+        return False
+    if not fn.name.startswith("_"):
+        return True
+    if fn.name.startswith("__"):
+        return True
+    return fn.name.lstrip("_").startswith("phase_")
+
+
+def _variant_for(fn: FunctionInfo) -> _SignatureVariant:
+    params = [p for p in fn.params if p not in ("self", "cls")]
+    return {
+        "file": fn.file,
+        "line": fn.line,
+        "params": params,
+        "param_count": len(params),
+        "return_annotation": fn.return_annotation,
+    }
+
+
+def _build_variance_entry(
+    group_type: str,
+    group_name: str,
+    fns: list[FunctionInfo],
+    min_occurrences: int,
+) -> _SignatureEntry | None:
+    distinct_files = {f.file for f in fns}
+    if len(distinct_files) < min_occurrences:
+        return None
+
+    variants = [_variant_for(fn) for fn in fns]
+    param_signatures = {tuple(v["params"]) for v in variants}
+    return_signatures = {
+        str(v["return_annotation"]).strip()
+        for v in variants
+        if v.get("return_annotation")
+    }
+    has_param_variance = len(param_signatures) >= 2
+    has_return_variance = len(return_signatures) >= 2
+    if not has_param_variance and not has_return_variance:
+        return None
+
+    return {
+        "name": group_name,
+        "group_type": group_type,
+        "occurrences": len(fns),
+        "files": sorted(distinct_files),
+        "file_count": len(distinct_files),
+        "variants": variants,
+        "signature_count": len(param_signatures),
+        "return_signature_count": len(return_signatures),
+        "has_param_variance": has_param_variance,
+        "has_return_variance": has_return_variance,
+    }
+
+
 def detect_signature_variance(
     functions: list[FunctionInfo],
     min_occurrences: int = 3,
@@ -117,64 +174,16 @@ def detect_signature_variance(
     """
     by_group: dict[tuple[str, str], list[FunctionInfo]] = defaultdict(list)
     for fn in functions:
-        normalized_name = fn.name.lstrip("_")
-        is_phase_pattern = normalized_name.startswith("phase_")
-        if fn.name.startswith("_") and not fn.name.startswith("__") and not is_phase_pattern:
-            continue
-        if fn.name in _ALLOWLIST:
-            continue
-        if fn.name.startswith("test_"):
+        if not _is_variance_candidate(fn):
             continue
         for key in _signature_group_keys(fn.name):
             by_group[key].append(fn)
 
     entries: list[_SignatureEntry] = []
     for (group_type, group_name), fns in by_group.items():
-        distinct_files = {f.file for f in fns}
-        if len(distinct_files) < min_occurrences:
-            continue
-
-        variants: list[_SignatureVariant] = []
-        for fn in fns:
-            params = [p for p in fn.params if p not in ("self", "cls")]
-            variants.append(
-                {
-                    "file": fn.file,
-                    "line": fn.line,
-                    "params": params,
-                    "param_count": len(params),
-                    "return_annotation": fn.return_annotation,
-                }
-            )
-
-        param_signatures: set[tuple[str, ...]] = set()
-        for v in variants:
-            param_signatures.add(tuple(v["params"]))
-        return_signatures = {
-            str(v["return_annotation"]).strip()
-            for v in variants
-            if v.get("return_annotation")
-        }
-        has_param_variance = len(param_signatures) >= 2
-        has_return_variance = len(return_signatures) >= 2
-
-        if not has_param_variance and not has_return_variance:
-            continue
-
-        entries.append(
-            {
-                "name": group_name,
-                "group_type": group_type,
-                "occurrences": len(fns),
-                "files": sorted(distinct_files),
-                "file_count": len(distinct_files),
-                "variants": variants,
-                "signature_count": len(param_signatures),
-                "return_signature_count": len(return_signatures),
-                "has_param_variance": has_param_variance,
-                "has_return_variance": has_return_variance,
-            }
-        )
+        entry = _build_variance_entry(group_type, group_name, fns, min_occurrences)
+        if entry is not None:
+            entries.append(entry)
 
     entries.sort(
         key=lambda e: (

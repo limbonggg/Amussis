@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_number
@@ -45,67 +46,58 @@ def is_unassessed_subjective_placeholder(data: dict) -> bool:
     )
 
 
-def collapse_elegance_dimensions(
-    active_dims: list[tuple[str, dict]],
-    *,
-    lang_key: str | None,
-) -> list[tuple[str, dict]]:
-    """Collapse High/Mid/Low elegance rows into one aggregate display row."""
-    component_names = set(
-        ELEGANCE_COMPONENTS_BY_LANG.get(lang_key or "", DEFAULT_ELEGANCE_COMPONENTS)
-    )
-    elegance_rows = [
-        (name, data) for name, data in active_dims if name in component_names
-    ]
-    if not elegance_rows:
-        return active_dims
-
-    remaining_rows = [
-        (name, data) for name, data in active_dims if name not in component_names
-    ]
-    count = len(elegance_rows)
+def _elegance_score_components(
+    elegance_rows: list[tuple[str, dict]],
+) -> list[tuple[float, float]] | None:
     components: list[tuple[float, float]] = []
     for _, data in elegance_rows:
         score = coerce_number(data.get("score"))
         strict = coerce_number(data.get("strict", score))
         if score is None or strict is None:
-            return active_dims
+            return None
         components.append((score, strict))
-    # Weight the collapse the same way the scoring math weights the pool:
-    # an unweighted mean would display a different aggregate than the
-    # weighted pool computes.  Weights resolve from each row's canonical
-    # ``dimension_key`` through the metadata registry; unknown keys fall
-    # back to the 1.0 default, which degenerates to the plain mean exactly
-    # when every component is equally weighted.
+    return components
+
+
+def _elegance_row_weight(data: dict) -> float:
     # Weight resolution mirrors ``_subjective_dimension_weight`` exactly:
     # the persisted ``configured_weight`` wins when present — 0.0 for
     # placeholder rows, which is how the pool excludes unassessed
     # dimensions — then the canonical key lookup, then the 1.0 default.
-    # Using the metadata weight unconditionally would weight placeholder
-    # rows the pool math deliberately zeroes, and the display would again
-    # diverge from the math precisely in the common unreviewed case.
-    weights: list[float] = []
-    for _, data in elegance_rows:
-        detector_payload = coerce_mapping(
-            coerce_mapping(data.get("detectors")).get("subjective_assessment")
-        )
-        configured = detector_payload.get("configured_weight")
-        if isinstance(configured, (int, float)) and not isinstance(configured, bool):
-            weights.append(max(0.0, float(configured)))
-            continue
-        key = detector_payload.get("dimension_key")
-        weights.append(dimension_weight(key) if isinstance(key, str) and key else 1.0)
+    detector_payload = coerce_mapping(
+        coerce_mapping(data.get("detectors")).get("subjective_assessment")
+    )
+    configured = detector_payload.get("configured_weight")
+    if isinstance(configured, (int, float)) and not isinstance(configured, bool):
+        return max(0.0, float(configured))
+    key = detector_payload.get("dimension_key")
+    return dimension_weight(key) if isinstance(key, str) and key else 1.0
+
+
+def _weighted_display_average(
+    components: list[tuple[float, float]], weights: list[float]
+) -> tuple[float, float]:
     total_weight = sum(weights)
-    if total_weight > 0:
-        score_avg = display_score(
-            sum(score * w for (score, _), w in zip(components, weights)) / total_weight
-        )
-        strict_avg = display_score(
-            sum(strict * w for (_, strict), w in zip(components, weights)) / total_weight
-        )
-    else:
-        score_avg = display_score(sum(score for score, _ in components) / count)
-        strict_avg = display_score(sum(strict for _, strict in components) / count)
+    score_avg = display_score(
+        sum(score * w for (score, _), w in zip(components, weights)) / total_weight
+    )
+    strict_avg = display_score(
+        sum(strict * w for (_, strict), w in zip(components, weights)) / total_weight
+    )
+    return score_avg, strict_avg
+
+
+def _unweighted_display_average(
+    components: list[tuple[float, float]], count: int
+) -> tuple[float, float]:
+    score_avg = display_score(sum(score for score, _ in components) / count)
+    strict_avg = display_score(sum(strict for _, strict in components) / count)
+    return score_avg, strict_avg
+
+
+def _elegance_totals(
+    elegance_rows: list[tuple[str, dict]],
+) -> tuple[int, int, int]:
     checks_total = sum(
         int(coerce_number(data.get("checks"), default=0.0)) for _, data in elegance_rows
     )
@@ -115,19 +107,43 @@ def collapse_elegance_dimensions(
     tier = max(
         int(coerce_number(data.get("tier"), default=4.0)) for _, data in elegance_rows
     )
-    placeholder_flags = [
-        bool(
-            coerce_mapping(
-                coerce_mapping(data.get("detectors")).get("subjective_assessment")
-            ).get("placeholder")
+    return checks_total, issues_total, tier
+
+
+def _elegance_placeholder(data: dict) -> bool:
+    return bool(
+        coerce_mapping(
+            coerce_mapping(data.get("detectors")).get("subjective_assessment")
+        ).get("placeholder")
+    )
+
+
+def _elegance_label(remaining_rows: list[tuple[str, dict]]) -> str:
+    if any(name.lower() == "elegance" for name, _ in remaining_rows):
+        return "Elegance (combined)"
+    return "Elegance"
+
+
+def _combined_elegance_entry(
+    elegance_rows: list[tuple[str, dict]],
+    *,
+    components: list[tuple[float, float]],
+    weights: list[float],
+    label: str,
+) -> tuple[str, dict[str, Any]]:
+    # Weight the collapse the same way the scoring math weights the pool:
+    # an unweighted mean would display a different aggregate than the
+    # weighted pool computes.
+    if sum(weights) > 0:
+        score_avg, strict_avg = _weighted_display_average(components, weights)
+    else:
+        score_avg, strict_avg = _unweighted_display_average(
+            components, len(elegance_rows)
         )
-        for _, data in elegance_rows
+    checks_total, issues_total, tier = _elegance_totals(elegance_rows)
+    placeholder_flags = [
+        _elegance_placeholder(data) for _, data in elegance_rows
     ]
-
-    label = "Elegance"
-    if any(name.lower() == label.lower() for name, _ in remaining_rows):
-        label = "Elegance (combined)"
-
     pass_rate = round(score_avg / 100.0, 4)
     combined_entry: dict[str, Any] = {
         "score": score_avg,
@@ -151,7 +167,38 @@ def collapse_elegance_dimensions(
     combined_entry["detectors"]["subjective_assessment"]["components"] = [
         name for name, _ in elegance_rows
     ]
-    return [*remaining_rows, (label, combined_entry)]
+    return label, combined_entry
+
+
+def collapse_elegance_dimensions(
+    active_dims: list[tuple[str, dict]],
+    *,
+    lang_key: str | None,
+) -> list[tuple[str, dict]]:
+    """Collapse High/Mid/Low elegance rows into one aggregate display row."""
+    component_names = set(
+        ELEGANCE_COMPONENTS_BY_LANG.get(lang_key or "", DEFAULT_ELEGANCE_COMPONENTS)
+    )
+    elegance_rows = [
+        (name, data) for name, data in active_dims if name in component_names
+    ]
+    if not elegance_rows:
+        return active_dims
+
+    remaining_rows = [
+        (name, data) for name, data in active_dims if name not in component_names
+    ]
+    components = _elegance_score_components(elegance_rows)
+    if components is None:
+        return active_dims
+    weights = [_elegance_row_weight(data) for _, data in elegance_rows]
+    combined = _combined_elegance_entry(
+        elegance_rows,
+        components=components,
+        weights=weights,
+        label=_elegance_label(remaining_rows),
+    )
+    return [*remaining_rows, combined]
 
 
 def _extras_sort_key(item: tuple[str, dict]) -> tuple[bool, float, str]:
@@ -165,32 +212,15 @@ def _extras_sort_key(item: tuple[str, dict]) -> tuple[bool, float, str]:
     return (value is not None, 0.0 if value is None else value, item[0])
 
 
-def limit_scorecard_dimensions(
-    active_dims: list[tuple[str, dict]],
-    *,
-    lang_key: str | None,
-    max_rows: int = SCORECARD_MAX_DIMENSIONS,
+def _is_subjective_row(data: dict) -> bool:
+    return "subjective_assessment" in coerce_mapping(data.get("detectors"))
+
+
+def _select_subjective_rows(
+    subjective: list[tuple[str, dict]],
+    preferred_order: Sequence[str],
+    budget: int,
 ) -> list[tuple[str, dict]]:
-    """Limit scorecard rows with language-specific subjective priority."""
-    if len(active_dims) <= max_rows:
-        return active_dims
-
-    mechanical = [
-        (name, data)
-        for name, data in active_dims
-        if "subjective_assessment" not in coerce_mapping(data.get("detectors"))
-    ]
-    subjective = [
-        (name, data)
-        for name, data in active_dims
-        if "subjective_assessment" in coerce_mapping(data.get("detectors"))
-    ]
-    if len(mechanical) >= max_rows:
-        return mechanical[:max_rows]
-
-    budget = max_rows - len(mechanical)
-    preferred_order = subjective_scorecard_order(lang_key)
-
     remaining = {name: (name, data) for name, data in subjective}
     selected: list[tuple[str, dict]] = []
     for name in preferred_order:
@@ -207,7 +237,31 @@ def limit_scorecard_dimensions(
             key=_extras_sort_key,
         )
         selected.extend(extras[: budget - len(selected)])
+    return selected
 
+
+def limit_scorecard_dimensions(
+    active_dims: list[tuple[str, dict]],
+    *,
+    lang_key: str | None,
+    max_rows: int = SCORECARD_MAX_DIMENSIONS,
+) -> list[tuple[str, dict]]:
+    """Limit scorecard rows with language-specific subjective priority."""
+    if len(active_dims) <= max_rows:
+        return active_dims
+
+    mechanical = [
+        (name, data) for name, data in active_dims if not _is_subjective_row(data)
+    ]
+    subjective = [
+        (name, data) for name, data in active_dims if _is_subjective_row(data)
+    ]
+    if len(mechanical) >= max_rows:
+        return mechanical[:max_rows]
+
+    budget = max_rows - len(mechanical)
+    preferred_order = subjective_scorecard_order(lang_key)
+    selected = _select_subjective_rows(subjective, preferred_order, budget)
     return [*mechanical, *selected]
 
 
