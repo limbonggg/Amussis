@@ -57,6 +57,49 @@ def test_callback_exception_does_not_block_other_callbacks() -> None:
     assert calls == ["boom", "after"]
 
 
+@pytest.mark.parametrize("exc_type", [ValueError, TypeError])
+def test_callback_unexpected_exception_does_not_block_fan_out(
+    exc_type: type[Exception],
+) -> None:
+    token = ProcessCancelToken()
+    calls: list[str] = []
+
+    def _boom() -> None:
+        calls.append("boom")
+        raise exc_type("unexpected callback failure")
+
+    token.register(_boom)
+    token.register(lambda: calls.append("after"))
+    assert token.cancel() is True
+    assert calls == ["boom", "after"]
+
+
+def test_cancel_child_poll_type_error_is_contained_and_fan_out_continues(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = ProcessCancelToken()
+    cancel_event = threading.Event()
+    proc = type(
+        "_BadPoll",
+        (),
+        {"pid": 1, "poll": lambda self: (_ for _ in ()).throw(TypeError("bad poll"))},
+    )()
+    terminated: list[object] = []
+    monkeypatch.setattr(
+        process_runner,
+        "terminate_process_tree",
+        lambda p, scan_root=None: terminated.append((p, scan_root)),
+    )
+    fan_out: list[str] = []
+    token.register(lambda: fan_out.append("after"))
+
+    process_runner._register_cancel(token, cancel_event, proc, "/scan-root")
+    assert token.cancel() is True
+    assert cancel_event.is_set() is True
+    assert fan_out == ["after"]
+    assert terminated == []
+
+
 def test_child_token_inherits_parent_cancel_and_close_detaches() -> None:
     parent = ProcessCancelToken()
     child = ProcessCancelToken(parent=parent)

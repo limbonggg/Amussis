@@ -137,6 +137,70 @@ def test_log_best_effort_failure_omits_exception_message(caplog):
     assert marker not in caplog.text
 
 
+def test_log_best_effort_survives_handler_programming_errors(monkeypatch):
+    """A logging handler raising RuntimeError must not escape best-effort paths."""
+    logger = logging.getLogger("amussis.tests.core_direct")
+    attempts: list[str] = []
+
+    class _BrokenHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            attempts.append(record.getMessage())
+            raise RuntimeError("handler bug")
+
+    handler = _BrokenHandler()
+    previous_level = logger.level
+    logger.setLevel(logging.DEBUG)
+    logger.addHandler(handler)
+    try:
+        fallbacks_mod.log_best_effort(logger, logging.DEBUG, "diagnostic")
+        fallbacks_mod.log_best_effort_failure(
+            logger, "load state", ValueError("bad")
+        )
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+    assert any("diagnostic" in message for message in attempts)
+    assert any("load state" in message for message in attempts)
+
+
+def test_stderr_best_effort_swallows_stream_programming_errors(monkeypatch):
+    """A stderr stream raising AttributeError must not fail diagnostics."""
+    writes: list[str] = []
+
+    class _BrokenStderr:
+        def write(self, text: str) -> None:
+            writes.append(text)
+            raise AttributeError("no writable attribute")
+
+        def flush(self) -> None:
+            raise AttributeError("no flush")
+
+    monkeypatch.setattr(fallbacks_mod.sys, "stderr", _BrokenStderr())
+    fallbacks_mod.stderr_best_effort("diagnostic")
+
+    import amussis.base.output.emit as emit_mod
+
+    monkeypatch.setattr(emit_mod.sys, "stderr", _BrokenStderr())
+    emit_mod._stderr_best_effort("diagnostic")
+    assert "diagnostic" in "".join(writes)
+
+
+def test_operator_config_in_project_survives_root_resolution_type_error(
+    monkeypatch, tmp_path
+):
+    from amussis.base.config import operator as operator_mod
+
+    monkeypatch.setattr(operator_mod, "_repository_root", lambda: None)
+
+    def _bad_root():
+        raise TypeError("unexpected root resolution error")
+
+    import amussis.base.discovery.paths as paths_mod
+
+    monkeypatch.setattr(paths_mod, "get_project_root", _bad_root)
+    assert operator_mod.operator_config_in_project(tmp_path / "config.json") is False
+
+
 def test_warn_best_effort_uses_warning_style(monkeypatch, capsys):
     styles: list[str] = []
     monkeypatch.setattr(

@@ -216,6 +216,87 @@ def test_join_helpers_skip_never_started_threads() -> None:
     assert writer.ident is None
 
 
+class _TrackedStream(_EofStream):
+    def __init__(self, name: str, closed: list[str]) -> None:
+        self.name = name
+        self.closed = closed
+
+    def close(self) -> None:
+        if self.name not in self.closed:
+            self.closed.append(self.name)
+
+
+class _PartialStartPopen:
+    """Popen double: stdin writer starts, then drain-thread start fails."""
+
+    pid = 424250
+
+    def __init__(self, closed: list[str]) -> None:
+        self.stdout = _TrackedStream("stdout", closed)
+        self.stderr = _TrackedStream("stderr", closed)
+        self.stdin = _TrackedStream("stdin", closed)
+        self.returncode: int | None = None
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.returncode = 0
+        return 0
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def kill(self) -> None:
+        self.returncode = _FAKE_KILL_RETURN
+
+
+def test_partial_io_start_failure_closes_streams_and_joins_started_writer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failure after the stdin writer starts must still clean it up."""
+    closed: list[str] = []
+    cleaned: list[tuple[object, ...]] = []
+    joined: list[tuple[threading.Thread, object]] = []
+    popen = _PartialStartPopen(closed)
+    real_cleanup = runner_mod._cleanup_after_interrupt
+    real_join_writer = runner_mod._join_writer
+
+    def _spy_cleanup(*args: object) -> None:
+        cleaned.append(args)
+        real_cleanup(*args)  # type: ignore[arg-type]
+
+    def _spy_join_writer(writer: threading.Thread, stream: object) -> None:
+        joined.append((writer, stream))
+        real_join_writer(writer, stream)
+
+    monkeypatch.setattr(runner_mod, "_cleanup_after_interrupt", _spy_cleanup)
+    monkeypatch.setattr(runner_mod, "_join_writer", _spy_join_writer)
+    monkeypatch.setattr(runner_mod, "terminate_process_tree", lambda proc, scan_root=None: None)
+    monkeypatch.setattr(
+        runner_mod.subprocess,
+        "Popen",
+        lambda *_args, **_kwargs: popen,
+    )
+    real_start = threading.Thread.start
+
+    def _flaky_start(self: threading.Thread) -> None:
+        if getattr(self, "_target", None) is runner_mod._drain_stream:
+            raise KeyboardInterrupt
+        real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", _flaky_start)
+
+    with pytest.raises(KeyboardInterrupt):
+        run_bounded(["tool"], input=b"payload", scan_root="/scan-root")
+
+    assert cleaned
+    writer = cleaned[0][-1]
+    assert writer is not None
+    assert joined == [(writer, popen.stdin)]
+    assert not writer.is_alive()
+    assert "stdin" in closed
+    assert "stdout" in closed
+    assert "stderr" in closed
+
+
 def test_timeout_still_terminates_once_with_partial_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
