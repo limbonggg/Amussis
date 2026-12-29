@@ -30,6 +30,7 @@ from amussis.base.process_result import (
 )
 from amussis.base.process_runner_helpers import (
     _bounded_kill_root,
+    _complete_bounded_io,
     _finish_bounded_run,
     _popen_capture_stream,
     _popen_stdin_stream,
@@ -299,61 +300,6 @@ def _bounded_spawn_command(
         return cmd
     return prepare_spawn_command(list(cmd))
 
-
-def _complete_bounded_io(
-    proc: Any,
-    *,
-    drain_mode: bool,
-    use_wait: bool,
-    capture_output: bool,
-    writer: threading.Thread | None,
-    in_stream: Any,
-    out_stream: Any,
-    err_stream: Any,
-    threads: list[threading.Thread],
-    stdout_state: dict[str, Any],
-    stderr_state: dict[str, Any],
-    input_bytes: bytes | None,
-    effective_timeout: float | None,
-    cancel_event: threading.Event,
-    kill_root: str | os.PathLike[str] | None,
-    result_args: list[str] | str,
-    max_output_bytes: int,
-    encoding: str,
-    errors: str,
-    text: bool,
-) -> tuple[Any, Any, bool, bool, bool]:
-    if drain_mode:
-        expired = _wait_with_termination(
-            proc, effective_timeout, cancel_event, kill_root
-        )
-        unfinished = _join_drains([out_stream, err_stream], threads)
-        if writer is not None:
-            _join_writer(writer, in_stream)
-        stdout_value, stderr_value, out_truncated, err_truncated = (
-            _decode_drained_outputs(
-                stdout_state, stderr_state, unfinished,
-                text=text, encoding=encoding, errors=errors,
-            )
-        )
-        return stdout_value, stderr_value, out_truncated, err_truncated, expired
-    if use_wait and not capture_output:
-        expired = _wait_with_termination(
-            proc, effective_timeout, cancel_event, kill_root
-        )
-        if writer is not None:
-            _join_writer(writer, in_stream)
-        return None, None, False, False, expired
-    stdout_value, stderr_value, out_truncated, err_truncated = (
-        _communicate_with_caps(
-            proc, input_bytes, effective_timeout, result_args,
-            capture_output=capture_output,
-            max_output_bytes=max_output_bytes,
-            encoding=encoding, errors=errors, text=text,
-            cancel_event=cancel_event, kill_root=kill_root,
-        )
-    )
-    return stdout_value, stderr_value, out_truncated, err_truncated, False
 
 
 class _RunBoundedKwargs(TypedDict, total=False):
