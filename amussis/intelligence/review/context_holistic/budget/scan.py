@@ -137,13 +137,13 @@ def _collect_python_structures(
     col: _AbstractionsCollector,
     filepath: str,
     content: str,
+    rpath: str,
+    loc: int,
 ) -> list[tuple[str, str]]:
     try:
         tree = ast.parse(content)
     except SyntaxError:
         return []
-    rpath = rel_to_project(filepath)
-    loc = len(content.splitlines())
     py_wrappers = _find_python_passthrough_wrappers(tree)
     for entry in _find_delegation_heavy_classes(tree):
         col.delegation_classes.append({"file": rpath, **entry})
@@ -173,7 +173,7 @@ def _scan_file(
     _record_implementation_edges(col, content, rpath)
     _record_chain_hotspot(col, content, rpath)
     _record_wide_param_bags(col, content, rpath, signatures)
-    py_wrappers = _collect_python_structures(col, filepath, content)
+    py_wrappers = _collect_python_structures(col, filepath, content, rpath, loc)
 
     wrapper_pairs = py_wrappers + ts_wrappers
     if wrapper_pairs:

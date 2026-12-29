@@ -105,6 +105,7 @@ def _usable_assessment_dimensions(
             dimensions.add(dimension)
     return dimensions
 
+
 def _warn_no_usable_dimensions(imported_assessments: dict[str, Any] | None) -> None:
     imported_names = format_name_list(
         sorted(
@@ -144,7 +145,9 @@ def _resolved_total_files(
     review_scope: Mapping[str, Any] | None,
 ) -> int:
     total_override = (
-        review_scope.get("total_files") if isinstance(review_scope, dict) else None
+        review_scope.get("total_files")
+        if isinstance(review_scope, Mapping)
+        else None
     )
     resolved = _positive_int(total_override)
     if resolved is not None:
@@ -156,7 +159,7 @@ def _apply_review_scope_fields(
     entry: dict[str, Any],
     review_scope: Mapping[str, Any] | None,
 ) -> None:
-    if not isinstance(review_scope, dict):
+    if not isinstance(review_scope, Mapping):
         return
     reviewed_files_count = review_scope.get("reviewed_files_count")
     if (

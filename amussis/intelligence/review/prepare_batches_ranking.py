@@ -52,13 +52,13 @@ def _add_file_entry_scores(
     path: str,
     rule: _EntryScoreRule,
 ) -> float:
-    for entry in _items(section, rule.key):
-        if entry.get("file") == path:
-            award = rule.base
-            if rule.field is not None:
-                award += _num(entry.get(rule.field)) * rule.scale
-            score += award
-    return score
+    def award(entry: Mapping[str, Any]) -> float:
+        value = rule.base
+        if rule.field is not None:
+            value += _num(entry.get(rule.field)) * rule.scale
+        return value
+
+    return score + _matching_score(section, rule.key, path, award)
 
 
 def _add_one_impl_interface_score(
@@ -291,6 +291,7 @@ def _score_incomplete_migration(path: str, ctx: HolisticContext) -> float:
 
 
 from .prepare_batches_ranking_scores import (
+    _matching_score,
     _score_dependency_health,
     _score_high_level_elegance,
     _score_package_organization,

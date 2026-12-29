@@ -99,32 +99,18 @@ def _refactor_lanes(
     groups = _group_by_file_overlap(other_actions)
     for index, group in enumerate(groups):
         lane_name = f"refactor_{index}" if len(groups) > 1 else "refactor"
-        lanes[lane_name] = {
-            "actions": [action["priority"] for action, _ in group],
-            "file_count": len(
-                _files_for_actions((action for action, _ in group), files_by_detector)
-            ),
-            "total_impact": round(
-                sum(action.get("impact", 0) for action, _ in group), 1
-            ),
-            "automation": "manual",
-            "run_first": False,
-        }
+        lanes[lane_name] = _make_lane(
+            [action for action, _ in group],
+            files_by_detector,
+            automation="manual",
+        )
 
     if test_coverage_actions:
-        lanes["test_coverage"] = {
-            "actions": [action["priority"] for action, _ in test_coverage_actions],
-            "file_count": len(
-                _files_for_actions(
-                    (action for action, _ in test_coverage_actions), files_by_detector
-                )
-            ),
-            "total_impact": round(
-                sum(action.get("impact", 0) for action, _ in test_coverage_actions), 1
-            ),
-            "automation": "manual",
-            "run_first": False,
-        }
+        lanes["test_coverage"] = _make_lane(
+            [action for action, _ in test_coverage_actions],
+            files_by_detector,
+            automation="manual",
+        )
 
     return lanes
 
@@ -200,15 +186,9 @@ def compute_lanes(
     cleanup_files: set[str] = set()
     if cleanup_actions:
         cleanup_files = _files_for_actions(cleanup_actions, files_by_detector)
-        lanes["cleanup"] = {
-            "actions": [action["priority"] for action in cleanup_actions],
-            "file_count": len(cleanup_files),
-            "total_impact": round(
-                sum(action.get("impact", 0) for action in cleanup_actions), 1
-            ),
-            "automation": "full",
-            "run_first": False,
-        }
+        lanes["cleanup"] = _make_lane(
+            cleanup_actions, files_by_detector, automation="full"
+        )
 
     if reorganize_actions:
         lanes["restructure"] = _make_lane(

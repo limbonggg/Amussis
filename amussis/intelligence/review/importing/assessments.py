@@ -12,10 +12,6 @@ from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.base.coercions import coerce_mapping
 
 from .assessments_helpers import (
-    assessment_score_or_raise,
-    build_assessment_entry,
-    clean_assessment_components,
-    clean_assessment_judgment,
     clean_judgment,
     existing_assessment_store,
     pending_assessment_entry,
@@ -34,47 +30,6 @@ if TYPE_CHECKING:
 def _clean_judgment(raw: dict[str, Any]) -> SubjectiveAssessmentJudgment | None:
     """Validate and clean a dimension judgment payload. Returns None if empty."""
     return clean_judgment(raw)
-
-
-def _assessment_score_or_raise(dimension_name: Any, value: Any) -> float:
-    """Coerce an assessment value to a score or reject it with context."""
-    return assessment_score_or_raise(dimension_name, value)
-
-
-def _clean_assessment_components(
-    value_obj: dict[str, Any],
-) -> tuple[list[str], dict[str, float]]:
-    """Clean component labels and bounded numeric component scores."""
-    return clean_assessment_components(value_obj)
-
-
-def _clean_assessment_judgment(
-    judgments: dict[str, Any],
-    dimension_name: Any,
-    dimension_key: str,
-) -> SubjectiveAssessmentJudgment | None:
-    """Clean the optional judgment narrative for one dimension."""
-    return clean_assessment_judgment(judgments, dimension_name, dimension_key)
-
-
-def _build_assessment_entry(
-    *,
-    score: float,
-    source: str,
-    now: str,
-    value_obj: dict[str, Any],
-    cleaned_judgment: SubjectiveAssessmentJudgment | None,
-    existing: object,
-) -> SubjectiveAssessment:
-    """Build one stored assessment, carrying prior-verdict delta metadata."""
-    return build_assessment_entry(
-        score=score,
-        source=source,
-        now=now,
-        value_obj=value_obj,
-        cleaned_judgment=cleaned_judgment,
-        existing=existing,
-    )
 
 
 def store_assessments(

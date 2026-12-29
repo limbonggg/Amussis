@@ -53,6 +53,8 @@ if TYPE_CHECKING:
         get_lang_guidance,
     )
     from amussis.intelligence.review.dimensions.selection import resolve_dimensions
+    from amussis.intelligence.review.importing.holistic import import_holistic_issues
+    from amussis.intelligence.review.importing.per_file import import_review_issues
     from amussis.intelligence.review.personas import PERSONAS, Persona, assign_personas
     from amussis.intelligence.review.prepare import (
         HolisticReviewPrepareOptions,

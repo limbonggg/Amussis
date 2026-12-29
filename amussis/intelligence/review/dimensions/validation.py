@@ -206,8 +206,9 @@ def validate_system_prompt(value: object, *, context: str) -> str:
     return value
 
 
-def _validate_default_dimensions(payload: dict, context_prefix: str) -> list[str]:
-    dims_key = "default_dimensions"
+def _validate_default_dimensions(
+    payload: dict, context_prefix: str, *, dims_key: str
+) -> list[str]:
     if dims_key not in payload:
         return []
     return validate_dimensions_list(
@@ -260,11 +261,11 @@ def parse_dimensions_payload(
     validate_payload_keys(
         payload,
         required={"dimension_prompts", "system_prompt"},
-        optional={"default_dimensions"},
+        optional={dims_key},
         context=context_prefix,
     )
 
-    dims = _validate_default_dimensions(payload, context_prefix)
+    dims = _validate_default_dimensions(payload, context_prefix, dims_key=dims_key)
     prompts = validate_dimension_prompts(
         payload.get("dimension_prompts"),
         context=f"{context_prefix}.dimension_prompts",

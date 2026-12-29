@@ -882,8 +882,6 @@ class TestAutoResolveOnReImport:
         assert_review_potentials_preserved(
             state["potentials"]["typescript"], unused=12, smells=40
         )
-        assert state["potentials"]["typescript"]["unused"] == 12
-        assert state["potentials"]["typescript"]["smells"] == 40
 
     def test_holistic_auto_resolve_on_reimport(self):
         state = build_empty_state()

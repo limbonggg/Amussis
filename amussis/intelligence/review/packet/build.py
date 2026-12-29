@@ -91,7 +91,7 @@ def _load_plan_for_state(state_path: Path | None) -> object | None:
         return None
 
 
-def _defer_meta_from_plan(plan: object) -> dict | None:
+def _defer_meta_from_plan(plan: object) -> dict[str, Any] | None:
     if not isinstance(plan, dict):
         return None
     defer_meta = plan.get("subjective_defer_meta")
@@ -100,7 +100,7 @@ def _defer_meta_from_plan(plan: object) -> dict | None:
     return defer_meta
 
 
-def _valid_defer_count(defer_meta: dict) -> int | None:
+def _valid_defer_count(defer_meta: dict[str, Any]) -> int | None:
     defer_count = defer_meta.get("defer_count", 0)
     if not isinstance(defer_count, int) or defer_count < 1:
         return None

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 from pathlib import Path
-from typing import Any, TypeGuard
+from typing import TypeGuard
 
 from amussis.base.discovery import backup_rotation
 from amussis.intelligence.review.importing.contracts_models import (
