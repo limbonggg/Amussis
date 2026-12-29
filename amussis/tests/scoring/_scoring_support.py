@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+
 from amussis.engine._scoring.state_integration import (
     _update_objective_health,
     recompute_stats,
@@ -98,7 +100,9 @@ def state_with_prior_file_health(
         else potentials
     )
     state["dimension_scores"] = {
-        "File health": dict(prior_health if prior_health is not None else PRIOR_FILE_HEALTH)
+        "File health": copy.deepcopy(
+            prior_health if prior_health is not None else PRIOR_FILE_HEALTH
+        )
     }
     return state
 

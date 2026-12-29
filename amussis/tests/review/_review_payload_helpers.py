@@ -6,6 +6,7 @@ from pathlib import Path
 
 from amussis.engine.state_api import potential_value
 
+
 def blind_provenance(
     blind_packet: Path | None,
     packet_hash: str,

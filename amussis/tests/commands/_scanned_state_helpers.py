@@ -16,10 +16,11 @@ def make_scanned_state(root: Path) -> Path:
     """Merge one synthetic untested-module issue into *root* and return its state path."""
     state_dir = root / ".amussis"
     state_dir.mkdir(parents=True, exist_ok=True)
-    runtime = synthetic_scan_runtime(state_dir / "state-python.json", root)
+    state_path = state_dir / "state-python.json"
+    runtime = synthetic_scan_runtime(state_path, root)
     issue = synthetic_scan_issue("owner", 2.0)
     with runtime_scope(RuntimeContext(project_root=root)):
         workflow.merge_scan_results(
             runtime, [issue], {"test_coverage": 10}, {"total_files": 1}
         )
-    return runtime.state_path
+    return state_path

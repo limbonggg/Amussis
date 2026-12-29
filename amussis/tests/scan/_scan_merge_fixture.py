@@ -8,7 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from amussis.app.commands.scan.workflow import ScanRuntime, merge_scan_results
+from amussis.app.commands.scan.workflow import (
+    ScanMergeResult,
+    ScanRuntime,
+    merge_scan_results,
+)
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine._plan.persistence import load_plan, save_plan
 from amussis.engine._plan.schema import empty_plan
@@ -40,7 +44,7 @@ def scan_runtime_fixture(
 
 def run_merge(
     runtime: ScanRuntime, plan: dict, skipped: dict, active: dict
-) -> tuple[object, dict]:
+) -> tuple[ScanMergeResult, dict]:
     plan_path = runtime.state_path.parent / "plan.json"
     save_plan(plan, plan_path)
     result = merge_scan_results(

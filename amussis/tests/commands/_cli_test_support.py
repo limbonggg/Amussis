@@ -3,59 +3,25 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
-import sys
 from pathlib import Path
 
 from amussis.base.exception_sets import EXIT_USAGE
 from amussis.engine._state.schema import empty_state
+from amussis.tests._cli_harness import cli_env, run_cli
 from amussis.tests.commands._project_state_fixtures import write_state
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-
-_SCRUBBED_ENV_KEYS = (
-    "AMUSSIS_ROOT",
-    "AMUSSIS_OPERATOR_CONFIG",
-    "AMUSSIS_TRUST_PLUGINS",
-    "AMUSSIS_LOG_LEVEL",
-)
-_SUBPROCESS_OPTIONS: dict[str, object] = {
-    "capture_output": True,
-    "text": True,
-    "encoding": "utf-8",
-    "timeout": 120,
-    "check": False,
-}
 JSON_STDOUT_ARGVS = (("--json",), ("--format", "json"))
 
 
 def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
     """Return a child environment rooted entirely inside the fixture."""
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in _SCRUBBED_ENV_KEYS
-    } | {
-        "AMUSSIS_ROOT": str(root),
-        "AMUSSIS_OPERATOR_CONFIG": str(tmp_path / "operator-config.json"),
-        "PYTHONDONTWRITEBYTECODE": "1",
-    }
-    inherited_path = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = os.pathsep.join(
-        part for part in (str(REPO_ROOT), inherited_path) if part
-    )
-    return env
+    return cli_env(root, tmp_path)
 
 
 def _run_cli(root: Path, tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """Run the real CLI from *root* with captured output and no bytecode writes."""
-    return subprocess.run(
-        [sys.executable, "-B", "-m", "amussis", *args],
-        cwd=root,
-        env=_cli_env(root, tmp_path),
-        **_SUBPROCESS_OPTIONS,
-    )
+    return run_cli(tmp_path, root, *args, timeout=120)
 
 
 def _scanned_fixture(tmp_path: Path) -> tuple[Path, Path]:

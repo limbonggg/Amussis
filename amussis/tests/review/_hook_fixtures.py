@@ -10,8 +10,6 @@ def write_hook_modules(tmp_path: Path, template: str) -> list[str]:
     hooks = tmp_path / "hooks"
     hooks.mkdir()
     paths = [hooks / f"hook{index}.ts" for index in range(4)]
-    paths[0].write_text(template.replace("{i}", "0"))
-    paths[1].write_text(template.replace("{i}", "1"))
-    paths[2].write_text(template.replace("{i}", "2"))
-    paths[3].write_text(template.replace("{i}", "3"))
+    for index, path in enumerate(paths):
+        path.write_text(template.replace("{i}", str(index)))
     return [str(path) for path in paths]

@@ -6,24 +6,18 @@ from types import SimpleNamespace
 from typing import Any
 
 from amussis.engine._plan.schema import empty_plan
+from amussis.tests._next_args_support import next_command_args
 
 
 def queue_command_args(**overrides: Any) -> SimpleNamespace:
     """Build the argparse-like namespace shared by queue command tests."""
-    base = {
-        "count": 1,
-        "scope": None,
-        "status": "open",
-        "group": "item",
-        "format": "terminal",
-        "explain": False,
-        "output": None,
+    base: dict[str, Any] = {
         "lang": None,
         "path": ".",
         "state": None,
     }
     base.update(overrides)
-    return SimpleNamespace(**base)
+    return SimpleNamespace(**vars(next_command_args(**base)))
 
 
 def call_print_score_section(flow_mod: Any) -> Any:
@@ -35,7 +29,7 @@ def call_print_score_section(flow_mod: Any) -> Any:
         ),
         plan={},
         target_strict_score=95.0,
-        ctx=SimpleNamespace(),
+        ctx=None,
     )
 
 

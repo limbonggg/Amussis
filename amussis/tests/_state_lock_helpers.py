@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
-import pytest
-
-import amussis.cli as cli_mod
 from amussis.base.exception_sets import EXIT_FAILURE
+from amussis.tests._cli_harness import invoke_cli
 
 
 def prepare_unusable_lock_project(
@@ -36,25 +33,14 @@ def run_scan_with_unusable_lock(
     state_path: Path,
 ) -> tuple[str, Path]:
     lock_path = state_path.with_suffix(".json.lock")
-    monkeypatch.chdir(project)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "amussis",
-            "scan",
-            "--path",
-            ".",
-            "--state",
-            str(state_path),
-            "--no-badge",
-        ],
+    code, out, err = invoke_cli(
+        monkeypatch,
+        capsys,
+        project,
+        ["scan", "--path", ".", "--state", str(state_path), "--no-badge"],
     )
-    with pytest.raises(SystemExit) as excinfo:
-        cli_mod.main()
-    assert excinfo.value.code == EXIT_FAILURE
-    captured = capsys.readouterr()
-    transcript = captured.out + captured.err
+    assert code == EXIT_FAILURE
+    transcript = out + err
     assert "Could not open the state lock" in transcript, transcript
     assert str(lock_path) in transcript, transcript
     assert "Traceback" not in transcript, transcript

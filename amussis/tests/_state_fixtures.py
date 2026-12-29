@@ -58,7 +58,7 @@ def prepare_state_path(
 ) -> Path:
     """Create ``tmp_path/.amussis/state.json`` and optionally enable SQLite."""
     state_path = tmp_path / ".amussis" / "state.json"
-    state_path.parent.mkdir()
+    state_path.parent.mkdir(parents=True, exist_ok=True)
     if explicit_backend:
         if monkeypatch is None:
             raise ValueError("explicit_backend requires monkeypatch")
@@ -146,22 +146,22 @@ def stale_subjective_state(
     work_items: bool = False,
     scan_history: list[dict] | None = None,
 ) -> dict:
-    """Build a state whose subjective dimensions are stale (previously scored)."""
+    """Build a state whose subjective dimensions are stale (previously scored).
+
+    Both inventory keys always alias one empty dict; ``work_items`` is
+    retained for compatibility with existing callers.
+    """
     dim_scores, assessments = stale_dimension_records(
         dim_keys,
         score=score,
         refresh_reason="mechanical_issues_changed",
     )
-    state: dict = {}
-    if work_items:
-        shared_items: dict = {}
-        state["work_items"] = shared_items
-        state["issues"] = shared_items
-    else:
-        if scan_history is not None:
-            state["work_items"] = {}
-        state["issues"] = {}
-    state["scan_count"] = 5
+    shared_items: dict = {}
+    state: dict = {
+        "work_items": shared_items,
+        "issues": shared_items,
+        "scan_count": 5,
+    }
     state["dimension_scores"] = dim_scores
     state["subjective_assessments"] = assessments
     if scan_history is not None:

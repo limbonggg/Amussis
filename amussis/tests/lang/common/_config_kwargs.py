@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from amussis.engine.contracts.zones import Zone, ZoneRule
 from amussis.languages._framework.base.types import DetectorPhase
 
 
@@ -23,7 +24,7 @@ def lang_config_kwargs(**overrides: Any) -> dict[str, Any]:
         "extract_functions": lambda _p: [],
         "file_finder": lambda _p: [],
         "detect_markers": ["dummy.toml"],
-        "zone_rules": [object()],
+        "zone_rules": [ZoneRule(Zone.VENDOR, ["/node_modules/"])],
     }
     kwargs.update(overrides)
     return kwargs

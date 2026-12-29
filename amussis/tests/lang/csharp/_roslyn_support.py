@@ -38,10 +38,8 @@ def roslyn_files_payload(
 
 
 def write_roslyn_pair(tmp_path: Path) -> tuple[Path, Path]:
-    source = (tmp_path / "Program.cs").resolve()
-    target = (tmp_path / "Services" / "Greeter.cs").resolve()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    return source, target
+    program, service = write_heuristic_sources(tmp_path)
+    return program.resolve(), service.resolve()
 
 
 def write_heuristic_sources(tmp_path: Path) -> tuple[Path, Path]:
@@ -164,9 +162,8 @@ def heuristic_fallback_with_oversize_output(
     monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_MAX_OUTPUT_BYTES", "128")
 
     def _oversize(*args, **kwargs):
-        return roslyn_proc(
-            b"{" + b"x" * 2048 + b"}", output_truncated=output_truncated
-        )
+        payload = roslyn_files_payload((service, [])) + b" " * 2048
+        return roslyn_proc(payload, output_truncated=output_truncated)
 
     monkeypatch.setattr(deps_mod, "run_bounded", _oversize)
     return build_dep_graph(tmp_path), program, service

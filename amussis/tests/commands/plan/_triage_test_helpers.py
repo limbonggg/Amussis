@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+from contextlib import nullcontext
 from typing import Any
 
 import amussis.app.commands.plan.triage.cmd as triage_mod
 from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
+from amussis.engine.plan_triage import TriageInput
 from amussis.tests.plan._epic_triage_fixtures import review_issues
 
 _CONFIRMED_TEXT = "I have thoroughly reviewed all the issues in this stage"
@@ -108,7 +110,11 @@ def state_with_issues(
 ) -> dict[str, Any]:
     """Build minimal state with open review issues in a given dimension."""
     issues: dict[str, Any] = review_issues(*ids, dimension=dimension)
-    state: dict[str, Any] = {"issues": issues, "scan_count": 5}
+    state: dict[str, Any] = {
+        "issues": issues,
+        "work_items": issues,
+        "scan_count": 5,
+    }
     if last_scan is not None:
         state["last_scan"] = last_scan
     state["dimension_scores"] = {}
@@ -158,20 +164,22 @@ def fake_services(
         "command_runtime": lambda args: fake_runtime(state),
         "load_plan": lambda *a, **kw: plan,
         "save_plan": save_plan_fn or (lambda p, *a, **kw: None),
-        "collect_triage_input": lambda p, s: type("TI", (), {
-            "review_issues": s.get("issues", {}),
-            "resolved_issues": {},
-            "new_since_last": [],
-            "resolved_since_last": [],
-            "existing_clusters": {},
-        })(),
+        "collect_triage_input": lambda p, s: TriageInput(
+            review_issues=s.get("issues", {}),
+            existing_clusters={},
+            dimension_scores={},
+            new_since_last=set(),
+            resolved_since_last=set(),
+            previously_dismissed=[],
+            triage_version=1,
+            resolved_issues={},
+        ),
         "detect_recurring_patterns": lambda _a, _b: {},
         "append_log_entry": append_log_entry or (lambda *a, **kw: None),
         "extract_issue_citations": lambda text, ids: set(),
         "build_triage_prompt": lambda si: "prompt",
+        "plan_lock": plan_lock if plan_lock is not None else nullcontext,
     }
-    if plan_lock is not None:
-        services["plan_lock"] = plan_lock
     return TriageServices(**services)
 
 

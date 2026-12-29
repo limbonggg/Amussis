@@ -15,9 +15,29 @@ _GIT_IDENTITY_ENV = {
     "GIT_CONFIG_SYSTEM": os.devnull,
 }
 
+_GIT_PLACEMENT_KEYS = frozenset(
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+    }
+)
+
 
 def git_env() -> dict[str, str]:
-    return {**os.environ, **_GIT_IDENTITY_ENV}
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() not in _GIT_PLACEMENT_KEYS
+    }
+    env.update(_GIT_IDENTITY_ENV)
+    env["GIT_CONFIG_PARAMETERS"] = ""
+    env["GIT_CONFIG_COUNT"] = "0"
+    return env
 
 
 def run_git(
@@ -26,14 +46,18 @@ def run_git(
     env = git_env()
     if extra_env:
         env.update(extra_env)
-    subprocess.run(
+    result = subprocess.run(
         ["git", "-C", str(repo), *args],
-        check=True,
         capture_output=True,
         text=True,
         env=env,
         timeout=30,
     )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"git {' '.join(args)} failed ({result.returncode}): "
+            f"{result.stdout}{result.stderr}"
+        )
 
 
 def init_repo(repo: Path) -> None:

@@ -86,12 +86,22 @@ def patch_workflow_plan_refusal(
     plan: dict,
     calls: list[tuple[str, list[str]]],
     *,
-    blocked_triage: bool = False,
+    blocked_triage: bool | dict[str, list[str]] = False,
     auto_complete_messages: list[str] | None = None,
     queue_boundary_ready: bool | None = None,
 ) -> None:
+    """Stub workflow-resolution seams for refusal tests.
+
+    Passing a mapping installs those blocked stages; the legacy boolean form
+    stubs ``blocked_triage_stages`` to an empty mapping.
+    """
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
-    if blocked_triage:
+    if isinstance(blocked_triage, dict):
+        blocked = dict(blocked_triage)
+        monkeypatch.setattr(
+            resolve_workflow_mod, "blocked_triage_stages", lambda _plan: blocked
+        )
+    elif blocked_triage:
         monkeypatch.setattr(
             resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {}
         )
@@ -100,13 +110,12 @@ def patch_workflow_plan_refusal(
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
-    if auto_complete_messages is not None:
-        messages = list(auto_complete_messages)
-        monkeypatch.setattr(
-            workflow_resolution_mod,
-            "auto_complete_steps",
-            lambda _plan: list(messages),
-        )
+    messages = list(auto_complete_messages or [])
+    monkeypatch.setattr(
+        workflow_resolution_mod,
+        "auto_complete_steps",
+        lambda _plan: list(messages),
+    )
     monkeypatch.setattr(
         resolve_workflow_mod,
         "append_log_entry",

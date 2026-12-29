@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from amussis.languages.typescript.detectors.contracts import DetectorResult
+from amussis.tests.lang.common._source_writer import write_source as _write_source_file
 
 
 @pytest.fixture(autouse=True)
@@ -17,10 +18,7 @@ def _root(set_project_root):
 
 def write_source(tmp_path: Path, name: str, content: str) -> Path:
     """Write one TypeScript fixture file under *tmp_path* and return its path."""
-    path = tmp_path / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content)
-    return path
+    return Path(_write_source_file(tmp_path, name, content))
 
 
 def detect_entries(

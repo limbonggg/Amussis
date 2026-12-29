@@ -60,18 +60,13 @@ def stub_status_command(
     scorecard: list[dict] | None = None,
     suppression: dict | None = None,
     gate: Any = None,
-    runtime_factory: Any = None,
 ) -> SimpleNamespace:
     """Stub the status command's runtime and reporting collaborators."""
     resolved = (
         runtime if runtime is not None else make_runtime(state=state, config=config)
     )
     patches: dict[str, Any] = {
-        "command_runtime": (
-            runtime_factory
-            if runtime_factory is not None
-            else lambda _args, **_kwargs: resolved
-        ),
+        "command_runtime": lambda _args, **_kwargs: resolved,
         "scorecard_dimensions_payload": lambda *_args, **_kwargs: (
             [] if scorecard is None else scorecard
         ),
