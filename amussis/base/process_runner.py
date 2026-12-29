@@ -40,7 +40,6 @@ from amussis.base.process_runner_prep import _prepare_run_bounded
 from amussis.base.process_runner_steps import (
     _cap_communicated_outputs,
     _close_streams,
-    _decode_drained_outputs,
     _expired_error,
     _install_sigterm_handler,
     _popen_platform_kwargs,
@@ -477,7 +476,17 @@ def run_bounded(
         _close_streams(out_stream, err_stream, in_stream)
         _restore_sigterm_handler(prev_sigterm)
     return _finish_bounded_run(
-        proc, cancel_event, expired, effective_timeout, result_args,
-        stdout_value, stderr_value, out_truncated, err_truncated,
-        stdin_state, max_input_bytes, check, BoundedCompletedProcess,
+        proc,
+        cancel_event=cancel_event,
+        expired=expired,
+        effective_timeout=effective_timeout,
+        result_args=result_args,
+        stdout_value=stdout_value,
+        stderr_value=stderr_value,
+        out_truncated=out_truncated,
+        err_truncated=err_truncated,
+        stdin_state=stdin_state,
+        max_input_bytes=max_input_bytes,
+        check=check,
+        result_factory=BoundedCompletedProcess,
     )

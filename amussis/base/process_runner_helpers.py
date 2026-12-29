@@ -1,4 +1,4 @@
-"""Pure setup helpers for :func:`amussis.base.process_runner.run_bounded`."""
+"""Bounded setup/teardown helpers for :func:`amussis.base.process_runner.run_bounded`."""
 
 from __future__ import annotations
 
