@@ -877,8 +877,9 @@ class TestAutoResolveOnReImport:
                 },
             ],
         }
-        import_holistic_issues(_as_review_payload(data), state, "typescript")
+        diff = import_holistic_issues(_as_review_payload(data), state, "typescript")
 
+        assert diff["new"] == 1
         assert_review_potentials_preserved(
             state["potentials"]["typescript"], unused=12, smells=40
         )
