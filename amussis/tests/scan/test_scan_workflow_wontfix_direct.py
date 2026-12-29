@@ -9,6 +9,8 @@ from amussis.app.commands.scan.workflow import (
     ScanRuntime,
     ScanStateContractError,
     _augment_with_stale_wontfix_issues,
+)
+from amussis.app.commands.scan.workflow_reporting import (
     _reset_subjective_assessments_for_scan_reset,
 )
 
