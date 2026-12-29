@@ -185,14 +185,6 @@ def _import_statements_from_tree(
     ]
 
 
-def import_statements(path: Path) -> list[ast.Import | ast.ImportFrom]:
-    """Every import statement in ``path``: module scope, nested, TYPE_CHECKING."""
-    tree = _parse_file(path)
-    if tree is None:
-        return []
-    return _import_statements_from_tree(tree)
-
-
 def _targets(node: ast.Import | ast.ImportFrom, me: str, is_package: bool) -> list[str]:
     """Absolute module names a single statement refers to (base + each alias)."""
     if isinstance(node, ast.Import):
