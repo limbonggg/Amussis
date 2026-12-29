@@ -186,6 +186,17 @@ def _run_git_command(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _git_output_ok(result: subprocess.CompletedProcess[str]) -> bool:
+    return result.returncode == 0 and not getattr(result, "truncated", False)
+
+
+def _optional_git_output(*args: str) -> str | None:
+    result = _run_git_command(*args)
+    if not _git_output_ok(result):
+        return None
+    return (result.stdout or "").strip()
+
+
 def detect_git_context() -> GitContext:
     """Detect current git context (branch and HEAD only).
 
@@ -197,26 +208,11 @@ def detect_git_context() -> GitContext:
     """
     try:
         head = _run_git_command("rev-parse", "HEAD")
-        if head.returncode != 0 or getattr(head, "truncated", False):
+        if not _git_output_ok(head):
             return GitContext(available=False)
-
         sha = (head.stdout or "").strip()[:12]
-
-        branch_result = _run_git_command("rev-parse", "--abbrev-ref", "HEAD")
-        branch = (
-            (branch_result.stdout or "").strip()
-            if branch_result.returncode == 0
-            and not getattr(branch_result, "truncated", False)
-            else None
-        )
-
-        root_result = _run_git_command("rev-parse", "--show-toplevel")
-        root = (
-            (root_result.stdout or "").strip()
-            if root_result.returncode == 0
-            and not getattr(root_result, "truncated", False)
-            else None
-        )
+        branch = _optional_git_output("rev-parse", "--abbrev-ref", "HEAD")
+        root = _optional_git_output("rev-parse", "--show-toplevel")
         return GitContext(
             available=True,
             branch=branch,
@@ -234,18 +230,14 @@ def detect_git_context() -> GitContext:
         return GitContext(available=False)
 
 
-def git_ignored_paths(paths: list[str], cwd: str) -> set[str]:
-    """Return the subset of ``paths`` (relative to ``cwd``) that git ignores.
-
-    Empty when git is missing or ``cwd`` is not inside a repository.
-    """
-    if not paths:
-        return set()
+def _run_check_ignore(
+    paths: list[str], cwd: str
+) -> subprocess.CompletedProcess | None:
     try:
         git_path = resolve_tool_path("git", cwd)
         if not git_path:
             raise FileNotFoundError("git not found")
-        result = run_bounded(
+        return run_bounded(
             prepare_spawn_command(
                 read_only_git_argv(git_path, "-C", cwd, "check-ignore", "--stdin", "-z")
             ),
@@ -258,7 +250,10 @@ def git_ignored_paths(paths: list[str], cwd: str) -> set[str]:
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError, ValueError) as exc:
         logger.debug("git check-ignore unavailable: %s", exc)
-        return set()
+        return None
+
+
+def _parse_ignored_output(result: subprocess.CompletedProcess) -> set[str]:
     if getattr(result, "truncated", False):
         logger.warning(
             "git check-ignore output truncated; treating paths as not ignored"
@@ -266,8 +261,25 @@ def git_ignored_paths(paths: list[str], cwd: str) -> set[str]:
         return set()
     if result.returncode != 0:
         return set()
-    raw = result.stdout if isinstance(result.stdout, bytes) else (result.stdout or "").encode("utf-8", "replace")
-    ignored = set(raw.decode("utf-8", errors="replace").split("\0"))
+    raw = (
+        result.stdout
+        if isinstance(result.stdout, bytes)
+        else (result.stdout or "").encode("utf-8", "replace")
+    )
+    return set(raw.decode("utf-8", errors="replace").split("\0"))
+
+
+def git_ignored_paths(paths: list[str], cwd: str) -> set[str]:
+    """Return the subset of ``paths`` (relative to ``cwd``) that git ignores.
+
+    Empty when git is missing or ``cwd`` is not inside a repository.
+    """
+    if not paths:
+        return set()
+    result = _run_check_ignore(paths, cwd)
+    if result is None:
+        return set()
+    ignored = _parse_ignored_output(result)
     return {path for path in paths if path in ignored}
 
 
@@ -325,6 +337,91 @@ def validate_git_ref(git_ref: object) -> str:
     return cleaned
 
 
+def _run_git_diff(
+    git_path: str,
+    root: Path,
+    validated_ref: str,
+    untrusted_project: bool,
+) -> subprocess.CompletedProcess:
+    diff_range = (
+        (validated_ref, "HEAD", "--")
+        if untrusted_project
+        else (validated_ref, "--")
+    )
+    try:
+        return run_bounded(
+            prepare_spawn_command(
+                read_only_git_argv(
+                    git_path,
+                    "-C",
+                    str(root),
+                    "diff",
+                    "--name-only",
+                    "--relative",
+                    "-z",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--no-renames",
+                    "--diff-filter=ACDMRT",
+                    *diff_range,
+                )
+            ),
+            capture_output=True,
+            text=False,
+            timeout=_GIT_TIMEOUT * 3,
+            max_output_bytes=LARGE_MAX_OUTPUT_BYTES,
+            env=read_only_git_env(),
+            scan_root=root,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise GitChangedFilesError(
+            f"git diff timed out after {_GIT_TIMEOUT * 3} seconds"
+        ) from exc
+    except (OSError, UnsafeToolInvocationError) as exc:
+        raise GitChangedFilesError(f"failed to run git diff: {exc}") from exc
+
+
+def _diff_failure_message(result: subprocess.CompletedProcess, validated_ref: str) -> str:
+    stderr_raw = result.stderr
+    stderr_text = (
+        stderr_raw.decode("utf-8", errors="replace").strip()
+        if isinstance(stderr_raw, bytes)
+        else str(stderr_raw or "").strip()
+    )
+    first_line = stderr_text.splitlines()[0].strip() if stderr_text else ""
+    detail = f": {first_line[:200]}" if first_line else ""
+    return (
+        f"git diff failed for ref {validated_ref!r} "
+        f"(exit {result.returncode}){detail}"
+    )
+
+
+def _checked_diff_result(
+    result: subprocess.CompletedProcess, validated_ref: str
+) -> None:
+    if getattr(result, "truncated", False):
+        raise GitChangedFilesError("git diff output exceeded size cap")
+    if result.returncode != 0:
+        raise GitChangedFilesError(_diff_failure_message(result, validated_ref))
+
+
+def _normalized_diff_paths(stdout_raw: object) -> list[str]:
+    stdout_bytes = (
+        stdout_raw
+        if isinstance(stdout_raw, bytes)
+        else str(stdout_raw or "").encode("utf-8", errors="replace")
+    )
+    entries = stdout_bytes.decode("utf-8", errors="surrogateescape").split("\0")
+    normalized: set[str] = set()
+    for entry in entries:
+        if not entry:
+            continue
+        cleaned = entry.replace("\\", "/").removeprefix("./")
+        if cleaned:
+            normalized.add(cleaned)
+    return sorted(normalized)
+
+
 def list_changed_files_since(
     project_root: Path,
     git_ref: str,
@@ -355,71 +452,9 @@ def list_changed_files_since(
     git_path = resolve_tool_path("git", root)
     if not git_path:
         raise GitChangedFilesError("git executable not found")
-    diff_range = (
-        (validated_ref, "HEAD", "--")
-        if untrusted_project
-        else (validated_ref, "--")
-    )
-    try:
-        result = run_bounded(
-            prepare_spawn_command(
-                read_only_git_argv(
-                    git_path,
-                    "-C",
-                    str(root),
-                    "diff",
-                    "--name-only",
-                    "--relative",
-                    "-z",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--no-renames",
-                    "--diff-filter=ACDMRT",
-                    *diff_range,
-                )
-            ),
-            capture_output=True,
-            text=False,
-            timeout=_GIT_TIMEOUT * 3,
-            max_output_bytes=LARGE_MAX_OUTPUT_BYTES,
-            env=read_only_git_env(),
-            scan_root=root,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise GitChangedFilesError(
-            f"git diff timed out after {_GIT_TIMEOUT * 3} seconds"
-        ) from exc
-    except (OSError, UnsafeToolInvocationError) as exc:
-        raise GitChangedFilesError(f"failed to run git diff: {exc}") from exc
-    if getattr(result, "truncated", False):
-        raise GitChangedFilesError("git diff output exceeded size cap")
-    if result.returncode != 0:
-        stderr_raw = result.stderr
-        stderr_text = (
-            stderr_raw.decode("utf-8", errors="replace").strip()
-            if isinstance(stderr_raw, bytes)
-            else str(stderr_raw or "").strip()
-        )
-        first_line = stderr_text.splitlines()[0].strip() if stderr_text else ""
-        detail = f": {first_line[:200]}" if first_line else ""
-        raise GitChangedFilesError(
-            f"git diff failed for ref {validated_ref!r} (exit {result.returncode}){detail}"
-        )
-    stdout_raw = result.stdout
-    stdout_bytes = (
-        stdout_raw
-        if isinstance(stdout_raw, bytes)
-        else str(stdout_raw or "").encode("utf-8", errors="replace")
-    )
-    entries = stdout_bytes.decode("utf-8", errors="surrogateescape").split("\0")
-    normalized: set[str] = set()
-    for entry in entries:
-        if not entry:
-            continue
-        cleaned = entry.replace("\\", "/").removeprefix("./")
-        if cleaned:
-            normalized.add(cleaned)
-    return sorted(normalized)
+    result = _run_git_diff(git_path, root, validated_ref, untrusted_project)
+    _checked_diff_result(result, validated_ref)
+    return _normalized_diff_paths(result.stdout)
 
 
 __all__ = [

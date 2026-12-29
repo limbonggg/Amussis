@@ -48,6 +48,28 @@ def _normalize_churn_path(path: str) -> str:
     return path.strip().replace("\\", "/")
 
 
+def _git_stdout_or_none(
+    result: subprocess.CompletedProcess[str] | None,
+    *,
+    truncation_message: str,
+) -> str | None:
+    if result is not None and getattr(result, "truncated", False):
+        logger.warning(truncation_message)
+        return None
+    if result is None or result.returncode != 0:
+        return None
+    return result.stdout or ""
+
+
+def _count_churn_lines(output: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for line in output.splitlines():
+        path = _normalize_churn_path(line)
+        if path:
+            counts[path] = counts.get(path, 0) + 1
+    return counts
+
+
 def collect_file_churn(
     repo_root: Path, *, since_days: int = 90, timeout_s: float = 5.0
 ) -> dict[str, int]:
@@ -62,13 +84,13 @@ def collect_file_churn(
     builds inside one process pay the subprocess cost once per commit.
     """
     root = Path(repo_root)
-    head = _run_git_at(root, timeout_s=timeout_s, args=("rev-parse", "HEAD"))
-    if head is not None and getattr(head, "truncated", False):
-        logger.warning("git churn unavailable: HEAD output truncated")
+    head_output = _git_stdout_or_none(
+        _run_git_at(root, timeout_s=timeout_s, args=("rev-parse", "HEAD")),
+        truncation_message="git churn unavailable: HEAD output truncated",
+    )
+    if head_output is None:
         return {}
-    if head is None or head.returncode != 0:
-        return {}
-    head_sha = (head.stdout or "").strip()
+    head_sha = head_output.strip()
     if not head_sha:
         return {}
 
@@ -77,27 +99,23 @@ def collect_file_churn(
     if cached is not None:
         return dict(cached[0])
 
-    log = _run_git_at(
-        root,
-        timeout_s=timeout_s,
-        args=(
-            "log",
-            f"--since={since_days} days ago",
-            "--name-only",
-            "--pretty=format:",
+    log_output = _git_stdout_or_none(
+        _run_git_at(
+            root,
+            timeout_s=timeout_s,
+            args=(
+                "log",
+                f"--since={since_days} days ago",
+                "--name-only",
+                "--pretty=format:",
+            ),
         ),
+        truncation_message="git churn unavailable: log output truncated",
     )
-    if log is not None and getattr(log, "truncated", False):
-        logger.warning("git churn unavailable: log output truncated")
-        return {}
-    if log is None or log.returncode != 0:
+    if log_output is None:
         return {}
 
-    counts: dict[str, int] = {}
-    for line in (log.stdout or "").splitlines():
-        path = _normalize_churn_path(line)
-        if path:
-            counts[path] = counts.get(path, 0) + 1
+    counts = _count_churn_lines(log_output)
     if counts:
         _churn_cache[cache_key] = (dict(counts), head_sha)
     return counts

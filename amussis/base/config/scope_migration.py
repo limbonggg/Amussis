@@ -23,6 +23,84 @@ from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, CommandError
 logger = logging.getLogger(__name__)
 
 
+def _record_scope_entries(
+    present: list[str],
+    payload: dict[str, Any],
+    operator_config: dict[str, Any],
+    report: dict[str, Any],
+    *,
+    prune: bool,
+) -> None:
+    for key in present:
+        if key in MIGRATION_REFUSED_KEYS:
+            report["refused"][key] = payload[key]
+            continue
+        if key in operator_config:
+            report["kept_operator"].append(key)
+        else:
+            operator_config[key] = payload[key]
+            report["migrated"][key] = payload[key]
+        if prune:
+            payload.pop(key, None)
+
+
+def _log_migration_refusals(report: dict[str, Any], p: Path) -> None:
+    if not report["refused"]:
+        return
+    logger.warning(
+        "Refusing to migrate %s from %s: every one of them is "
+        "operator-scoped precisely because it decides what the tool does "
+        "rather than how a result looks, so copying a repo-supplied value "
+        "into operator scope would make the repository's decision global "
+        "under the operator's signature. They were left in the project file "
+        "and are ignored there. Set them yourself after reviewing the repo: "
+        "%s.",
+        ", ".join(sorted(report["refused"])),
+        p,
+        "; ".join(
+            f"{key} → {MIGRATION_REFUSED_REMEDIES[key]}"
+            for key in sorted(report["refused"])
+        ),
+    )
+
+
+def _apply_migrated_operator_values(report: dict[str, Any]) -> bool:
+    def _apply_migrated(current: dict[str, Any]) -> None:
+        for key, value in report["migrated"].items():
+            current[key] = value
+
+    try:
+        mutate_operator_config(_apply_migrated)
+    except OperatorConfigInTreeError as exc:
+        report["error"] = str(exc)
+        report["stage"] = "write"
+        return False
+    return True
+
+
+def _write_pruned_project_config(p: Path, payload: dict[str, Any]) -> None:
+    try:
+        safe_write_text(p, json.dumps(payload, indent=2) + "\n")
+    except OSError as exc:
+        raise CommandError(f"could not write project config: {exc}") from exc
+
+
+def _finalize_migration_report(
+    report: dict[str, Any],
+    payload: dict[str, Any],
+    p: Path,
+    *,
+    prune: bool,
+) -> dict[str, Any]:
+    if prune and report["migrated"]:
+        if not _apply_migrated_operator_values(report):
+            return report
+    if prune:
+        _write_pruned_project_config(p, payload)
+        report["pruned"] = True
+    return report
+
+
 def migrate_operator_scope(path: Path | None = None, *, prune: bool = True) -> dict[str, Any]:
     """Report the operator-scoped keys a repo ships, and refuse to move any of them.
 
@@ -89,53 +167,9 @@ def migrate_operator_scope(path: Path | None = None, *, prune: bool = True) -> d
         return report
 
     operator_config = load_operator_config()
-    for key in present:
-        if key in MIGRATION_REFUSED_KEYS:
-            report["refused"][key] = payload[key]
-            continue
-        if key in operator_config:
-            report["kept_operator"].append(key)
-        else:
-            operator_config[key] = payload[key]
-            report["migrated"][key] = payload[key]
-        if prune:
-            payload.pop(key, None)
-
-    if report["refused"]:
-        logger.warning(
-            "Refusing to migrate %s from %s: every one of them is "
-            "operator-scoped precisely because it decides what the tool does "
-            "rather than how a result looks, so copying a repo-supplied value "
-            "into operator scope would make the repository's decision global "
-            "under the operator's signature. They were left in the project file "
-            "and are ignored there. Set them yourself after reviewing the repo: "
-            "%s.",
-            ", ".join(sorted(report["refused"])),
-            p,
-            "; ".join(
-                f"{key} → {MIGRATION_REFUSED_REMEDIES[key]}"
-                for key in sorted(report["refused"])
-            ),
-        )
-
-    if prune and report["migrated"]:
-        def _apply_migrated(current: dict[str, Any]) -> None:
-            for key, value in report["migrated"].items():
-                current[key] = value
-
-        try:
-            mutate_operator_config(_apply_migrated)
-        except OperatorConfigInTreeError as exc:
-            report["error"] = str(exc)
-            report["stage"] = "write"
-            return report
-    if prune:
-        try:
-            safe_write_text(p, json.dumps(payload, indent=2) + "\n")
-        except OSError as exc:
-            raise CommandError(f"could not write project config: {exc}") from exc
-        report["pruned"] = True
-    return report
+    _record_scope_entries(present, payload, operator_config, report, prune=prune)
+    _log_migration_refusals(report, p)
+    return _finalize_migration_report(report, payload, p, prune=prune)
 
 
 __all__ = ["migrate_operator_scope"]

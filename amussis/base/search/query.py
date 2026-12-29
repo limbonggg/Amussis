@@ -42,6 +42,30 @@ def _truncate_text(value: object, *, limit: int | None = None) -> object:
     return value[: limit_value - 1] + "…"
 
 
+def _compact_detail_value(value: object) -> object:
+    if isinstance(value, str):
+        return _truncate_text(value, limit=200)
+    if isinstance(value, list):
+        return value[:20]
+    if isinstance(value, dict):
+        return {"truncated": True, "keys": len(value)}
+    return value
+
+
+def _compact_detail(detail: dict) -> dict:
+    return {
+        key: _compact_detail_value(value) for key, value in detail.items()
+    }
+
+
+def _trim_cluster_members(light: dict) -> None:
+    members = light.get("members")
+    if isinstance(members, list) and len(members) > QUERY_CLUSTER_MEMBER_LIMIT:
+        light["members"] = members[:QUERY_CLUSTER_MEMBER_LIMIT]
+        light["members_truncated"] = True
+        light["members_sample_limit"] = QUERY_CLUSTER_MEMBER_LIMIT
+
+
 def _lightweight_item(item: object) -> object:
     """Return a lighter-weight queue item safe for query payload persistence."""
     if not isinstance(item, dict):
@@ -52,24 +76,10 @@ def _lightweight_item(item: object) -> object:
 
     detail = light.get("detail")
     if isinstance(detail, dict):
-        compact_detail: dict = {}
-        for key, value in detail.items():
-            if isinstance(value, str):
-                compact_detail[key] = _truncate_text(value, limit=200)
-            elif isinstance(value, list):
-                compact_detail[key] = value[:20]
-            elif isinstance(value, dict):
-                compact_detail[key] = {"truncated": True, "keys": len(value)}
-            else:
-                compact_detail[key] = value
-        light["detail"] = compact_detail
+        light["detail"] = _compact_detail(detail)
 
     if item.get("kind") == "cluster":
-        members = light.get("members")
-        if isinstance(members, list) and len(members) > QUERY_CLUSTER_MEMBER_LIMIT:
-            light["members"] = members[:QUERY_CLUSTER_MEMBER_LIMIT]
-            light["members_truncated"] = True
-            light["members_sample_limit"] = QUERY_CLUSTER_MEMBER_LIMIT
+        _trim_cluster_members(light)
 
     return light
 
@@ -114,40 +124,60 @@ def _minimal_payload(payload: dict, *, max_bytes: int) -> dict:
     return _fit_payload_to_budget(minimal, max_bytes=max_bytes)
 
 
-def _fit_payload_to_budget(payload: dict, *, max_bytes: int) -> dict:
-    """Shrink payload further until it fits max_bytes."""
-    trimmed = dict(payload)
+def _fit_items_to_budget(trimmed: dict, items: list, *, max_bytes: int) -> None:
+    keep = len(items)
+    while keep > 0 and _payload_size_bytes(trimmed) > max_bytes:
+        keep = max(0, keep // 2)
+        trimmed["items"] = items[:keep]
 
-    items = trimmed.get("items")
-    if isinstance(items, list):
-        keep = len(items)
-        while keep > 0 and _payload_size_bytes(trimmed) > max_bytes:
-            keep = max(0, keep // 2)
-            trimmed["items"] = items[:keep]
 
+def _drop_config_for_budget(trimmed: dict, payload: dict, *, max_bytes: int) -> dict:
     if _payload_size_bytes(trimmed) > max_bytes and "config" in payload:
         trimmed = {key: value for key, value in trimmed.items() if key != "config"}
         trimmed["config_truncated"] = True
+    return trimmed
 
+
+def _drop_queue_for_budget(trimmed: dict, *, max_bytes: int) -> dict:
     if _payload_size_bytes(trimmed) > max_bytes and "queue" in trimmed:
         trimmed["queue"] = {}
+    return trimmed
 
-    if _payload_size_bytes(trimmed) > max_bytes:
-        return {
-            "command": payload.get("command"),
-            "query_truncated": {
-                "mode": "minimal",
-                "max_bytes": max_bytes,
-                "overflow": True,
-            },
-        }
 
+def _overflow_minimal_payload(payload: dict, *, max_bytes: int) -> dict:
+    return {
+        "command": payload.get("command"),
+        "query_truncated": {
+            "mode": "minimal",
+            "max_bytes": max_bytes,
+            "overflow": True,
+        },
+    }
+
+
+def _update_items_sample_meta(payload: dict, trimmed: dict) -> dict:
     query_meta = payload.get("query_truncated")
     if isinstance(query_meta, dict) and isinstance(trimmed.get("items"), list):
         updated_query_meta = dict(query_meta)
         updated_query_meta["items_sample"] = len(trimmed["items"])
         trimmed["query_truncated"] = updated_query_meta
     return trimmed
+
+
+def _fit_payload_to_budget(payload: dict, *, max_bytes: int) -> dict:
+    """Shrink payload further until it fits max_bytes."""
+    trimmed = dict(payload)
+
+    items = trimmed.get("items")
+    if isinstance(items, list):
+        _fit_items_to_budget(trimmed, items, max_bytes=max_bytes)
+
+    trimmed = _drop_config_for_budget(trimmed, payload, max_bytes=max_bytes)
+    trimmed = _drop_queue_for_budget(trimmed, max_bytes=max_bytes)
+
+    if _payload_size_bytes(trimmed) > max_bytes:
+        return _overflow_minimal_payload(payload, max_bytes=max_bytes)
+    return _update_items_sample_meta(payload, trimmed)
 
 
 def _trim_query_items(payload: dict, notes: list[str]) -> dict:

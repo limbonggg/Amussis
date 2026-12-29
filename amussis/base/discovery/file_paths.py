@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import logging
 import os
 import stat
 import tempfile
@@ -19,6 +20,9 @@ from amussis.base.discovery.path_resolution import (
     safe_relpath,
 )
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.log_fallbacks import log_best_effort_failure
+
+logger = logging.getLogger(__name__)
 
 
 def _normalize_exclusion(exclusion: str) -> str:
@@ -115,8 +119,8 @@ def fsync_dir(directory: Path) -> None:
         return
     try:
         os.fsync(dir_fd)
-    except OSError:  # pragma: no cover - platform dependent
-        pass
+    except OSError as exc:  # pragma: no cover - platform dependent
+        log_best_effort_failure(logger, "fsync a directory after rename", exc)
     finally:
         os.close(dir_fd)
 

@@ -32,6 +32,60 @@ _STRIP_PUNCT = " ._-:;!?<>[](){}\"'`"
 _TOKEN_STRIP_PUNCT = _STRIP_PUNCT + ","
 
 
+def _is_enclosed_without_inner(trimmed: str, start: str, end: str) -> bool:
+    if len(trimmed) < len(start) + len(end):
+        return False
+    return (
+        trimmed.startswith(start)
+        and trimmed.endswith(end)
+        and end not in trimmed[len(start) : -len(end)]
+    )
+
+
+def _is_template_placeholder(trimmed: str) -> bool:
+    return _is_enclosed_without_inner(
+        trimmed, "<", ">"
+    ) or _is_enclosed_without_inner(trimmed, "[", "]")
+
+
+def _normalized_tokens(collapsed: str) -> list[str]:
+    return [
+        token
+        for token in (
+            part.strip(_TOKEN_STRIP_PUNCT).lower()
+            for part in collapsed.split()
+        )
+        if token
+    ]
+
+
+def _all_placeholder_tokens(tokens: list[str]) -> bool:
+    return bool(tokens) and all(
+        token in _PLACEHOLDER_TOKENS for token in tokens
+    )
+
+
+def _is_repeated_single_token(tokens: list[str]) -> bool:
+    return len(tokens) > 1 and len(set(tokens)) == 1
+
+
+def _has_alnum_variety(collapsed: str) -> bool:
+    alnum = [ch for ch in collapsed.lower() if ch.isalnum()]
+    return bool(alnum) and len(set(alnum)) > 1
+
+
+def _has_substantive_content(collapsed: str) -> bool:
+    normalized = collapsed.strip(_STRIP_PUNCT).lower()
+    if not normalized or normalized in _PLACEHOLDER_TOKENS:
+        return False
+    tokens = _normalized_tokens(collapsed)
+    if _all_placeholder_tokens(tokens):
+        return False
+    if _is_repeated_single_token(tokens):
+        return False
+    return _has_alnum_variety(collapsed)
+
+
 def validate_substantive_attestation(attestation: str | None) -> str | None:
     """Return the trimmed attestation string when substantive, else ``None``.
 
@@ -49,33 +103,9 @@ def validate_substantive_attestation(attestation: str | None) -> str | None:
     collapsed = " ".join(trimmed.split())
     if len(collapsed) < MIN_ATTESTATION_LENGTH:
         return None
-    if (
-        trimmed.startswith("<")
-        and trimmed.endswith(">")
-        and ">" not in trimmed[1:-1]
-    ) or (
-        trimmed.startswith("[")
-        and trimmed.endswith("]")
-        and "]" not in trimmed[1:-1]
-    ):
+    if _is_template_placeholder(trimmed):
         return None
-    normalized = collapsed.strip(_STRIP_PUNCT).lower()
-    if not normalized or normalized in _PLACEHOLDER_TOKENS:
-        return None
-    tokens = [
-        token
-        for token in (
-            part.strip(_TOKEN_STRIP_PUNCT).lower()
-            for part in collapsed.split()
-        )
-        if token
-    ]
-    if tokens and all(token in _PLACEHOLDER_TOKENS for token in tokens):
-        return None
-    if len(tokens) > 1 and len(set(tokens)) == 1:
-        return None
-    alnum = [ch for ch in collapsed.lower() if ch.isalnum()]
-    if not alnum or len(set(alnum)) <= 1:
+    if not _has_substantive_content(collapsed):
         return None
     return trimmed
 

@@ -18,21 +18,30 @@ logger = logging.getLogger(__name__)
 
 _state_payload_cache: dict[str, tuple[int, int, dict | None]] = {}
 
+
+def _merge_list_values(target: list, value: list) -> None:
+    for item in value:
+        if item not in target:
+            target.append(item)
+
+
+def _merge_dict_values(target: dict, value: dict) -> None:
+    for dk, dv in value.items():
+        if dk not in target:
+            target[dk] = copy.deepcopy(dv)
+
+
 def _merge_config_value(config: dict, key: str, value: object) -> None:
     """Merge a config value into the target dict."""
     if key not in config:
         config[key] = copy.deepcopy(value)
         return
-    if isinstance(value, list) and isinstance(config[key], list):
-        for item in value:
-            if item not in config[key]:
-                config[key].append(item)
+    existing = config[key]
+    if isinstance(value, list) and isinstance(existing, list):
+        _merge_list_values(existing, value)
         return
-    if isinstance(value, dict) and isinstance(config[key], dict):
-        for dk, dv in value.items():
-            if dk not in config[key]:
-                config[key][dk] = copy.deepcopy(dv)
-        return
+    if isinstance(value, dict) and isinstance(existing, dict):
+        _merge_dict_values(existing, value)
 
 
 def _load_state_file_payload(path: Path) -> dict | None:
@@ -163,33 +172,51 @@ def _migrate_from_state_files(
     state_files = _state_files_beside(config_path)
     if not state_files:
         return config
-    migrated_any = False
+    migrated_files = _migrate_state_files(config, state_files)
+    if not migrated_files or not config or save_config_fn is None:
+        return config
+    if _save_migrated_config(config, config_path, save_config_fn):
+        if strip_config_fn is not None:
+            _strip_migrated_files(migrated_files, strip_config_fn)
+    return config
+
+
+def _migrate_state_files(config: dict, state_files: list[Path]) -> list[Path]:
     migrated_files: list[Path] = []
     for sf in state_files:
         if _migrate_single_state_file(config, sf):
-            migrated_any = True
             migrated_files.append(sf)
+    return migrated_files
 
-    if migrated_any and config and save_config_fn is not None:
+
+def _save_migrated_config(
+    config: dict,
+    config_path: Path,
+    save_config_fn: Callable[[dict, Path], object],
+) -> bool:
+    try:
+        save_config_fn(config, config_path)
+    except OSError as exc:
+        log_best_effort_failure(
+            logger, f"save migrated config to {config_path}", exc
+        )
+        return False
+    return True
+
+
+def _strip_migrated_files(
+    migrated_files: list[Path],
+    strip_config_fn: Callable[[Path], None],
+) -> None:
+    for sf in migrated_files:
         try:
-            save_config_fn(config, config_path)
+            strip_config_fn(sf)
         except OSError as exc:
             log_best_effort_failure(
-                logger, f"save migrated config to {config_path}", exc
+                logger,
+                f"strip migrated config from {sf}",
+                exc,
             )
-        else:
-            if strip_config_fn is not None:
-                for sf in migrated_files:
-                    try:
-                        strip_config_fn(sf)
-                    except OSError as exc:
-                        log_best_effort_failure(
-                            logger,
-                            f"strip migrated config from {sf}",
-                            exc,
-                        )
-
-    return config
 
 
 __all__ = ["_migrate_from_state_files"]
