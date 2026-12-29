@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import re
+from collections.abc import Iterator
 from typing import Any, TypedDict, cast
 
 from amussis.base.coercions import coerce_mapping
@@ -173,7 +174,7 @@ def _same_issue_concept(
 def _unconsumed_issues(
     items: list[ReviewIssueStatePayload],
     consumed: set[str],
-):
+) -> Iterator[tuple[ReviewIssueStatePayload, str]]:
     for item in items:
         item_id = item.get("id", "")
         if item_id and item_id not in consumed:

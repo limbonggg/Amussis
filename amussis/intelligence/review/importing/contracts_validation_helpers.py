@@ -7,7 +7,7 @@ affecting the extracted logic exactly as before the split.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -19,7 +19,7 @@ def _add_optional_text_field(
     issue: dict[str, Any],
     *,
     field: Literal["concern_type", "reasoning"],
-    cap_key: str,
+    cap_key: Literal["_MAX_CONCERN_TYPE_CHARS", "_MAX_REASONING_CHARS"],
     label: str,
     errors: list[str],
     env: Mapping[str, Any],
@@ -335,7 +335,7 @@ def _apply_contained_field(
     item: dict[str, Any],
     *,
     field: str,
-    checker: Any,
+    checker: Callable[[Any, Path], tuple[str | None, str | None]],
     message_prefix: str,
     root: Path,
     problems: list[str],
