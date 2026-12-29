@@ -22,6 +22,9 @@ import pytest
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.base.search.query_paths import query_file_path
 from amussis.engine._state.progression import append_progression_event, progression_path
+from amussis.intelligence.review.context_holistic.budget.patterns_core import (
+    _annotation_name,
+)
 from amussis.state_io import get_state_dir, get_state_file
 from amussis.tests import _hermetic_state
 from amussis.tests._hermetic_state import (
@@ -70,6 +73,14 @@ def _names_state_directory(node: ast.AST) -> bool:
     )
 
 
+def _string_assignment_targets(node: ast.stmt) -> list[ast.Name]:
+    if isinstance(node, ast.Assign):
+        return [target for target in node.targets if isinstance(target, ast.Name)]
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        return [node.target]
+    return []
+
+
 def _string_constant_table(tree: ast.Module) -> dict[str, str]:
     """Module-level ``NAME = "literal"`` bindings (constant propagation).
 
@@ -83,15 +94,12 @@ def _string_constant_table(tree: ast.Module) -> dict[str, str]:
     """
     table: dict[str, str] = {}
     for node in tree.body:
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) \
-                and isinstance(node.value.value, str):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    table[target.id] = node.value.value
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.value, ast.Constant) \
-                and isinstance(node.value.value, str) \
-                and isinstance(node.target, ast.Name):
-            table[node.target.id] = node.value.value
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        value = node.value
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            for target in _string_assignment_targets(node):
+                table[target.id] = value.value
     return table
 
 
@@ -135,6 +143,22 @@ def _fstring_names_state_directory(node: ast.JoinedStr) -> bool:
     return False
 
 
+def _side_names_state_directory(
+    side: ast.AST, table: dict[str, str]
+) -> bool:
+    return _names_state_directory(side) or _names_state_directory_resolved(
+        side, table
+    )
+
+
+def _argument_mentions_state(argument: ast.AST, table: dict[str, str]) -> bool:
+    return any(
+        _names_state_directory(inner)
+        or _names_state_directory_resolved(inner, table)
+        for inner in ast.walk(argument)
+    )
+
+
 def _builds_state_path(node: ast.AST, table: dict[str, str] | None = None) -> bool:
     """True for ``x / ".amussis"`` and ``Path(".amussis/...")`` forms.
 
@@ -146,31 +170,19 @@ def _builds_state_path(node: ast.AST, table: dict[str, str] | None = None) -> bo
     """
     if isinstance(node, ast.JoinedStr):
         return _fstring_names_state_directory(node)
+    resolved_table = table or {}
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        resolved_table = table or {}
         return any(
-            _names_state_directory(side)
-            or _names_state_directory_resolved(side, resolved_table)
+            _side_names_state_directory(side, resolved_table)
             for side in (node.left, node.right)
         )
     if not isinstance(node, ast.Call):
         return False
-    func = node.func
-    name = (
-        func.id
-        if isinstance(func, ast.Name)
-        else func.attr
-        if isinstance(func, ast.Attribute)
-        else None
-    )
-    if name not in _PATH_CONSTRUCTORS:
+    if _annotation_name(node.func) not in _PATH_CONSTRUCTORS:
         return False
-    resolved_table = table or {}
     return any(
-        _names_state_directory(inner)
-        or _names_state_directory_resolved(inner, resolved_table)
+        _argument_mentions_state(argument, resolved_table)
         for argument in node.args
-        for inner in ast.walk(argument)
     )
 
 
@@ -231,18 +243,27 @@ def _production_literal_sites() -> set[tuple[str, str]]:
                 sites.add((relative, _enclosing_scope(tree, node)))
     return sites
 
+def _scope_span_if_contains(scope: ast.AST, target: ast.AST) -> int | None:
+    span = 0
+    found = False
+    for child in ast.walk(scope):
+        span += 1
+        if child is target:
+            found = True
+    return span if found else None
+
+
 def _enclosing_scope(tree: ast.AST, target: ast.AST) -> str:
     """Return the dotted name of the innermost def/class holding *target*."""
     best: tuple[int, str] = (-1, "<module>")
     for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             continue
-        for child in ast.walk(node):
-            if child is target:
-                span = sum(1 for _ in ast.walk(node))
-                if best[0] == -1 or span < best[0]:
-                    best = (span, node.name)
-                break
+        span = _scope_span_if_contains(node, target)
+        if span is None:
+            continue
+        if best[0] == -1 or span < best[0]:
+            best = (span, node.name)
     return best[1]
 
 def _module_source_path(module_name: str) -> str:
@@ -299,6 +320,22 @@ def test_every_state_directory_literal_is_sandboxed_or_explicitly_allowed() -> N
         "_ALLOWED_LITERAL_SITES."
     )
 
+def _aliased_project_root_imports(module_name: str) -> list[str]:
+    source_file = importlib.import_module(module_name).__file__
+    assert source_file is not None, f"{module_name} is not file-backed"
+    source = Path(source_file).read_text(encoding="utf-8")
+    aliased: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        aliased.extend(
+            f"{module_name} :: {alias.asname}"
+            for alias in node.names
+            if alias.name == "get_project_root" and alias.asname
+        )
+    return aliased
+
+
 def test_root_modules_import_get_project_root_unaliased() -> None:
     """Root sandboxing is name-keyed, so an ``as`` alias would escape it.
 
@@ -310,17 +347,11 @@ def test_root_modules_import_get_project_root_unaliased() -> None:
     without a general identity rebind, which would need every root module's
     private call sites enumerated.
     """
-    aliased: list[str] = []
-    for module_name in _hermetic_state.STATE_ROOT_MODULES:
-        source_file = importlib.import_module(module_name).__file__
-        assert source_file is not None, f"{module_name} is not file-backed"
-        source = Path(source_file).read_text(encoding="utf-8")
-        for node in ast.walk(ast.parse(source)):
-            if not isinstance(node, ast.ImportFrom):
-                continue
-            for alias in node.names:
-                if alias.name == "get_project_root" and alias.asname:
-                    aliased.append(f"{module_name} :: {alias.asname}")
+    aliased = [
+        site
+        for module_name in _hermetic_state.STATE_ROOT_MODULES
+        for site in _aliased_project_root_imports(module_name)
+    ]
     assert aliased == [], (
         "root modules must import get_project_root unaliased so the sandbox can "
         "rebind it:\n" + "\n".join(f"  {site}" for site in aliased)

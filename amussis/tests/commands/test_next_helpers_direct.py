@@ -7,11 +7,28 @@ import argparse
 import pytest
 
 import amussis.app.commands.helpers.queue_progress_render as queue_render_mod
+import amussis.tests.commands._next_queue_helpers as next_queue_helpers
 import amussis.app.commands.next.flow_helpers as flow_helpers_mod
 import amussis.app.commands.next.options as options_mod
 import amussis.app.commands.next.render_support as support_mod
 import amussis.app.commands.next.render_workflow as workflow_render_mod
 from amussis.base.exception_sets import EXIT_USAGE, UsageError
+
+
+@pytest.mark.parametrize(
+    ("issue_id", "expected_file"),
+    [
+        ("smells::src/foo.py::name", "src/foo.py"),
+        ("smells::foo.py::name", "src/foo.py"),
+        ("review", "src/review.py"),
+    ],
+)
+def test_make_issue_normalizes_the_file_path(
+    issue_id: str, expected_file: str
+) -> None:
+    issue = next_queue_helpers.make_issue(issue_id)
+    assert issue["id"] == issue_id
+    assert issue["file"] == expected_file
 
 
 def test_next_options_from_args_defaults_and_overrides() -> None:
