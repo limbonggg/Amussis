@@ -182,6 +182,16 @@ def _run_cli_with_stream_error(
     )
 
 
+def _assert_quiet_broken_pipe_exit(
+    result: subprocess.CompletedProcess[str],
+) -> None:
+    assert result.returncode == _BROKEN_PIPE_EXIT, result.stderr
+    assert "Could not write output" not in result.stderr
+    assert "Broken pipe" not in result.stderr
+    assert "Traceback" not in result.stderr
+    assert "Exception ignored" not in result.stderr
+
+
 class _DeadStream(io.StringIO):
     """A text stream whose writes fail the way a closed pipe / full disk does."""
 
@@ -380,11 +390,7 @@ class TestC1BrokenPipe:
             "--attest", _ATTEST,
             "--json",
         )
-        assert result.returncode == _BROKEN_PIPE_EXIT, result.stderr
-        assert "Could not write output" not in result.stderr
-        assert "Broken pipe" not in result.stderr
-        assert "Traceback" not in result.stderr
-        assert "Exception ignored" not in result.stderr
+        _assert_quiet_broken_pipe_exit(result)
         state = json.loads(
             (root / ".amussis" / "state.json").read_text(encoding="utf-8")
         )
@@ -864,9 +870,8 @@ class TestC9ReviewFormatRefusal:
 
 
 class TestC10GuardrailStreams:
-    def test_next_output_file_routes_guardrail_to_stderr(
-        self, tmp_path: Path, monkeypatch
-    ):
+    @pytest.fixture
+    def next_command(self, monkeypatch):
         import amussis.app.commands.next.cmd as next_cmd
 
         seen: dict = {}
@@ -889,13 +894,10 @@ class TestC10GuardrailStreams:
         monkeypatch.setattr(
             next_cmd, "build_and_render_queue", lambda *a, **k: None
         )
-        args = argparse.Namespace(format="terminal", output="out.json")
-        next_cmd._render_next(args)
-        assert seen["stream"] is sys.stderr
+        return next_cmd, seen
 
-    def test_backlog_output_file_routes_guardrails_to_stderr(
-        self, tmp_path: Path, monkeypatch
-    ):
+    @pytest.fixture
+    def backlog_command(self, monkeypatch):
         import amussis.app.commands.backlog.cmd as backlog_cmd
 
         seen: dict = {}
@@ -922,37 +924,30 @@ class TestC10GuardrailStreams:
         monkeypatch.setattr(
             backlog_cmd, "build_and_render_queue", lambda *a, **k: None
         )
+        return backlog_cmd, seen
+
+    def test_next_output_file_routes_guardrail_to_stderr(
+        self, next_command
+    ):
+        next_cmd, seen = next_command
+        args = argparse.Namespace(format="terminal", output="out.json")
+        next_cmd._render_next(args)
+        assert seen["stream"] is sys.stderr
+
+    def test_backlog_output_file_routes_guardrails_to_stderr(
+        self, backlog_command
+    ):
+        backlog_cmd, seen = backlog_command
         args = argparse.Namespace(format="terminal", output="out.json")
         backlog_cmd.cmd_backlog(args)
         assert seen["info_stream"] is sys.stderr
         assert seen["line_stream"] is sys.stderr
 
     def test_terminal_flow_keeps_guardrail_on_stdout(
-        self, tmp_path: Path, monkeypatch
+        self, next_command
     ):
         """Without ``--output`` the advisory stays in the terminal flow."""
-        import amussis.app.commands.next.cmd as next_cmd
-
-        seen: dict = {}
-
-        def _spy(*, plan=None, state=None, stream=None):
-            seen["stream"] = stream
-            return False
-
-        monkeypatch.setattr(next_cmd, "print_triage_guardrail_info", _spy)
-        monkeypatch.setattr(
-            next_cmd, "command_runtime",
-            lambda _a: argparse.Namespace(
-                state={"work_items": {}}, settings=None, config={}
-            ),
-        )
-        monkeypatch.setattr(next_cmd, "require_issue_inventory", lambda s: None)
-        monkeypatch.setattr(next_cmd, "check_config_staleness", lambda c: None)
-        monkeypatch.setattr(next_cmd, "load_plan", lambda: {})
-        monkeypatch.setattr(next_cmd, "resolve_cluster_focus", lambda *a, **k: None)
-        monkeypatch.setattr(
-            next_cmd, "build_and_render_queue", lambda *a, **k: None
-        )
+        next_cmd, seen = next_command
         args = argparse.Namespace(format="terminal", output=None)
         next_cmd._render_next(args)
         assert seen["stream"] is sys.stdout
@@ -1018,11 +1013,7 @@ class TestResolveJsonDocument:
             stream="stderr",
             flush_raises=False,
         )
-        assert result.returncode == _BROKEN_PIPE_EXIT, result.stderr
-        assert "Could not write output" not in result.stderr
-        assert "Broken pipe" not in result.stderr
-        assert "Traceback" not in result.stderr
-        assert "Exception ignored" not in result.stderr
+        _assert_quiet_broken_pipe_exit(result)
         payload = json.loads(result.stdout)
         assert payload["resolved"] == [issue_id]
         state = json.loads(

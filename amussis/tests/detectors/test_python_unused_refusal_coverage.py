@@ -33,6 +33,10 @@ from amussis.languages.python.detectors import ruff_cli
 from amussis.languages.framework import get_lang, make_lang_run
 from amussis.languages.python.detectors import unused as unused_mod
 from amussis.languages.python.phases import phase_unused
+from amussis.languages.python.tests._ruff_support import (
+    stub_ruff_refusal_with_pyflakes,
+    unused_entry,
+)
 from amussis.state import MergeScanOptions, empty_state, merge_scan
 
 _REFUSAL = (
@@ -487,17 +491,8 @@ def test_ruff_missing_and_pyflakes_refused_surfaces_consent(
 def test_a_refused_ruff_falls_back_to_a_pyflakes_answer(tmp_path, monkeypatch):
     """One linter refused, the other answered: the scan is measured by the
     fallback, so the reason is None -- a refusal never poisons a real run."""
-    entry = {
-        "file": "src/app.py",
-        "line": 1,
-        "col": 1,
-        "name": "os",
-        "category": "imports",
-    }
-    monkeypatch.setattr(unused_mod, "_try_ruff", lambda path, category: None)
-    monkeypatch.setattr(
-        unused_mod, "_try_pyflakes", lambda path, category: [dict(entry)]
-    )
+    entry = unused_entry("src/app.py", col=1)
+    stub_ruff_refusal_with_pyflakes(monkeypatch, entry)
 
     with runtime_scope(_untrusted()):
         entries, _total, reason = unused_mod.detect_unused_result(tmp_path, "all")

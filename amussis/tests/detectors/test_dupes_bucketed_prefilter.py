@@ -15,6 +15,7 @@ import random
 import amussis.engine.detectors.dupes as dupes_mod
 from amussis.engine.detectors.base import FunctionInfo
 from amussis.engine.detectors.dupes import detect_duplicates
+from amussis.tests._dupes_helpers import counting_sequence_matcher
 
 
 def _make_fn(name: str, file: str, lines: list[str], *, loc: int | None = None) -> FunctionInfo:
@@ -43,54 +44,73 @@ def _entry_partition(entries: list[dict]) -> set[frozenset[tuple[str, str, int]]
     }
 
 
+def _comparable_pair(fn_a: FunctionInfo, fn_b: FunctionInfo) -> bool:
+    if fn_a.loc < 15 or fn_b.loc < 15:
+        return False
+    if max(fn_a.loc, fn_b.loc) > 1.5 * min(fn_a.loc, fn_b.loc):
+        return False
+    if dupes_mod._overlapping_source_spans(fn_a, fn_b):
+        return False
+    return fn_a.body_hash != fn_b.body_hash
+
+
+def _near_pair_matches(
+    fn_a: FunctionInfo,
+    fn_b: FunctionInfo,
+    normalized_a: list[str],
+    normalized_b: list[str],
+    threshold: float,
+) -> bool:
+    if not _comparable_pair(fn_a, fn_b):
+        return False
+    len_a, len_b = len(normalized_a), len(normalized_b)
+    if not len_a or not len_b:
+        return False
+    if (2 * min(len_a, len_b)) / (len_a + len_b) < threshold:
+        return False
+    matcher = difflib.SequenceMatcher(
+        None,
+        normalized_a,
+        normalized_b,
+        autojunk=len_a >= 80 and len_b >= 80,
+    )
+    if matcher.real_quick_ratio() < threshold:
+        return False
+    if matcher.quick_ratio() < threshold:
+        return False
+    return matcher.ratio() >= threshold
+
+
+def _union_find_find(parent: list[int], x: int) -> int:
+    while parent[x] != x:
+        parent[x] = parent[parent[x]]
+        x = parent[x]
+    return x
+
+
+def _union_find_union(parent: list[int], a: int, b: int) -> None:
+    ra, rb = _union_find_find(parent, a), _union_find_find(parent, b)
+    if ra != rb:
+        parent[ra] = rb
+
+
 def _reference_partition(functions: list[FunctionInfo], threshold: float) -> set[frozenset]:
     """Independent brute-force near-pair reference (legacy enumeration)."""
     normalized = [fn.normalized.splitlines() for fn in functions]
     parent = list(range(len(functions)))
 
-    def find(x: int) -> int:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    def union(a: int, b: int) -> None:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[ra] = rb
-
     for i, fn_a in enumerate(functions):
         for j in range(i + 1, len(functions)):
-            fn_b = functions[j]
-            if fn_a.loc < 15 or fn_b.loc < 15:
-                continue
-            if max(fn_a.loc, fn_b.loc) > 1.5 * min(fn_a.loc, fn_b.loc):
-                continue
-            if dupes_mod._overlapping_source_spans(fn_a, fn_b):
-                continue
-            if fn_a.body_hash == fn_b.body_hash:
-                continue
-            len_a, len_b = len(normalized[i]), len(normalized[j])
-            if not len_a or not len_b:
-                continue
-            if (2 * min(len_a, len_b)) / (len_a + len_b) < threshold:
-                continue
-            matcher = difflib.SequenceMatcher(
-                None,
-                normalized[i],
-                normalized[j],
-                autojunk=len_a >= 80 and len_b >= 80,
-            )
-            if matcher.real_quick_ratio() < threshold:
-                continue
-            if matcher.quick_ratio() < threshold:
-                continue
-            if matcher.ratio() >= threshold:
-                union(i, j)
+            if _near_pair_matches(
+                fn_a, functions[j], normalized[i], normalized[j], threshold
+            ):
+                _union_find_union(parent, i, j)
 
     clusters: dict[int, set] = {}
     for idx, fn in enumerate(functions):
-        clusters.setdefault(find(idx), set()).add(_member_key(fn))
+        clusters.setdefault(_union_find_find(parent, idx), set()).add(
+            _member_key(fn)
+        )
     return {frozenset(members) for members in clusters.values() if len(members) >= 2}
 
 
@@ -147,19 +167,6 @@ def test_prefilter_is_sound_for_uneven_line_counts() -> None:
     assert {m["name"] for m in entries[0]["cluster"]} == {"a", "b"}
 
 
-def _counting_matcher(monkeypatch) -> dict[str, int]:
-    calls = {"count": 0}
-    real = dupes_mod.difflib.SequenceMatcher
-
-    class _Counting(real):  # type: ignore[valid-type, misc]
-        def __init__(self, *args, **kwargs):
-            calls["count"] += 1
-            super().__init__(*args, **kwargs)
-
-    monkeypatch.setattr(dupes_mod.difflib, "SequenceMatcher", _Counting)
-    return calls
-
-
 def test_disjoint_corpus_never_constructs_sequence_matcher(monkeypatch) -> None:
     functions = [
         _make_fn(
@@ -169,7 +176,7 @@ def test_disjoint_corpus_never_constructs_sequence_matcher(monkeypatch) -> None:
         )
         for index in range(300)
     ]
-    calls = _counting_matcher(monkeypatch)
+    calls = counting_sequence_matcher(monkeypatch)
     entries, total = detect_duplicates(functions, threshold=0.8)
     assert total == 300
     assert entries == []
@@ -233,7 +240,7 @@ def test_incremental_change_on_disjoint_corpus_stays_bounded(monkeypatch) -> Non
         [f"solo0_line_{k} = work({k})" for k in range(19)] + ["solo0_changed = work(99)"],
     )
 
-    calls = _counting_matcher(monkeypatch)
+    calls = counting_sequence_matcher(monkeypatch)
     incremental_entries, _ = detect_duplicates(
         functions, threshold=0.8, cache=cache
     )

@@ -4,15 +4,12 @@ from __future__ import annotations
 
 import importlib
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from amussis.tests._hermetic_state import child_sandbox_env
+from amussis.tests._process_probes import run_probe_script
 
 import amussis.engine.hook_registry as registry_mod
 from amussis.engine.detectors.test_coverage.mapping.imports import _parse_test_imports
@@ -43,7 +40,6 @@ def test_importing_a_detector_does_not_load_the_language_framework() -> None:
     framework and its language plugins. The seam exists to keep that crossing
     rare and budgeted, not to make every detector import pay it.
     """
-    root = Path(__file__).resolve().parents[3]
     code = (
         "import json, sys\n"
         "import amussis.engine.detectors.test_coverage._lang_loader\n"
@@ -59,13 +55,7 @@ def test_importing_a_detector_does_not_load_the_language_framework() -> None:
         "}))\n"
     )
 
-    completed = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=root,
-        env={**os.environ, **child_sandbox_env()},
-        capture_output=True,
-        text=True,
-    )
+    completed = run_probe_script(code, check=False)
 
     assert completed.returncode == 0, completed.stderr
     probe = json.loads(completed.stdout)
@@ -119,7 +109,6 @@ def test_framework_clear_before_first_resolve_resets_stale_bootstrap_state() -> 
     bootstraps, and a later clear re-arms it. Without the epoch check the stale
     marker survives the pre-resolve clear and the hook is reported absent.
     """
-    root = Path(__file__).resolve().parents[3]
     code = (
         "import importlib, json\n"
         "import amussis.engine.hook_registry as hook_registry\n"
@@ -141,13 +130,7 @@ def test_framework_clear_before_first_resolve_resets_stale_bootstrap_state() -> 
         "    'calls': calls['n'],\n"
         "}))\n"
     )
-    completed = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=root,
-        env={**os.environ, **child_sandbox_env()},
-        capture_output=True,
-        text=True,
-    )
+    completed = run_probe_script(code, check=False)
 
     assert completed.returncode == 0, completed.stderr
     assert json.loads(completed.stdout) == {"statuses": ["ok", "ok"], "calls": 2}

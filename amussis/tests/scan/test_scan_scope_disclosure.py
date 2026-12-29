@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from amussis.app.commands.scan import workflow_reporting
 from amussis.app.commands.scan.workflow import ScanRuntime, merge_scan_results
 from amussis.app.commands.scan.workflow_reporting import (
     print_scope_narrowing_disclosure,
@@ -20,6 +19,7 @@ from amussis.app.commands.scan.workflow_reporting import (
 )
 from amussis.base.config import ConfigView
 from amussis.state import empty_state
+from amussis.tests._scan_merge_stubs import stub_merge_scan_workflow
 
 
 def test_narrowing_from_root_discloses_prev_new_and_carried_count() -> None:
@@ -96,41 +96,7 @@ def _runtime_with_carried() -> ScanRuntime:
 
 def test_merge_result_carries_narrowing_disclosure(monkeypatch) -> None:
     runtime = _runtime_with_carried()
-
-    def fake_merge_scan(state, issues, options=None):
-        return {
-            "new": 0,
-            "auto_resolved": 0,
-            "reopened": 0,
-            "total_current": 0,
-            "suspect_detectors": [],
-            "chronic_reopeners": [],
-            "skipped_other_lang": 0,
-            "resolved_out_of_scope": 0,
-            "ignored": 0,
-            "ignore_patterns": 0,
-            "raw_issues": 0,
-            "suppressed_pct": 0.0,
-        }
-
-    monkeypatch.setattr(workflow_reporting, "merge_scan", fake_merge_scan)
-    monkeypatch.setattr(
-        workflow_reporting,
-        "mutate_state",
-        lambda fn, path=None, **kwargs: fn(runtime.state),
-    )
-    monkeypatch.setattr(workflow_reporting, "save_state", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        workflow_reporting, "_reconcile_plan_post_scan", lambda rt: None
-    )
-    monkeypatch.setattr(workflow_reporting, "get_exclusions", lambda: ())
-    monkeypatch.setattr(
-        workflow_reporting, "get_project_root", lambda: Path("/tmp/project")
-    )
-    monkeypatch.setattr(workflow_reporting, "rel", lambda p: "src/sub")
-    monkeypatch.setattr(
-        workflow_reporting, "load_scan_false_positive_skip_ids", lambda path: frozenset()
-    )
+    stub_merge_scan_workflow(monkeypatch, runtime, rel="src/sub")
 
     result = merge_scan_results(runtime, [], {"smells": 4}, None)
 

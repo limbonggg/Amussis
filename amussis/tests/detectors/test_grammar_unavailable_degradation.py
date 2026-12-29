@@ -33,6 +33,7 @@ from amussis.languages._framework.treesitter import (
     make_cohesion_phase,
     make_unused_imports_phase,
 )
+from amussis.tests._treesitter_coverage_helpers import assert_reduced_coverage_record
 
 pytestmark = pytest.mark.usefixtures("set_project_root")
 
@@ -249,11 +250,9 @@ def test_unused_imports_phase_reports_missing_grammar(
 
     assert issues == []
     assert potentials == {}
-    record = lang.detector_coverage["unused"]
-    assert record["status"] == "reduced"
-    assert record["confidence"] == 0.0
-    assert record["reason"] == "grammar_unavailable"
-    assert "javascript" in record["summary"]
+    assert_reduced_coverage_record(
+        lang, "unused", reason="grammar_unavailable", language="javascript"
+    )
     assert _coverage_records(lang, "unused")
 
 @_REQUIRES_PACK

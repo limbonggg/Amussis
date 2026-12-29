@@ -2,25 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
-
 import amussis.engine.detectors.dupes as dupes_mod
 from amussis.engine.detectors.base import FunctionInfo
 from amussis.engine.detectors.dupes import detect_duplicates
-
-
-def _make_fn(name: str, file: str, lines: list[str]) -> FunctionInfo:
-    normalized = "\n".join(line.strip() for line in lines)
-    return FunctionInfo(
-        name=name,
-        file=file,
-        line=1,
-        end_line=len(lines) + 1,
-        loc=len(lines),
-        body="\n".join(lines),
-        normalized=normalized,
-        body_hash=hashlib.sha256(normalized.encode()).hexdigest(),
-    )
+from amussis.tests._dupes_test_support import make_function_info
 
 
 def _body(prefix: str, *, mutate: tuple[int, str] | None = None) -> list[str]:
@@ -33,23 +18,23 @@ def _body(prefix: str, *, mutate: tuple[int, str] | None = None) -> list[str]:
 
 def _fixtures() -> list[FunctionInfo]:
     functions = [
-        _make_fn("alpha_a", "a.py", _body("alpha")),
-        _make_fn(
+        make_function_info("alpha_a", "a.py", _body("alpha")),
+        make_function_info(
             "alpha_b",
             "b.py",
             _body("alpha", mutate=(19, "alpha_line_19_other")),
         ),
-        _make_fn("beta_a", "e.py", _body("beta")),
-        _make_fn(
+        make_function_info("beta_a", "e.py", _body("beta")),
+        make_function_info(
             "beta_b",
             "f.py",
             _body("beta", mutate=(19, "beta_line_19_other")),
         ),
-        _make_fn("exact_a", "c.py", _body("exact")),
-        _make_fn("exact_b", "d.py", _body("exact")),
+        make_function_info("exact_a", "c.py", _body("exact")),
+        make_function_info("exact_b", "d.py", _body("exact")),
     ]
     functions.extend(
-        _make_fn(f"filler_{index}", f"f{index}.py", _body(f"filler_{index}"))
+        make_function_info(f"filler_{index}", f"f{index}.py", _body(f"filler_{index}"))
         for index in range(36)
     )
     return functions
@@ -61,7 +46,7 @@ def test_incremental_entries_match_full_scan_after_one_body_change() -> None:
     seeded_entries, _ = detect_duplicates(functions, threshold=0.8, cache=cache)
     assert seeded_entries
 
-    functions[0] = _make_fn(
+    functions[0] = make_function_info(
         "alpha_a",
         "a.py",
         _body("alpha", mutate=(18, "alpha_line_18_other")),
@@ -84,7 +69,7 @@ def test_incremental_near_pass_keys_only_active_pairs(monkeypatch) -> None:
     functions = _fixtures()
     cache: dict[str, object] = {}
     detect_duplicates(functions, threshold=0.8, cache=cache)
-    functions[0] = _make_fn(
+    functions[0] = make_function_info(
         "alpha_a",
         "a.py",
         _body("alpha", mutate=(18, "alpha_line_18_other")),

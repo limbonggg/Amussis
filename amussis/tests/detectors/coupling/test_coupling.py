@@ -11,31 +11,14 @@ from amussis.engine.detectors.coupling import (
     detect_boundary_candidates,
     detect_coupling_violations,
 )
+from amussis.tests.detectors.coupling._coupling_test_helpers import (
+    graph_entry as _graph_entry,
+    write_file as _write_file,
+)
 
 
 SHARED_PREFIX = "/project/src/shared/"
 TOOLS_PREFIX = "/project/src/tools/"
-
-
-def _graph_entry(
-    *,
-    imports: set[str] | None = None,
-    importer_count: int = 0,
-    importers: list[str] | None = None,
-) -> dict:
-    """Build a minimal graph node dict."""
-    return {
-        "imports": imports or set(),
-        "importer_count": importer_count,
-        "importers": importers or [],
-    }
-
-
-def _write_file(path: Path, lines: int = 20) -> Path:
-    """Write a dummy file with the given number of lines."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(f"line {i}" for i in range(lines)))
-    return path
 
 
 class TestDetectCouplingViolations:

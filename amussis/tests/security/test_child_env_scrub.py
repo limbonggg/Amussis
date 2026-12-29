@@ -216,6 +216,77 @@ def _binds_spawn_expr(value: ast.AST, module_aliases: set[str]) -> bool:
     return _is_spawn_func_expr(value, module_aliases)
 
 
+def _record_import_aliases(node: ast.AST, module_aliases: set[str]) -> None:
+    if not isinstance(node, ast.Import):
+        return
+    for alias in node.names:
+        if alias.name == "subprocess":
+            module_aliases.add(alias.asname or alias.name)
+
+
+def _record_importfrom_aliases(node: ast.AST, func_aliases: set[str]) -> None:
+    if not isinstance(node, ast.ImportFrom) or node.module != "subprocess":
+        return
+    for alias in node.names:
+        if alias.name in _SPAWN_FUNCS:
+            func_aliases.add(alias.asname or alias.name)
+
+
+def _add_target_aliases(targets: list[ast.expr], func_aliases: set[str]) -> None:
+    for target in targets:
+        if isinstance(target, ast.Name):
+            func_aliases.add(target.id)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            func_aliases.update(
+                elt.id
+                for elt in target.elts
+                if isinstance(elt, ast.Name)
+            )
+
+
+def _record_assign_aliases(
+    node: ast.Assign,
+    module_aliases: set[str],
+    func_aliases: set[str],
+) -> None:
+    if _is_module_alias(node.value, module_aliases):
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                module_aliases.add(target.id)
+        return
+    # x = subprocess.run / runner = injected or subprocess.run
+    if _binds_spawn_expr(node.value, module_aliases):
+        _add_target_aliases(node.targets, func_aliases)
+
+
+def _record_annassign_aliases(
+    node: ast.AnnAssign,
+    module_aliases: set[str],
+    func_aliases: set[str],
+) -> None:
+    if node.value is None or not isinstance(node.target, ast.Name):
+        return
+    if _is_module_alias(node.value, module_aliases):
+        module_aliases.add(node.target.id)
+        return
+    if _binds_spawn_expr(node.value, module_aliases):
+        func_aliases.add(node.target.id)
+
+
+def _collect_subprocess_alias_pass(
+    tree: ast.AST,
+    module_aliases: set[str],
+    func_aliases: set[str],
+) -> None:
+    for node in ast.walk(tree):
+        _record_import_aliases(node, module_aliases)
+        _record_importfrom_aliases(node, func_aliases)
+        if isinstance(node, ast.Assign):
+            _record_assign_aliases(node, module_aliases, func_aliases)
+        elif isinstance(node, ast.AnnAssign):
+            _record_annassign_aliases(node, module_aliases, func_aliases)
+
+
 def _subprocess_aliases(tree: ast.AST) -> tuple[set[str], set[str]]:
     """Return (module aliases, spawn-function aliases) for one module.
 
@@ -230,45 +301,7 @@ def _subprocess_aliases(tree: ast.AST) -> tuple[set[str], set[str]]:
     func_aliases: set[str] = set()
     # Two passes: module aliases must be known before alias-of-alias binds.
     for _ in range(2):
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name == "subprocess":
-                        module_aliases.add(alias.asname or alias.name)
-            elif isinstance(node, ast.ImportFrom):
-                if node.module == "subprocess":
-                    for alias in node.names:
-                        if alias.name in _SPAWN_FUNCS:
-                            func_aliases.add(alias.asname or alias.name)
-            elif isinstance(node, ast.Assign):
-                value = node.value
-                if _is_module_alias(value, module_aliases):
-                    for target in node.targets:
-                        if isinstance(target, ast.Name):
-                            module_aliases.add(target.id)
-                    continue
-                # x = subprocess.run / runner = injected or subprocess.run
-                if _binds_spawn_expr(value, module_aliases):
-                    for target in node.targets:
-                        if isinstance(target, ast.Name):
-                            func_aliases.add(target.id)
-                        elif isinstance(target, (ast.Tuple, ast.List)):
-                            func_aliases.update(
-                                elt.id
-                                for elt in target.elts
-                                if isinstance(elt, ast.Name)
-                            )
-            elif isinstance(node, ast.AnnAssign) and node.value is not None:
-                value = node.value
-                if _is_module_alias(value, module_aliases) and isinstance(
-                    node.target, ast.Name
-                ):
-                    module_aliases.add(node.target.id)
-                    continue
-                if _binds_spawn_expr(value, module_aliases) and isinstance(
-                    node.target, ast.Name
-                ):
-                    func_aliases.add(node.target.id)
+        _collect_subprocess_alias_pass(tree, module_aliases, func_aliases)
     return module_aliases, func_aliases
 
 
@@ -288,6 +321,217 @@ def _is_build_child_env_call(expr: ast.AST | None) -> bool:
     if isinstance(func, ast.Attribute):
         return func.attr == "build_child_env"
     return False
+
+
+def _build_child_env_guard(
+    expr: ast.Call,
+    frame: "_Frame | None",
+    *,
+    loops: _LoopSpans,
+    depth: int,
+) -> bool:
+    base_kw = next((k for k in expr.keywords if k.arg == "base"), None)
+    if base_kw is None:
+        return True
+    return _is_env_guard_expr(
+        base_kw.value, frame, loops=loops, _depth=depth + 1
+    )
+
+
+def _pos_in_loops(pos: tuple[int, int], loops: _LoopSpans) -> bool:
+    return any(start <= pos <= end for start, end in loops)
+
+
+def _alias_kwargs_values(
+    frame: "_Frame",
+    table_name: str,
+    name: str,
+    lookup_pos: tuple[int, int],
+    definite_pos: tuple[int, int],
+    horizon: tuple[int, int],
+) -> list[ast.AST]:
+    return [
+        value
+        for pos, value in frame.alias_kwargs_entries(
+            table_name, name, lookup_pos
+        )
+        if definite_pos < pos < horizon
+    ]
+
+
+def _loop_alias_kwargs_values(
+    frame: "_Frame",
+    name: str,
+    lookup_pos: tuple[int, int],
+    horizon: tuple[int, int],
+    loops: _LoopSpans,
+) -> list[ast.AST]:
+    return [
+        value
+        for pos, value in frame.alias_kwargs_entries(
+            "conditional_kwargs_env", name, lookup_pos
+        )
+        if pos > horizon and _pos_in_loops(pos, loops)
+    ]
+
+
+def _conditional_bindings_scrubbed(
+    frame: "_Frame",
+    name: str,
+    lookup_pos: tuple[int, int],
+    definite_pos: tuple[int, int],
+    *,
+    loops: _LoopSpans,
+    depth: int,
+    horizon: tuple[int, int],
+) -> bool:
+    return all(
+        _is_env_guard_expr(
+            value,
+            frame,
+            loops=loops,
+            _depth=depth + 1,
+            _horizon=horizon,
+        )
+        for _, value in frame.conditional_bindings_after(
+            name, lookup_pos, definite_pos
+        )
+    )
+
+
+def _loop_conditional_bindings_scrubbed(
+    frame: "_Frame",
+    name: str,
+    lookup_pos: tuple[int, int],
+    *,
+    loops: _LoopSpans,
+    depth: int,
+    horizon: tuple[int, int],
+) -> bool:
+    return all(
+        _is_env_guard_expr(
+            value,
+            frame,
+            loops=loops,
+            _depth=depth + 1,
+            _horizon=horizon,
+        )
+        for _, value in frame.conditional_in_loops_after(
+            "conditional_bindings", name, lookup_pos, loops
+        )
+    )
+
+
+def _all_alias_env_writes_scrubbed(
+    frame: "_Frame",
+    name: str,
+    lookup_pos: tuple[int, int],
+    definite_pos: tuple[int, int],
+    horizon: tuple[int, int],
+    *,
+    loops: _LoopSpans,
+    depth: int,
+) -> bool:
+    write_groups = (
+        _alias_kwargs_values(
+            frame, "kwargs_env", name, lookup_pos, definite_pos, horizon
+        ),
+        _alias_kwargs_values(
+            frame,
+            "conditional_kwargs_env",
+            name,
+            lookup_pos,
+            definite_pos,
+            horizon,
+        ),
+        _loop_alias_kwargs_values(frame, name, lookup_pos, horizon, loops),
+    )
+    for values in write_groups:
+        if not all(
+            _is_env_guard_expr(
+                value,
+                frame,
+                loops=loops,
+                _depth=depth + 1,
+                _horizon=horizon,
+            )
+            for value in values
+        ):
+            return False
+    return True
+
+
+def _name_env_guard(
+    expr: ast.Name,
+    frame: "_Frame",
+    *,
+    loops: _LoopSpans,
+    depth: int,
+    horizon: tuple[int, int] | None,
+) -> bool:
+    # ``lookup_pos`` is where this name node was evaluated (the
+    # spawn for a direct name, an alias assignment for a hop):
+    # it decides which object the name denotes. ``horizon`` is
+    # the spawn position threaded through alias/dict captures:
+    # mutations of that same object up to the spawn count, while
+    # a rebinding of the source name after the capture does not
+    # change the captured object.
+    lookup_pos = (expr.lineno, expr.col_offset)
+    effective_horizon = horizon if horizon is not None else lookup_pos
+    info = frame.latest_binding(expr.id, lookup_pos)
+    if info is None:
+        return False
+    definite_pos, bound = info
+    if not _is_env_guard_expr(
+        bound,
+        frame,
+        loops=loops,
+        _depth=depth + 1,
+        _horizon=effective_horizon,
+    ):
+        return False
+    # A conditional rebinding only runs on some paths: every such
+    # write after the definite binding must itself be scrubbed, or
+    # the fall-through/branch left in place may be unscrubbed.
+    if not _conditional_bindings_scrubbed(
+        frame,
+        expr.id,
+        lookup_pos,
+        definite_pos,
+        loops=loops,
+        depth=depth,
+        horizon=effective_horizon,
+    ):
+        return False
+    # Loop-carried: a conditional rebinding after the spawn inside
+    # an enclosing loop body runs before the next iteration's
+    # spawn, so it must be scrubbed too.
+    if not _loop_conditional_bindings_scrubbed(
+        frame,
+        expr.id,
+        lookup_pos,
+        loops=loops,
+        depth=depth,
+        horizon=effective_horizon,
+    ):
+        return False
+    # Mutations of the env dict itself (``<name>["env"] = ...`` /
+    # ``<name>.update(...)`` recorded as kwargs writes) accumulate
+    # into the very mapping passed as ``env=``: every definite or
+    # conditional such write after the binding must itself be a
+    # scrubbed env value, or it may have smuggled the anchor key
+    # into the dict (``child.update(evil)`` after
+    # ``child = build_child_env()``). Loop-carried conditional
+    # writes count like writes before the spawn.
+    return _all_alias_env_writes_scrubbed(
+        frame,
+        expr.id,
+        lookup_pos,
+        definite_pos,
+        effective_horizon,
+        loops=loops,
+        depth=depth,
+    )
 
 
 def _is_env_guard_expr(
@@ -317,100 +561,25 @@ def _is_env_guard_expr(
         return False
     if _is_build_child_env_call(expr):
         assert isinstance(expr, ast.Call)
-        base_kw = next((k for k in expr.keywords if k.arg == "base"), None)
-        if base_kw is None:
-            return True
-        return _is_env_guard_expr(
-            base_kw.value, frame, loops=loops, _depth=_depth + 1
-        )
+        return _build_child_env_guard(expr, frame, loops=loops, depth=_depth)
     if isinstance(expr, ast.IfExp):
         return _is_env_guard_expr(
-            expr.body, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
+            expr.body,
+            frame,
+            loops=loops,
+            _depth=_depth + 1,
+            _horizon=_horizon,
         ) and _is_env_guard_expr(
-            expr.orelse, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
+            expr.orelse,
+            frame,
+            loops=loops,
+            _depth=_depth + 1,
+            _horizon=_horizon,
         )
     if isinstance(expr, ast.Name) and frame is not None:
-        # ``lookup_pos`` is where this name node was evaluated (the
-        # spawn for a direct name, an alias assignment for a hop):
-        # it decides which object the name denotes. ``horizon`` is
-        # the spawn position threaded through alias/dict captures:
-        # mutations of that same object up to the spawn count, while
-        # a rebinding of the source name after the capture does not
-        # change the captured object.
-        lookup_pos = (expr.lineno, expr.col_offset)
-        horizon = _horizon if _horizon is not None else lookup_pos
-        info = frame.latest_binding(expr.id, lookup_pos)
-        if info is None:
-            return False
-        definite_pos, bound = info
-        if not _is_env_guard_expr(
-            bound, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
-        ):
-            return False
-        # A conditional rebinding only runs on some paths: every such
-        # write after the definite binding must itself be scrubbed, or
-        # the fall-through/branch left in place may be unscrubbed.
-        if not all(
-            _is_env_guard_expr(
-                value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
-            )
-            for _, value in frame.conditional_bindings_after(
-                expr.id, lookup_pos, definite_pos
-            )
-        ):
-            return False
-        # Loop-carried: a conditional rebinding after the spawn inside
-        # an enclosing loop body runs before the next iteration's
-        # spawn, so it must be scrubbed too.
-        if not all(
-            _is_env_guard_expr(
-                value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
-            )
-            for _, value in frame.conditional_in_loops_after(
-                "conditional_bindings", expr.id, lookup_pos, loops
-            )
-        ):
-            return False
-        # Mutations of the env dict itself (``<name>["env"] = ...`` /
-        # ``<name>.update(...)`` recorded as kwargs writes) accumulate
-        # into the very mapping passed as ``env=``: every definite or
-        # conditional such write after the binding must itself be a
-        # scrubbed env value, or it may have smuggled the anchor key
-        # into the dict (``child.update(evil)`` after
-        # ``child = build_child_env()``). Loop-carried conditional
-        # writes count like writes before the spawn.
-        for writes in (
-            [
-                (p, v)
-                for p, v in frame.alias_kwargs_entries(
-                    "kwargs_env", expr.id, lookup_pos
-                )
-                if definite_pos < p < horizon
-            ],
-            [
-                (p, v)
-                for p, v in frame.alias_kwargs_entries(
-                    "conditional_kwargs_env", expr.id, lookup_pos
-                )
-                if definite_pos < p < horizon
-            ],
-            [
-                (p, v)
-                for p, v in frame.alias_kwargs_entries(
-                    "conditional_kwargs_env", expr.id, lookup_pos
-                )
-                if p > horizon
-                and any(start <= p <= end for start, end in loops)
-            ],
-        ):
-            if not all(
-                _is_env_guard_expr(
-                    value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
-                )
-                for _, value in writes
-            ):
-                return False
-        return True
+        return _name_env_guard(
+            expr, frame, loops=loops, depth=_depth, horizon=_horizon
+        )
     return False
 
 
@@ -583,6 +752,268 @@ def _dict_literal_has_scrubbed_env(
     )
 
 
+def _star_kwargs_candidate(
+    frame: "_Frame",
+    name: str,
+    lookup_pos: tuple[int, int],
+    horizon: tuple[int, int],
+    *,
+    loops: _LoopSpans,
+    depth: int,
+) -> tuple[tuple[int, int], bool] | None:
+    pooled_kwargs = frame.alias_kwargs_entries("kwargs_env", name, lookup_pos)
+    before_writes = [(p, v) for p, v in pooled_kwargs if p < horizon]
+    if before_writes:
+        write_pos, write_value = max(before_writes)
+        scrubbed = _is_env_guard_expr(
+            write_value,
+            frame,
+            loops=loops,
+            _depth=depth + 1,
+            _horizon=horizon,
+        )
+        return write_pos, scrubbed
+    if pooled_kwargs:
+        # Writes existing only after *horizon* carry no information
+        # about the value at *horizon*: rank them below every real
+        # candidate (a scrubbed dict binding still decides), while
+        # leaving the spawn unproven when they stand alone.
+        return ((-1, -1), False)
+    return None
+
+
+def _star_bound_candidate(
+    expr: ast.Name,
+    frame: "_Frame",
+    lookup_pos: tuple[int, int],
+    horizon: tuple[int, int],
+    *,
+    loops: _LoopSpans,
+    depth: int,
+) -> tuple[tuple[int, int], bool] | None:
+    bound_info = frame.latest_binding(expr.id, lookup_pos)
+    if bound_info is None:
+        return None
+    bound_pos, bound = bound_info
+    if isinstance(bound, ast.Name) and bound.id == expr.id:
+        return None
+    return (
+        bound_pos,
+        _star_has_scrubbed_env(
+            bound,
+            frame,
+            loops=loops,
+            _depth=depth + 1,
+            _horizon=horizon,
+        ),
+    )
+
+
+def _star_name_candidates(
+    expr: ast.Name,
+    frame: "_Frame",
+    lookup_pos: tuple[int, int],
+    horizon: tuple[int, int],
+    *,
+    loops: _LoopSpans,
+    depth: int,
+) -> list[tuple[tuple[int, int], bool]]:
+    candidates: list[tuple[tuple[int, int], bool]] = []
+    kwargs_candidate = _star_kwargs_candidate(
+        frame, expr.id, lookup_pos, horizon, loops=loops, depth=depth
+    )
+    if kwargs_candidate is not None:
+        candidates.append(kwargs_candidate)
+    bound_candidate = _star_bound_candidate(
+        expr, frame, lookup_pos, horizon, loops=loops, depth=depth
+    )
+    if bound_candidate is not None:
+        candidates.append(bound_candidate)
+    return candidates
+
+
+def _star_before_conditional_writes_scrubbed(
+    frame: "_Frame",
+    name: str,
+    lookup_pos: tuple[int, int],
+    definite_pos: tuple[int, int],
+    horizon: tuple[int, int],
+    *,
+    loops: _LoopSpans,
+    depth: int,
+) -> bool:
+    for write_pos, value in frame.alias_kwargs_entries(
+        "conditional_kwargs_env", name, lookup_pos
+    ):
+        if definite_pos < write_pos < horizon and not _is_env_guard_expr(
+            value,
+            frame,
+            loops=loops,
+            _depth=depth + 1,
+            _horizon=horizon,
+        ):
+            return False
+    return True
+
+
+def _star_bindings_after_scrubbed(
+    frame: "_Frame",
+    name: str,
+    lookup_pos: tuple[int, int],
+    definite_pos: tuple[int, int],
+    horizon: tuple[int, int],
+    *,
+    loops: _LoopSpans,
+    depth: int,
+) -> bool:
+    for _, value in frame.conditional_bindings_after(
+        name, lookup_pos, definite_pos
+    ):
+        if not _star_has_scrubbed_env(
+            value,
+            frame,
+            loops=loops,
+            _depth=depth + 1,
+            _horizon=horizon,
+        ):
+            return False
+    return True
+
+
+def _star_loop_kwargs_writes_scrubbed(
+    frame: "_Frame",
+    name: str,
+    lookup_pos: tuple[int, int],
+    horizon: tuple[int, int],
+    *,
+    loops: _LoopSpans,
+    depth: int,
+) -> bool:
+    for write_pos, value in frame.alias_kwargs_entries(
+        "conditional_kwargs_env", name, lookup_pos
+    ):
+        if (
+            write_pos > horizon
+            and _pos_in_loops(write_pos, loops)
+            and not _is_env_guard_expr(
+                value,
+                frame,
+                loops=loops,
+                _depth=depth + 1,
+                _horizon=horizon,
+            )
+        ):
+            return False
+    return True
+
+
+def _star_loop_bindings_scrubbed(
+    frame: "_Frame",
+    name: str,
+    lookup_pos: tuple[int, int],
+    loops: _LoopSpans,
+    *,
+    depth: int,
+    horizon: tuple[int, int],
+) -> bool:
+    for _, value in frame.conditional_in_loops_after(
+        "conditional_bindings", name, lookup_pos, loops
+    ):
+        if not _star_has_scrubbed_env(
+            value,
+            frame,
+            loops=loops,
+            _depth=depth + 1,
+            _horizon=horizon,
+        ):
+            return False
+    return True
+
+
+def _star_name_env(
+    expr: ast.Name,
+    frame: "_Frame",
+    *,
+    loops: _LoopSpans,
+    depth: int,
+    horizon: tuple[int, int] | None,
+) -> bool:
+    # Final effective value wins: whichever of the dict binding and
+    # the latest ``<name>["env"]`` subscript write comes last before
+    # the spawn decides -- an earlier scrubbed write overwritten by
+    # an unscrubbed one (or a rebinding to an unscrubbed dict) fails.
+    # Binding lookup uses this name node's own position (where it
+    # was evaluated -- an alias assignment for a hop), while
+    # subscript/kwargs writes are judged up to ``horizon`` (the
+    # spawn position threaded through alias captures): mutating
+    # the shared dict through the original name after
+    # ``alias = options`` therefore taints ``**alias``, but
+    # rebinding the original name does not.
+    lookup_pos = (expr.lineno, expr.col_offset)
+    effective_horizon = horizon if horizon is not None else lookup_pos
+    candidates = _star_name_candidates(
+        expr,
+        frame,
+        lookup_pos,
+        effective_horizon,
+        loops=loops,
+        depth=depth,
+    )
+    if not candidates:
+        return False
+    definite_pos, definite_scrubbed = max(
+        candidates, key=lambda candidate: candidate[0]
+    )
+    # Conditional writes after the definite write run only on some
+    # paths: the spawn is scrubbed only if the definite value is
+    # scrubbed AND every conditional write after it is scrubbed
+    # (a conditional scrubbed write cannot rescue an unscrubbed
+    # definite value on the fall-through path).
+    if not _star_before_conditional_writes_scrubbed(
+        frame,
+        expr.id,
+        lookup_pos,
+        definite_pos,
+        effective_horizon,
+        loops=loops,
+        depth=depth,
+    ):
+        return False
+    if not _star_bindings_after_scrubbed(
+        frame,
+        expr.id,
+        lookup_pos,
+        definite_pos,
+        effective_horizon,
+        loops=loops,
+        depth=depth,
+    ):
+        return False
+    # Loop-carried: conditional writes after the spawn inside an
+    # enclosing loop body (``<name>["env"] = ...`` or a rebinding)
+    # run before the next iteration's spawn, so every such write
+    # must itself be scrubbed -- a backwards-only look misses them.
+    if not _star_loop_kwargs_writes_scrubbed(
+        frame,
+        expr.id,
+        lookup_pos,
+        effective_horizon,
+        loops=loops,
+        depth=depth,
+    ):
+        return False
+    if not _star_loop_bindings_scrubbed(
+        frame,
+        expr.id,
+        lookup_pos,
+        loops,
+        depth=depth,
+        horizon=effective_horizon,
+    ):
+        return False
+    return definite_scrubbed
+
+
 def _star_has_scrubbed_env(
     expr: ast.AST | None,
     frame: "_Frame | None",
@@ -605,119 +1036,45 @@ def _star_has_scrubbed_env(
         return False
     if isinstance(expr, ast.Dict):
         return _dict_literal_has_scrubbed_env(
-            expr, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
+            expr,
+            frame,
+            loops=loops,
+            _depth=_depth + 1,
+            _horizon=_horizon,
         )
     if isinstance(expr, ast.Name):
         if frame is None:
             return False
-        # Final effective value wins: whichever of the dict binding and
-        # the latest ``<name>["env"]`` subscript write comes last before
-        # the spawn decides -- an earlier scrubbed write overwritten by
-        # an unscrubbed one (or a rebinding to an unscrubbed dict) fails.
-        # Binding lookup uses this name node's own position (where it
-        # was evaluated -- an alias assignment for a hop), while
-        # subscript/kwargs writes are judged up to ``horizon`` (the
-        # spawn position threaded through alias captures): mutating
-        # the shared dict through the original name after
-        # ``alias = options`` therefore taints ``**alias``, but
-        # rebinding the original name does not.
-        lookup_pos = (expr.lineno, expr.col_offset)
-        horizon = _horizon if _horizon is not None else lookup_pos
-        pos = horizon
-        candidates: list[tuple[tuple[int, int], bool]] = []
-        # Writes recorded under an alias of this dict (or this name
-        # aliasing another) mutate the same object: pool them by
-        # ultimate-name resolution at each write position.
-        pooled_kwargs = frame.alias_kwargs_entries(
-            "kwargs_env", expr.id, lookup_pos
+        return _star_name_env(
+            expr, frame, loops=loops, depth=_depth, horizon=_horizon
         )
-        before_writes = [(p, v) for p, v in pooled_kwargs if p < horizon]
-        if before_writes:
-            write_pos, write_value = max(before_writes)
-            scrubbed = _is_env_guard_expr(
-                write_value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
-            )
-            candidates.append((write_pos, scrubbed))
-        elif pooled_kwargs:
-            # Writes existing only after *pos* carry no information
-            # about the value at *pos*: rank them below every real
-            # candidate (a scrubbed dict binding still decides),
-            # while leaving the spawn unproven when they stand alone.
-            candidates.append(((-1, -1), False))
-        bound_info = frame.latest_binding(expr.id, lookup_pos)
-        if bound_info is not None:
-            bound_pos, bound = bound_info
-            if not (isinstance(bound, ast.Name) and bound.id == expr.id):
-                candidates.append(
-                    (
-                        bound_pos,
-                        _star_has_scrubbed_env(
-                            bound,
-                            frame,
-                            loops=loops,
-                            _depth=_depth + 1,
-                            _horizon=horizon,
-                        ),
-                    )
-                )
-        if not candidates:
-            return False
-        definite_pos, definite_scrubbed = max(
-            candidates, key=lambda candidate: candidate[0]
-        )
-        # Conditional writes after the definite write run only on some
-        # paths: the spawn is scrubbed only if the definite value is
-        # scrubbed AND every conditional write after it is scrubbed
-        # (a conditional scrubbed write cannot rescue an unscrubbed
-        # definite value on the fall-through path).
-        for write_pos, value in frame.alias_kwargs_entries(
-            "conditional_kwargs_env", expr.id, lookup_pos
-        ):
-            if definite_pos < write_pos < pos and not _is_env_guard_expr(
-                value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
-            ):
-                return False
-        for _, value in frame.conditional_bindings_after(
-            expr.id, lookup_pos, definite_pos
-        ):
-            if not _star_has_scrubbed_env(
-                value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
-            ):
-                return False
-        # Loop-carried: conditional writes after the spawn inside an
-        # enclosing loop body (``<name>["env"] = ...`` or a rebinding)
-        # run before the next iteration's spawn, so every such write
-        # must itself be scrubbed -- a backwards-only look misses them.
-        for write_pos, value in frame.alias_kwargs_entries(
-            "conditional_kwargs_env", expr.id, lookup_pos
-        ):
-            if (
-                write_pos > pos
-                and any(start <= write_pos <= end for start, end in loops)
-                and not _is_env_guard_expr(
-                    value,
-                    frame,
-                    loops=loops,
-                    _depth=_depth + 1,
-                    _horizon=horizon,
-                )
-            ):
-                return False
-        for _, value in frame.conditional_in_loops_after(
-            "conditional_bindings", expr.id, lookup_pos, loops
-        ):
-            if not _star_has_scrubbed_env(
-                value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
-            ):
-                return False
-        return definite_scrubbed
     if isinstance(expr, ast.IfExp):
         return _star_has_scrubbed_env(
-            expr.body, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
+            expr.body,
+            frame,
+            loops=loops,
+            _depth=_depth + 1,
+            _horizon=_horizon,
         ) and _star_has_scrubbed_env(
-            expr.orelse, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
+            expr.orelse,
+            frame,
+            loops=loops,
+            _depth=_depth + 1,
+            _horizon=_horizon,
         )
     return False
+
+
+def _latest_binding_entry(
+    table: dict[str, list[tuple[tuple[int, int], ast.AST]]],
+    name: str,
+    pos: tuple[int, int],
+) -> tuple[tuple[int, int], ast.AST] | None:
+    best: tuple[tuple[int, int], ast.AST] | None = None
+    for cand_pos, value in table.get(name, ()):
+        if cand_pos < pos and (best is None or cand_pos > best[0]):
+            best = (cand_pos, value)
+    return best
 
 
 class _Frame:
@@ -862,13 +1219,9 @@ class _Frame:
         walking enclosing frames like :meth:`resolve_name`."""
         frame: _Frame | None = self
         while frame is not None:
-            best: ast.AST | None = None
-            best_pos: tuple[int, int] | None = None
-            for cand_pos, value in frame.bindings.get(name, ()):
-                if cand_pos < pos and (best_pos is None or cand_pos > best_pos):
-                    best, best_pos = value, cand_pos
-            if best_pos is not None and best is not None:
-                return best_pos, best
+            entry = _latest_binding_entry(frame.bindings, name, pos)
+            if entry is not None:
+                return entry
             if name in frame.params:
                 return None  # parameter in any chain frame: shadows outer
             frame = frame.parent
@@ -947,6 +1300,23 @@ class _Frame:
                 push_value(value)
         return out
 
+    def _append_alias_entries(
+        self,
+        alias: str,
+        table_name: str,
+        roots: set[tuple[str, object]],
+        out: list[tuple[tuple[int, int], ast.AST]],
+    ) -> None:
+        frame: _Frame | None = self
+        while frame is not None:
+            table: dict[str, list[tuple[tuple[int, int], ast.AST]]] = getattr(
+                frame, table_name
+            )
+            for cand_pos, value in table.get(alias, ()):
+                if self._possible_identities(alias, cand_pos) & roots:
+                    out.append((cand_pos, value))
+            frame = frame.parent
+
     def alias_kwargs_entries(
         self, table_name: str, name: str, lookup_pos: tuple[int, int]
     ) -> list[tuple[tuple[int, int], ast.AST]]:
@@ -959,15 +1329,7 @@ class _Frame:
         roots = self._possible_identities(name, lookup_pos)
         out: list[tuple[tuple[int, int], ast.AST]] = []
         for alias in self._all_names():
-            frame: _Frame | None = self
-            while frame is not None:
-                table: dict[str, list[tuple[tuple[int, int], ast.AST]]] = getattr(
-                    frame, table_name
-                )
-                for cand_pos, value in table.get(alias, ()):
-                    if self._possible_identities(alias, cand_pos) & roots:
-                        out.append((cand_pos, value))
-                frame = frame.parent
+            self._append_alias_entries(alias, table_name, roots, out)
         return out
 
 
@@ -1054,9 +1416,397 @@ def _record_binding_target(
         )
 
 
-_BRANCH_NODES = (ast.If, ast.Try, ast.For, ast.AsyncFor, ast.While, ast.Match)
-if hasattr(ast, "TryStar"):  # Python 3.11+
-    _BRANCH_NODES = (*_BRANCH_NODES, ast.TryStar)  # type: ignore[attr-defined]
+_BRANCH_NODES = (
+    ast.If,
+    ast.Try,
+    ast.TryStar,
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.Match,
+)
+
+
+def _record_name_binding(
+    frame: "_Frame",
+    conditional: bool,
+    name: str,
+    pos: tuple[int, int],
+    value: ast.AST,
+) -> None:
+    if conditional:
+        frame.record_conditional(name, pos, value)
+    else:
+        frame.record(name, pos, value)
+
+
+def _record_conditional_targets_at(
+    frame: "_Frame",
+    target: ast.AST,
+    pos: tuple[int, int],
+    iter_expr: ast.AST,
+) -> None:
+    for target_name in ast.walk(target):
+        if isinstance(target_name, ast.Name):
+            frame.record_conditional(target_name.id, pos, iter_expr)
+
+
+def _record_conditional_targets_own_pos(
+    frame: "_Frame",
+    target: ast.AST,
+    iter_expr: ast.AST,
+) -> None:
+    for target_name in ast.walk(target):
+        if isinstance(target_name, ast.Name):
+            frame.record_conditional(
+                target_name.id,
+                (target_name.lineno, target_name.col_offset),
+                iter_expr,
+            )
+
+
+def _collect_assign(
+    node: ast.Assign,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    for target in node.targets:
+        _record_binding_target(
+            frame, conditional, target, node.value, pos, node
+        )
+
+
+def _collect_ann_assign(
+    node: ast.AnnAssign,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    if node.value is None:
+        return
+    target = node.target
+    if isinstance(target, ast.Name):
+        _record_name_binding(
+            frame, conditional, target.id, pos, node.value
+        )
+        return
+    if isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
+        _record_subscript_write(
+            frame,
+            conditional,
+            target.value.id,
+            pos,
+            target.slice,
+            node.value,
+            node,
+        )
+
+
+def _collect_comprehension_targets(
+    node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp,
+    frame: "_Frame",
+    pos: tuple[int, int],
+) -> None:
+    # Comprehension targets bind before the element runs each
+    # iteration, whatever their textual position: record them
+    # at the comprehension's opening position so a pop/key
+    # read in the element cannot resolve to a pre-loop literal.
+    for generator in node.generators:
+        _record_conditional_targets_at(
+            frame, generator.target, pos, generator.iter
+        )
+
+
+def _collect_with_items(
+    node: ast.With | ast.AsyncWith,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    for item in node.items:
+        if item.optional_vars is not None:
+            _record_binding_target(
+                frame,
+                conditional,
+                item.optional_vars,
+                item.context_expr,
+                pos,
+                node,
+            )
+
+
+def _collect_named_expr(
+    node: ast.NamedExpr,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    # ``(options := {...})`` binds exactly like an assignment;
+    # in a short-circuited/ternary operand *conditional* is
+    # already True, so the binding records conditional there.
+    if isinstance(node.target, ast.Name):
+        _record_name_binding(
+            frame, conditional, node.target.id, pos, node.value
+        )
+
+
+def _slice_is_provably_harmless(slice_node: ast.AST) -> bool:
+    return (
+        isinstance(slice_node, ast.Constant)
+        and isinstance(slice_node.value, str)
+        and slice_node.value != "env"
+    )
+
+
+def _record_delete_target(
+    frame: "_Frame",
+    conditional: bool,
+    target: ast.AST,
+    pos: tuple[int, int],
+    node: ast.Delete,
+) -> None:
+    if not isinstance(target, ast.Subscript):
+        return
+    if not isinstance(target.value, ast.Name):
+        return
+    if _slice_is_provably_harmless(target.slice):
+        return
+    # ``del kwargs["env"]`` (or a key that cannot be
+    # proven harmless): the spawn then inherits the
+    # parent env unscrubbed -- record unproven.
+    _record_env_write(frame, conditional, target.value.id, pos, node)
+
+
+def _collect_delete(
+    node: ast.Delete,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    for target in node.targets:
+        _record_delete_target(frame, conditional, target, pos, node)
+
+
+def _augassign_slice_touches_env(slice_node: ast.AST) -> bool:
+    if not (
+        isinstance(slice_node, ast.Constant)
+        and isinstance(slice_node.value, str)
+    ):
+        return True
+    return slice_node.value == "env" or _is_scrub_key_node(slice_node)
+
+
+def _record_name_augassign(
+    name: str,
+    value: ast.AST,
+    node: ast.AugAssign,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    if not isinstance(value, ast.Dict):
+        _record_env_write(frame, conditional, name, pos, node)
+        return
+    if _dict_has_scrub_key(value):
+        _record_env_write(frame, conditional, name, pos, node)
+        return
+    # ``kwargs |= {'env': build...(), **evil}``: the trailing
+    # unpack overrides the literal at runtime, so only the
+    # EFFECTIVE env determination may be recorded.
+    kind, env_value = _dict_effective_env(value)
+    if kind == "env":
+        assert env_value is not None
+        _record_env_write(frame, conditional, name, pos, env_value)
+    elif kind == "unknown":
+        _record_env_write(frame, conditional, name, pos, node)
+    # "none": provably never touches ``env`` -- record nothing.
+
+
+def _record_subscript_augassign(
+    name: str,
+    slice_node: ast.AST,
+    node: ast.AugAssign,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    if _augassign_slice_touches_env(slice_node):
+        _record_env_write(frame, conditional, name, pos, node)
+
+
+def _collect_augassign(
+    node: ast.AugAssign,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    if not isinstance(node.op, ast.BitOr):
+        return
+    target = node.target
+    if isinstance(target, ast.Name):
+        _record_name_augassign(
+            target.id, node.value, node, frame, conditional, pos
+        )
+        return
+    if isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
+        _record_subscript_augassign(
+            target.value.id, target.slice, node, frame, conditional, pos
+        )
+
+
+def _collect_setitem_call(
+    node: ast.Call,
+    name: str,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    if len(node.args) >= 2:
+        _record_subscript_write(
+            frame,
+            conditional,
+            name,
+            pos,
+            node.args[0],
+            node.args[1],
+            node,
+        )
+
+
+def _collect_delitem_call(
+    node: ast.Call,
+    name: str,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    if node.args and not _slice_is_provably_harmless(node.args[0]):
+        _record_env_write(frame, conditional, name, pos, node)
+
+
+def _collect_pop_call(
+    node: ast.Call,
+    name: str,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    if node.args:
+        # Defer: a rebinding of the key name later in a loop
+        # enclosing this call is invisible until the frame
+        # is fully collected (see ``_flush_pending_pops``).
+        frame.pending_pops.append((name, conditional, pos, node))
+
+
+def _collect_call_attr(
+    node: ast.Call,
+    attr: str,
+    name: str,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    if attr == "update":
+        _record_update_env_write(node, frame, conditional)
+    elif attr in {"clear", "popitem"}:
+        _record_env_write(frame, conditional, name, pos, node)
+    elif attr == "__setitem__":
+        _collect_setitem_call(node, name, frame, conditional, pos)
+    elif attr == "__delitem__":
+        _collect_delitem_call(node, name, frame, conditional, pos)
+    elif attr in {"pop", "setdefault"}:
+        _collect_pop_call(node, name, frame, conditional, pos)
+
+
+def _collect_call(
+    node: ast.AST,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    if not isinstance(node, ast.Call):
+        return
+    func = node.func
+    if not isinstance(func, ast.Attribute) or not isinstance(func.value, ast.Name):
+        return
+    _collect_call_attr(
+        node, func.attr, func.value.id, frame, conditional, pos
+    )
+
+
+def _collect_boolop(
+    node: ast.BoolOp, frame: "_Frame", conditional: bool
+) -> None:
+    # The first operand always evaluates; later operands are
+    # short-circuited behind it and run only conditionally.
+    for index, child in enumerate(node.values):
+        _collect_frame(child, frame, conditional if index == 0 else True)
+
+
+def _collect_ifexp(
+    node: ast.IfExp, frame: "_Frame", conditional: bool
+) -> None:
+    _collect_frame(node.test, frame, conditional)
+    _collect_frame(node.body, frame, True)
+    _collect_frame(node.orelse, frame, True)
+
+
+def _child_is_conditional(node: ast.AST, conditional: bool) -> bool:
+    # Comprehension elements and lambda bodies may run zero times
+    # (empty iterable, never-called lambda): writes inside them are
+    # conditional, never definite overwrites.
+    return (
+        conditional
+        or isinstance(node, _BRANCH_NODES)
+        or isinstance(
+            node,
+            (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.Lambda),
+        )
+    )
+
+
+def _collect_children(
+    node: ast.AST, frame: "_Frame", conditional: bool
+) -> None:
+    child_conditional = _child_is_conditional(node, conditional)
+    for child in ast.iter_child_nodes(node):
+        _collect_frame(child, frame, child_conditional)
+
+
+def _collect_statement_write(
+    node: ast.AST,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+) -> None:
+    if isinstance(node, ast.Assign):
+        _collect_assign(node, frame, conditional, pos)
+    elif isinstance(node, ast.AnnAssign):
+        _collect_ann_assign(node, frame, conditional, pos)
+    elif isinstance(node, (ast.With, ast.AsyncWith)):
+        _collect_with_items(node, frame, conditional, pos)
+    elif isinstance(node, ast.NamedExpr):
+        _collect_named_expr(node, frame, conditional, pos)
+    elif isinstance(node, ast.Delete):
+        _collect_delete(node, frame, conditional, pos)
+    elif isinstance(node, ast.AugAssign):
+        _collect_augassign(node, frame, conditional, pos)
+
+
+def _collect_target_binding(
+    node: ast.AST, frame: "_Frame", pos: tuple[int, int]
+) -> None:
+    if isinstance(
+        node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+    ):
+        _collect_comprehension_targets(node, frame, pos)
+    elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+        # A loop target rebinds on every iteration the loop runs
+        # (zero iterations leave the prior binding): a conditional
+        # binding, so a key/env name reused as a loop target can
+        # never be resolved to its pre-loop literal.
+        _record_conditional_targets_own_pos(frame, node.target, node.iter)
 
 
 def _collect_frame(node: ast.AST, frame: _Frame, conditional: bool = False) -> None:
@@ -1070,200 +1820,48 @@ def _collect_frame(node: ast.AST, frame: _Frame, conditional: bool = False) -> N
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         return  # nested scope: collected into its own frame on entry
     pos = (getattr(node, "lineno", 0), getattr(node, "col_offset", 0))
-    if isinstance(node, ast.Assign):
-        for target in node.targets:
-            _record_binding_target(
-                frame, conditional, target, node.value, pos, node
-            )
-    elif isinstance(node, ast.AnnAssign):
-        if (
-            isinstance(node.target, ast.Name)
-            and node.value is not None
-        ):
-            if conditional:
-                frame.record_conditional(node.target.id, pos, node.value)
-            else:
-                frame.record(node.target.id, pos, node.value)
-        elif (
-            isinstance(node.target, ast.Subscript)
-            and isinstance(node.target.value, ast.Name)
-            and node.value is not None
-        ):
-            _record_subscript_write(
-                frame,
-                conditional,
-                node.target.value.id,
-                pos,
-                node.target.slice,
-                node.value,
-                node,
-            )
-    elif isinstance(
-        node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    ):
-        # Comprehension targets bind before the element runs each
-        # iteration, whatever their textual position: record them
-        # at the comprehension's opening position so a pop/key
-        # read in the element cannot resolve to a pre-loop literal.
-        for generator in node.generators:
-            for target_name in ast.walk(generator.target):
-                if isinstance(target_name, ast.Name):
-                    frame.record_conditional(
-                        target_name.id, pos, generator.iter
-                    )
-    elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
-        # A loop target rebinds on every iteration the loop runs
-        # (zero iterations leave the prior binding): a conditional
-        # binding, so a key/env name reused as a loop target can
-        # never be resolved to its pre-loop literal.
-        for target_name in ast.walk(node.target):
-            if isinstance(target_name, ast.Name):
-                frame.record_conditional(
-                    target_name.id,
-                    (target_name.lineno, target_name.col_offset),
-                    node.iter,
-                )
-    elif isinstance(node, (ast.With, ast.AsyncWith)):
-        for item in node.items:
-            if item.optional_vars is not None:
-                _record_binding_target(
-                    frame,
-                    conditional,
-                    item.optional_vars,
-                    item.context_expr,
-                    pos,
-                    node,
-                )
-    elif isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
-        # ``(options := {...})`` binds exactly like an assignment;
-        # in a short-circuited/ternary operand *conditional* is
-        # already True, so the binding records conditional there.
-        if conditional:
-            frame.record_conditional(node.target.id, pos, node.value)
-        else:
-            frame.record(node.target.id, pos, node.value)
-    elif isinstance(node, ast.Delete):
-        for target in node.targets:
-            if isinstance(target, ast.Subscript) and isinstance(
-                target.value, ast.Name
-            ):
-                slice_node = target.slice
-                if not (
-                    isinstance(slice_node, ast.Constant)
-                    and isinstance(slice_node.value, str)
-                    and slice_node.value != "env"
-                ):
-                    # ``del kwargs["env"]`` (or a key that cannot be
-                    # proven harmless): the spawn then inherits the
-                    # parent env unscrubbed -- record unproven.
-                    _record_env_write(
-                        frame, conditional, target.value.id, pos, node
-                    )
-    elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr):
-        if isinstance(node.target, ast.Name):
-            if isinstance(node.value, ast.Dict):
-                if _dict_has_scrub_key(node.value):
-                    _record_env_write(frame, conditional, node.target.id, pos, node)
-                    kind = "recorded"
-                # ``kwargs |= {'env': build...(), **evil}``: the trailing
-                # unpack overrides the literal at runtime, so only the
-                # EFFECTIVE env determination may be recorded.
-                else:
-                    kind, env_value = _dict_effective_env(node.value)
-                if kind == "env":
-                    assert env_value is not None
-                    _record_env_write(frame, conditional, node.target.id, pos, env_value)
-                elif kind == "unknown":
-                    _record_env_write(frame, conditional, node.target.id, pos, node)
-                # "none": provably never touches ``env`` -- record nothing.
-            else:
-                _record_env_write(frame, conditional, node.target.id, pos, node)
-        elif isinstance(node.target, ast.Subscript) and isinstance(
-            node.target.value, ast.Name
-        ):
-            # Mirror ``_record_subscript_write``: a literal ``"env"``
-            # or scrubbed key, or any subscript that cannot be proven
-            # a harmless literal (``kwargs['en' + 'v'] |= ...``),
-            # records as an unproven env write.
-            slice_node = node.target.slice
-            if isinstance(slice_node, ast.Constant) and isinstance(
-                slice_node.value, str
-            ):
-                if slice_node.value == "env" or _is_scrub_key_node(slice_node):
-                    _record_env_write(
-                        frame, conditional, node.target.value.id, pos, node
-                    )
-            else:
-                _record_env_write(
-                    frame, conditional, node.target.value.id, pos, node
-                )
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Name)
-    ):
-        if node.func.attr == "update":
-            _record_update_env_write(node, frame, conditional)
-        elif node.func.attr == "clear":
-            _record_env_write(frame, conditional, node.func.value.id, pos, node)
-        elif node.func.attr == "popitem":
-            # Removes an arbitrary (last-inserted) entry: may strip the
-            # scrubbed ``env`` -- fail closed like ``del``.
-            _record_env_write(frame, conditional, node.func.value.id, pos, node)
-        elif node.func.attr == "__setitem__" and len(node.args) >= 2:
-            _record_subscript_write(
-                frame,
-                conditional,
-                node.func.value.id,
-                pos,
-                node.args[0],
-                node.args[1],
-                node,
-            )
-        elif node.func.attr == "__delitem__" and node.args:
-            slice_node = node.args[0]
-            if not (
-                isinstance(slice_node, ast.Constant)
-                and isinstance(slice_node.value, str)
-                and slice_node.value != "env"
-            ):
-                _record_env_write(frame, conditional, node.func.value.id, pos, node)
-        elif node.func.attr in {"pop", "setdefault"}:
-            if node.args:
-                # Defer: a rebinding of the key name later in a loop
-                # enclosing this call is invisible until the frame
-                # is fully collected (see ``_flush_pending_pops``).
-                frame.pending_pops.append(
-                    (node.func.value.id, conditional, pos, node)
-                )
+    _collect_statement_write(node, frame, conditional, pos)
+    _collect_target_binding(node, frame, pos)
+    _collect_call(node, frame, conditional, pos)
     # Short-circuit / ternary expressions: the body/orelse operands run
     # only conditionally (``c and kwargs.update(env=build...())`` must
     # not count as a definite overwrite), while an IfExp test always
     # evaluates when the IfExp itself does.
     if isinstance(node, ast.BoolOp):
-        # The first operand always evaluates; later operands are
-        # short-circuited behind it and run only conditionally.
-        for index, child in enumerate(node.values):
-            _collect_frame(child, frame, conditional if index == 0 else True)
+        _collect_boolop(node, frame, conditional)
         return
     if isinstance(node, ast.IfExp):
-        _collect_frame(node.test, frame, conditional)
-        _collect_frame(node.body, frame, True)
-        _collect_frame(node.orelse, frame, True)
+        _collect_ifexp(node, frame, conditional)
         return
-    # Comprehension elements and lambda bodies may run zero times
-    # (empty iterable, never-called lambda): writes inside them are
-    # conditional, never definite overwrites.
-    child_conditional = (
-        conditional
-        or isinstance(node, _BRANCH_NODES)
-        or isinstance(
-            node,
-            (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.Lambda),
-        )
-    )
-    for child in ast.iter_child_nodes(node):
-        _collect_frame(child, frame, child_conditional)
+    _collect_children(node, frame, conditional)
+
+
+def _literal_string_value(expr: ast.AST) -> str | None:
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return expr.value
+    return None
+
+
+def _literal_pop_name_key(
+    expr: ast.Name,
+    frame: "_Frame",
+    pos: tuple[int, int],
+    loops: _LoopSpans,
+) -> str | None:
+    info = frame.latest_binding(expr.id, pos)
+    if info is None:
+        return None
+    bound_pos, bound = info
+    literal = _literal_string_value(bound)
+    if literal is None:
+        return None
+    if frame.conditional_bindings_after(expr.id, pos, bound_pos):
+        return None
+    if loops and frame.conditional_in_loops_after(
+        "conditional_bindings", expr.id, pos, loops
+    ):
+        return None
+    return literal
 
 
 def _literal_pop_key(
@@ -1282,36 +1880,15 @@ def _literal_pop_key(
     same loop body) pops the new key on the next iteration, so it
     disqualifies the literal too.
     """
-    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
-        return expr.value
+    if isinstance(expr, ast.Constant):
+        return _literal_string_value(expr)
     if isinstance(expr, ast.Name):
-        info = frame.latest_binding(expr.id, pos)
-        if info is not None:
-            bound_pos, bound = info
-            if isinstance(bound, ast.Constant) and isinstance(bound.value, str):
-                if frame.conditional_bindings_after(expr.id, pos, bound_pos):
-                    return None
-                if loops and frame.conditional_in_loops_after(
-                    "conditional_bindings", expr.id, pos, loops
-                ):
-                    return None
-                return bound.value
+        return _literal_pop_name_key(expr, frame, pos, loops)
     return None
 
 
-def _flush_pending_pops(frame: "_Frame", root: ast.AST) -> None:
-    """Resolve deferred ``pop``/``setdefault`` keys for a whole frame.
-
-    Runs after :func:`_collect_frame` has seen every statement of
-    the frame: only then is a conditional rebinding of the key name
-    inside a loop enclosing the pop (which happens after the pop in
-    source order, and pops the new key on the next iteration)
-    visible, so the pop fails closed instead of trusting the
-    binding that was latest when the pop was first visited.
-    """
-    if not frame.pending_pops:
-        return
-    spans = tuple(
+def _loop_spans(root: ast.AST) -> _LoopSpans:
+    return tuple(
         _node_span(node)
         for node in ast.walk(root)
         if isinstance(
@@ -1327,25 +1904,152 @@ def _flush_pending_pops(frame: "_Frame", root: ast.AST) -> None:
             ),
         )
     )
+
+
+def _enclosing_loop_spans(
+    spans: _LoopSpans, pos: tuple[int, int]
+) -> _LoopSpans:
+    return tuple(
+        span for span in spans if span[0] <= pos <= span[1]
+    )
+
+
+def _pending_pop_key(
+    node: ast.Call,
+    frame: "_Frame",
+    pos: tuple[int, int],
+    enclosing: _LoopSpans,
+) -> str | None:
+    if not node.args:
+        return None
+    return _literal_pop_key(node.args[0], frame, pos, loops=enclosing)
+
+
+def _pending_pop_records_env(node: ast.Call, key: str | None) -> bool:
+    if key is None or key == "env":
+        return True
+    func = node.func
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == "setdefault"
+        and key.upper() in CHILD_ENV_SCRUB_KEYS
+    )
+
+
+def _flush_pending_pops(frame: "_Frame", root: ast.AST) -> None:
+    """Resolve deferred ``pop``/``setdefault`` keys for a whole frame.
+
+    Runs after :func:`_collect_frame` has seen every statement of
+    the frame: only then is a conditional rebinding of the key name
+    inside a loop enclosing the pop (which happens after the pop in
+    source order, and pops the new key on the next iteration)
+    visible, so the pop fails closed instead of trusting the
+    binding that was latest when the pop was first visited.
+    """
+    if not frame.pending_pops:
+        return
+    spans = _loop_spans(root)
     pending, frame.pending_pops = frame.pending_pops, []
     for name, conditional, pos, node in pending:
-        enclosing = tuple(
-            span for span in spans if span[0] <= pos <= span[1]
-        )
-        key = (
-            _literal_pop_key(node.args[0], frame, pos, loops=enclosing)
-            if node.args
-            else None
-        )
-        if (
-            key is None
-            or key == "env"
-            or (
-                node.func.attr == "setdefault"  # type: ignore[attr-defined]
-                and key.upper() in CHILD_ENV_SCRUB_KEYS
-            )
-        ):
+        enclosing = _enclosing_loop_spans(spans, pos)
+        key = _pending_pop_key(node, frame, pos, enclosing)
+        if _pending_pop_records_env(node, key):
             _record_env_write(frame, conditional, name, pos, node)
+
+
+def _keyword_has_scrub_key(kw: ast.keyword) -> bool:
+    if kw.arg is not None:
+        return kw.arg.upper() in CHILD_ENV_SCRUB_KEYS
+    return isinstance(kw.value, ast.Dict) and _dict_has_scrub_key(kw.value)
+
+
+def _update_has_scrub_key(node: ast.Call) -> bool:
+    if (
+        node.args
+        and isinstance(node.args[0], ast.Dict)
+        and _dict_has_scrub_key(node.args[0])
+    ):
+        return True
+    return any(_keyword_has_scrub_key(kw) for kw in node.keywords)
+
+
+def _positional_update_env(
+    node: ast.Call,
+) -> tuple[str, ast.AST | None]:
+    if not node.args:
+        return "none", None
+    if len(node.args) == 1 and isinstance(node.args[0], ast.Dict):
+        return _dict_effective_env(node.args[0])
+    return "unknown", None
+
+
+def _keyword_update_env(
+    kw: ast.keyword,
+) -> tuple[str, ast.AST | None] | None:
+    if kw.arg == "env":
+        return "env", kw.value
+    if kw.arg is None:
+        if isinstance(kw.value, ast.Dict):
+            return _dict_effective_env(kw.value)
+        return "unknown", None
+    return None
+
+
+def _merge_update_keywords(
+    keywords: list[ast.keyword],
+    positional_kind: str,
+    positional_value: ast.AST | None,
+) -> tuple[str, ast.AST | None, int, bool]:
+    kind, value = positional_kind, positional_value
+    env_sources = 0
+    kw_from_star = False
+    for kw in keywords:
+        keyword_env = _keyword_update_env(kw)
+        if keyword_env is None:
+            continue
+        kw_kind, kw_value = keyword_env
+        if kw_kind == "none":
+            continue
+        env_sources += 1
+        kw_from_star = kw.arg is None
+        kind, value = kw_kind, kw_value
+    return kind, value, env_sources, kw_from_star
+
+
+def _update_source_conflicts(
+    env_sources: int, positional_kind: str, kw_from_star: bool
+) -> bool:
+    if env_sources > 1:
+        return True
+    return (
+        env_sources == 1
+        and positional_kind != "none"
+        and kw_from_star
+    )
+
+
+def _record_update_result(
+    node: ast.Call,
+    name: str,
+    frame: "_Frame",
+    conditional: bool,
+    pos: tuple[int, int],
+    *,
+    positional_kind: str,
+    kind: str,
+    value: ast.AST | None,
+    env_sources: int,
+    kw_from_star: bool,
+) -> None:
+    if _update_source_conflicts(env_sources, positional_kind, kw_from_star):
+        _record_env_write(frame, conditional, name, pos, node)
+        return
+    if kind == "env":
+        assert value is not None
+        _record_env_write(frame, conditional, name, pos, value)
+        return
+    if kind == "unknown":
+        _record_env_write(frame, conditional, name, pos, node)
 
 
 def _record_update_env_write(
@@ -1375,69 +2079,29 @@ def _record_update_env_write(
     name = node.func.value.id  # type: ignore[attr-defined]
     pos = (node.lineno, node.col_offset)
 
-    def record(value: ast.AST) -> None:
-        _record_env_write(frame, conditional, name, pos, value)
-
     # A literal scrubbed key (any casing) in ANY source -- positional
     # dict, ``<anchor>=`` keyword, or ``**`` dict -- re-poisons the
     # target dict regardless of its ``env`` determination.
-    scrub_seen = bool(
-        node.args
-        and isinstance(node.args[0], ast.Dict)
-        and _dict_has_scrub_key(node.args[0])
-    )
-    for kw in node.keywords:
-        if kw.arg is not None and kw.arg.upper() in CHILD_ENV_SCRUB_KEYS:
-            scrub_seen = True
-        elif (
-            kw.arg is None
-            and isinstance(kw.value, ast.Dict)
-            and _dict_has_scrub_key(kw.value)
-        ):
-            scrub_seen = True
-    if scrub_seen:
-        record(node)
+    if _update_has_scrub_key(node):
+        _record_env_write(frame, conditional, name, pos, node)
         return
 
-    kind: str = "none"
-    value: ast.AST | None = None
-    if node.args:
-        if len(node.args) == 1 and isinstance(node.args[0], ast.Dict):
-            kind, value = _dict_effective_env(node.args[0])
-        else:
-            kind, value = "unknown", None
-    positional_kind = kind
-    env_sources = 0
-    kw_from_star = False
-    for kw in node.keywords:
-        if kw.arg == "env":
-            kw_kind, kw_value = "env", kw.value
-        elif kw.arg is None:  # ``**`` expansion -- inspect EVERY one
-            if isinstance(kw.value, ast.Dict):
-                kw_kind, kw_value = _dict_effective_env(kw.value)
-            else:
-                kw_kind, kw_value = "unknown", None
-        else:
-            continue
-        if kw_kind != "none":
-            env_sources += 1
-            kw_from_star = kw.arg is None
-            kind, value = kw_kind, kw_value
-    if env_sources > 1:
-        record(node)
-    elif env_sources == 1 and positional_kind != "none" and kw_from_star:
-        # ``update({'env': X}, **{'env': Y})`` is a runtime
-        # duplicate-keyword ``TypeError`` and leaves the dict
-        # unchanged -- recording Y would judge a try-guarded call by
-        # a value that never landed. (Positional + ``env=`` keyword
-        # is fine at runtime: the keyword wins.)
-        record(node)
-    elif kind == "env":
-        assert value is not None
-        record(value)
-    elif kind == "unknown":
-        record(node)
-    # "none": provably never touches ``env`` -- record nothing.
+    positional_kind, positional_value = _positional_update_env(node)
+    kind, value, env_sources, kw_from_star = _merge_update_keywords(
+        node.keywords, positional_kind, positional_value
+    )
+    _record_update_result(
+        node,
+        name,
+        frame,
+        conditional,
+        pos,
+        positional_kind=positional_kind,
+        kind=kind,
+        value=value,
+        env_sources=env_sources,
+        kw_from_star=kw_from_star,
+    )
 
 
 def _frame_params(
@@ -1457,6 +2121,43 @@ def _frame_params(
     if args.kwarg is not None:
         names.add(args.kwarg.arg)
     return names
+
+
+def _spawn_keyword_env_state(
+    kw: ast.keyword,
+    frame: "_Frame",
+    loops: _LoopSpans,
+) -> str:
+    if kw.arg == "env":
+        return (
+            "scrubbed"
+            if _is_env_guard_expr(kw.value, frame, loops=loops)
+            else "unscrubbed"
+        )
+    if kw.arg is not None:
+        return "ignore"
+    if isinstance(kw.value, ast.Dict):
+        return _dict_env_state(kw.value, frame, loops=loops)
+    if _star_has_scrubbed_env(kw.value, frame, loops=loops):
+        return "scrubbed"
+    return "ignore"
+
+
+def _is_spawn_func_composite(
+    expr: ast.AST, module_aliases: set[str]
+) -> bool:
+    return isinstance(
+        expr,
+        (
+            ast.Subscript,
+            ast.IfExp,
+            ast.BoolOp,
+            ast.Starred,
+            ast.List,
+            ast.Tuple,
+            ast.Dict,
+        ),
+    ) and _is_spawn_func_expr(expr, module_aliases)
 
 
 class _SpawnVisitor(ast.NodeVisitor):
@@ -1487,7 +2188,22 @@ class _SpawnVisitor(ast.NodeVisitor):
     def _frame(self) -> _Frame:
         return self.frames[-1]
 
-    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+    def _visit_arg_annotations(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef
+    ) -> None:
+        for arg in (
+            *node.args.posonlyargs,
+            *node.args.args,
+            *node.args.kwonlyargs,
+            node.args.vararg,
+            node.args.kwarg,
+        ):
+            if arg is not None and arg.annotation is not None:
+                self.visit(arg.annotation)
+
+    def _visit_function_header(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef
+    ) -> None:
         # Decorators, defaults, and annotations evaluate in the enclosing
         # scope at definition time: they are visited before the new frame
         # exists (annotations only as strings under the future import, but
@@ -1499,24 +2215,27 @@ class _SpawnVisitor(ast.NodeVisitor):
         for kw_default in node.args.kw_defaults:
             if kw_default is not None:
                 self.visit(kw_default)
-        for arg in (
-            *node.args.posonlyargs,
-            *node.args.args,
-            *node.args.kwonlyargs,
-            node.args.vararg,
-            node.args.kwarg,
-        ):
-            if arg is not None and arg.annotation is not None:
-                self.visit(arg.annotation)
+        self._visit_arg_annotations(node)
         if node.returns is not None:
             self.visit(node.returns)
         self._visit_type_params(node)
+
+    def _function_frame(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef
+    ) -> _Frame:
         parent = self._frame()
         frame = _Frame(parent)
         frame.params = _frame_params(node)
         for stmt in node.body:
             _collect_frame(stmt, frame)
         _flush_pending_pops(frame, node)
+        return frame
+
+    def _visit_function(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef
+    ) -> None:
+        self._visit_function_header(node)
+        frame = self._function_frame(node)
         self.frames.append(frame)
         self.stack.append(node.name)
         for stmt in node.body:
@@ -1524,7 +2243,11 @@ class _SpawnVisitor(ast.NodeVisitor):
         self.stack.pop()
         self.frames.pop()
 
-    visit_AsyncFunctionDef = visit_FunctionDef
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_function(node)
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
         # Spawn checking inside a lambda body needs the params to shadow:
@@ -1632,23 +2355,23 @@ class _SpawnVisitor(ast.NodeVisitor):
         scrubbed = False
         env_sources = 0
         for kw in node.keywords:
-            if kw.arg == "env":
-                if not _is_env_guard_expr(kw.value, frame, loops=loops):
-                    return False
+            state = _spawn_keyword_env_state(kw, frame, loops)
+            if state == "unscrubbed":
+                return False
+            if state == "scrubbed":
                 scrubbed = True
                 env_sources += 1
-            elif kw.arg is None:
-                if isinstance(kw.value, ast.Dict):
-                    state = _dict_env_state(kw.value, frame, loops=loops)
-                    if state == "unscrubbed":
-                        return False
-                    if state == "scrubbed":
-                        scrubbed = True
-                        env_sources += 1
-                elif _star_has_scrubbed_env(kw.value, frame, loops=loops):
-                    scrubbed = True
-                    env_sources += 1
         return scrubbed and env_sources <= 1
+
+    def _is_spawn_attribute(self, func: ast.AST) -> bool:
+        if not isinstance(func, ast.Attribute):
+            return False
+        if func.attr in _SPAWN_FUNCS:
+            # subprocess.run(...) / _proc_runtime.run(...)
+            if _is_module_alias(func.value, self.module_aliases):
+                return True
+        # deps.subprocess_run(...) / self.runner(...)
+        return func.attr in _RUNNER_ATTRS
 
     def _is_spawn(self, node: ast.Call) -> bool:
         func = node.func
@@ -1657,21 +2380,12 @@ class _SpawnVisitor(ast.NodeVisitor):
         if _is_maybe_spawn_getattr(func, self.module_aliases):
             return True
         # [subprocess.run][0](...) -- spawn selected out of a collection.
-        if isinstance(
-            func, (ast.Subscript, ast.IfExp, ast.BoolOp, ast.Starred,
-                   ast.List, ast.Tuple, ast.Dict)
-        ) and _is_spawn_func_expr(func, self.module_aliases):
+        if _is_spawn_func_composite(func, self.module_aliases):
             return True
-        if isinstance(func, ast.Attribute) and func.attr in _SPAWN_FUNCS:
-            # subprocess.run(...) / _proc_runtime.run(...)
-            if _is_module_alias(func.value, self.module_aliases):
-                return True
-        # deps.subprocess_run(...) / self.runner(...)
-        if isinstance(func, ast.Attribute) and func.attr in _RUNNER_ATTRS:
+        if self._is_spawn_attribute(func):
             return True
         if isinstance(func, ast.Name):
-            if func.id in self.func_aliases or func.id in _RUNNER_NAMES:
-                return True
+            return func.id in self.func_aliases or func.id in _RUNNER_NAMES
             # runner(...) bound via BoolOp / alias above lands in func_aliases.
         return False
 
@@ -1708,12 +2422,14 @@ def _unparseable_violation(path: Path, exc: BaseException) -> list[str]:
     return [f"{rel}:{lineno} (unparseable)"]
 
 
-def _collect_violations(path: Path) -> list[str]:
+def _parse_module_tree(path: Path) -> tuple[ast.Module | None, list[str]]:
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        return ast.parse(path.read_text(encoding="utf-8"), filename=str(path)), []
     except (OSError, SyntaxError, ValueError) as exc:
-        return _unparseable_violation(path, exc)
-    rel = path.relative_to(REPO_ROOT).as_posix()
+        return None, _unparseable_violation(path, exc)
+
+
+def _unscrubbed_violations(tree: ast.AST, rel: str) -> list[str]:
     out: list[str] = []
     for lineno, qualname in _find_unscrubbed(tree):
         if (rel, qualname) in ALLOWLIST:
@@ -1722,48 +2438,63 @@ def _collect_violations(path: Path) -> list[str]:
     return out
 
 
-def _env_construction_violations(path: Path) -> list[str]:
-    """Every ``{**os.environ, ...}`` / ``dict(os.environ)`` / ``os.environ.copy()``
-    env-building expression in production must route through build_child_env.
+def _collect_violations(path: Path) -> list[str]:
+    tree, failure = _parse_module_tree(path)
+    if tree is None:
+        return failure
+    return _unscrubbed_violations(tree, path.relative_to(REPO_ROOT).as_posix())
 
-    A dict merge over ``os.environ`` that never calls build_child_env is an
-    unscrubbed child env by definition, wherever it is built.
-    Unparseable files are reported by :func:`_collect_violations`
-    (fail closed there); this collector only adds env-construction sites.
-    """
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    except (OSError, SyntaxError, ValueError):
-        return []
-    rel = path.relative_to(REPO_ROOT).as_posix()
+
+def _value_spreads_environ(value: ast.AST) -> bool:
+    if isinstance(value, ast.Attribute):
+        return value.attr == "environ"
+    return isinstance(value, ast.Name) and value.id == "os.environ"
+
+
+def _dict_spreads_environ(node: ast.Dict) -> bool:
+    for key, value in zip(node.keys, node.values, strict=True):
+        if key is None and _value_spreads_environ(value):
+            return True
+    return False
+
+
+def _dict_construction_violation(
+    node: ast.AST, rel: str
+) -> str | None:
+    if not isinstance(node, ast.Dict):
+        return None
+    if not any(key is None for key in node.keys):
+        return None
+    # Determine whether the dict spreads os.environ.
+    if not _dict_spreads_environ(node):
+        return None
+    if _is_env_guard_expr(node):
+        return None
+    return f"{rel}:{node.lineno} (dict merge over os.environ)"
+
+
+def _env_dict_violations(tree: ast.AST, rel: str) -> list[str]:
     out: list[str] = []
     for node in ast.walk(tree):
-        expr: ast.AST | None = None
-        if isinstance(node, ast.Dict):
-            for key in node.keys:
-                if key is None:  # ``**`` unpacking
-                    expr = node
-                    break
-        if expr is None:
-            continue
-        # Determine whether the dict spreads os.environ.
-        spreads_environ = False
-        for key, value in zip(node.keys, node.values, strict=True):  # type: ignore[attr-defined]
-            if key is None and isinstance(value, ast.Attribute):
-                if value.attr == "environ":
-                    spreads_environ = True
-            if key is None and isinstance(value, ast.Name) and value.id == "os.environ":
-                spreads_environ = True
-        if spreads_environ and not _is_env_guard_expr(node):
-            out.append(f"{rel}:{node.lineno} (dict merge over os.environ)")
+        violation = _dict_construction_violation(node, rel)
+        if violation is not None:
+            out.append(violation)
     return out
+
+
+def _collect_module_violations(path: Path) -> list[str]:
+    """Every spawn and env-construction violation in one parsed module."""
+    tree, failure = _parse_module_tree(path)
+    if tree is None:
+        return failure
+    rel = path.relative_to(REPO_ROOT).as_posix()
+    return [*_unscrubbed_violations(tree, rel), *_env_dict_violations(tree, rel)]
 
 
 def test_all_production_subprocess_calls_scrub_child_env() -> None:
     violations: list[str] = []
     for path in _production_modules():
-        violations.extend(_collect_violations(path))
-        violations.extend(_env_construction_violations(path))
+        violations.extend(_collect_module_violations(path))
     assert not violations, (
         "production subprocess spawns without build_child_env env:\n"
         + "\n".join(sorted(violations))
@@ -1806,6 +2537,145 @@ def _module_of_expr(
     return None
 
 
+def _binds_direct_spawn(
+    value: ast.AST,
+    modules: dict[str, set[str]],
+    func_aliases: set[str],
+) -> bool:
+    if isinstance(value, (ast.Starred, ast.Subscript)):
+        return _binds_direct_spawn(value.value, modules, func_aliases)
+    if isinstance(value, ast.BoolOp):
+        return any(
+            _binds_direct_spawn(item, modules, func_aliases)
+            for item in value.values
+        )
+    if isinstance(value, ast.IfExp):
+        return _binds_direct_spawn(
+            value.body, modules, func_aliases
+        ) or _binds_direct_spawn(value.orelse, modules, func_aliases)
+    if isinstance(value, (ast.Tuple, ast.List)):
+        return any(
+            _binds_direct_spawn(elt, modules, func_aliases)
+            for elt in value.elts
+        )
+    if isinstance(value, ast.Dict):
+        return any(
+            _binds_direct_spawn(item, modules, func_aliases)
+            for item in value.values
+        )
+    return _binds_direct_spawn_leaf(value, modules, func_aliases)
+
+
+def _getattr_call_args(
+    value: ast.AST,
+) -> tuple[ast.expr, ast.expr] | None:
+    if not isinstance(value, ast.Call):
+        return None
+    if not isinstance(value.func, ast.Name) or value.func.id != "getattr":
+        return None
+    if len(value.args) < 2:
+        return None
+    return value.args[0], value.args[1]
+
+
+def _getattr_binds_direct_spawn(
+    module_expr: ast.AST,
+    attr_expr: ast.AST,
+    modules: dict[str, set[str]],
+) -> bool:
+    owner = _module_of_expr(module_expr, modules)
+    if owner is None:
+        return False
+    if isinstance(attr_expr, ast.Constant) and isinstance(attr_expr.value, str):
+        return _is_direct_spawn_attr(owner, attr_expr.value)
+    return True
+
+
+def _binds_direct_spawn_leaf(
+    value: ast.AST,
+    modules: dict[str, set[str]],
+    func_aliases: set[str],
+) -> bool:
+    if isinstance(value, ast.Attribute):
+        owner = _module_of_expr(value.value, modules)
+        return owner is not None and _is_direct_spawn_attr(owner, value.attr)
+    if isinstance(value, ast.Name):
+        return value.id in func_aliases
+    getattr_args = _getattr_call_args(value)
+    if getattr_args is not None:
+        return _getattr_binds_direct_spawn(*getattr_args, modules)
+    return False
+
+
+def _record_module_import(
+    node: ast.AST, modules: dict[str, set[str]]
+) -> None:
+    if not isinstance(node, ast.Import):
+        return
+    for alias in node.names:
+        if alias.name in modules:
+            modules[alias.name].add(alias.asname or alias.name)
+
+
+def _record_module_importfrom(
+    node: ast.AST,
+    modules: dict[str, set[str]],
+    func_aliases: set[str],
+) -> None:
+    if not isinstance(node, ast.ImportFrom):
+        return
+    module = node.module
+    if module is None or module not in modules:
+        return
+    for alias in node.names:
+        if _is_direct_spawn_attr(module, alias.name):
+            func_aliases.add(alias.asname or alias.name)
+
+
+def _record_module_assign(
+    node: ast.Assign,
+    modules: dict[str, set[str]],
+    func_aliases: set[str],
+) -> None:
+    canonical = _module_of_expr(node.value, modules)
+    if canonical is not None:
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                modules[canonical].add(target.id)
+        return
+    if _binds_direct_spawn(node.value, modules, func_aliases):
+        _add_target_aliases(node.targets, func_aliases)
+
+
+def _record_module_annassign(
+    node: ast.AnnAssign,
+    modules: dict[str, set[str]],
+    func_aliases: set[str],
+) -> None:
+    if node.value is None or not isinstance(node.target, ast.Name):
+        return
+    canonical = _module_of_expr(node.value, modules)
+    if canonical is not None:
+        modules[canonical].add(node.target.id)
+        return
+    if _binds_direct_spawn(node.value, modules, func_aliases):
+        func_aliases.add(node.target.id)
+
+
+def _collect_spawn_module_alias_pass(
+    tree: ast.AST,
+    modules: dict[str, set[str]],
+    func_aliases: set[str],
+) -> None:
+    for node in ast.walk(tree):
+        _record_module_import(node, modules)
+        _record_module_importfrom(node, modules, func_aliases)
+        if isinstance(node, ast.Assign):
+            _record_module_assign(node, modules, func_aliases)
+        elif isinstance(node, ast.AnnAssign):
+            _record_module_annassign(node, modules, func_aliases)
+
+
 def _spawn_module_aliases(
     tree: ast.AST,
 ) -> tuple[dict[str, set[str]], set[str]]:
@@ -1824,80 +2694,8 @@ def _spawn_module_aliases(
         "asyncio": set(),
     }
     func_aliases: set[str] = set()
-
-    def binds_direct_spawn(value: ast.AST) -> bool:
-        """True when *value* denotes a direct spawn function."""
-        if isinstance(value, ast.Starred):
-            return binds_direct_spawn(value.value)
-        if isinstance(value, ast.BoolOp):
-            return any(binds_direct_spawn(item) for item in value.values)
-        if isinstance(value, ast.IfExp):
-            return binds_direct_spawn(value.body) or binds_direct_spawn(
-                value.orelse
-            )
-        if isinstance(value, (ast.Tuple, ast.List)):
-            return any(binds_direct_spawn(elt) for elt in value.elts)
-        if isinstance(value, ast.Dict):
-            return any(binds_direct_spawn(item) for item in value.values)
-        if isinstance(value, ast.Subscript):
-            # ``f = [os.system][0]`` / ``f = {...}[key]`` computed callable.
-            return binds_direct_spawn(value.value)
-        if isinstance(value, ast.Attribute):
-            owner = _module_of_expr(value.value, modules)
-            return owner is not None and _is_direct_spawn_attr(owner, value.attr)
-        if isinstance(value, ast.Name):
-            return value.id in func_aliases
-        if (
-            isinstance(value, ast.Call)
-            and isinstance(value.func, ast.Name)
-            and value.func.id == "getattr"
-            and len(value.args) >= 2
-        ):
-            owner = _module_of_expr(value.args[0], modules)
-            if owner is None:
-                return False
-            attr = value.args[1]
-            if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
-                return _is_direct_spawn_attr(owner, attr.value)
-            return True
-        return False
-
     for _ in range(2):
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name in modules:
-                        modules[alias.name].add(alias.asname or alias.name)
-            elif isinstance(node, ast.ImportFrom) and node.module in modules:
-                for alias in node.names:
-                    if _is_direct_spawn_attr(node.module, alias.name):
-                        func_aliases.add(alias.asname or alias.name)
-            elif isinstance(node, ast.Assign):
-                canonical = _module_of_expr(node.value, modules)
-                if canonical is not None:
-                    for target in node.targets:
-                        if isinstance(target, ast.Name):
-                            modules[canonical].add(target.id)
-                    continue
-                if binds_direct_spawn(node.value):
-                    for target in node.targets:
-                        if isinstance(target, ast.Name):
-                            func_aliases.add(target.id)
-                        elif isinstance(target, (ast.Tuple, ast.List)):
-                            func_aliases.update(
-                                elt.id
-                                for elt in target.elts
-                                if isinstance(elt, ast.Name)
-                            )
-            elif isinstance(node, ast.AnnAssign) and node.value is not None:
-                canonical = _module_of_expr(node.value, modules)
-                if canonical is not None and isinstance(node.target, ast.Name):
-                    modules[canonical].add(node.target.id)
-                    continue
-                if binds_direct_spawn(node.value) and isinstance(
-                    node.target, ast.Name
-                ):
-                    func_aliases.add(node.target.id)
+        _collect_spawn_module_alias_pass(tree, modules, func_aliases)
     return modules, func_aliases
 
 
@@ -3976,7 +4774,6 @@ def test_import_linter_env_scrubbed(
     from amussis.languages.python.detectors import import_linter_adapter
 
     captured: dict = {}
-
     monkeypatch.setattr(subprocess, "Popen", _fake_popen_class(captured, ""))
     config_dir = tmp_path / "proj"
     config_dir.mkdir()
@@ -3985,30 +4782,15 @@ def test_import_linter_env_scrubbed(
     )
     monkeypatch.setattr(
         import_linter_adapter,
-        "_find_importlinter_root",
-        lambda path: config_dir,
-    )
-    monkeypatch.setattr(
-        import_linter_adapter,
-        "_select_config_file",
-        lambda d: config_dir / ".importlinter",
-    )
-    monkeypatch.setattr(
-        import_linter_adapter,
-        "_read_config_bytes",
-        lambda p: (config_dir / ".importlinter").read_bytes(),
-    )
-    monkeypatch.setattr(
-        import_linter_adapter, "_refusal_cause", lambda *a, **k: None
-    )
-    monkeypatch.setattr(
-        import_linter_adapter,
         "_resolve_import_linter_command",
         lambda d: "/usr/bin/lint-imports",
     )
-    import_linter_adapter.detect_with_import_linter_result(config_dir)
-    _assert_scrubbed(captured.get("env"))
-    assert captured["env"].get("COLUMNS")  # type: ignore[attr-defined]
+    result = import_linter_adapter.detect_with_import_linter_result(config_dir)
+    assert result.status.ran, result.status
+    env = captured.get("env")
+    assert isinstance(env, dict)
+    _assert_scrubbed(env)
+    assert env.get("COLUMNS") == "10000"
 
 
 def test_knip_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:

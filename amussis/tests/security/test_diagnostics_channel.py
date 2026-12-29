@@ -20,6 +20,7 @@ from amussis.base.output.logging_setup import (
     configure_logging,
     resolve_log_level,
 )
+from amussis.tests.security._cli_main_fakes import install_cli_main_fakes
 
 
 class TestResolveLogLevel:
@@ -120,45 +121,18 @@ class TestEmitFunnel:
         command. A regression to an inline ``print`` would leave
         ``emit_error`` dead again while the channel assertions stayed green.
         """
-        import argparse
-        import contextlib
         import sys
 
         import amussis.cli as cli_mod
         from amussis.base.exception_sets import EXIT_USAGE, CommandError
 
-        class _FakeParser:
-            def parse_args(self, argv=None):
-                return argparse.Namespace(
-                    command="show",
-                    log_level=None,
-                    trust_plugins=False,
-                    state=None,
-                )
-
-            def print_help(self):  # pragma: no cover - not reached
-                raise AssertionError("help should not be printed")
-
-        @contextlib.contextmanager
-        def _fake_runtime_scope(*_args, **_kwargs):
-            yield argparse.Namespace(project_root=None, plan_file=None)
-
         def _failing_handler(_args):
             raise CommandError("boom", exit_code=EXIT_USAGE)
 
         monkeypatch.setattr(sys, "argv", ["amussis", "show"])
-        monkeypatch.setattr(cli_mod, "create_parser", lambda: _FakeParser())
-        monkeypatch.setattr(cli_mod, "runtime_scope", _fake_runtime_scope)
-        monkeypatch.setattr(cli_mod, "configure_logging", lambda **_kwargs: None)
-        monkeypatch.setattr(
-            cli_mod, "_refuse_untrusted_state_dir", lambda *_args, **_kwargs: None
+        install_cli_main_fakes(
+            monkeypatch, command="show", handler=_failing_handler
         )
-        monkeypatch.setattr(cli_mod, "_load_shared_runtime", lambda _args: None)
-        monkeypatch.setattr(cli_mod, "_resolve_default_path", lambda _args: None)
-        monkeypatch.setattr(
-            cli_mod, "_warn_if_running_installed_package_from_checkout", lambda: None
-        )
-        monkeypatch.setattr(cli_mod, "_resolve_handler", lambda _name: _failing_handler)
 
         seen = []
         real_emit_error = cli_mod.emit_error
