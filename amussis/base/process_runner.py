@@ -456,6 +456,10 @@ def run_bounded(
             encoding=encoding,
             errors=errors,
             text=text,
+            wait_with_termination=_wait_with_termination,
+            join_drains=_join_drains,
+            join_writer=_join_writer,
+            communicate_with_caps=_communicate_with_caps,
         )
     except subprocess.TimeoutExpired:
         raise

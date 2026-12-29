@@ -105,18 +105,18 @@ def _complete_bounded_io(
     encoding: str,
     errors: str,
     text: bool,
+    wait_with_termination: Callable[..., bool],
+    join_drains: Callable[[list[Any], list[threading.Thread]], list[bool]],
+    join_writer: Callable[[threading.Thread, Any], None],
+    communicate_with_caps: Callable[..., tuple[Any, Any, bool, bool]],
 ) -> tuple[Any, Any, bool, bool, bool]:
-    # Resolve the runner helpers through their defining module so callers can
-    # patch them without this module holding a stale reference.
-    from amussis.base import process_runner as runner_mod
-
     if drain_mode:
-        expired = runner_mod._wait_with_termination(
+        expired = wait_with_termination(
             proc, effective_timeout, cancel_event, kill_root
         )
-        unfinished = runner_mod._join_drains([out_stream, err_stream], threads)
+        unfinished = join_drains([out_stream, err_stream], threads)
         if writer is not None:
-            runner_mod._join_writer(writer, in_stream)
+            join_writer(writer, in_stream)
         stdout_value, stderr_value, out_truncated, err_truncated = (
             _decode_drained_outputs(
                 stdout_state, stderr_state, unfinished,
@@ -125,14 +125,14 @@ def _complete_bounded_io(
         )
         return stdout_value, stderr_value, out_truncated, err_truncated, expired
     if use_wait and not capture_output:
-        expired = runner_mod._wait_with_termination(
+        expired = wait_with_termination(
             proc, effective_timeout, cancel_event, kill_root
         )
         if writer is not None:
-            runner_mod._join_writer(writer, in_stream)
+            join_writer(writer, in_stream)
         return None, None, False, False, expired
     stdout_value, stderr_value, out_truncated, err_truncated = (
-        runner_mod._communicate_with_caps(
+        communicate_with_caps(
             proc, input_bytes, effective_timeout, result_args,
             capture_output=capture_output,
             max_output_bytes=max_output_bytes,
