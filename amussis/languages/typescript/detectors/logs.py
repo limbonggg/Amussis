@@ -9,7 +9,6 @@ Catches:
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import os
 import re
@@ -22,6 +21,7 @@ from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize, print_table
 from amussis.base.search.grep import grep_files
+from amussis.languages._framework.commands._shared import emit_json_envelope
 from amussis.languages.typescript.detectors.contracts import DetectorResult
 
 logger = logging.getLogger(__name__)
@@ -106,8 +106,7 @@ def _prompt_fix_logs(entries: list[dict], by_file: dict[str, list]) -> None:
 def cmd_logs(args: argparse.Namespace) -> None:
     result = detect_logs_result(Path(args.path))
     entries = result.entries
-    if args.json:
-        print(json.dumps({"count": len(entries), "entries": entries}, indent=2))
+    if emit_json_envelope(args, entries):
         return
 
     if not entries:

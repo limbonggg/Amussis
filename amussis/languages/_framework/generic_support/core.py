@@ -49,6 +49,7 @@ from .registration import (
 
 
 def _build_generic_phases_for_language(
+    *,
     tool_specs: list[Any],
     opts: GenericLangOptions,
     extract_fn: Any,
@@ -245,7 +246,12 @@ def generic_lang(
     file_finder, extract_fn, dep_graph_fn, has_treesitter, ts_spec = extractors
     record_spec_ownership(name, ts_spec)
     phases = _build_generic_phases_for_language(
-        tool_specs, opts, extract_fn, dep_graph_fn, has_treesitter, ts_spec
+        tool_specs=tool_specs,
+        opts=opts,
+        extract_fn=extract_fn,
+        dep_graph_fn=dep_graph_fn,
+        has_treesitter=has_treesitter,
+        ts_spec=ts_spec,
     )
     cfg = _build_generic_config(
         name=name,

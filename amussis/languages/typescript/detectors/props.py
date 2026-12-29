@@ -12,8 +12,8 @@ from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize, print_table
-from amussis.base.discovery.paths import get_project_root
 from amussis.languages._framework.commands._shared import emit_json_envelope
+from amussis.languages.typescript.detectors.io import resolve_typescript_source
 
 logger = logging.getLogger(__name__)
 
@@ -25,10 +25,7 @@ _INTERFACE_RE = re.compile(
 
 
 def _interface_file_path(filepath: str) -> Path:
-    path = Path(filepath)
-    if path.is_absolute():
-        return path
-    return get_project_root() / filepath
+    return resolve_typescript_source(filepath)
 
 
 def _is_prop_line(line: str) -> bool:

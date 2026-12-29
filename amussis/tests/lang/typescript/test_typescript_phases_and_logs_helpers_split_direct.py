@@ -14,6 +14,7 @@ import amussis.languages.typescript.phases_config as phases_config_mod
 import amussis.languages.typescript.phases_coupling as phases_coupling_mod
 import amussis.languages.typescript.phases_smells as phases_smells_mod
 import amussis.languages.typescript.phases_structural as phases_structural_mod
+import amussis.languages._framework.base.shared_phases_structural as shared_structural_mod
 
 
 def test_logs_cleanup_helpers_cover_comment_marking_dead_vars_and_block_cleanup() -> None:
@@ -275,8 +276,8 @@ def test_phase_structural_and_subdetectors_cover_threshold_and_passthrough_paths
         zone_map=None,
     )
 
-    monkeypatch.setattr(phases_structural_mod.large_detector_mod, "detect_large_files", lambda _path, **_kwargs: ([{"file": "src/large.ts", "loc": 350}], 8))
-    monkeypatch.setattr(phases_structural_mod.complexity_detector_mod, "detect_complexity", lambda _path, **_kwargs: ([{"file": "src/complex.ts", "score": 22, "signals": ["TODOs"]}], 1))
+    monkeypatch.setattr(shared_structural_mod, "detect_large_files", lambda _path, **_kwargs: ([{"file": "src/large.ts", "loc": 350}], 8))
+    monkeypatch.setattr(shared_structural_mod, "detect_complexity", lambda _path, **_kwargs: ([{"file": "src/complex.ts", "score": 22, "signals": ["TODOs"]}], 1))
     monkeypatch.setattr(
         phases_structural_mod.gods_detector_mod,
         "detect_gods",

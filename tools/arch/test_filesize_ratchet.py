@@ -85,7 +85,7 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/languages/_framework/registry/discovery.py": 560,
     "amussis/languages/python/detectors/import_linter_adapter.py": 800,
     "amussis/languages/python/test_coverage.py": 553,
-    "amussis/languages/rust/detectors/api.py": 508,
+    "amussis/languages/rust/detectors/api.py": 503,
     "amussis/languages/rust/review.py": 567,
 }
 

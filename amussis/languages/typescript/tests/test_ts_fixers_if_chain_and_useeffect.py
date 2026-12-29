@@ -38,10 +38,10 @@ class TestFindIfChainEnd:
         ]
         assert _find_if_chain_end(lines, 0) == 4
 
-    def test_fallback_to_start(self):
-        """If no braces found, returns start index."""
+    def test_fallback_to_none(self):
+        """If no braces found, returns None so the entry is skipped."""
         lines = ["if (x) doSomething();\n"]
-        assert _find_if_chain_end(lines, 0) == 0
+        assert _find_if_chain_end(lines, 0) is None
 
 
 class TestFixEmptyIfChain:

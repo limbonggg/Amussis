@@ -12,7 +12,9 @@ from amussis.languages.python.detectors.dict_keys import (
 from amussis.languages.python.detectors.dict_keys.schema import (
     detect_schema_drift_with_semantic_corrections,
 )
-from amussis.languages.python.tests._smell_helpers import write_py as _write_py
+from amussis.languages.python.tests._smell_helpers import (
+    write_smell_source as _write_smell_source,
+)
 
 
 def _kinds(issues: list[dict]) -> set[str]:
@@ -56,7 +58,7 @@ class TestIsSingularPlural:
 
 class TestPhantomRead:
     def test_phantom_read_detected(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def build():
@@ -72,7 +74,7 @@ class TestPhantomRead:
         assert any(f["key"] == "age" for f in phantom)
 
     def test_no_phantom_when_key_written(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def build():
@@ -85,7 +87,7 @@ class TestPhantomRead:
         assert "phantom_read" not in _kinds(entries)
 
     def test_open_positional_dict_copy_suppresses_phantom_reads(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def read_external(source):
@@ -99,7 +101,7 @@ class TestPhantomRead:
         assert "phantom_read" not in _kinds(entries)
 
     def test_open_unpack_copies_suppress_phantom_reads(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def read_external(source):
@@ -114,7 +116,7 @@ class TestPhantomRead:
         assert "phantom_read" not in _kinds(entries)
 
     def test_open_keyset_suppresses_derived_near_miss(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def read_external(source):
@@ -128,7 +130,7 @@ class TestPhantomRead:
         assert not {"phantom_read", "near_miss"} & _kinds(entries)
 
     def test_closed_dict_constructors_still_detect_typos(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def read_closed():
@@ -144,7 +146,7 @@ class TestPhantomRead:
         assert len(_find_kind(entries, "near_miss")) == 2
 
     def test_closed_keyset_survives_literal_constructor_alias_and_copy(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def read_closed():
@@ -170,7 +172,7 @@ class TestPhantomRead:
         assert len(_find_kind(entries, "near_miss")) == 5
 
     def test_open_keyset_survives_alias_and_tracked_copies(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def read_external(source):
@@ -187,7 +189,7 @@ class TestPhantomRead:
         assert "phantom_read" not in _kinds(entries)
 
     def test_update_propagates_open_and_closed_keysets(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def read_external(source):
@@ -210,7 +212,7 @@ class TestPhantomRead:
 class TestDeadWrite:
     def test_dead_write_detected(self, tmp_path):
         """Dict with 3+ writes, not returned, one key never read -> dead write."""
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def process():
@@ -230,7 +232,7 @@ class TestDeadWrite:
 
     def test_no_dead_write_when_returned(self, tmp_path):
         """Dict returned from function -> dead write suppressed."""
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def build_config():
@@ -246,7 +248,7 @@ class TestDeadWrite:
 
     def test_no_dead_write_config_name(self, tmp_path):
         """Dict named 'config' -> dead write suppressed."""
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def setup():
@@ -263,7 +265,7 @@ class TestDeadWrite:
 
     def test_no_dead_write_when_assigned_into_parent_container(self, tmp_path):
         """Dict assigned into another dict key should be treated as escaped."""
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def stage():
@@ -281,7 +283,7 @@ class TestDeadWrite:
 
     def test_no_dead_write_when_dict_literal_assigned_to_attribute(self, tmp_path):
         """A durable attribute assignment is an escape boundary, not local dead code."""
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def record(receipt):
@@ -298,7 +300,7 @@ class TestDeadWrite:
 
     def test_no_dead_write_when_nested_in_list_return(self, tmp_path):
         """Dict returned inside nested list/tuple structures should be escaped."""
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def combined():
@@ -314,7 +316,7 @@ class TestDeadWrite:
 
     def test_no_dead_write_when_whole_dict_is_compared(self, tmp_path):
         """Comparing a dict value reads every key, even without explicit subscripts."""
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def verify(actual):
@@ -333,7 +335,7 @@ class TestDeadWrite:
 
 class TestOverwrittenKey:
     def test_overwritten_key_detected(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def dup():
@@ -347,7 +349,7 @@ class TestOverwrittenKey:
         assert "overwritten_key" in _kinds(entries)
 
     def test_overwritten_with_read_between_ok(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def ok():
@@ -365,7 +367,7 @@ class TestOverwrittenKey:
 class TestNearMiss:
     def test_typo_detected(self, tmp_path):
         """Write 'colour', read 'color' -> near miss."""
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def paint():
@@ -384,7 +386,7 @@ class TestNearMiss:
 class TestDynamicKeys:
     def test_dynamic_subscript_suppresses(self, tmp_path):
         """d[var] marks dict as having dynamic keys."""
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def dynamic(key):
@@ -401,7 +403,7 @@ class TestDynamicKeys:
 
 class TestDictMethods:
     def test_get_counts_as_read(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def reader():
@@ -413,7 +415,7 @@ class TestDictMethods:
         assert "phantom_read" not in _kinds(entries)
 
     def test_update_counts_as_write(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def writer():
@@ -428,7 +430,7 @@ class TestDictMethods:
 
 class TestCleanDictUsage:
     def test_no_issues_for_clean_code(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def build():
@@ -451,7 +453,7 @@ class TestSchemaDrift:
             d2 = {"name": "b", "age": 2, "city": "y"}
             d3 = {"name": "c", "age": 3, "town": "z"}
         """)
-        path = _write_py(tmp_path, code)
+        path = _write_smell_source(tmp_path, code)
         entries, count = detect_schema_drift(path)
         assert count >= 3
         if entries:
@@ -463,7 +465,7 @@ class TestSchemaDrift:
             d2 = {"name": "b", "age": 2, "city": "y"}
             d3 = {"name": "c", "age": 3, "city": "z"}
         """)
-        path = _write_py(tmp_path, code)
+        path = _write_smell_source(tmp_path, code)
         entries, _ = detect_schema_drift(path)
         assert len(entries) == 0
 
@@ -508,7 +510,7 @@ class TestSchemaDrift:
                     "options": {},
                 }
         """)
-        path = _write_py(tmp_path, code)
+        path = _write_smell_source(tmp_path, code)
 
         entries, count, corrections = (
             detect_schema_drift_with_semantic_corrections(path)
@@ -559,7 +561,7 @@ class TestSchemaDrift:
                 }
             )
         """)
-        path = _write_py(tmp_path, code)
+        path = _write_smell_source(tmp_path, code)
 
         entries, count, corrections = (
             detect_schema_drift_with_semantic_corrections(path)
@@ -604,7 +606,7 @@ class TestSchemaDrift:
                     "analyzer_id": 9,
                 }
         """)
-        path = _write_py(tmp_path, code)
+        path = _write_smell_source(tmp_path, code)
 
         entries, count, corrections = (
             detect_schema_drift_with_semantic_corrections(path)
@@ -619,7 +621,7 @@ class TestSchemaDrift:
             d1 = {"name": "a", "age": 1, "city": "x"}
             d2 = {"name": "b", "age": 2, "town": "y"}
         """)
-        path = _write_py(tmp_path, code)
+        path = _write_smell_source(tmp_path, code)
         entries, count = detect_schema_drift(path)
         assert len(entries) == 0
 
@@ -659,7 +661,7 @@ class TestSchemaDrift:
 
 class TestOutputStructure:
     def test_issue_keys(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def build():

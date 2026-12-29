@@ -7,14 +7,12 @@ from pathlib import Path
 from amussis.base.output.terminal import log
 from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.engine.contracts.zones import adjust_potential
-from amussis.engine.detectors import complexity as complexity_detector_mod
 from amussis.engine.detectors import flat_dirs as flat_dirs_detector_mod
-from amussis.engine.detectors import large as large_detector_mod
 from amussis.engine.detectors import gods as gods_detector_mod
 from amussis.engine.detectors import satd as satd_detector_mod
 from amussis.languages._framework.base.shared_phases_structural import (
-    _collect_flat_dir_signals,
-    _collect_satd_signals,
+    collect_flat_dir_signals,
+    collect_satd_signals,
     collect_base_structural_signals,
 )
 from amussis.languages._framework.base.structural import (
@@ -72,7 +70,7 @@ def _detect_structural_signals(
 
 def _detect_flat_dirs(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], int]:
     """Detect flat directories with too many files or missing sub-organization."""
-    return _collect_flat_dir_signals(
+    return collect_flat_dir_signals(
         path, lang, log, flat_dirs_detector_mod.detect_flat_dirs
     )
 
@@ -145,7 +143,7 @@ def _detect_passthrough(path: Path) -> list[Issue]:
 
 def _detect_satd(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], int]:
     """Detect self-admitted technical debt markers."""
-    return _collect_satd_signals(path, lang, log, satd_detector_mod.detect_satd)
+    return collect_satd_signals(path, lang, log, satd_detector_mod.detect_satd)
 
 
 def phase_structural(

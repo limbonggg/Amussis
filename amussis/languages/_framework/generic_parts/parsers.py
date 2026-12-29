@@ -17,7 +17,6 @@ from amussis.languages._framework.generic_parts.parsers_helpers import (
     _next_lint_entries,
     _parse_json_item,
     _phpstan_file_entries,
-    _relativize_to_project_root as _relativize_to_project_root_impl,
     _rubocop_entries,
 )
 
@@ -255,10 +254,6 @@ def _extract_json_array(text: str) -> str | None:
         return None
     return text[start : end + 1]
 
-
-def _relativize_to_project_root(filepath: str, *, scan_path: Path) -> str:
-    """Resolve a tool-emitted path to a project-root-relative string when possible."""
-    return _relativize_to_project_root_impl(filepath, scan_path=scan_path)
 
 
 def parse_next_lint(output: str, scan_path: Path) -> tuple[list[dict], dict]:

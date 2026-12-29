@@ -53,7 +53,7 @@ def _php_psr4_candidate(
 ) -> str | None:
     if prefix:
         norm_prefix = prefix.rstrip("\\") + "\\"
-        if not (ns_lookup.startswith(norm_prefix) or ns_lookup + "\\" == norm_prefix):
+        if not ns_lookup.startswith(norm_prefix):
             return None
         remainder = ns_lookup[len(norm_prefix):]
     else:

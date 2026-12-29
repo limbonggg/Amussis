@@ -133,7 +133,7 @@ def phase_dupes(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dic
 
 def _boilerplate_detector_inputs(
     path: Path, lang: LangRuntimeContract
-) -> tuple[object, list[str], str]:
+) -> tuple[dict[str, object] | None, list[str], str]:
     cache = _boilerplate_cache(
         getattr(lang, "review_cache", None), str(getattr(lang, "name", ""))
     )
@@ -156,7 +156,7 @@ def _boilerplate_detector_inputs(
 def _boilerplate_result_entries(
     path: Path,
     lang: LangRuntimeContract,
-    cache: object,
+    cache: dict[str, object] | None,
     detector_files: list[str],
     fingerprint: str,
 ) -> tuple[list[dict[str, Any]] | None, str | None]:

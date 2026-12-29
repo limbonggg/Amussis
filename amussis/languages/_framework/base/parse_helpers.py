@@ -63,7 +63,7 @@ def find_matching_brace(content: str, open_pos: int) -> int | None:
         if ch in ("'", '"'):
             i = _skip_quoted_string(content, i + 1, ch)
             continue
-        next_index = _skip_comment(content, i)
+        next_index = _skip_comment(content, i) if ch == "/" else None
         if next_index is not None:
             i = next_index
             continue

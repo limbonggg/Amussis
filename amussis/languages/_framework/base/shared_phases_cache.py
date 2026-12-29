@@ -459,5 +459,5 @@ def _store_cached_security_result(
             ),
         }
         if extra:
-            payload.update(extra)
+            payload = {**extra, **payload}
         cache.update(payload)

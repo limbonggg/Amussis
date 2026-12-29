@@ -6,7 +6,7 @@
 #
 # Every line is an exact `==` pin of the full resolved closure, so a CI run
 # installs precisely what was frozen and a red build is bisectable against
-# this file. The freeze was produced in a Python 3.11 (Linux) venv; four
+# this file. The freeze was produced in a Python 3.11 (Linux) venv; six
 # pins carry explicit environment markers transcribed from the installed
 # distributions' metadata, covering platform-gated transitives the Linux
 # freeze cannot see (pywin32-ctypes, colorama on Windows) and gating

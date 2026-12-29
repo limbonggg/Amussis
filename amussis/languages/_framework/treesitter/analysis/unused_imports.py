@@ -116,7 +116,6 @@ def _apply_import_binding(
 def _resolve_import_name(
     *,
     raw_path: str,
-    import_node: Any,
     binding_name: str | None,
     alias_name: str | None,
     spec: TreeSitterLangSpec,
@@ -177,7 +176,6 @@ def _regular_import_entry(
     alias_name = _extract_alias(import_node)
     name = _resolve_import_name(
         raw_path=raw_path,
-        import_node=import_node,
         binding_name=binding_name,
         alias_name=alias_name,
         spec=spec,

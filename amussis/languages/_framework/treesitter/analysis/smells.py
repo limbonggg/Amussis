@@ -115,6 +115,9 @@ def _next_meaningful_sibling(node):
     return sibling
 
 
+# Sentinel for a catch_clause whose try sibling is not a block: that handler
+# has no block body to inspect and must return non-empty without falling
+# through to _handler_without_block_is_empty (which is what None signifies).
 _MISSING_CATCH_BODY = object()
 
 

@@ -252,7 +252,7 @@ def record_call_interactions(visitor, node: ast.Call) -> None:
 
 def _is_config_name(name: str) -> bool:
     lowered = name.lower()
-    return any(lowered.endswith(config) or lowered == config for config in _CONFIG_NAMES)
+    return any(lowered.endswith(config) for config in _CONFIG_NAMES)
 
 
 def _should_suppress_dead(

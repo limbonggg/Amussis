@@ -7,68 +7,22 @@ from pathlib import Path
 from typing import Any
 
 from amussis.engine.contracts.issues import Issue
-from amussis.engine.detectors.base import ComplexitySignal
 from amussis.languages._framework.base.phase_builders import (
     detector_phase_security,
     detector_phase_signature,
     detector_phase_test_coverage,
     shared_subjective_duplicates_tail,
 )
-from amussis.languages._framework.base.shared_phases import (
-    run_coupling_phase,
-    run_structural_phase,
+from amussis.languages._framework.base.shared_phases_structural import (
+    make_coupling_phase,
+    make_structural_phase,
 )
-from amussis.languages._framework.base.types import (
-    DetectorPhase,
-    LangRuntimeContract,
-)
+from amussis.languages._framework.base.types import DetectorPhase, LangRuntimeContract
 
 PhaseRunner = Callable[
     [Path, LangRuntimeContract],
     tuple[list[Issue], dict[str, int]],
 ]
-
-
-def make_structural_phase(
-    *,
-    complexity_signals: list[ComplexitySignal],
-    log_fn: Callable[[str], None],
-) -> PhaseRunner:
-    """Build a structural phase callable for one language's complexity signals."""
-
-    def phase_structural(
-        path: Path, lang: LangRuntimeContract
-    ) -> tuple[list[Issue], dict[str, int]]:
-        return run_structural_phase(
-            path,
-            lang,
-            complexity_signals=complexity_signals,
-            log_fn=log_fn,
-        )
-
-    return phase_structural
-
-
-def make_coupling_phase(
-    *,
-    build_dep_graph_fn: Callable[[Path], dict[str, Any]],
-    log_fn: Callable[[str], None],
-    dynamic_import_finder: Callable[[Path, list[str]], set[str]] | None = None,
-) -> PhaseRunner:
-    """Build a coupling phase callable for one language's dependency graph."""
-
-    def phase_coupling(
-        path: Path, lang: LangRuntimeContract
-    ) -> tuple[list[Issue], dict[str, int]]:
-        return run_coupling_phase(
-            path,
-            lang,
-            build_dep_graph_fn=build_dep_graph_fn,
-            log_fn=log_fn,
-            dynamic_import_finder=dynamic_import_finder,
-        )
-
-    return phase_coupling
 
 
 def standard_phase_prefix(

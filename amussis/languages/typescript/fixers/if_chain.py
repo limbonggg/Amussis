@@ -71,7 +71,7 @@ class _IfChainBraceTracker:
         return False
 
 
-def _find_if_chain_end(lines: list[str], start: int) -> int:
+def _find_if_chain_end(lines: list[str], start: int) -> int | None:
     """Find the last line of an if/else chain starting at `start`.
 
     Tracks brace depth. Chain ends when braces balance and no else follows.
@@ -86,4 +86,4 @@ def _find_if_chain_end(lines: list[str], start: int) -> int:
             if tracker.consume(i, ci, ch):
                 return i
 
-    return start
+    return None

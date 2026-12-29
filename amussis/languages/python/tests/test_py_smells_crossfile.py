@@ -10,7 +10,7 @@ from amussis.languages.python.detectors.smells_ast._source_detectors import (
 from amussis.languages.python.tests._smell_helpers import (
     find_smell as _find_smell,
     smell_ids as _smell_ids,
-    write_py as _write_py,
+    write_smell_source as _write_smell_source,
 )
 
 
@@ -50,7 +50,7 @@ class TestMatchIsInString:
 
 class TestCleanCode:
     def test_clean_file(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             \"\"\"A clean module.\"\"\"
@@ -124,7 +124,7 @@ class TestCallableDefaultProviders:
     def test_local_callable_dataclass_default_allows_return_none_provider(
         self, tmp_path
     ):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             '''\
             from dataclasses import dataclass
@@ -318,7 +318,7 @@ class TestStarImportNoAll:
 
 class TestOutputStructure:
     def test_entry_keys(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def foo(items=[]):
@@ -337,7 +337,7 @@ class TestOutputStructure:
 
     def test_severity_sort_order(self, tmp_path):
         """Entries should be sorted high -> medium -> low."""
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             # TODO: something

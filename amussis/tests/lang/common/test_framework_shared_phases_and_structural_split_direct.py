@@ -1080,7 +1080,13 @@ def test_run_coupling_phase_wires_single_cycles_orphaned_and_post_process(monkey
         lambda _path, _graph, **_kwargs: ([{"file": "src/a.py"}], 2),
     )
     monkeypatch.setattr(structural_mod, "filter_entries", lambda _zones, entries, _detector, file_key="file": entries)
-    monkeypatch.setattr(structural_mod, "make_single_use_issues", lambda entries, _get_area, stderr_fn=None: [{"kind": "single", "entries": entries}])
+    monkeypatch.setattr(
+        structural_mod,
+        "make_single_use_issues",
+        lambda entries, _get_area, skip_dir_names=None, stderr_fn=None: [
+            {"kind": "single", "entries": entries}
+        ],
+    )
     monkeypatch.setattr(structural_mod, "detect_cycles", lambda _graph: ([{"length": 2, "files": ["src/a.py", "src/b.py"]}], 0))
     monkeypatch.setattr(structural_mod, "make_cycle_issues", lambda entries, _log_fn: [{"kind": "cycle", "entries": entries}])
     monkeypatch.setattr(

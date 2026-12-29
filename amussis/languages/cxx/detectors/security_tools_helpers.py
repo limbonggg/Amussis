@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 _UNSAFE_C_STRING_APIS = (
     "strcpy",
     "strcat",
@@ -53,8 +55,8 @@ def _command_injection_subject(text: str, check_id: str, content: str, kind: str
 
 
 def _unsafe_c_string_subject(text: str) -> str | None:
-    for api in _UNSAFE_C_STRING_APIS:
-        if api in text:
+    for api in sorted(_UNSAFE_C_STRING_APIS, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(api)}\b", text):
             return api
     if "buffer" in text:
         return "buffer"

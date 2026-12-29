@@ -4,6 +4,10 @@ Split out so the adapter module stays within its size ratchet.
 """
 
 from __future__ import annotations
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from amussis.languages.typescript.detectors.knip_adapter import KnipRunState
 
 from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND
 from amussis.languages._framework.base.types import DetectorCoverageStatus
@@ -42,7 +46,7 @@ def _describe_detail(detail: str) -> str:
 
 
 def _missing_tool_coverage(
-    state: str, detail: str, tool: str
+    state: KnipRunState, detail: str, tool: str
 ) -> DetectorCoverageStatus:
     if state == "refused":
         return _reduced_coverage(
@@ -79,7 +83,7 @@ def _missing_tool_coverage(
 
 
 def _failed_run_coverage(
-    state: str, detail: str, tool: str
+    state: KnipRunState, detail: str, tool: str
 ) -> DetectorCoverageStatus:
     if state == "timeout":
         return _reduced_coverage(
@@ -119,7 +123,7 @@ def _failed_run_coverage(
 
 
 def _generic_failure_coverage(
-    state: str, detail: str, tool: str
+    state: KnipRunState, detail: str, tool: str
 ) -> DetectorCoverageStatus:
     if state == "output_truncated":
         lead = detail or "knip output was truncated"
@@ -143,7 +147,7 @@ def _generic_failure_coverage(
 
 
 def knip_coverage(
-    state: str, detail: str, tool: str
+    state: KnipRunState, detail: str, tool: str
 ) -> DetectorCoverageStatus | None:
     """Coverage gap for a run that did not check this tree's exports.
 

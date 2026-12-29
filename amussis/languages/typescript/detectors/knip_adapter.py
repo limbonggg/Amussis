@@ -24,7 +24,11 @@ from typing import Any, Literal
 from amussis.base.discovery.file_paths import rel
 from amussis.base.exec_resolution import UnsafeToolInvocationError, resolve_tool_path
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, run_bounded
+from amussis.base.process_runner import (
+    LARGE_MAX_OUTPUT_BYTES,
+    BoundedCompletedProcess,
+    run_bounded,
+)
 from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 from amussis.languages._framework.generic_parts.tool_runner import (
@@ -155,7 +159,7 @@ def _knip_preflight(path: Path) -> KnipRunStatus | tuple[str, Path]:
 
 def _execute_knip(
     npx_path: str, run_root: Path, timeout: int
-) -> tuple[Any | None, KnipRunStatus | None]:
+) -> tuple[BoundedCompletedProcess[str] | None, KnipRunStatus | None]:
     try:
         # Bounded runner: direct argv (shim wrapping and env scrubbing
         # happen inside), stdin DEVNULL when no input is fed, per-stream
@@ -253,7 +257,9 @@ def _knip_exit_error_status(returncode: int, stderr: object) -> KnipRunStatus:
     return KnipRunStatus("error", detail)
 
 
-def _interpret_knip_result(result: Any) -> tuple[dict | None, KnipRunStatus]:
+def _interpret_knip_result(
+    result: BoundedCompletedProcess[str],
+) -> tuple[dict | None, KnipRunStatus]:
     stdout = result.stdout.strip()
     combined_output = (
         f"{getattr(result, 'stdout', '') or ''}\n"
@@ -293,6 +299,8 @@ def _run_knip(
     result, execution_status = _execute_knip(npx_path, run_root, timeout)
     if execution_status is not None:
         return None, execution_status, None
+    if result is None:
+        return None, KnipRunStatus("error", "knip returned no process result"), None
     data, status = _interpret_knip_result(result)
     if data is None:
         return None, status, None

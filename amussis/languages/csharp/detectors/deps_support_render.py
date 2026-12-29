@@ -8,14 +8,14 @@ from collections import defaultdict
 
 from amussis.base.discovery.file_paths import rel, resolve_path
 from amussis.base.output.terminal import colorize, print_table
-from amussis.languages._framework.commands._graph_report import (
-    emit_dependency_json,
-    render_cycle_report,
-)
 from amussis.engine.detectors.graph import (
     detect_cycles,
     finalize_graph,
     get_coupling_score,
+)
+from amussis.languages._framework.commands._graph_report import (
+    emit_dependency_json,
+    render_cycle_report,
 )
 
 
@@ -64,16 +64,15 @@ def render_deps_for_graph(args: argparse.Namespace, *, graph: dict[str, dict]) -
         graph.items(),
         key=lambda item: (-item[1].get("importer_count", 0), rel(item[0])),
     )
-    if getattr(args, "json", False):
-        entries = [
-            {
-                "file": rel(filepath),
-                "importers": entry.get("importer_count", 0),
-                "imports": entry.get("import_count", 0),
-            }
-            for filepath, entry in by_importers
-        ]
-        emit_dependency_json(args, entries, files=len(graph))
+    entries = [
+        {
+            "file": rel(filepath),
+            "importers": entry.get("importer_count", 0),
+            "imports": entry.get("import_count", 0),
+        }
+        for filepath, entry in by_importers
+    ]
+    if emit_dependency_json(args, entries, files=len(graph)):
         return
 
     print(colorize(f"\nC# dependency graph: {len(graph)} files\n", "bold"))

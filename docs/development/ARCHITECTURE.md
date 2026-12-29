@@ -100,7 +100,7 @@ of the 5 pinned edges in §3.
 | L1 `engine.contracts` / `engine.detectors` | L0, L1 | `engine` (L4) — except the 1 pinned `hook_registry` edge; `intelligence.*` — except the 1 pinned lazy edge in §3; neither package imports `languages.*`, and for `detectors/` that is a zero-tolerance AST test, not a budget |
 | L2 `languages/_framework` | L0, L1, L2 | L3 plugins, L4 engine — the L2→L4 registration→policy reach was inverted (policies derive from L0 metadata through a registration callback); the `_state.filtering` ceiling is currently all headroom, 0 measured upward — except 1 pinned L2→L3 edge (`languages/__init__.py` → `languages.framework`). Schema-read traffic routes through the L1 contracts ports, so no L2 module reaches outward for a state shape |
 | L3 `languages/<lang>` | L0, L1, L2 | L4 engine — except the 0 measured upward edges today (the `filtering` ceiling below is headroom, not measured use; persisted shapes come from the contracts ports) |
-| L4 `engine` | L0–L4 | L5 intelligence — except 2 pinned edges; L6 app |
+| L4 `engine` | L0–L4 | L5 intelligence — except 1 pinned edge into `intelligence.review.dimensions.data`; L6 app |
 | L5 `intelligence` | L0–L5 | L6 app |
 | L6 `app` | everything | `amussis.tests` (import-linter) |
 | ROOT shims | anything (they are wiring) | — (edges *into* them are budgeted) |
@@ -123,7 +123,7 @@ SCCs, and 1 runtime SCC holding 3 modules (largest 3).
 | --- | --- | --- |
 | `engine.hook_registry` | 1 | the test-coverage detector resolves language hooks through the documented seam; registration lives in the language framework, not here |
 | `intelligence.review.dimensions.data` | 2 | dimension payload loading from `engine.contracts` and `_scoring` |
-| `intelligence.integrity` | 1 | `_work_queue.synthetic` reads review staleness |
+| `intelligence.integrity` | 1 | headroom; 0 measured upward edges today |
 | `languages.framework` | 1 | `languages/__init__.py` (L2) imports the L3-filed facade module |
 
 The former `_state.filtering` ceiling (17) is now all headroom with 0
@@ -157,7 +157,7 @@ root-edge ceiling did not move.
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | budget (ceiling) | 1 | 10 | 13 | 7 | 16 | — | — |
-| measured now | 0 | 0 | 0 | 7 | 15 | 174 | 7 |
+| measured now | 0 | 0 | 0 | 7 | 15 | 175 | 7 |
 
 The name-level surface behind those edges is pinned separately:
 `tools/arch/test_state_umbrella_ratchet.py` freezes every shim's `__all__`
@@ -176,7 +176,7 @@ Cycles, measured on this tree (`arch_graph.py --show-sccs`): **runtime**
 scope holds 1 SCC of 3 modules (the `_framework` frameworks trio) against
 the budget of 3 (`MAX_RUNTIME_MODULES_IN_CYCLES` / `MAX_RUNTIME_LARGEST_SCC`),
 with **0** cross-layer modules. The **all** scope (annotations included)
-holds 9 intra-layer SCCs totalling 49 modules (largest 26, engine state/plan boundary cluster),
+holds 10 intra-layer SCCs totalling 55 modules (largest 29, engine state/plan boundary cluster),
 still **0 cross-layer**. The former large annotation-only cross-layer
 cycle — it ran through `TYPE_CHECKING` imports of the scan-coverage record
 from the language framework, which is persisted data, not framework
@@ -187,8 +187,8 @@ cross-layer cycle budget is therefore **0**
 runtime or type-only, fails `test_all_scope_cycle_ratchet`. The remaining
 intra-layer cycles are layer-local, but the all-scope cycle set did change
 with this refactor: the pre-refactor base measured 7 SCCs totalling 42 modules
-(largest 23), while HEAD measures 9 SCCs totalling 49 modules (largest 26).
-`module+tc` scope shows 6 intra-layer SCCs totalling 13 modules
+(largest 23), while HEAD measures 10 SCCs totalling 55 modules (largest 29).
+`module+tc` scope shows 7 intra-layer SCCs totalling 15 modules
 (largest 3) with no engine (`_state`/`_plan`/`_scoring`) participation.
 
 ---

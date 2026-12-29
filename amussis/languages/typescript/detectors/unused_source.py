@@ -86,23 +86,6 @@ def _is_vars_line(src_line: str) -> bool:
     return src_line.startswith(_VAR_PREFIXES)
 
 
-def _continues_import(line: str) -> bool:
-    if not line:
-        return False
-    return line.startswith("{") or line.startswith(",") or "," in line
-
-
-def _has_preceding_import(lines: list[str], lineno: int) -> bool:
-    for back in range(1, 10):
-        idx = lineno - 1 - back
-        if idx < 0:
-            break
-        prev = lines[idx].strip()
-        if prev.startswith("import "):
-            return True
-        if not _continues_import(prev):
-            break
-    return False
 
 
 def categorize_unused(filepath: str, lineno: int) -> str:
@@ -118,6 +101,4 @@ def categorize_unused(filepath: str, lineno: int) -> str:
             return "imports"
         if _is_vars_line(src_line):
             return "vars"
-        if _has_preceding_import(lines, lineno):
-            return "imports"
     return "imports"

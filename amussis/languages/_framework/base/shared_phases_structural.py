@@ -10,8 +10,6 @@ from typing import Any
 from amussis.base.optional_deps import (
     TREESITTER_EXTRAS_HINT as _TREESITTER_EXTRAS_HINT,
 )
-from amussis.engine.detectors import complexity as _complexity_detector_mod
-from amussis.engine.detectors import large as _large_detector_mod
 from amussis.engine.detectors.base import ComplexitySignal
 from amussis.engine.detectors.complexity import detect_complexity
 from amussis.engine.detectors.flat_dirs import (
@@ -176,25 +174,24 @@ def collect_base_structural_signals(
     lang: LangRuntimeContract,
     structural: dict,
     complexity_signals: list[ComplexitySignal],
+    *,
+    min_loc: int = 50,
 ) -> int:
     """Record large-file and complexity signals using *lang* thresholds."""
-    large_entries, file_count = _large_detector_mod.detect_large_files(
+    large_entries, file_count = detect_large_files(
         path,
         file_finder=lang.file_finder,
         threshold=lang.large_threshold,
     )
     _record_large_signals(structural, large_entries)
-    complexity_entries, _ = _complexity_detector_mod.detect_complexity(
-        path,
-        signals=complexity_signals,
-        file_finder=lang.file_finder,
-        threshold=lang.complexity_threshold,
+    complexity_entries, _ = _detect_complexity_with_coverage(
+        path, lang, complexity_signals, min_loc
     )
     _record_complexity_signals(lang, structural, complexity_entries)
     return file_count
 
 
-def _collect_flat_dir_signals(
+def collect_flat_dir_signals(
     path: Path,
     lang: LangRuntimeContract,
     log_fn,
@@ -209,7 +206,7 @@ def _collect_flat_dir_signals(
     return make_flat_dir_issues(flat_entries, log_fn), analyzed_dir_count
 
 
-def _collect_satd_signals(
+def collect_satd_signals(
     path: Path,
     lang: LangRuntimeContract,
     log_fn,
@@ -265,9 +262,9 @@ def run_structural_phase(
             log_fn(f"         god classes: {len(god_entries)}")
 
     results = merge_structural_signals(structural, log_fn)
-    flat_issues, analyzed_dir_count = _collect_flat_dir_signals(path, lang, log_fn)
+    flat_issues, analyzed_dir_count = collect_flat_dir_signals(path, lang, log_fn)
     results.extend(flat_issues)
-    satd_issues, satd_examined = _collect_satd_signals(path, lang, log_fn)
+    satd_issues, satd_examined = collect_satd_signals(path, lang, log_fn)
     results.extend(satd_issues)
 
     potentials = {
@@ -279,7 +276,7 @@ def run_structural_phase(
 
 
 @dataclass(frozen=True)
-class _CouplingScan:
+class CouplingScan:
     """Inputs and per-language seams shared by coupling detector helpers."""
 
     path: Path
@@ -291,7 +288,7 @@ class _CouplingScan:
     skip_dir_names: set[str] | None = None
 
 
-def _collect_single_use_coupling(scan: _CouplingScan) -> tuple[list[Issue], int]:
+def collect_single_use_coupling(scan: CouplingScan) -> tuple[list[Issue], int]:
     single_entries, single_candidates = detect_single_use_abstractions(
         scan.path,
         scan.graph,
@@ -300,23 +297,18 @@ def _collect_single_use_coupling(scan: _CouplingScan) -> tuple[list[Issue], int]
     single_entries = filter_entries(
         scan.lang.zone_map, single_entries, "single_use"
     )
-    if scan.skip_dir_names is None:
-        single_issues = make_single_use_issues(
-            single_entries, scan.lang.get_area, stderr_fn=scan.log_fn
-        )
-    else:
-        single_issues = make_single_use_issues(
-            single_entries,
-            scan.lang.get_area,
-            skip_dir_names=scan.skip_dir_names,
-            stderr_fn=scan.log_fn,
-        )
+    single_issues = make_single_use_issues(
+        single_entries,
+        scan.lang.get_area,
+        skip_dir_names=scan.skip_dir_names,
+        stderr_fn=scan.log_fn,
+    )
     if scan.post_process_fn:
         scan.post_process_fn(single_issues, single_entries, scan.lang)
     return single_issues, single_candidates
 
 
-def _collect_orphaned_coupling(scan: _CouplingScan) -> tuple[list[Issue], int]:
+def collect_orphaned_coupling(scan: CouplingScan) -> tuple[list[Issue], int]:
     orphan_entries, total_graph_files = detect_orphaned_files(
         scan.path,
         scan.graph,
@@ -347,7 +339,7 @@ def run_coupling_phase(
     graph = build_dep_graph_fn(path)
     lang.dep_graph = graph
     zone_map = lang.zone_map
-    scan = _CouplingScan(
+    scan = CouplingScan(
         path,
         graph,
         lang,
@@ -356,14 +348,14 @@ def run_coupling_phase(
         dynamic_import_finder=dynamic_import_finder,
     )
 
-    single_issues, single_candidates = _collect_single_use_coupling(scan)
+    single_issues, single_candidates = collect_single_use_coupling(scan)
     results: list[Issue] = list(single_issues)
 
     cycle_entries, _ = detect_cycles(graph)
     cycle_entries = filter_entries(zone_map, cycle_entries, "cycles", file_key="files")
     results.extend(make_cycle_issues(cycle_entries, log_fn))
 
-    orphan_issues, total_graph_files = _collect_orphaned_coupling(scan)
+    orphan_issues, total_graph_files = collect_orphaned_coupling(scan)
     results.extend(orphan_issues)
 
     log_fn(f"         -> {len(results)} coupling/structural issues total")
@@ -375,15 +367,16 @@ def run_coupling_phase(
     return results, potentials
 
 
-def make_structural_coupling_phase_pair(
+def make_structural_phase(
     *,
     complexity_signals: list[ComplexitySignal],
-    build_dep_graph_fn,
-    log_fn,
-) -> tuple[StructuralPhaseRunner, StructuralPhaseRunner]:
-    """Create default structural/coupling phase callables for a language."""
+    log_fn: Callable[[str], None],
+) -> StructuralPhaseRunner:
+    """Build a structural phase callable for one language's complexity signals."""
 
-    def phase_structural(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
+    def phase_structural(
+        path: Path, lang: LangRuntimeContract
+    ) -> tuple[list[Issue], dict[str, int]]:
         return run_structural_phase(
             path,
             lang,
@@ -391,19 +384,60 @@ def make_structural_coupling_phase_pair(
             log_fn=log_fn,
         )
 
-    def phase_coupling(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
+    return phase_structural
+
+
+def make_coupling_phase(
+    *,
+    build_dep_graph_fn: Callable[[Path], dict[str, Any]],
+    log_fn: Callable[[str], None],
+    dynamic_import_finder: Callable[[Path, list[str]], set[str]] | None = None,
+) -> StructuralPhaseRunner:
+    """Build a coupling phase callable for one language's dependency graph."""
+
+    def phase_coupling(
+        path: Path, lang: LangRuntimeContract
+    ) -> tuple[list[Issue], dict[str, int]]:
         return run_coupling_phase(
             path,
             lang,
             build_dep_graph_fn=build_dep_graph_fn,
             log_fn=log_fn,
+            dynamic_import_finder=dynamic_import_finder,
         )
 
-    return phase_structural, phase_coupling
+    return phase_coupling
+
+
+def make_structural_coupling_phase_pair(
+    *,
+    complexity_signals: list[ComplexitySignal],
+    build_dep_graph_fn,
+    log_fn,
+) -> tuple[StructuralPhaseRunner, StructuralPhaseRunner]:
+    """Create default structural/coupling phase callables for a language."""
+    return (
+        make_structural_phase(
+            complexity_signals=complexity_signals,
+            log_fn=log_fn,
+        ),
+        make_coupling_phase(
+            build_dep_graph_fn=build_dep_graph_fn,
+            log_fn=log_fn,
+        ),
+    )
 
 
 __all__ = [
+    "CouplingScan",
+    "collect_flat_dir_signals",
+    "collect_orphaned_coupling",
+    "collect_satd_signals",
+    "collect_single_use_coupling",
+    "collect_base_structural_signals",
+    "make_coupling_phase",
     "make_structural_coupling_phase_pair",
+    "make_structural_phase",
     "run_coupling_phase",
     "run_structural_phase",
 ]

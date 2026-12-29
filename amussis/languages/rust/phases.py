@@ -12,9 +12,9 @@ from amussis.engine.detectors.base import ComplexitySignal
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.base.plugin_phases import make_structural_phase
 from amussis.languages._framework.base.shared_phases_structural import (
-    _CouplingScan,
-    _collect_orphaned_coupling,
-    _collect_single_use_coupling,
+    CouplingScan,
+    collect_orphaned_coupling,
+    collect_single_use_coupling,
 )
 from amussis.languages._framework.base.types import (
     DetectorPhase,
@@ -151,9 +151,9 @@ def phase_coupling(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], 
     graph = build_dep_graph(path)
     lang.dep_graph = graph
     zone_map = lang.zone_map
-    scan = _CouplingScan(path, graph, lang, log)
-    single_issues, single_candidates = _collect_single_use_coupling(scan)
-    orphan_issues, total_graph_files = _collect_orphaned_coupling(scan)
+    scan = CouplingScan(path, graph, lang, log)
+    single_issues, single_candidates = collect_single_use_coupling(scan)
+    orphan_issues, total_graph_files = collect_orphaned_coupling(scan)
     results = [*single_issues, *orphan_issues]
 
     log(f"         -> {len(results)} coupling/structural issues total")

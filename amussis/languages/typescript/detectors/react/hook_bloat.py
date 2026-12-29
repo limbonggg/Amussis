@@ -260,7 +260,7 @@ def detect_boolean_state_explosion(path: Path) -> tuple[list[dict], int]:
         if qualifying is not None:
             prefix, group = qualifying
             entries.append(_state_entry(filepath, group, prefix))
-        elif len(states) >= 4 and not any(e["file"] == filepath for e in entries):
+        elif len(states) >= 4:
             entries.append(_mixed_state_entry(filepath, states))
 
     return sorted(entries, key=lambda e: -e["count"]), total_components

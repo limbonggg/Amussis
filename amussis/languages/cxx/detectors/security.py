@@ -57,6 +57,38 @@ _WEAK_HASH_RE = re.compile(r"\b(?:MD5|SHA1)\b", re.IGNORECASE)
 
 
 
+_REGEX_RULES = {
+    "command_injection": security_detector_mod.SecurityRule(
+        check_id="command_injection",
+        summary="Shell command execution may enable command injection",
+        severity="high",
+        confidence="high",
+        remediation=_REMEDIATIONS["command_injection"],
+    ),
+    "unsafe_c_string": security_detector_mod.SecurityRule(
+        check_id="unsafe_c_string",
+        summary="Unsafe C string API may cause buffer overflow",
+        severity="high",
+        confidence="high",
+        remediation=_REMEDIATIONS["unsafe_c_string"],
+    ),
+    "insecure_random": security_detector_mod.SecurityRule(
+        check_id="insecure_random",
+        summary="Insecure random used in a security-sensitive context",
+        severity="medium",
+        confidence="medium",
+        remediation=_REMEDIATIONS["insecure_random"],
+    ),
+    "weak_crypto_hash": security_detector_mod.SecurityRule(
+        check_id="weak_crypto_hash",
+        summary="Weak hash algorithm detected",
+        severity="medium",
+        confidence="medium",
+        remediation=_REMEDIATIONS["weak_crypto_hash"],
+    ),
+}
+
+
 _TOOL_IMPACT_TEXT = (
     "C/C++-specific security coverage is reduced; regex fallback can miss findings "
     "that depend on compile flags, include paths, or AST-level semantics."
@@ -88,17 +120,8 @@ def _regex_line_entry(
     line: str,
     *,
     check_id: str,
-    summary: str,
-    severity: str,
-    confidence: str,
 ) -> dict:
-    rule = security_detector_mod.SecurityRule(
-        check_id=check_id,
-        summary=summary,
-        severity=severity,
-        confidence=confidence,
-        remediation=_REMEDIATIONS[check_id],
-    )
+    rule = _REGEX_RULES[check_id]
     return _make_security_entry(
         filepath,
         line_num,
@@ -122,9 +145,6 @@ def _regex_line_entries(
                 line_num,
                 line,
                 check_id="command_injection",
-                summary="Shell command execution may enable command injection",
-                severity="high",
-                confidence="high",
             )
         )
     if _UNSAFE_C_STRING_RE.search(code_line):
@@ -134,9 +154,6 @@ def _regex_line_entries(
                 line_num,
                 line,
                 check_id="unsafe_c_string",
-                summary="Unsafe C string API may cause buffer overflow",
-                severity="high",
-                confidence="high",
             )
         )
     if _INSECURE_RANDOM_CALL_RE.search(code_line) and _SECURITY_CONTEXT_RE.search(line):
@@ -146,9 +163,6 @@ def _regex_line_entries(
                 line_num,
                 line,
                 check_id="insecure_random",
-                summary="Insecure random used in a security-sensitive context",
-                severity="medium",
-                confidence="medium",
             )
         )
     if _WEAK_HASH_RE.search(line):
@@ -158,9 +172,6 @@ def _regex_line_entries(
                 line_num,
                 line,
                 check_id="weak_crypto_hash",
-                summary="Weak hash algorithm detected",
-                severity="medium",
-                confidence="medium",
             )
         )
     return entries

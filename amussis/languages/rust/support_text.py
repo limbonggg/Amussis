@@ -209,7 +209,14 @@ def _split_top_level(text: str, delimiter: str = ",") -> list[str]:
     parts: list[str] = []
     current: list[str] = []
     depth = 0
-    for char in text:
+    index = 0
+    while index < len(text):
+        if text.startswith(("->", "=>"), index):
+            current.extend(text[index : index + 2])
+            index += 2
+            continue
+        char = text[index]
+        index += 1
         if char in "<([{":
             depth += 1
         elif char in ">)]}":

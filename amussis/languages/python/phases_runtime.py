@@ -12,11 +12,11 @@ from amussis.engine.detectors import graph as graph_detector_mod
 from amussis.engine.detectors import satd as satd_detector_mod
 from amussis.engine.detectors.base import ComplexitySignal, GodRule
 from amussis.languages._framework.base.shared_phases_structural import (
-    _CouplingScan,
-    _collect_flat_dir_signals,
-    _collect_orphaned_coupling,
-    _collect_satd_signals,
-    _collect_single_use_coupling,
+    CouplingScan,
+    collect_flat_dir_signals,
+    collect_orphaned_coupling,
+    collect_satd_signals,
+    collect_single_use_coupling,
     collect_base_structural_signals,
 )
 from amussis.languages._framework.base.structural import (
@@ -63,7 +63,7 @@ def run_phase_structural(
         )
 
     results = merge_structural_signals(structural, log_fn)
-    flat_issues, dir_count = _collect_flat_dir_signals(
+    flat_issues, dir_count = collect_flat_dir_signals(
         path, lang, log_fn, flat_dirs_detector_mod.detect_flat_dirs
     )
     results.extend(flat_issues)
@@ -78,7 +78,7 @@ def run_phase_structural(
         )
     )
 
-    satd_issues, satd_examined = _collect_satd_signals(
+    satd_issues, satd_examined = collect_satd_signals(
         path, lang, log_fn, satd_detector_mod.detect_satd
     )
     results.extend(satd_issues)
@@ -130,7 +130,7 @@ def _run_phase_coupling(
     graph = deps_detector_mod.build_dep_graph(path)
     lang.dep_graph = graph
     zone_map = lang.zone_map
-    scan = _CouplingScan(
+    scan = CouplingScan(
         path,
         graph,
         lang,
@@ -138,13 +138,13 @@ def _run_phase_coupling(
         dynamic_import_finder=deps_detector_mod.find_python_dynamic_imports,
         skip_dir_names={"commands"},
     )
-    results, single_candidates = _collect_single_use_coupling(scan)
+    results, single_candidates = collect_single_use_coupling(scan)
 
     cycle_entries, _ = graph_detector_mod.detect_cycles(graph)
     cycle_entries = filter_entries(zone_map, cycle_entries, "cycles", file_key="files")
     results.extend(make_cycle_issues(cycle_entries, log_fn))
 
-    orphan_issues, total_graph_files = _collect_orphaned_coupling(scan)
+    orphan_issues, total_graph_files = collect_orphaned_coupling(scan)
     results.extend(orphan_issues)
 
     facade_entries, _ = facade_detector_mod.detect_reexport_facades(graph)
