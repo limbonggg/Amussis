@@ -143,13 +143,11 @@ def stale_dimension_records(
 def stale_subjective_state(
     *dim_keys: str,
     score: float = 50.0,
-    work_items: bool = False,
     scan_history: list[dict] | None = None,
 ) -> dict:
     """Build a state whose subjective dimensions are stale (previously scored).
 
-    Both inventory keys always alias one empty dict; ``work_items`` is
-    retained for compatibility with existing callers.
+    Both inventory keys alias one empty dict.
     """
     dim_scores, assessments = stale_dimension_records(
         dim_keys,
