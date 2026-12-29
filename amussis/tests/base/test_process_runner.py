@@ -254,18 +254,26 @@ def test_partial_io_start_failure_closes_streams_and_joins_started_writer(
     """A failure after the stdin writer starts must still clean it up."""
     closed: list[str] = []
     cleaned: list[tuple[object, ...]] = []
+    joined: list[tuple[threading.Thread, object]] = []
+    popen = _PartialStartPopen(closed)
     real_cleanup = runner_mod._cleanup_after_interrupt
+    real_join_writer = runner_mod._join_writer
 
     def _spy_cleanup(*args: object) -> None:
         cleaned.append(args)
         real_cleanup(*args)  # type: ignore[arg-type]
 
+    def _spy_join_writer(writer: threading.Thread, stream: object) -> None:
+        joined.append((writer, stream))
+        real_join_writer(writer, stream)
+
     monkeypatch.setattr(runner_mod, "_cleanup_after_interrupt", _spy_cleanup)
+    monkeypatch.setattr(runner_mod, "_join_writer", _spy_join_writer)
     monkeypatch.setattr(runner_mod, "terminate_process_tree", lambda proc, scan_root=None: None)
     monkeypatch.setattr(
         runner_mod.subprocess,
         "Popen",
-        lambda *_args, **_kwargs: _PartialStartPopen(closed),
+        lambda *_args, **_kwargs: popen,
     )
     real_start = threading.Thread.start
 
@@ -282,6 +290,7 @@ def test_partial_io_start_failure_closes_streams_and_joins_started_writer(
     assert cleaned
     writer = cleaned[0][-1]
     assert writer is not None
+    assert joined == [(writer, popen.stdin)]
     assert getattr(writer, "ident", None) is not None or not writer.is_alive()
     assert "stdin" in closed
     assert "stdout" in closed
