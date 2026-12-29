@@ -105,9 +105,7 @@ _STAGE_COACHING_VALUES: tuple[StageCoaching, ...] = (
             '    amussis plan cluster update <name> --update-step N --detail "sub-details"',
         ),
     ),
-    StageCoaching(
-        headline="  Enrich is done. Finalize the execution plan:",
-    ),
+    StageCoaching(headline="  Enrich is done. Finalize the execution plan:"),
 )
 STAGE_COACHING = dict(
     zip(_TRIAGE_GATE_REQUIRED_STAGES, _STAGE_COACHING_VALUES, strict=True)
@@ -264,12 +262,7 @@ def _print_scan_gate_block(
             )
         )
     print()
-    print(
-        colorize(
-            "  You must run a scan before resolving workflow items:",
-            "yellow",
-        )
-    )
+    print(colorize("  You must run a scan before resolving workflow items:", "yellow"))
     print(colorize("    amussis scan", "dim"))
     print()
     print(
@@ -286,12 +279,7 @@ def _print_scan_gate_block(
             "dim",
         )
     )
-    print(
-        colorize(
-            "  Or use: --force-resolve --note 'reason for skipping'",
-            "dim",
-        )
-    )
+    print(colorize("  Or use: --force-resolve --note 'reason for skipping'", "dim"))
 
 
 def _handle_scan_gate(
@@ -425,18 +413,12 @@ def _blocked_triage_outcome(
         blocked_text = ", ".join(
             dep.replace("triage::", "") for dep in blocked_map[synthetic_id]
         )
-        print(
-            colorize(
-                f"  Cannot resolve {synthetic_id} — blocked by: {blocked_text}",
-                "red",
-            )
-        )
-        print(
-            colorize(
-                "  Complete those stages first, or use --force-resolve to override.",
-                "dim",
-            )
-        )
+        print(colorize(
+            f"  Cannot resolve {synthetic_id} — blocked by: {blocked_text}", "red"
+        ))
+        print(colorize(
+            "  Complete those stages first, or use --force-resolve to override.", "dim"
+        ))
         if not force:
             return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
     return None
