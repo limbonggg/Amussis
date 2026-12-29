@@ -146,7 +146,6 @@ def _is_semantic_correction_false_positive(
     attestation = coerce_mapping(issue.get("resolution_attestation"))
     return (
         issue.get("status") == Status.FALSE_POSITIVE
-        and isinstance(attestation, dict)
         and attestation.get("kind") == "detector_semantic_correction"
     )
 
