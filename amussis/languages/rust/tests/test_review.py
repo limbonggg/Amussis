@@ -5,6 +5,14 @@ from __future__ import annotations
 from amussis.languages.rust.review import api_surface, module_patterns
 
 
+def _assert_client_delegation_entry(entry: dict) -> None:
+    assert entry["class_name"] == "Client"
+    assert entry["delegate_target"] == "inner"
+    assert entry["delegation_ratio"] == 0.8
+    assert entry["method_count"] == 5
+    assert entry["delegate_count"] == 4
+
+
 def test_module_patterns_marks_public_surface_and_panic_paths():
     content = """
 use crate::api::Client;
@@ -345,11 +353,7 @@ def test_abstraction_signals_delegation_uses_global_struct_fields():
     assert len(split["delegation_classes"]) == 1
     entry = split["delegation_classes"][0]
     assert entry["file"] == "src/a_impl.rs"  # dominant impl file (3 of 5 methods)
-    assert entry["class_name"] == "Client"
-    assert entry["delegate_target"] == "inner"
-    assert entry["delegation_ratio"] == 0.8
-    assert entry["method_count"] == 5
-    assert entry["delegate_count"] == 4
+    _assert_client_delegation_entry(entry)
 
 
 def test_abstraction_signals_facade_counts_pub_const_as_defined():
@@ -394,17 +398,15 @@ def test_holistic_context_populates_rust_hooks_via_config(tmp_path, set_project_
 
     src = tmp_path / "src"
     src.mkdir()
-    files = {
-        "client.rs": _WRAPPER_RS + "\nuse crate::shared::Config;\n",
-        "a.rs": "use crate::shared::Config;\npub fn a() {}\n",
-        "b.rs": "use crate::shared::Config;\npub fn b() {}\n",
-        "c.rs": "use crate::other::Thing;\npub fn c() {}\n",
-    }
-    paths = []
-    for name, content in files.items():
-        path = src / name
-        path.write_text(content)
-        paths.append(str(path))
+    client = src / "client.rs"
+    client.write_text(_WRAPPER_RS + "\nuse crate::shared::Config;\n")
+    a = src / "a.rs"
+    a.write_text("use crate::shared::Config;\npub fn a() {}\n")
+    b = src / "b.rs"
+    b.write_text("use crate::shared::Config;\npub fn b() {}\n")
+    c = src / "c.rs"
+    c.write_text("use crate::other::Thing;\npub fn c() {}\n")
+    paths = [str(client), str(a), str(b), str(c)]
 
     ctx = build_holistic_context(
         tmp_path, LangRun(config=RustConfig()), empty_state(), files=paths
@@ -561,11 +563,7 @@ def test_abstraction_signals_hrtb_where_clause_stays_inherent_impl():
     delegation = signals["delegation_classes"]
     assert len(delegation) == 1
     entry = delegation[0]
-    assert entry["class_name"] == "Client"
-    assert entry["delegate_target"] == "inner"
-    assert entry["delegation_ratio"] == 0.8
-    assert entry["method_count"] == 5
-    assert entry["delegate_count"] == 4
+    _assert_client_delegation_entry(entry)
 
 
 def test_abstraction_signals_self_chain_turbofish_and_tuple_field():

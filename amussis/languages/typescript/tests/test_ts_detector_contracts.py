@@ -15,12 +15,7 @@ from amussis.languages.typescript.detectors.patterns.analysis import (
     detect_pattern_anomalies_result,
 )
 from amussis.languages.typescript.detectors.security.detector import detect_ts_security_result
-
-
-def _write(tmp_path: Path, rel_path: str, content: str) -> None:
-    target = tmp_path / rel_path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content)
+from amussis.languages.typescript.tests._detector_support import write_source as _write
 
 
 def test_logs_result_contract(tmp_path):

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shlex
 import time
 from types import SimpleNamespace
 
@@ -8,24 +7,23 @@ import pytest
 
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages._framework.base.types import LangSecurityResult
-from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 from amussis.languages.cxx import CxxConfig
 from amussis.languages.cxx.detectors import security_tools as security_tools_mod
 from amussis.languages.cxx.detectors.security import detect_cxx_security
+from amussis.languages.cxx.tests._tool_runner_test_helpers import (
+    deadline_flip_fake,
+    empty_result,
+    failure_result,
+    ok_result,
+    patch_run_tool_result,
+    route_argv_through_result,
+    timeout_result,
+)
 
 
 @pytest.fixture(autouse=True)
 def _argv_route_uses_result_fake(monkeypatch):
-    """Route the Windows argv seam through the module's result seam."""
-
-    def _fake_argv(tool, args, path, parser, **kwargs):
-        return security_tools_mod.run_tool_result(
-            shlex.join([tool, *args]), path, parser, **kwargs
-        )
-
-    monkeypatch.setattr(
-        security_tools_mod, "run_tool_argv", _fake_argv, raising=True
-    )
+    route_argv_through_result(monkeypatch, security_tools_mod)
 
 
 def test_detect_cxx_security_falls_back_to_regex_with_reduced_coverage_when_tools_missing(
@@ -83,7 +81,7 @@ def test_detect_cxx_security_normalizes_clang_tidy_findings_when_compile_command
             f"{source}:4:5: warning: call to 'strcpy' is insecure because it can overflow "
             "[clang-analyzer-security.insecureAPI.strcpy]\n"
         )
-        return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
+        return ok_result(parser(output, path), returncode=1)
 
     monkeypatch.setattr(
         security_tools_mod,
@@ -91,12 +89,7 @@ def test_detect_cxx_security_normalizes_clang_tidy_findings_when_compile_command
         lambda cmd, *_a, **_k: _fake_which(cmd),
         raising=True,
     )
-    monkeypatch.setattr(
-        security_tools_mod,
-        "run_tool_result",
-        _fake_run_tool_result,
-        raising=True,
-    )
+    patch_run_tool_result(monkeypatch, security_tools_mod, _fake_run_tool_result)
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
 
@@ -130,7 +123,7 @@ def test_detect_cxx_security_uses_cppcheck_when_clang_tidy_missing_without_reduc
         assert str(path.resolve()) == str(tmp_path.resolve())
         assert cmd.startswith("cppcheck ")
         output = f"{source}:5:warning:dangerousFunctionSystem:Using 'system' can be unsafe\n"
-        return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
+        return ok_result(parser(output, path), returncode=1)
 
     monkeypatch.setattr(
         security_tools_mod,
@@ -138,12 +131,7 @@ def test_detect_cxx_security_uses_cppcheck_when_clang_tidy_missing_without_reduc
         lambda cmd, *_a, **_k: _fake_which(cmd),
         raising=True,
     )
-    monkeypatch.setattr(
-        security_tools_mod,
-        "run_tool_result",
-        _fake_run_tool_result,
-        raising=True,
-    )
+    patch_run_tool_result(monkeypatch, security_tools_mod, _fake_run_tool_result)
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
 
@@ -171,7 +159,7 @@ def test_detect_cxx_security_clang_tidy_deadline_before_first_batch(
 
     def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
         calls.append(cmd)
-        return ToolRunResult(entries=[], status="ok", returncode=0)
+        return ok_result([], returncode=0)
 
     monkeypatch.setattr(
         security_tools_mod,
@@ -179,9 +167,7 @@ def test_detect_cxx_security_clang_tidy_deadline_before_first_batch(
         lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
         raising=True,
     )
-    monkeypatch.setattr(
-        security_tools_mod, "run_tool_result", _fake_run_tool_result, raising=True
-    )
+    patch_run_tool_result(monkeypatch, security_tools_mod, _fake_run_tool_result)
     runtime = RuntimeContext(
         project_root=tmp_path, child_process_deadline=time.monotonic() - 1
     )
@@ -206,7 +192,7 @@ def test_detect_cxx_security_cppcheck_deadline_before_first_batch(tmp_path, monk
 
     def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
         calls.append(cmd)
-        return ToolRunResult(entries=[], status="ok", returncode=0)
+        return ok_result([], returncode=0)
 
     monkeypatch.setattr(
         security_tools_mod,
@@ -214,9 +200,7 @@ def test_detect_cxx_security_cppcheck_deadline_before_first_batch(tmp_path, monk
         lambda cmd, *_a, **_k: "C:/tools/cppcheck.exe" if cmd == "cppcheck" else None,
         raising=True,
     )
-    monkeypatch.setattr(
-        security_tools_mod, "run_tool_result", _fake_run_tool_result, raising=True
-    )
+    patch_run_tool_result(monkeypatch, security_tools_mod, _fake_run_tool_result)
     runtime = RuntimeContext(
         project_root=tmp_path, child_process_deadline=time.monotonic() - 1
     )
@@ -242,14 +226,7 @@ def test_detect_cxx_security_cppcheck_deadline_flip_stops_retries(
     source_b.write_text("int b() { return 0; }\n")
     runtime = RuntimeContext(project_root=tmp_path)
     calls: list[str] = []
-
-    def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
-        calls.append(cmd)
-        runtime.child_process_deadline = time.monotonic() - 1
-        return ToolRunResult(
-            entries=[], status="error", error_kind="tool_timeout",
-            message="timeout", returncode=1,
-        )
+    _fake_run_tool_result = deadline_flip_fake(runtime, calls, timeout_result())
 
     monkeypatch.setattr(
         security_tools_mod,
@@ -257,9 +234,7 @@ def test_detect_cxx_security_cppcheck_deadline_flip_stops_retries(
         lambda cmd, *_a, **_k: "C:/tools/cppcheck.exe" if cmd == "cppcheck" else None,
         raising=True,
     )
-    monkeypatch.setattr(
-        security_tools_mod, "run_tool_result", _fake_run_tool_result, raising=True
-    )
+    patch_run_tool_result(monkeypatch, security_tools_mod, _fake_run_tool_result)
     with runtime_scope(runtime):
         result = detect_cxx_security(
             [str(source_a.resolve()), str(source_b.resolve())], zone_map=None
@@ -294,26 +269,15 @@ def test_detect_cxx_security_retries_cppcheck_per_file_after_batch_timeout(
         assert cmd.startswith("cppcheck ")
         calls.append(cmd)
         if "unsafe_a.cpp" in cmd and "unsafe_b.cpp" in cmd:
-            return ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_timeout",
-                message="timeout",
-                returncode=1,
-            )
+            return timeout_result()
         if "unsafe_a.cpp" in cmd:
             output = f"{source_a}:8:warning:dangerousFunctionSystem:Using 'system' can be unsafe\n"
-            return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
+            return ok_result(parser(output, path), returncode=1)
         if "unsafe_b.cpp" in cmd:
-            return ToolRunResult(entries=[], status="empty", returncode=0)
+            return empty_result()
         raise AssertionError(f"unexpected command: {cmd}")
 
-    monkeypatch.setattr(
-        security_tools_mod,
-        "run_tool_result",
-        _fake_run_tool_result,
-        raising=True,
-    )
+    patch_run_tool_result(monkeypatch, security_tools_mod, _fake_run_tool_result)
 
     result = detect_cxx_security(
         [str(source_a.resolve()), str(source_b.resolve())],
@@ -353,28 +317,17 @@ def test_detect_cxx_security_retries_clang_tidy_per_file_after_batch_failure(
         assert cmd.startswith("clang-tidy ")
         calls.append(cmd)
         if "unsafe_a.cpp" in cmd and "unsafe_b.cpp" in cmd:
-            return ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_failed_unparsed_output",
-                message="batch crash",
-                returncode=1,
-            )
+            return failure_result("tool_failed_unparsed_output", "batch crash")
         if "unsafe_a.cpp" in cmd:
             output = (
                 f"{source_a}:7:5: warning: call to 'strcpy' is insecure [clang-analyzer-security.insecureAPI.strcpy]\n"
             )
-            return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
+            return ok_result(parser(output, path), returncode=1)
         if "unsafe_b.cpp" in cmd:
-            return ToolRunResult(entries=[], status="empty", returncode=0)
+            return empty_result()
         raise AssertionError(f"unexpected command: {cmd}")
 
-    monkeypatch.setattr(
-        security_tools_mod,
-        "run_tool_result",
-        _fake_run_tool_result,
-        raising=True,
-    )
+    patch_run_tool_result(monkeypatch, security_tools_mod, _fake_run_tool_result)
 
     result = detect_cxx_security(
         [str(source_a.resolve()), str(source_b.resolve())],
@@ -411,34 +364,17 @@ def test_detect_cxx_security_keeps_reduced_coverage_when_partial_clang_tidy_retr
     def _fake_run_tool_result(cmd, path, parser, **_kwargs):
         assert cmd.startswith("clang-tidy ")
         if "unsafe_a.cpp" in cmd and "unsafe_b.cpp" in cmd:
-            return ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_timeout",
-                message="batch timeout",
-                returncode=1,
-            )
+            return timeout_result(message="batch timeout")
         if "unsafe_a.cpp" in cmd:
             output = (
                 f"{source_a}:7:5: warning: call to 'strcpy' is insecure [clang-analyzer-security.insecureAPI.strcpy]\n"
             )
-            return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
+            return ok_result(parser(output, path), returncode=1)
         if "unsafe_b.cpp" in cmd:
-            return ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_timeout",
-                message="single timeout",
-                returncode=1,
-            )
+            return timeout_result(message="single timeout")
         raise AssertionError(f"unexpected command: {cmd}")
 
-    monkeypatch.setattr(
-        security_tools_mod,
-        "run_tool_result",
-        _fake_run_tool_result,
-        raising=True,
-    )
+    patch_run_tool_result(monkeypatch, security_tools_mod, _fake_run_tool_result)
 
     result = detect_cxx_security(
         [str(source_a.resolve()), str(source_b.resolve())],
@@ -473,14 +409,9 @@ def test_detect_cxx_security_uses_unique_names_for_same_kind_same_line_findings(
             f"{source}:7:5: warning: call to 'strcpy' is insecure [clang-analyzer-security.insecureAPI.strcpy]\n"
             f"{source}:7:5: warning: call to 'strcat' is insecure [clang-analyzer-security.insecureAPI.strcat]\n"
         )
-        return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
+        return ok_result(parser(output, path), returncode=1)
 
-    monkeypatch.setattr(
-        security_tools_mod,
-        "run_tool_result",
-        _fake_run_tool_result,
-        raising=True,
-    )
+    patch_run_tool_result(monkeypatch, security_tools_mod, _fake_run_tool_result)
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
 
@@ -504,10 +435,10 @@ def test_detect_cxx_security_prefers_clang_tidy_for_duplicate_same_line(tmp_path
             output = (
                 f"{source}:5:5: warning: calling 'system' uses a command processor [cert-env33-c]\n"
             )
-            return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
+            return ok_result(parser(output, path), returncode=1)
         if cmd.startswith("cppcheck "):
             output = f"{source}:5:warning:dangerousFunctionSystem:Using 'system' can be unsafe\n"
-            return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
+            return ok_result(parser(output, path), returncode=1)
         raise AssertionError(f"unexpected command: {cmd}")
 
     monkeypatch.setattr(
@@ -516,12 +447,7 @@ def test_detect_cxx_security_prefers_clang_tidy_for_duplicate_same_line(tmp_path
         lambda cmd, *_a, **_k: _fake_which(cmd),
         raising=True,
     )
-    monkeypatch.setattr(
-        security_tools_mod,
-        "run_tool_result",
-        _fake_run_tool_result,
-        raising=True,
-    )
+    patch_run_tool_result(monkeypatch, security_tools_mod, _fake_run_tool_result)
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
 
@@ -612,14 +538,9 @@ def test_detect_cxx_security_keeps_distinct_same_line_tool_findings(
             f"{source}:7:5: warning: call to 'strcpy' is insecure [clang-analyzer-security.insecureAPI.strcpy]\n"
             f"{source}:7:5: warning: call to 'strcat' is insecure [clang-analyzer-security.insecureAPI.strcat]\n"
         )
-        return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
+        return ok_result(parser(output, path), returncode=1)
 
-    monkeypatch.setattr(
-        security_tools_mod,
-        "run_tool_result",
-        _fake_run_tool_result,
-        raising=True,
-    )
+    patch_run_tool_result(monkeypatch, security_tools_mod, _fake_run_tool_result)
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
 
@@ -780,7 +701,7 @@ def test_detect_cxx_security_ignores_findings_outside_scoped_files(
             f"{external_header}:18:3: warning: declaration uses reserved identifier "
             "[cert-dcl37-c]\n"
         )
-        return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
+        return ok_result(parser(output, path), returncode=1)
 
     monkeypatch.setattr(
         security_tools_mod,
@@ -788,12 +709,7 @@ def test_detect_cxx_security_ignores_findings_outside_scoped_files(
         lambda cmd, *_a, **_k: _fake_which(cmd),
         raising=True,
     )
-    monkeypatch.setattr(
-        security_tools_mod,
-        "run_tool_result",
-        _fake_run_tool_result,
-        raising=True,
-    )
+    patch_run_tool_result(monkeypatch, security_tools_mod, _fake_run_tool_result)
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
 

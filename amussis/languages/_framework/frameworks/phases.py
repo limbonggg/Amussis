@@ -62,6 +62,34 @@ def _record_capability_degradation(
     )
 
 
+def _run_single_scanner_rule(
+    scan_root: Path,
+    lang: LangRuntimeContract,
+    detector: str,
+    rule: ScannerRule,
+) -> tuple[list[Issue], int] | None:
+    scan_fn = rule.scan
+    issue_factory = rule.issue_factory
+    if scan_fn is None or issue_factory is None:
+        return None
+
+    missing = [cap for cap in rule.requires if not _has_capability(lang, cap)]
+    if missing:
+        _record_capability_degradation(
+            lang,
+            detector=detector,
+            rule_id=rule.id,
+            missing=missing,
+        )
+        return None
+
+    entries, scanned = scan_fn(scan_root, lang)
+    issues = [issue_factory(entry) for entry in entries]
+    if entries and rule.log_message:
+        _log(rule.log_message(len(entries)))
+    return issues, int(scanned or 0)
+
+
 def _run_scanner_rules(
     scan_root: Path,
     lang: LangRuntimeContract,
@@ -73,27 +101,12 @@ def _run_scanner_rules(
     potential = 0
 
     for rule in rules:
-        scan_fn = rule.scan
-        issue_factory = rule.issue_factory
-        if scan_fn is None or issue_factory is None:
+        outcome = _run_single_scanner_rule(scan_root, lang, detector, rule)
+        if outcome is None:
             continue
-
-        missing = [cap for cap in rule.requires if not _has_capability(lang, cap)]
-        if missing:
-            _record_capability_degradation(
-                lang,
-                detector=detector,
-                rule_id=rule.id,
-                missing=missing,
-            )
-            continue
-
-        entries, scanned = scan_fn(scan_root, lang)
-        potential = max(potential, int(scanned or 0))
-        for entry in entries:
-            issues.append(issue_factory(entry))
-        if entries and rule.log_message:
-            _log(rule.log_message(len(entries)))
+        rule_issues, scanned = outcome
+        issues.extend(rule_issues)
+        potential = max(potential, scanned)
 
     return issues, potential
 

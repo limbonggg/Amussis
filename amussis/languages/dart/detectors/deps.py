@@ -9,6 +9,7 @@ from typing import Any
 from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.discovery.paths import get_project_root
 from amussis.engine.detectors.graph import finalize_graph
+from amussis.languages.dart._import_candidates import import_candidates
 from amussis.languages.dart.extractors import find_dart_files
 from amussis.languages.dart.pubspec import read_package_name
 
@@ -26,6 +27,19 @@ def _find_project_root(path: Path) -> Path:
     return cursor
 
 
+def _probe_matches(probe: Path, production_files: set[str]) -> str | None:
+    probe_str = str(probe)
+    if probe_str in production_files:
+        return probe_str
+    try:
+        rel_probe = str(probe.relative_to(get_project_root()))
+    except ValueError:
+        return None
+    if rel_probe and rel_probe in production_files:
+        return rel_probe
+    return None
+
+
 def _resolve_import(
     spec: str,
     *,
@@ -37,39 +51,20 @@ def _resolve_import(
     cleaned = spec.strip()
     if not cleaned or cleaned.startswith("dart:"):
         return None
-
-    candidates: list[Path] = []
-    if cleaned.startswith("package:"):
-        package_ref = cleaned[len("package:") :]
-        if "/" not in package_ref:
-            return None
-        package, rel_path = package_ref.split("/", 1)
-        if package_name and package == package_name:
-            candidates.append((project_root / "lib" / rel_path).resolve())
-    elif cleaned.startswith("./") or cleaned.startswith("../"):
-        candidates.append((source_file.parent / cleaned).resolve())
-    elif cleaned.startswith("/"):
-        candidates.append((project_root / cleaned.lstrip("/")).resolve())
-    else:
-        # A bare spec is relative to the importing library's URI, so the
-        # source directory wins; lib/ stays as the historical fallback.
-        candidates.append((source_file.parent / cleaned).resolve())
-        candidates.append((project_root / "lib" / cleaned).resolve())
-
+    candidates = import_candidates(
+        cleaned,
+        source_file=source_file,
+        project_root=project_root,
+        package_name=package_name,
+    )
     for candidate in candidates:
         probe_paths: list[Path] = [candidate]
         if not candidate.suffix:
             probe_paths.append(candidate.with_suffix(".dart"))
         for probe in probe_paths:
-            probe_str = str(probe)
-            if probe_str in production_files:
-                return probe_str
-            try:
-                rel_probe = str(probe.relative_to(get_project_root()))
-            except ValueError:
-                rel_probe = None
-            if rel_probe and rel_probe in production_files:
-                return rel_probe
+            resolved = _probe_matches(probe, production_files)
+            if resolved is not None:
+                return resolved
     return None
 
 
@@ -79,7 +74,9 @@ def build_dep_graph(
     """Build Dart dependency graph from import/export/part directives."""
     files = find_dart_files(path)
     abs_files = [str(Path(resolve_path(filepath)).resolve()) for filepath in files]
-    graph = {filepath: {"imports": set(), "importers": set()} for filepath in abs_files}
+    graph: dict[str, dict[str, Any]] = {
+        filepath: {"imports": set(), "importers": set()} for filepath in abs_files
+    }
     if not graph:
         return {}
 

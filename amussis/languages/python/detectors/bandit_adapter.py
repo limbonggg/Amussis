@@ -22,7 +22,6 @@ issues are stable across reruns and can be wontfix-tracked by ID.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import re
@@ -30,34 +29,40 @@ import subprocess  # nosec B404
 import tempfile
 import time
 from collections.abc import Iterable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.log_fallbacks import log_best_effort_failure
 from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, UnsafeToolInvocationError, run_bounded
-from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND, tool_execution_refusal
-from amussis.engine.contracts.zones import FileZoneMap, Zone
-from amussis.languages._framework.base.types import DetectorCoverageStatus
-from amussis.languages.python.detectors.bandit_identity import identity_content
+from amussis.base.tool_execution_policy import tool_execution_refusal
+from amussis.engine.contracts.zones import FileZoneMap
+from amussis.languages.python.detectors.bandit_adapter_helpers import (
+    BanditRunStatus,
+    BanditScanResult,
+    _batch_failure_result,
+    _batch_timeout_result,
+    _finalize_bandit_result,
+    _ignored_low_confidence,
+    _merge_bandit_entries,
+    _owned_ini_error_result,
+    _result_filename,
+    _security_entry_payload,
+    _zone_excludes_security_result,
+)
 from amussis.languages.python.detectors.bandit_noqa import NoqaIndex
 from amussis.languages.python.detectors.bandit_run_helpers import (
-    BanditRunState,
     build_bandit_command,
-    collect_bandit_entries,
     discard_owned_ini,
     empty_output_status,
     output_was_truncated,
     pack_target_batches,
     parse_bandit_report,
-    resolve_bandit_status,
 )
 
 logger = logging.getLogger(__name__)
 
-_SEVERITY_TO_TIER = {"HIGH": 4, "MEDIUM": 3, "LOW": 3}
-_SEVERITY_TO_CONFIDENCE = {"HIGH": "high", "MEDIUM": "medium", "LOW": "low"}
 _TARGET_BYTES_PER_BATCH = 32768
 
 _CROSS_LANG_OVERLAP = frozenset({"B105", "B106", "B107", "B501", "B502", "B503", "B504", "B505"})
@@ -72,87 +77,9 @@ def _missing_bandit_module(stderr: object) -> bool:
     """Whether the ``-m bandit`` child reported that bandit is not importable."""
     return isinstance(stderr, str) and _MISSING_BANDIT_RE.search(stderr) is not None
 
-_BANDIT_IMPACT_TEXT = (
-    "Python-specific security checks were skipped; this can miss shell injection, "
-    "unsafe deserialization, and risky SQL/subprocess patterns."
-)
-
 # Config-isolated for consent (owned --ini stub reads no project config),
 # but the -P module launcher can resolve project-venv-installed code.
 BANDIT_CAPABILITIES = ("executes_project_tool",)
-
-
-@dataclass(frozen=True)
-class BanditRunStatus:
-    """Typed execution status for a Bandit adapter invocation."""
-
-    state: BanditRunState
-    detail: str = ""
-    tool: str = "bandit"
-    partial: bool = False
-
-    def coverage(self) -> DetectorCoverageStatus | None:
-        """Convert non-success statuses into detector coverage metadata."""
-        if self.state == "ok":
-            return None
-
-        detail = f" ({self.detail})" if self.detail else ""
-
-        def record(confidence, summary, remediation, reason, impact=_BANDIT_IMPACT_TEXT):
-            return DetectorCoverageStatus(
-                detector="security", status="reduced", confidence=confidence,
-                summary=summary, impact=impact, remediation=remediation,
-                tool=self.tool, reason=reason,
-            )
-
-        # Refused precedes partial: a batch-refused run keeps prior entries
-        # (partial=True) but its coverage still names consent, not execution.
-        if self.state == "refused":
-            return record(
-                0.0,
-                "bandit was refused under --untrusted-project consent — "
-                "Python-specific security checks were not run and no "
-                "Python inputs were measured.",
-                self.detail
-                or "Rerun with --allow-tool-execution executes_project_tool "
-                "to allow bandit in --untrusted-project mode.",
-                TOOL_EXECUTION_REFUSED_KIND,
-            )
-        if self.state == "missing_tool":
-            return record(
-                0.6, "bandit is not installed — Python-specific security checks were skipped.",
-                "Install Bandit: pip install bandit", "missing_dependency",
-            )
-        if self.partial:
-            return record(
-                0.8, f"bandit produced partial results{detail} — some Python files were not scanned.",
-                "Rerun scan or run `bandit -r -f json --quiet <path>` manually.", "execution_error",
-                impact="Some Python files were not scanned; shell injection, unsafe "
-                "deserialization, and risky SQL/subprocess patterns in those files can be missed.",
-            )
-        if self.state == "timeout":
-            return record(
-                0.75, "bandit timed out — Python-specific security checks were skipped this scan.",
-                "Rerun scan or run `bandit -r -f json --quiet <path>` manually.", "timeout",
-            )
-        if self.state == "parse_error":
-            return record(
-                0.75, f"bandit output could not be parsed — Python-specific security checks were skipped this scan{detail}.",
-                "Update/reinstall Bandit and rerun scan.", "parse_error",
-            )
-        return record(
-            0.75, "bandit failed to execute — Python-specific security checks were skipped this scan.",
-            "Verify Bandit is runnable and rerun scan.", "execution_error",
-        )
-
-
-@dataclass(frozen=True)
-class BanditScanResult:
-    """Bandit issues plus typed execution status."""
-
-    entries: list[dict]
-    files_scanned: int
-    status: BanditRunStatus
 
 
 def _to_security_entry(
@@ -161,16 +88,13 @@ def _to_security_entry(
     noqa_index: NoqaIndex | None = None,
 ) -> dict | None:
     """Convert a single bandit result dict to a security entry, or None to skip."""
-    filepath = str(result.get("filename", "") or "")
+    filepath = _result_filename(result)
     if not filepath:
         return None
 
     rel_path = rel(filepath)
-
-    if zone_map is not None:
-        zone = zone_map.get(rel_path)
-        if zone in (Zone.TEST, Zone.CONFIG, Zone.GENERATED, Zone.VENDOR):
-            return None
+    if _zone_excludes_security_result(rel_path, zone_map):
+        return None
 
     test_id = result.get("test_id", "")
     if test_id in _CROSS_LANG_OVERLAP:
@@ -181,40 +105,9 @@ def _to_security_entry(
         noqa_index = NoqaIndex()
     if noqa_index.suppressed(filepath, line, test_id):
         return None
-
-    raw_severity = result.get("issue_severity", "MEDIUM").upper()
-    raw_confidence = result.get("issue_confidence", "MEDIUM").upper()
-
-    if raw_confidence == "LOW" and raw_severity in ("LOW", "MEDIUM"):
+    if _ignored_low_confidence(result):
         return None
-
-    tier, confidence = _SEVERITY_TO_TIER.get(raw_severity, 3), _SEVERITY_TO_CONFIDENCE.get(raw_severity, "medium")
-    summary, test_name = result.get("issue_text", ""), result.get("test_name", test_id)
-    # Select the finding's line from the untruncated block first: truncating
-    # the numbered block up front can cut the line out of the window, and the
-    # fallback digest then depends on the surrounding position again.
-    content = identity_content(str(result.get("code", "")), line)[:200]
-    digest = hashlib.sha256(content.encode()).hexdigest()[:16]
-    column = result.get("col_offset", 0)
-    if not isinstance(column, int) or isinstance(column, bool):
-        column = 0
-    return {
-        "file": rel_path,
-        "name": f"security::{test_id}::{digest}",
-        "tier": tier,
-        "confidence": confidence,
-        "summary": f"[{test_id}] {summary}",
-        "detail": {
-            "kind": test_id,
-            "severity": raw_severity.lower(),
-            "line": line,
-            "col": column,
-            "content": content,
-            "remediation": result.get("more_info", ""),
-            "test_name": test_name,
-            "source": "bandit",
-        },
-    }
+    return _security_entry_payload(result, rel_path)
 
 
 def _exclude_argument(exclude_dirs: list[str]) -> list[str]:
@@ -265,29 +158,28 @@ def _owned_bandit_ini() -> Path:
     except OSError:
         try:
             os.unlink(name)
-        except OSError:
-            pass
+        except OSError as cleanup_exc:
+            log_best_effort_failure(
+                logger, f"remove failed bandit ini stub {name}", cleanup_exc
+            )
         raise
     return Path(name)
 
 
 def _execute_bandit(
-    cmd: list[str], timeout: int, owned_ini: Path
+    cmd: list[str], timeout: int
 ) -> tuple[Any, BanditScanResult | None]:
-    """Run the bandit command and discard the owned ini afterwards."""
+    """Run the bandit command; the caller owns cleanup of the ini stub."""
     try:
-        try:
-            result = run_bounded(
-                cmd,
-                capture_output=True,
-                text=True,
-                cwd=get_project_root(),
-                timeout=timeout,
-                max_output_bytes=LARGE_MAX_OUTPUT_BYTES,
-                scan_root=get_project_root(),
-            )
-        finally:
-            discard_owned_ini(owned_ini)
+        result = run_bounded(
+            cmd,
+            capture_output=True,
+            text=True,
+            cwd=get_project_root(),
+            timeout=timeout,
+            max_output_bytes=LARGE_MAX_OUTPUT_BYTES,
+            scan_root=get_project_root(),
+        )
     except FileNotFoundError:
         logger.debug("bandit: not installed — Python-specific security checks will be skipped")
         return None, BanditScanResult([], 0, BanditRunStatus(state="missing_tool"))
@@ -300,53 +192,18 @@ def _execute_bandit(
     return result, None
 
 
-def _run_bandit(
-    targets: list[Path],
-    zone_map: FileZoneMap | None,
-    timeout: int = 120,
-    exclude_dirs: list[str] | None = None,
-    skip_tests: list[str] | None = None,
-    require_target_metrics: bool = False,
-    recursive: bool = False,
-    noqa_index: NoqaIndex | None = None,
-) -> BanditScanResult:
-    """Run Bandit for one non-empty set of explicit targets."""
-    try:
-        owned_ini = _owned_bandit_ini()
-    except OSError as exc:
-        logger.warning(
-            "bandit: could not create the owned ini (%s); refusing to run with "
-            "repository-controlled configuration",
-            exc,
-        )
-        return BanditScanResult(
-            entries=[],
-            files_scanned=0,
-            status=BanditRunStatus(
-                state="error",
-                detail=f"amussis could not create its bandit ini: {exc}",
-            ),
-        )
-
-    cmd = build_bandit_command(
-        targets,
-        owned_ini,
-        exclude_dirs=exclude_dirs,
-        skip_tests=skip_tests,
-        recursive=recursive,
-        render_exclude=_exclude_argument,
+def _refused_bandit_result() -> BanditScanResult | None:
+    refusal = tool_execution_refusal(BANDIT_CAPABILITIES)
+    if refusal is None:
+        return None
+    return BanditScanResult(
+        entries=[],
+        files_scanned=0,
+        status=BanditRunStatus(state="refused", detail=refusal),
     )
-    if (refusal := tool_execution_refusal(BANDIT_CAPABILITIES)) is not None:
-        discard_owned_ini(owned_ini)
-        return BanditScanResult(
-            entries=[],
-            files_scanned=0,
-            status=BanditRunStatus(state="refused", detail=refusal),
-        )
 
-    result, failed = _execute_bandit(cmd, timeout, owned_ini)
-    if failed is not None:
-        return failed
+
+def _incomplete_bandit_run(result: Any) -> BanditScanResult | None:
     if output_was_truncated(result):
         truncated = "bandit output exceeded the capture cap and was truncated; its findings are incomplete"
         return BanditScanResult(
@@ -359,6 +216,39 @@ def _run_bandit(
             files_scanned=0,
             status=BanditRunStatus(state="missing_tool"),
         )
+    return None
+
+
+def _execute_bandit_with_ini(
+    targets: list[Path],
+    zone_map: FileZoneMap | None,
+    owned_ini: Path,
+    timeout: int | float,
+    exclude_dirs: list[str] | None,
+    skip_tests: list[str] | None,
+    *,
+    require_target_metrics: bool,
+    recursive: bool,
+    noqa_index: NoqaIndex | None,
+) -> BanditScanResult:
+    cmd = build_bandit_command(
+        targets,
+        owned_ini,
+        exclude_dirs=exclude_dirs,
+        skip_tests=skip_tests,
+        recursive=recursive,
+        render_exclude=_exclude_argument,
+    )
+    refused = _refused_bandit_result()
+    if refused is not None:
+        return refused
+
+    result, failed = _execute_bandit(cmd, timeout)
+    if failed is not None:
+        return failed
+    incomplete = _incomplete_bandit_run(result)
+    if incomplete is not None:
+        return incomplete
 
     returncode = getattr(result, "returncode", 0)
     fatal_returncode = isinstance(returncode, int) and returncode > 1
@@ -381,32 +271,49 @@ def _run_bandit(
             status=BanditRunStatus(state="parse_error", detail=parse_error),
         )
 
-    if noqa_index is None:
-        noqa_index = NoqaIndex()
-    entries = collect_bandit_entries(
-        report.results, zone_map, noqa_index, _to_security_entry
-    )
-    state, detail, partial = resolve_bandit_status(
+    return _finalize_bandit_result(
+        report,
         returncode=returncode,
         fatal_returncode=fatal_returncode,
-        errors=report.errors,
-        metrics=report.metrics,
         targets=targets,
+        zone_map=zone_map,
         require_target_metrics=require_target_metrics,
+        noqa_index=noqa_index,
+        entry_builder=_to_security_entry,
         get_root=get_project_root,
     )
-    status = BanditRunStatus(state=state, detail=detail, partial=partial)
-    logger.debug(
-        "bandit: %d issues from %d files (%s)",
-        len(entries),
-        report.files_scanned,
-        status.state,
-    )
-    return BanditScanResult(
-        entries=entries,
-        files_scanned=report.files_scanned,
-        status=status,
-    )
+
+
+def _run_bandit(
+    targets: list[Path],
+    zone_map: FileZoneMap | None,
+    timeout: int = 120,
+    exclude_dirs: list[str] | None = None,
+    skip_tests: list[str] | None = None,
+    require_target_metrics: bool = False,
+    recursive: bool = False,
+    noqa_index: NoqaIndex | None = None,
+) -> BanditScanResult:
+    """Run Bandit for one non-empty set of explicit targets."""
+    try:
+        owned_ini = _owned_bandit_ini()
+    except OSError as exc:
+        return _owned_ini_error_result(exc)
+    try:
+        return _execute_bandit_with_ini(
+            targets,
+            zone_map,
+            owned_ini,
+            timeout,
+            exclude_dirs,
+            skip_tests,
+            require_target_metrics=require_target_metrics,
+            recursive=recursive,
+            noqa_index=noqa_index,
+        )
+    finally:
+        discard_owned_ini(owned_ini)
+
 
 def detect_with_bandit_result(
     path: Path,
@@ -486,21 +393,18 @@ def _detect_discovered_targets(
     batches = pack_target_batches(
         targets, target_bytes_per_batch=_TARGET_BYTES_PER_BATCH
     )
-
     entries_by_name: dict[str, dict] = {}
     files_scanned = 0
     deadline = time.monotonic() + timeout
     for batch_number, batch in enumerate(batches, start=1):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return BanditScanResult(
-                list(entries_by_name.values()),
+            return _batch_timeout_result(
+                entries_by_name,
                 files_scanned,
-                BanditRunStatus(
-                    state="timeout",
-                    detail=f"total timeout={timeout}s before batch {batch_number}/{len(batches)}",
-                    partial=bool(entries_by_name or files_scanned),
-                ),
+                timeout=timeout,
+                batch_number=batch_number,
+                batch_count=len(batches),
             )
         result = _run_bandit(
             [Path(target) for target in batch],
@@ -512,25 +416,14 @@ def _detect_discovered_targets(
             noqa_index=noqa_index,
         )
         files_scanned += result.files_scanned
-        for entry in result.entries:
-            _dl = entry.get("detail") if isinstance(entry.get("detail"), dict) else {}
-            entries_by_name.setdefault(f"{entry.get('file','')}::{entry.get('name','')}::{int(_dl.get('line') or 0)}", entry)
+        _merge_bandit_entries(entries_by_name, result.entries)
         if result.status.state != "ok":
-            detail = result.status.detail or result.status.state
-            # Consent refusals and missing-tool statuses keep their detail verbatim.
-            if result.status.state == "missing_tool":
-                detail = result.status.detail
-            elif result.status.state != "refused":
-                detail = f"batch {batch_number}/{len(batches)}: {detail}"
-            return BanditScanResult(
-                list(entries_by_name.values()),
+            return _batch_failure_result(
+                result,
+                entries_by_name,
                 files_scanned,
-                BanditRunStatus(
-                    state=result.status.state,
-                    detail=detail,
-                    partial=result.status.partial
-                    or bool(entries_by_name or files_scanned),
-                ),
+                batch_number=batch_number,
+                batch_count=len(batches),
             )
     return BanditScanResult(
         list(entries_by_name.values()),

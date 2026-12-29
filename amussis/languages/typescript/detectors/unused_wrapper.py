@@ -113,6 +113,48 @@ def build_wrapper_payload(
     return payload
 
 
+def _consume_string_character(
+    text: str,
+    index: int,
+    out: list[str],
+) -> tuple[int, bool]:
+    """Consume one character inside a JSON string; return (next index, closed)."""
+    char = text[index]
+    out.append(char)
+    if char == "\\" and index + 1 < len(text):
+        out.append(text[index + 1])
+        return index + 2, False
+    return index + 1, char == '"'
+
+
+def _skip_line_comment(text: str, index: int) -> int:
+    length = len(text)
+    while index < length and text[index] not in "\r\n":
+        index += 1
+    return index
+
+
+def _skip_block_comment(text: str, index: int) -> int:
+    length = len(text)
+    while index + 1 < length and not (
+        text[index] == "*" and text[index + 1] == "/"
+    ):
+        index += 1
+    return index + 2
+
+
+def _comment_skip_index(text: str, index: int) -> int:
+    """Return the index after a comment starting at *index*, or *index*."""
+    if text[index] != "/" or index + 1 >= len(text):
+        return index
+    marker = text[index + 1]
+    if marker == "/":
+        return _skip_line_comment(text, index + 2)
+    if marker == "*":
+        return _skip_block_comment(text, index + 2)
+    return index
+
+
 def _strip_jsonc_comments(text: str) -> str:
     out: list[str] = []
     index = 0
@@ -121,36 +163,32 @@ def _strip_jsonc_comments(text: str) -> str:
     while index < length:
         char = text[index]
         if in_string:
-            out.append(char)
-            if char == "\\" and index + 1 < length:
-                out.append(text[index + 1])
-                index += 2
-                continue
-            if char == '"':
+            index, closed = _consume_string_character(text, index, out)
+            if closed:
                 in_string = False
-            index += 1
             continue
         if char == '"':
             in_string = True
             out.append(char)
             index += 1
             continue
-        if char == "/" and index + 1 < length and text[index + 1] == "/":
-            index += 2
-            while index < length and text[index] not in "\r\n":
-                index += 1
-            continue
-        if char == "/" and index + 1 < length and text[index + 1] == "*":
-            index += 2
-            while index + 1 < length and not (
-                text[index] == "*" and text[index + 1] == "/"
-            ):
-                index += 1
-            index += 2
+        next_index = _comment_skip_index(text, index)
+        if next_index != index:
+            index = next_index
             continue
         out.append(char)
         index += 1
     return "".join(out)
+
+
+def _is_trailing_comma(text: str, index: int) -> bool:
+    if text[index] != ",":
+        return False
+    scan = index + 1
+    length = len(text)
+    while scan < length and text[scan] in " \t\r\n":
+        scan += 1
+    return scan < length and text[scan] in "}]"
 
 
 def _strip_trailing_commas(text: str) -> str:
@@ -161,27 +199,18 @@ def _strip_trailing_commas(text: str) -> str:
     while index < length:
         char = text[index]
         if in_string:
-            out.append(char)
-            if char == "\\" and index + 1 < length:
-                out.append(text[index + 1])
-                index += 2
-                continue
-            if char == '"':
+            index, closed = _consume_string_character(text, index, out)
+            if closed:
                 in_string = False
-            index += 1
             continue
         if char == '"':
             in_string = True
             out.append(char)
             index += 1
             continue
-        if char == ",":
-            next_index = index + 1
-            while next_index < length and text[next_index] in " \t\r\n":
-                next_index += 1
-            if next_index < length and text[next_index] in "}]":
-                index += 1
-                continue
+        if _is_trailing_comma(text, index):
+            index += 1
+            continue
         out.append(char)
         index += 1
     return "".join(out)
@@ -212,25 +241,39 @@ def _resolve_extends_file(anchor: Path) -> Path | None:
     return appended if appended.is_file() else None
 
 
+def _as_file(path: Path) -> Path | None:
+    return path if path.is_file() else None
+
+
+def _manifest_tsconfig_target(anchor: Path) -> tuple[bool, Path | None]:
+    """Return ``(refused, target)`` for a package.json tsconfig declaration."""
+    manifest, _ = _read_config(anchor / "package.json")
+    if manifest is None or manifest.get("exports") is not None:
+        return True, None
+    field = manifest.get("tsconfig")
+    if not isinstance(field, str) or not field:
+        return False, None
+    target = anchor / field
+    if not target.is_file():
+        return False, None
+    return False, target
+
+
 def _resolve_package_anchor(anchor: Path) -> Path | None:
     """Resolve a bare specifier among the files one package location offers."""
     if anchor.name.endswith(".json"):
-        return anchor if anchor.is_file() else None
+        return _as_file(anchor)
     appended = anchor.with_name(anchor.name + ".json")
     if appended.is_file():
         return appended
     manifest_path = anchor / "package.json"
     if manifest_path.is_file():
-        manifest, _ = _read_config(manifest_path)
-        if manifest is None or manifest.get("exports") is not None:
+        refused, target = _manifest_tsconfig_target(anchor)
+        if refused:
             return None
-        field = manifest.get("tsconfig")
-        if isinstance(field, str) and field:
-            target = anchor / field
-            if target.is_file():
-                return target
-    candidate = anchor / "tsconfig.json"
-    return candidate if candidate.is_file() else None
+        if target is not None:
+            return target
+    return _as_file(anchor / "tsconfig.json")
 
 
 def _package_root(spec: Path) -> Path:
@@ -281,6 +324,36 @@ def _resolve_extends(base_dir: Path, spec: str) -> Path | None:
     return _resolve_package_extends(base_dir, raw)
 
 
+def _safe_resolve_path(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return path
+
+
+def _extends_specs(extends: object) -> list[str] | None:
+    if isinstance(extends, str):
+        return [extends]
+    if extends is None:
+        return []
+    if isinstance(extends, list) and all(isinstance(item, str) for item in extends):
+        return list(extends)
+    return None
+
+
+def _resolve_extends_specs(
+    resolved: Path,
+    specs: list[str],
+) -> list[Path] | None:
+    targets: list[Path] = []
+    for spec in specs:
+        target = _resolve_extends(resolved.parent, spec) if spec else None
+        if target is None:
+            return None
+        targets.append(target)
+    return targets
+
+
 def inspect_config_chain(config: Path) -> str:
     """Classify the ``extends`` chain of *config* for external-wrapper safety.
 
@@ -293,18 +366,12 @@ def inspect_config_chain(config: Path) -> str:
     ``CONFIG_CHAIN_SAFE``  every config in the chain was read and none uses
         ``${configDir}``.
     """
-    try:
-        start = config.resolve()
-    except (OSError, RuntimeError, ValueError):
-        start = config
+    start = _safe_resolve_path(config)
     pending = [start]
     visited: set[Path] = set()
     while pending:
         current = pending.pop()
-        try:
-            resolved = current.resolve()
-        except (OSError, RuntimeError, ValueError):
-            resolved = current
+        resolved = _safe_resolve_path(current)
         if resolved in visited:
             continue
         visited.add(resolved)
@@ -313,20 +380,11 @@ def inspect_config_chain(config: Path) -> str:
             return CONFIG_CHAIN_USES_CONFIG_DIR
         if not isinstance(data, dict):
             return CONFIG_CHAIN_UNRESOLVED
-        extends = data.get("extends")
-        if isinstance(extends, str):
-            specs = [extends]
-        elif isinstance(extends, list) and all(
-            isinstance(item, str) for item in extends
-        ):
-            specs = list(extends)
-        elif extends is None:
-            specs = []
-        else:
+        specs = _extends_specs(data.get("extends"))
+        if specs is None:
             return CONFIG_CHAIN_UNRESOLVED
-        for spec in specs:
-            target = _resolve_extends(resolved.parent, spec) if spec else None
-            if target is None:
-                return CONFIG_CHAIN_UNRESOLVED
-            pending.append(target)
+        targets = _resolve_extends_specs(resolved, specs)
+        if targets is None:
+            return CONFIG_CHAIN_UNRESOLVED
+        pending.extend(targets)
     return CONFIG_CHAIN_SAFE

@@ -10,6 +10,7 @@ from pathlib import Path
 from amussis.base.discovery.paths import get_project_root
 
 from amussis.base.text_utils import strip_c_style_comments
+from amussis.languages.dart._import_candidates import import_candidates
 from amussis.languages.dart.pubspec import read_package_name
 
 _DART_LOGIC_RE = re.compile(
@@ -69,6 +70,28 @@ def has_testable_logic(filepath: str, content: str) -> bool:
     return bool(_DART_LOGIC_RE.search(content))
 
 
+def _resolve_cleaned_import(
+    cleaned: str,
+    *,
+    source_file: Path,
+    project_root: Path,
+    package_name: str | None,
+    production_files: set[str],
+) -> str | None:
+    """Resolve one stripped, non-SDK import spec to a production file."""
+    candidates = import_candidates(
+        cleaned,
+        source_file=source_file,
+        project_root=project_root,
+        package_name=package_name,
+    )
+    for candidate in candidates:
+        matched = _candidate_matches(candidate, production_files)
+        if matched:
+            return matched
+    return None
+
+
 def resolve_import_spec(
     spec: str, test_path: str, production_files: set[str]
 ) -> str | None:
@@ -80,29 +103,13 @@ def resolve_import_spec(
     test_file = _anchored_path(test_path)
     project_root = _find_pubspec_root(test_file)
     package_name = read_package_name(project_root)
-    candidates: list[Path] = []
-
-    if cleaned.startswith("package:"):
-        package_ref = cleaned[len("package:") :]
-        if "/" in package_ref:
-            package, rel_path = package_ref.split("/", 1)
-            if package_name and package == package_name:
-                candidates.append((project_root / "lib" / rel_path).resolve())
-    elif cleaned.startswith("./") or cleaned.startswith("../"):
-        candidates.append((test_file.parent / cleaned).resolve())
-    elif cleaned.startswith("/"):
-        candidates.append((project_root / cleaned.lstrip("/")).resolve())
-    else:
-        # Bare specs resolve against the importing library first (Dart URI
-        # semantics), with lib/ kept as the historical fallback.
-        candidates.append((test_file.parent / cleaned).resolve())
-        candidates.append((project_root / "lib" / cleaned).resolve())
-
-    for candidate in candidates:
-        matched = _candidate_matches(candidate, production_files)
-        if matched:
-            return matched
-    return None
+    return _resolve_cleaned_import(
+        cleaned,
+        source_file=test_file,
+        project_root=project_root,
+        package_name=package_name,
+        production_files=production_files,
+    )
 
 
 def resolve_barrel_reexports(
@@ -122,10 +129,19 @@ def resolve_barrel_reexports(
             content = source_file.read_text(errors="replace")
         except OSError:
             return set()
+    project_root = _find_pubspec_root(source_file)
+    package_name = read_package_name(project_root)
     out: set[str] = set()
     for match in _DART_EXPORT_RE.finditer(content):
-        resolved = resolve_import_spec(
-            match.group(1), str(source_file), production_files
+        cleaned = match.group(1).strip()
+        if not cleaned or cleaned.startswith("dart:"):
+            continue
+        resolved = _resolve_cleaned_import(
+            cleaned,
+            source_file=source_file,
+            project_root=project_root,
+            package_name=package_name,
+            production_files=production_files,
         )
         if resolved:
             out.add(resolved)

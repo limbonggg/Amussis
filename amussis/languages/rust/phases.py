@@ -9,14 +9,12 @@ from amussis.base.output.terminal import log
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.issues import Issue
 from amussis.engine.detectors.base import ComplexitySignal
-from amussis.engine.detectors.orphaned import (
-    OrphanedDetectionOptions,
-    detect_orphaned_files,
-)
-from amussis.engine.detectors.single_use import detect_single_use_abstractions
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
-from amussis.languages._framework.base.shared_phases import (
-    run_structural_phase,
+from amussis.languages._framework.base.plugin_phases import make_structural_phase
+from amussis.languages._framework.base.shared_phases_structural import (
+    CouplingScan,
+    collect_orphaned_coupling,
+    collect_single_use_coupling,
 )
 from amussis.languages._framework.base.types import (
     DetectorPhase,
@@ -27,10 +25,6 @@ from amussis.languages._framework.generic_parts.tool_factories import (
     tool_entry_name,
 )
 from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
-from amussis.languages._framework.issue_factories import (
-    make_orphaned_issues,
-    make_single_use_issues,
-)
 from amussis.languages.rust.detectors import (
     detect_async_locking,
     detect_doctest_hygiene,
@@ -146,14 +140,10 @@ RUST_COMPLEXITY_SIGNALS = [
 ]
 
 
-def phase_structural(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
-    """Run structural detectors (large/complexity/flat directories)."""
-    return run_structural_phase(
-        path,
-        lang,
-        complexity_signals=RUST_COMPLEXITY_SIGNALS,
-        log_fn=log,
-    )
+phase_structural = make_structural_phase(
+    complexity_signals=RUST_COMPLEXITY_SIGNALS,
+    log_fn=log,
+)
 
 
 def phase_coupling(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
@@ -161,27 +151,10 @@ def phase_coupling(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], 
     graph = build_dep_graph(path)
     lang.dep_graph = graph
     zone_map = lang.zone_map
-    results: list[Issue] = []
-
-    single_entries, single_candidates = detect_single_use_abstractions(
-        path,
-        graph,
-        barrel_names=lang.barrel_names,
-    )
-    single_entries = filter_entries(zone_map, single_entries, "single_use")
-    results.extend(make_single_use_issues(single_entries, lang.get_area, stderr_fn=log))
-
-    orphan_entries, total_graph_files = detect_orphaned_files(
-        path,
-        graph,
-        extensions=lang.extensions,
-        options=OrphanedDetectionOptions(
-            extra_entry_patterns=lang.entry_patterns,
-            extra_barrel_names=lang.barrel_names,
-        ),
-    )
-    orphan_entries = filter_entries(zone_map, orphan_entries, "orphaned")
-    results.extend(make_orphaned_issues(orphan_entries, log))
+    scan = CouplingScan(path, graph, lang, log)
+    single_issues, single_candidates = collect_single_use_coupling(scan)
+    orphan_issues, total_graph_files = collect_orphaned_coupling(scan)
+    results = [*single_issues, *orphan_issues]
 
     log(f"         -> {len(results)} coupling/structural issues total")
     return results, {
@@ -222,6 +195,42 @@ def phase_custom_policy(
 ToolResultRunner = Callable[[Path], ToolRunResult]
 
 
+def _empty_rust_tool_outcome(
+    result: ToolRunResult, detector: str
+) -> tuple[list[dict], dict[str, int]]:
+    # A completed run — clean or with findings — keeps the detector's
+    # denominator. Only a failed run publishes no potential. Rustdoc's
+    # no-library-packages skip also publishes none here; the merge may
+    # still retire stale items from its previous-inventory evidence,
+    # which is sound because a bin-only scope cannot emit rustdoc
+    # findings at all. The zero-weight backlog detector publishes
+    # no potential at all (excluded from the score pool).
+    meta = result.meta if isinstance(result.meta, dict) else {}
+    if result.status == "error" or meta.get("skipped"):
+        return [], {}
+    if detector == "clippy_pedantic":
+        return [], {}
+    return [], {detector: 0}
+
+
+def _rust_tool_issue(entry: dict, detector: str, tier: int) -> Issue:
+    detail = (
+        entry.get("detail") if isinstance(entry.get("detail"), dict) else None
+    )
+    entry_tier = (
+        4 if detail is not None and detail.get("feature_union_only") else tier
+    )
+    return make_issue(
+        detector,
+        entry["file"],
+        tool_entry_name(entry, detector),
+        tier=entry_tier,
+        confidence="medium",
+        summary=entry["message"],
+        detail=detail,
+    )
+
+
 def _make_rust_tool_phase(label: str, runner: ToolResultRunner, detector: str, tier: int):
     def run(path: Path, lang) -> tuple[list[dict], dict[str, int]]:
         result = runner(path)
@@ -233,41 +242,32 @@ def _make_rust_tool_phase(label: str, runner: ToolResultRunner, detector: str, t
                 result=result,
             )
         if not result.entries:
-            # A completed run — clean or with findings — keeps the detector's
-            # denominator. Only a failed run publishes no potential. Rustdoc's
-            # no-library-packages skip also publishes none here; the merge may
-            # still retire stale items from its previous-inventory evidence,
-            # which is sound because a bin-only scope cannot emit rustdoc
-            # findings at all. The zero-weight backlog detector publishes
-            # no potential at all (excluded from the score pool).
-            meta = result.meta if isinstance(result.meta, dict) else {}
-            if result.status == "error" or meta.get("skipped"):
-                return [], {}
-            if detector == "clippy_pedantic":
-                return [], {}
-            return [], {detector: 0}
-        issues = []
-        for entry in result.entries:
-            entry_tier = tier
-            detail = entry.get("detail") if isinstance(entry.get("detail"), dict) else None
-            if detail is not None and detail.get("feature_union_only"):
-                entry_tier = 4
-            issues.append(
-                make_issue(
-                    detector,
-                    entry["file"],
-                    tool_entry_name(entry, detector),
-                    tier=entry_tier,
-                    confidence="medium",
-                    summary=entry["message"],
-                    detail=detail,
-                )
-            )
+            return _empty_rust_tool_outcome(result, detector)
+        issues = [
+            _rust_tool_issue(entry, detector, tier)
+            for entry in result.entries
+        ]
         if detector == "clippy_pedantic":
             return issues, {}
         return issues, {detector: len(result.entries)}
 
     return DetectorPhase(label, run, detector_ids=(detector,))
+
+
+def _entry_union_key(entry: dict) -> tuple[object, object]:
+    return entry.get("file"), entry.get("line")
+
+
+def _mark_entry_union_only(entry: dict) -> None:
+    detail = entry.get("detail")
+    if isinstance(detail, dict):
+        detail["feature_union_only"] = True
+
+
+def _mark_primary_union_only(primary, default_keys: set | None) -> None:
+    for entry in primary.entries:
+        if default_keys is None or _entry_union_key(entry) not in default_keys:
+            _mark_entry_union_only(entry)
 
 
 def _run_cargo_check_classified(path: Path) -> ToolResultRunner | object:
@@ -287,33 +287,17 @@ def _run_cargo_check_classified(path: Path) -> ToolResultRunner | object:
         )
     except Exception:  # noqa: BLE001 - classification must never break the primary phase
         return primary
-    if second.status == "error" or not second.entries:
-        default_keys = {
-            (e.get("file"), e.get("line")) for e in getattr(second, "entries", [])
-        } if second.status != "error" else set()
-        # A failed/empty default run cannot prove union-only status for
-        # any entry (an empty success proves all entries are union-only
-        # only when the run succeeded; an error proves nothing). Treat
-        # empty-success as all-union-only.
-        if second.status != "error" and not second.entries:
-            for entry in primary.entries:
-                detail = entry.get("detail")
-                if isinstance(detail, dict):
-                    detail["feature_union_only"] = True
-            return primary
-        if default_keys:
-            for entry in primary.entries:
-                if (entry.get("file"), entry.get("line")) not in default_keys:
-                    detail = entry.get("detail")
-                    if isinstance(detail, dict):
-                        detail["feature_union_only"] = True
+    # A failed/empty default run cannot prove union-only status for
+    # any entry (an empty success proves all entries are union-only
+    # only when the run succeeded; an error proves nothing). Treat
+    # empty-success as all-union-only.
+    if second.status == "error":
         return primary
-    default_keys = {(e.get("file"), e.get("line")) for e in second.entries}
-    for entry in primary.entries:
-        if (entry.get("file"), entry.get("line")) not in default_keys:
-            detail = entry.get("detail")
-            if isinstance(detail, dict):
-                detail["feature_union_only"] = True
+    if not second.entries:
+        _mark_primary_union_only(primary, None)
+        return primary
+    default_keys = {_entry_union_key(entry) for entry in second.entries}
+    _mark_primary_union_only(primary, default_keys)
     return primary
 
 

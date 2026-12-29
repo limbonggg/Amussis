@@ -449,11 +449,7 @@ def _first_line_number(lines_field: str) -> int:
     return int(match.group(1)) if match else 0
 
 def _make_entry(
-    source_mod: str,
-    target_mod: str,
-    contract: str,
-    line: int,
-    config_dir: Path | None = None,
+    hop: tuple[str, str, str, int], config_dir: Path | None = None
 ) -> dict:
     """Build the normalized violation entry for one importer→imported hop.
 
@@ -464,6 +460,7 @@ def _make_entry(
     in reports, and an invisible character must be neutralised at that
     boundary rather than left for a reader to execute.
     """
+    source_mod, target_mod, contract, line = hop
     source_pkg = source_mod.rsplit(".", 1)[-1] if "." in source_mod else source_mod
     return {
         "file": _module_to_file(source_mod, config_dir),
@@ -554,10 +551,7 @@ def _legacy_violation_entry(
     if legacy_pair is None:
         return None
     return _make_entry(
-        legacy_pair.group(1),
-        legacy_pair.group(2),
-        state.contract,
-        0,
+        (legacy_pair.group(1), legacy_pair.group(2), state.contract, 0),
         config_dir,
     )
 
@@ -568,19 +562,23 @@ def _violation_entry(
     hop = _VIOLATION_HOP_RE.match(line)
     if hop:
         return _make_entry(
-            hop.group("importer"),
-            hop.group("imported"),
-            state.contract,
-            _first_line_number(hop.group("lines")),
+            (
+                hop.group("importer"),
+                hop.group("imported"),
+                state.contract,
+                _first_line_number(hop.group("lines")),
+            ),
             config_dir,
         )
     importer_only = _VIOLATION_IMPORTER_ONLY_RE.match(line)
     if importer_only and state.current_target:
         return _make_entry(
-            importer_only.group("importer"),
-            state.current_target,
-            state.contract,
-            _first_line_number(importer_only.group("lines")),
+            (
+                importer_only.group("importer"),
+                state.current_target,
+                state.contract,
+                _first_line_number(importer_only.group("lines")),
+            ),
             config_dir,
         )
     return _legacy_violation_entry(line, state, config_dir)

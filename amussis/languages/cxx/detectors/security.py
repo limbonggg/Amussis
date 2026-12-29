@@ -57,6 +57,38 @@ _WEAK_HASH_RE = re.compile(r"\b(?:MD5|SHA1)\b", re.IGNORECASE)
 
 
 
+_REGEX_RULES = {
+    "command_injection": security_detector_mod.SecurityRule(
+        check_id="command_injection",
+        summary="Shell command execution may enable command injection",
+        severity="high",
+        confidence="high",
+        remediation=_REMEDIATIONS["command_injection"],
+    ),
+    "unsafe_c_string": security_detector_mod.SecurityRule(
+        check_id="unsafe_c_string",
+        summary="Unsafe C string API may cause buffer overflow",
+        severity="high",
+        confidence="high",
+        remediation=_REMEDIATIONS["unsafe_c_string"],
+    ),
+    "insecure_random": security_detector_mod.SecurityRule(
+        check_id="insecure_random",
+        summary="Insecure random used in a security-sensitive context",
+        severity="medium",
+        confidence="medium",
+        remediation=_REMEDIATIONS["insecure_random"],
+    ),
+    "weak_crypto_hash": security_detector_mod.SecurityRule(
+        check_id="weak_crypto_hash",
+        summary="Weak hash algorithm detected",
+        severity="medium",
+        confidence="medium",
+        remediation=_REMEDIATIONS["weak_crypto_hash"],
+    ),
+}
+
+
 _TOOL_IMPACT_TEXT = (
     "C/C++-specific security coverage is reduced; regex fallback can miss findings "
     "that depend on compile flags, include paths, or AST-level semantics."
@@ -82,83 +114,77 @@ def _make_security_entry(
 
 
 
+def _regex_line_entry(
+    filepath: str,
+    line_num: int,
+    line: str,
+    *,
+    check_id: str,
+) -> dict:
+    rule = _REGEX_RULES[check_id]
+    return _make_security_entry(
+        filepath,
+        line_num,
+        line,
+        rule,
+        source="regex",
+    )
+
+
+def _regex_line_entries(
+    filepath: str,
+    line_num: int,
+    line: str,
+    code_line: str,
+) -> list[dict]:
+    entries: list[dict] = []
+    if _COMMAND_INJECTION_RE.search(code_line):
+        entries.append(
+            _regex_line_entry(
+                filepath,
+                line_num,
+                line,
+                check_id="command_injection",
+            )
+        )
+    if _UNSAFE_C_STRING_RE.search(code_line):
+        entries.append(
+            _regex_line_entry(
+                filepath,
+                line_num,
+                line,
+                check_id="unsafe_c_string",
+            )
+        )
+    if _INSECURE_RANDOM_CALL_RE.search(code_line) and _SECURITY_CONTEXT_RE.search(line):
+        entries.append(
+            _regex_line_entry(
+                filepath,
+                line_num,
+                line,
+                check_id="insecure_random",
+            )
+        )
+    if _WEAK_HASH_RE.search(line):
+        entries.append(
+            _regex_line_entry(
+                filepath,
+                line_num,
+                line,
+                check_id="weak_crypto_hash",
+            )
+        )
+    return entries
+
+
 def _iter_regex_security_entries(filepath: str, content: str) -> list[dict]:
     entries: list[dict] = []
     code_lines = mask_string_literals(strip_c_style_comments(content)).splitlines()
     for line_num, line in enumerate(content.splitlines(), 1):
-        stripped = line.lstrip()
-        if stripped.startswith("//"):
+        if line.lstrip().startswith("//"):
             continue
         code_line = code_lines[line_num - 1] if line_num <= len(code_lines) else line
-
-        if _COMMAND_INJECTION_RE.search(code_line):
-            entries.append(
-                _make_security_entry(
-                    filepath,
-                    line_num,
-                    line,
-                    security_detector_mod.SecurityRule(
-                        check_id="command_injection",
-                        summary="Shell command execution may enable command injection",
-                        severity="high",
-                        confidence="high",
-                        remediation=_REMEDIATIONS["command_injection"],
-                    ),
-                    source="regex",
-                )
-            )
-
-        if _UNSAFE_C_STRING_RE.search(code_line):
-            entries.append(
-                _make_security_entry(
-                    filepath,
-                    line_num,
-                    line,
-                    security_detector_mod.SecurityRule(
-                        check_id="unsafe_c_string",
-                        summary="Unsafe C string API may cause buffer overflow",
-                        severity="high",
-                        confidence="high",
-                        remediation=_REMEDIATIONS["unsafe_c_string"],
-                    ),
-                    source="regex",
-                )
-            )
-
-        if _INSECURE_RANDOM_CALL_RE.search(code_line) and _SECURITY_CONTEXT_RE.search(line):
-            entries.append(
-                _make_security_entry(
-                    filepath,
-                    line_num,
-                    line,
-                    security_detector_mod.SecurityRule(
-                        check_id="insecure_random",
-                        summary="Insecure random used in a security-sensitive context",
-                        severity="medium",
-                        confidence="medium",
-                        remediation=_REMEDIATIONS["insecure_random"],
-                    ),
-                    source="regex",
-                )
-            )
-
-        if _WEAK_HASH_RE.search(line):
-            entries.append(
-                _make_security_entry(
-                    filepath,
-                    line_num,
-                    line,
-                    security_detector_mod.SecurityRule(
-                        check_id="weak_crypto_hash",
-                        summary="Weak hash algorithm detected",
-                        severity="medium",
-                        confidence="medium",
-                        remediation=_REMEDIATIONS["weak_crypto_hash"],
-                    ),
-                    source="regex",
-                )
-            )
-
+        entries.extend(_regex_line_entries(filepath, line_num, line, code_line))
     return entries
 
 
@@ -265,6 +291,36 @@ def _scan_root_failure_coverage() -> DetectorCoverageStatus:
 
 
 
+def _run_tool_scans(
+    scan_root: Path, scoped_files: list[str]
+) -> list[CxxToolScanResult]:
+    tool_results: list[CxxToolScanResult] = []
+    if (scan_root / "compile_commands.json").is_file():
+        tool_results.append(_run_clang_tidy(scan_root, scoped_files))
+    tool_results.append(_run_cppcheck(scan_root, scoped_files))
+    return tool_results
+
+
+def _entries_in_scope(
+    tool_results: list[CxxToolScanResult], scoped_files: list[str]
+) -> list[dict]:
+    scoped_file_set = {str(Path(filepath).resolve()) for filepath in scoped_files}
+    return [
+        entry
+        for result in tool_results
+        for entry in result.entries
+        if str(Path(str(entry.get("file", ""))).resolve()) in scoped_file_set
+    ]
+
+
+def _covered_files(tool_results: list[CxxToolScanResult]) -> set[str]:
+    return {
+        filepath
+        for result in tool_results
+        for filepath in result.covered_files
+    }
+
+
 def detect_cxx_security(
     files: list[str],
     zone_map: FileZoneMap | None,
@@ -283,23 +339,9 @@ def detect_cxx_security(
             coverage=_scan_root_failure_coverage(),
         )
 
-    tool_results: list[CxxToolScanResult] = []
-    if (scan_root / "compile_commands.json").is_file():
-        tool_results.append(_run_clang_tidy(scan_root, scoped_files))
-    tool_results.append(_run_cppcheck(scan_root, scoped_files))
-
-    scoped_file_set = {str(Path(filepath).resolve()) for filepath in scoped_files}
-    tool_entries = [
-        entry
-        for result in tool_results
-        for entry in result.entries
-        if str(Path(str(entry.get("file", ""))).resolve()) in scoped_file_set
-    ]
-    covered_files = {
-        filepath
-        for result in tool_results
-        for filepath in result.covered_files
-    }
+    tool_results = _run_tool_scans(scan_root, scoped_files)
+    tool_entries = _entries_in_scope(tool_results, scoped_files)
+    covered_files = _covered_files(tool_results)
     uncovered_files = [filepath for filepath in scoped_files if filepath not in covered_files]
     any_failure = any(not result.is_success() for result in tool_results)
 

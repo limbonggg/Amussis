@@ -228,22 +228,55 @@ def _workspace_dependency_alias_index(
     return aliases
 
 
-def _iter_dependency_entries(data: dict[str, Any]) -> list[tuple[str, Any]]:
+def _section_dependency_entries(mapping: dict[str, Any]) -> list[tuple[str, Any]]:
     entries: list[tuple[str, Any]] = []
     for section_name in ("dependencies", "dev-dependencies", "build-dependencies"):
-        section = data.get(section_name)
+        section = mapping.get(section_name)
         if isinstance(section, dict):
             entries.extend((str(name), value) for name, value in section.items())
-    target = data.get("target")
-    if isinstance(target, dict):
-        for target_section in target.values():
-            if not isinstance(target_section, dict):
-                continue
-            for section_name in ("dependencies", "dev-dependencies", "build-dependencies"):
-                section = target_section.get(section_name)
-                if isinstance(section, dict):
-                    entries.extend((str(name), value) for name, value in section.items())
     return entries
+
+
+def _iter_dependency_entries(data: dict[str, Any]) -> list[tuple[str, Any]]:
+    entries = _section_dependency_entries(data)
+    target = data.get("target")
+    if not isinstance(target, dict):
+        return entries
+    for target_section in target.values():
+        if isinstance(target_section, dict):
+            entries.extend(_section_dependency_entries(target_section))
+    return entries
+
+
+def _resolve_path_dependency(path_value: object, base_dir: Path) -> Path | None:
+    if not isinstance(path_value, str) or not path_value.strip():
+        return None
+    candidate = (base_dir / path_value).resolve()
+    if (candidate / "Cargo.toml").is_file():
+        return candidate
+    return None
+
+
+def _resolve_workspace_alias(
+    alias_name: str,
+    dependency: dict[str, Any],
+    package_index: dict[str, Path],
+    workspace_aliases: dict[str, Path],
+) -> Path | None:
+    package_name = normalize_crate_name(dependency.get("package"))
+    if package_name and package_name in package_index:
+        return package_index[package_name]
+    return workspace_aliases.get(alias_name)
+
+
+def _resolve_package_dependency(
+    dependency: dict[str, Any],
+    package_index: dict[str, Path],
+) -> Path | None:
+    package_name = normalize_crate_name(dependency.get("package"))
+    if package_name and package_name in package_index and dependency.get("path") is not None:
+        return package_index[package_name]
+    return None
 
 
 def _resolve_local_dependency_entry(
@@ -254,22 +287,14 @@ def _resolve_local_dependency_entry(
     package_index: dict[str, Path],
     workspace_aliases: dict[str, Path],
 ) -> Path | None:
-    path_value = dependency.get("path")
-    if isinstance(path_value, str) and path_value.strip():
-        candidate = (base_dir / path_value).resolve()
-        if (candidate / "Cargo.toml").is_file():
-            return candidate
-
+    resolved = _resolve_path_dependency(dependency.get("path"), base_dir)
+    if resolved is not None:
+        return resolved
     if dependency.get("workspace") is True:
-        package_name = normalize_crate_name(dependency.get("package"))
-        if package_name and package_name in package_index:
-            return package_index[package_name]
-        return workspace_aliases.get(alias_name)
-
-    package_name = normalize_crate_name(dependency.get("package"))
-    if package_name and package_name in package_index and dependency.get("path") is not None:
-        return package_index[package_name]
-    return None
+        return _resolve_workspace_alias(
+            alias_name, dependency, package_index, workspace_aliases
+        )
+    return _resolve_package_dependency(dependency, package_index)
 
 
 def describe_rust_file(source_file: str | Path) -> RustFileContext:
@@ -277,6 +302,119 @@ def describe_rust_file(source_file: str | Path) -> RustFileContext:
     return _describe_rust_file_cached(
         str(source_file),
         get_project_root().resolve(),
+    )
+
+
+def _resolve_rust_rel_path(source: Path, manifest_dir: Path) -> Path:
+    try:
+        return source.relative_to(manifest_dir)
+    except ValueError:
+        return Path(source.name)
+
+
+def _build_rs_rust_context(
+    source: Path, manifest_dir: Path, package_name: str | None
+) -> RustFileContext:
+    return RustFileContext(
+        source_file=source,
+        manifest_dir=manifest_dir,
+        package_name=package_name,
+        crate_name=normalize_crate_name(package_name or manifest_dir.name),
+        source_root=manifest_dir,
+        root_files=(manifest_dir / "build.rs",),
+        module_segments=(),
+    )
+
+
+def _bin_rust_context(
+    source: Path,
+    manifest_dir: Path,
+    package_name: str | None,
+    parts: tuple[str, ...],
+) -> RustFileContext:
+    bin_name = Path(parts[2]).stem
+    bin_dir = manifest_dir / "src" / "bin" / bin_name
+    module_segments = (
+        () if len(parts) == 3 else _module_segments_from_rel(Path(*parts[3:]))
+    )
+    return RustFileContext(
+        source_file=source,
+        manifest_dir=manifest_dir,
+        package_name=package_name,
+        crate_name=normalize_crate_name(bin_name),
+        source_root=bin_dir,
+        root_files=(
+            manifest_dir / "src" / "bin" / f"{bin_name}.rs",
+            bin_dir / "main.rs",
+        ),
+        module_segments=module_segments,
+    )
+
+
+def _src_rust_context(
+    source: Path,
+    manifest_dir: Path,
+    package_name: str | None,
+    library_crate_name: str | None,
+    rel_to_manifest: Path,
+    parts: tuple[str, ...],
+) -> RustFileContext:
+    crate_name = (
+        package_name
+        if rel_to_manifest == Path("src/main.rs")
+        else library_crate_name
+    )
+    return RustFileContext(
+        source_file=source,
+        manifest_dir=manifest_dir,
+        package_name=package_name,
+        crate_name=crate_name,
+        source_root=manifest_dir / "src",
+        root_files=(
+            manifest_dir / "src" / "lib.rs",
+            manifest_dir / "src" / "main.rs",
+        ),
+        module_segments=_module_segments_from_rel(Path(*parts[1:])),
+    )
+
+
+def _bucket_rust_context(
+    source: Path,
+    manifest_dir: Path,
+    package_name: str | None,
+    parts: tuple[str, ...],
+) -> RustFileContext:
+    root_name = Path(parts[1]).stem
+    bucket = parts[0]
+    root_dir = manifest_dir / bucket / root_name
+    module_segments = (
+        () if len(parts) == 2 else _module_segments_from_rel(Path(*parts[2:]))
+    )
+    return RustFileContext(
+        source_file=source,
+        manifest_dir=manifest_dir,
+        package_name=package_name,
+        crate_name=normalize_crate_name(root_name),
+        source_root=root_dir,
+        root_files=(
+            manifest_dir / bucket / f"{root_name}.rs",
+            root_dir / "main.rs",
+        ),
+        module_segments=module_segments,
+    )
+
+
+def _fallback_rust_context(
+    source: Path, manifest_dir: Path, package_name: str | None
+) -> RustFileContext:
+    return RustFileContext(
+        source_file=source,
+        manifest_dir=manifest_dir,
+        package_name=package_name,
+        crate_name=package_name,
+        source_root=source.parent,
+        root_files=(source,),
+        module_segments=(),
     )
 
 
@@ -291,86 +429,25 @@ def _describe_rust_file_cached(
     manifest_dir = find_manifest_dir(source) or project_root
     package_name = read_package_name(manifest_dir)
     library_crate_name = read_library_crate_name(manifest_dir)
-    try:
-        rel_to_manifest = source.relative_to(manifest_dir)
-    except ValueError:
-        rel_to_manifest = source.name
-        rel_to_manifest = Path(rel_to_manifest)
-
+    rel_to_manifest = _resolve_rust_rel_path(source, manifest_dir)
     parts = rel_to_manifest.parts
+
     if rel_to_manifest == Path("build.rs"):
-        return RustFileContext(
-            source_file=source,
-            manifest_dir=manifest_dir,
-            package_name=package_name,
-            crate_name=normalize_crate_name(package_name or manifest_dir.name),
-            source_root=manifest_dir,
-            root_files=(manifest_dir / "build.rs",),
-            module_segments=(),
-        )
-
+        return _build_rs_rust_context(source, manifest_dir, package_name)
     if parts[:2] == ("src", "bin") and len(parts) >= 3:
-        bin_name = Path(parts[2]).stem
-        bin_dir = manifest_dir / "src" / "bin" / bin_name
-        root_files = (
-            manifest_dir / "src" / "bin" / f"{bin_name}.rs",
-            bin_dir / "main.rs",
-        )
-        if len(parts) == 3:
-            module_segments: tuple[str, ...] = ()
-        else:
-            module_segments = _module_segments_from_rel(Path(*parts[3:]))
-        return RustFileContext(
-            source_file=source,
-            manifest_dir=manifest_dir,
-            package_name=package_name,
-            crate_name=normalize_crate_name(bin_name),
-            source_root=bin_dir,
-            root_files=root_files,
-            module_segments=module_segments,
-        )
-
+        return _bin_rust_context(source, manifest_dir, package_name, parts)
     if parts[:1] == ("src",):
-        crate_name = package_name if rel_to_manifest == Path("src/main.rs") else library_crate_name
-        return RustFileContext(
-            source_file=source,
-            manifest_dir=manifest_dir,
-            package_name=package_name,
-            crate_name=crate_name,
-            source_root=manifest_dir / "src",
-            root_files=(
-                manifest_dir / "src" / "lib.rs",
-                manifest_dir / "src" / "main.rs",
-            ),
-            module_segments=_module_segments_from_rel(Path(*parts[1:])),
+        return _src_rust_context(
+            source,
+            manifest_dir,
+            package_name,
+            library_crate_name,
+            rel_to_manifest,
+            parts,
         )
-
     if parts[:1] in {("tests",), ("examples",), ("benches",)} and len(parts) >= 2:
-        root_name = Path(parts[1]).stem
-        bucket = parts[0]
-        root_dir = manifest_dir / bucket / root_name
-        return RustFileContext(
-            source_file=source,
-            manifest_dir=manifest_dir,
-            package_name=package_name,
-            crate_name=normalize_crate_name(root_name),
-            source_root=root_dir,
-            root_files=(
-                manifest_dir / bucket / f"{root_name}.rs",
-                root_dir / "main.rs",
-            ),
-            module_segments=() if len(parts) == 2 else _module_segments_from_rel(Path(*parts[2:])),
-        )
-
-    return RustFileContext(
-        source_file=source,
-        manifest_dir=manifest_dir,
-        package_name=package_name,
-        crate_name=package_name,
-        source_root=source.parent,
-        root_files=(source,),
-        module_segments=(),
-    )
+        return _bucket_rust_context(source, manifest_dir, package_name, parts)
+    return _fallback_rust_context(source, manifest_dir, package_name)
 
 
 def _module_segments_from_rel(rel_path: Path) -> tuple[str, ...]:

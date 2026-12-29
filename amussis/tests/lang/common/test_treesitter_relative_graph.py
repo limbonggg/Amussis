@@ -6,6 +6,9 @@ import pytest
 
 from amussis.languages._framework.treesitter import JS_SPEC
 from amussis.languages._framework.treesitter.imports.graph import ts_build_dep_graph
+from amussis.tests.lang.common._dep_graph_assertions import (
+    assert_single_edge_between_first_two,
+)
 
 
 @pytest.mark.parametrize("relative", [False, True])
@@ -25,8 +28,6 @@ def test_javascript_graph_connects_relative_and_absolute_files(
 
     graph = ts_build_dep_graph(source.parent if nested_scan else tmp_path, JS_SPEC, keys)
 
+    assert_single_edge_between_first_two(graph, keys)
     assert set(graph) == set(keys)
     assert graph[keys[0]]["imports"] == {keys[1]}
-    assert graph[keys[1]]["importers"] == {keys[0]}
-    assert graph[keys[0]]["import_count"] == 1
-    assert graph[keys[1]]["importer_count"] == 1

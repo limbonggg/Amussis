@@ -76,6 +76,108 @@ def resolve_include_file(
     )
 
 
+def _build_use_context(
+    source_file: str | Path,
+    package_index: dict[str, Path] | None,
+    context,
+    dependency_aliases: dict[str, Path] | None,
+):
+    if not package_index:
+        package_index = build_workspace_package_index()
+    if context is None:
+        context = describe_rust_file(source_file)
+    if dependency_aliases is None:
+        dependency_aliases = build_local_dependency_alias_index(
+            context.manifest_dir,
+            package_index,
+        )
+    return package_index, context, dependency_aliases
+
+
+def _resolve_crate_spec(
+    segments: list[str],
+    context,
+    production_files: set[str],
+    *,
+    production_index: RustProductionFileIndex | None,
+    allow_crate_root_fallback: bool,
+) -> str | None:
+    return _resolve_from_source_root(
+        context.source_root,
+        context.root_files,
+        segments[1:],
+        production_files,
+        production_index=production_index,
+        allow_root_fallback=allow_crate_root_fallback,
+    )
+
+
+def _resolve_relative_spec(
+    segments: list[str],
+    context,
+    production_files: set[str],
+    *,
+    production_index: RustProductionFileIndex | None,
+    allow_crate_root_fallback: bool,
+) -> str | None:
+    resolved_segments = _resolve_relative_segments(context.module_segments, segments)
+    return _resolve_from_source_root(
+        context.source_root,
+        context.root_files,
+        resolved_segments,
+        production_files,
+        production_index=production_index,
+        allow_root_fallback=allow_crate_root_fallback,
+    )
+
+
+def _external_spec_candidates(
+    segments: list[str],
+    context,
+    production_files: set[str],
+    package_index: dict[str, Path],
+    dependency_aliases: dict[str, Path],
+    *,
+    production_index: RustProductionFileIndex | None,
+    allow_crate_root_fallback: bool,
+) -> list[str | None]:
+    candidates: list[str | None] = []
+    first = normalize_crate_name(segments[0]) or segments[0]
+    manifest_dir = dependency_aliases.get(first) or package_index.get(first)
+    if manifest_dir is not None:
+        candidates.append(
+            _resolve_from_source_root(
+                manifest_dir / "src",
+                (manifest_dir / "src" / "lib.rs", manifest_dir / "src" / "main.rs"),
+                segments[1:],
+                production_files,
+                production_index=production_index,
+                allow_root_fallback=allow_crate_root_fallback,
+            )
+        )
+    candidates.append(
+        _resolve_from_source_root(
+            context.source_root,
+            context.root_files,
+            list(context.module_segments) + segments,
+            production_files,
+            production_index=production_index,
+            allow_root_fallback=False,
+        )
+    )
+    candidates.append(
+        _resolve_from_source_root(
+            context.source_root,
+            context.root_files,
+            segments,
+            production_files,
+            production_index=production_index,
+            allow_root_fallback=allow_crate_root_fallback,
+        )
+    )
+    return candidates
+
+
 def resolve_use_spec(
     spec: str,
     source_file: str | Path,
@@ -98,14 +200,9 @@ def resolve_use_spec(
     if not cleaned:
         return None
 
-    package_index = package_index or build_workspace_package_index()
-    if context is None:
-        context = describe_rust_file(source_file)
-    if dependency_aliases is None:
-        dependency_aliases = build_local_dependency_alias_index(
-            context.manifest_dir,
-            package_index,
-        )
+    package_index, context, dependency_aliases = _build_use_context(
+        source_file, package_index, context, dependency_aliases
+    )
     segments = [segment for segment in cleaned.split("::") if segment]
     if not segments:
         return None
@@ -113,60 +210,34 @@ def resolve_use_spec(
     candidates: list[str | None] = []
     if cleaned.startswith("crate::"):
         candidates.append(
-            _resolve_from_source_root(
-                context.source_root,
-                context.root_files,
-                segments[1:],
+            _resolve_crate_spec(
+                segments,
+                context,
                 production_files,
                 production_index=production_index,
-                allow_root_fallback=allow_crate_root_fallback,
+                allow_crate_root_fallback=allow_crate_root_fallback,
             )
         )
     elif segments[0] in {"self", "super"}:
-        resolved_segments = _resolve_relative_segments(context.module_segments, segments)
         candidates.append(
-            _resolve_from_source_root(
-                context.source_root,
-                context.root_files,
-                resolved_segments,
+            _resolve_relative_spec(
+                segments,
+                context,
                 production_files,
                 production_index=production_index,
-                allow_root_fallback=allow_crate_root_fallback,
+                allow_crate_root_fallback=allow_crate_root_fallback,
             )
         )
     else:
-        first = normalize_crate_name(segments[0]) or segments[0]
-        manifest_dir = dependency_aliases.get(first) or package_index.get(first)
-        if manifest_dir is not None:
-            lib_root = manifest_dir / "src"
-            candidates.append(
-                _resolve_from_source_root(
-                    lib_root,
-                    (manifest_dir / "src" / "lib.rs", manifest_dir / "src" / "main.rs"),
-                    segments[1:],
-                    production_files,
-                    production_index=production_index,
-                    allow_root_fallback=allow_crate_root_fallback,
-                )
-            )
-        candidates.append(
-            _resolve_from_source_root(
-                context.source_root,
-                context.root_files,
-                list(context.module_segments) + segments,
-                production_files,
-                production_index=production_index,
-                allow_root_fallback=False,
-            )
-        )
-        candidates.append(
-            _resolve_from_source_root(
-                context.source_root,
-                context.root_files,
+        candidates.extend(
+            _external_spec_candidates(
                 segments,
+                context,
                 production_files,
+                package_index,
+                dependency_aliases,
                 production_index=production_index,
-                allow_root_fallback=allow_crate_root_fallback,
+                allow_crate_root_fallback=allow_crate_root_fallback,
             )
         )
 
@@ -176,26 +247,26 @@ def resolve_use_spec(
     return None
 
 
-def resolve_barrel_targets(
+def _read_barrel_content(
+    filepath: str | Path,
+    read_text_fn: Callable[[str], str | None] | None,
+) -> str | None:
+    try:
+        resolved = resolve_path(str(filepath))
+        if read_text_fn is not None:
+            return read_text_fn(resolved)
+        return Path(resolved).read_text(errors="replace")
+    except OSError:
+        return None
+
+
+def _use_spec_targets(
+    content: str,
     filepath: str | Path,
     production_files: set[str],
-    package_index: dict[str, Path] | None = None,
-    production_index: RustProductionFileIndex | None = None,
-    *,
-    read_text_fn: Callable[[str], str | None] | None = None,
+    package_index: dict[str, Path],
+    production_index: RustProductionFileIndex | None,
 ) -> set[str]:
-    """Resolve `pub use` / `pub mod` targets from a Rust facade file."""
-    try:
-        if read_text_fn is not None:
-            content = read_text_fn(resolve_path(str(filepath)))
-            if content is None:
-                return set()
-        else:
-            content = Path(resolve_path(str(filepath))).read_text(errors="replace")
-    except OSError:
-        return set()
-
-    package_index = package_index or build_workspace_package_index()
     targets: set[str] = set()
     for spec in iter_pub_use_specs(content):
         resolved = resolve_use_spec(
@@ -208,6 +279,16 @@ def resolve_barrel_targets(
         )
         if resolved:
             targets.add(resolved)
+    return targets
+
+
+def _mod_targets(
+    content: str,
+    filepath: str | Path,
+    production_files: set[str],
+    production_index: RustProductionFileIndex | None,
+) -> set[str]:
+    targets: set[str] = set()
     for module_name, declared_path in iter_mod_targets(content):
         resolved = resolve_mod_declaration(
             module_name,
@@ -218,6 +299,27 @@ def resolve_barrel_targets(
         )
         if resolved:
             targets.add(resolved)
+    return targets
+
+
+def resolve_barrel_targets(
+    filepath: str | Path,
+    production_files: set[str],
+    package_index: dict[str, Path] | None = None,
+    production_index: RustProductionFileIndex | None = None,
+    *,
+    read_text_fn: Callable[[str], str | None] | None = None,
+) -> set[str]:
+    """Resolve `pub use` / `pub mod` targets from a Rust facade file."""
+    content = _read_barrel_content(filepath, read_text_fn)
+    if content is None:
+        return set()
+
+    package_index = package_index or build_workspace_package_index()
+    targets = _use_spec_targets(
+        content, filepath, production_files, package_index, production_index
+    )
+    targets |= _mod_targets(content, filepath, production_files, production_index)
     return targets
 
 

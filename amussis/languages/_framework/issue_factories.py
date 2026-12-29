@@ -37,6 +37,55 @@ def make_unused_issues(entries: list[dict], stderr_fn) -> list[Issue]:
     return results
 
 
+def _dupe_summary(
+    e: Mapping[str, Any],
+    a: Mapping[str, Any],
+    b: Mapping[str, Any],
+    kind_label: str,
+    cluster_size: int,
+) -> str:
+    if cluster_size > 2:
+        return (
+            f"{kind_label} dupe cluster ({cluster_size} functions, "
+            f"{e['similarity']:.0%} similar): "
+            f"{a['name']} ({rel_to_project(a['file'])}:{a['line']}), "
+            f"{b['name']} ({rel_to_project(b['file'])}:{b['line']}), ..."
+        )
+    return (
+        f"{kind_label} dupe: "
+        f"{a['name']} ({rel_to_project(a['file'])}:{a['line']}) <-> "
+        f"{b['name']} ({rel_to_project(b['file'])}:{b['line']}) [{e['similarity']:.0%}]"
+    )
+
+
+def _dupe_issue(e: Mapping[str, Any]) -> Issue | None:
+    a, b = e["fn_a"], e["fn_b"]
+    if a["loc"] < 10 and b["loc"] < 10:
+        return None
+    cluster_size = e.get("cluster_size", 2)
+    pair = sorted([(a["file"], a["name"]), (b["file"], b["name"])])
+    name = f"{pair[0][1]}::{rel_to_project(pair[1][0])}::{pair[1][1]}"
+    tier = 2 if e["kind"] == "exact" else 3
+    conf = "high" if e["kind"] == "exact" else "low"
+    kind_label = "Exact" if e["kind"] == "exact" else "Near"
+    return make_issue(
+        "dupes",
+        pair[0][0],
+        name,
+        tier=tier,
+        confidence=conf,
+        summary=_dupe_summary(e, a, b, kind_label, cluster_size),
+        detail={
+            "fn_a": a,
+            "fn_b": b,
+            "similarity": e["similarity"],
+            "kind": e["kind"],
+            "cluster_size": cluster_size,
+            "cluster": e.get("cluster", [a, b]),
+        },
+    )
+
+
 def make_dupe_issues(
     entries: Sequence[Mapping[str, Any]], stderr_fn
 ) -> list[Issue]:
@@ -46,46 +95,9 @@ def make_dupe_issues(
     """
     results = []
     for e in entries:
-        a, b = e["fn_a"], e["fn_b"]
-        if a["loc"] < 10 and b["loc"] < 10:
-            continue
-        cluster_size = e.get("cluster_size", 2)
-        pair = sorted([(a["file"], a["name"]), (b["file"], b["name"])])
-        name = f"{pair[0][1]}::{rel_to_project(pair[1][0])}::{pair[1][1]}"
-        tier = 2 if e["kind"] == "exact" else 3
-        conf = "high" if e["kind"] == "exact" else "low"
-        kind_label = "Exact" if e["kind"] == "exact" else "Near"
-        if cluster_size > 2:
-            summary = (
-                f"{kind_label} dupe cluster ({cluster_size} functions, "
-                f"{e['similarity']:.0%} similar): "
-                f"{a['name']} ({rel_to_project(a['file'])}:{a['line']}), "
-                f"{b['name']} ({rel_to_project(b['file'])}:{b['line']}), ..."
-            )
-        else:
-            summary = (
-                f"{kind_label} dupe: "
-                f"{a['name']} ({rel_to_project(a['file'])}:{a['line']}) <-> "
-                f"{b['name']} ({rel_to_project(b['file'])}:{b['line']}) [{e['similarity']:.0%}]"
-            )
-        results.append(
-            make_issue(
-                "dupes",
-                pair[0][0],
-                name,
-                tier=tier,
-                confidence=conf,
-                summary=summary,
-                detail={
-                    "fn_a": a,
-                    "fn_b": b,
-                    "similarity": e["similarity"],
-                    "kind": e["kind"],
-                    "cluster_size": cluster_size,
-                    "cluster": e.get("cluster", [a, b]),
-                },
-            )
-        )
+        issue = _dupe_issue(e)
+        if issue is not None:
+            results.append(issue)
     suppressed = sum(
         1 for e in entries if e["fn_a"]["loc"] < 10 and e["fn_b"]["loc"] < 10
     )
@@ -94,6 +106,21 @@ def make_dupe_issues(
         "(both <10 LOC; near pass needs >=15 LOC)"
     )
     return results
+
+
+def _entry_in_skip_dir(file_path: str, skip_dir_names: set[str] | None) -> bool:
+    if not skip_dir_names:
+        return False
+    parts = Path(file_path).parts
+    return any(p in skip_dir_names for p in parts)
+
+
+def _is_colocated(e: dict, get_area, suppress_colocated: bool) -> bool:
+    if not suppress_colocated or not get_area:
+        return False
+    src_area = get_area(rel_to_project(e["file"]))
+    imp_area = get_area(e["sole_importer"])
+    return src_area == imp_area
 
 
 def make_single_use_issues(
@@ -117,16 +144,11 @@ def make_single_use_issues(
     for e in entries:
         if lo <= e["loc"] <= hi:
             continue
-        if skip_dir_names:
-            parts = Path(e["file"]).parts
-            if any(p in skip_dir_names for p in parts):
-                continue
-        if suppress_colocated and get_area:
-            src_area = get_area(rel_to_project(e["file"]))
-            imp_area = get_area(e["sole_importer"])
-            if src_area == imp_area:
-                colocated_suppressed += 1
-                continue
+        if _entry_in_skip_dir(e["file"], skip_dir_names):
+            continue
+        if _is_colocated(e, get_area, suppress_colocated):
+            colocated_suppressed += 1
+            continue
         results.append(
             make_issue(
                 "single_use",

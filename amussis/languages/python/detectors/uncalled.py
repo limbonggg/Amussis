@@ -58,6 +58,44 @@ def _is_candidate(node: ast.AST) -> bool:
     return True
 
 
+def _parse_file_tree(filepath: str) -> ast.AST | None:
+    content = read_file_text(filepath)
+    if content is None:
+        return None
+    try:
+        return parse_python_ast(content, filename=filepath)
+    except SyntaxError:
+        return None
+
+
+def _collect_reference_names(tree: ast.AST) -> set[str]:
+    refs: set[str] = set()
+    for node in walk_nodes(tree):
+        if isinstance(node, ast.Name):
+            refs.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            refs.add(node.attr)
+        elif isinstance(node, IMPORT_NODES):
+            for alias in node.names or []:
+                refs.add(alias.name)
+    return refs
+
+
+def _collect_file_candidates(
+    filepath: str, tree: ast.AST
+) -> list[tuple[str, str, int, int]]:
+    if is_test_file(filepath) or _is_entry_file(filepath):
+        return []
+    candidates: list[tuple[str, str, int, int]] = []
+    for node in ast.iter_child_nodes(tree):
+        if _is_candidate(node):
+            loc = (node.end_lineno or node.lineno) - node.lineno + 1
+            candidates.append(
+                (rel_to_project(filepath), node.name, node.lineno, loc)
+            )
+    return candidates
+
+
 def detect_uncalled_functions(
     path: Path,
     graph: dict,
@@ -73,32 +111,12 @@ def detect_uncalled_functions(
 
     refs: set[str] = set()
     candidates: list[tuple[str, str, int, int]] = []
-
     for filepath in project_files:
-        content = read_file_text(filepath)
-        if content is None:
+        tree = _parse_file_tree(filepath)
+        if tree is None:
             continue
-        try:
-            tree = parse_python_ast(content, filename=filepath)
-        except SyntaxError as exc:
-            _ = exc
-            continue
-
-        for node in walk_nodes(tree):
-            if isinstance(node, ast.Name):
-                refs.add(node.id)
-            elif isinstance(node, ast.Attribute):
-                refs.add(node.attr)
-            elif isinstance(node, IMPORT_NODES):
-                for alias in node.names or []:
-                    refs.add(alias.name)
-
-        if is_test_file(filepath) or _is_entry_file(filepath):
-            continue
-        for node in ast.iter_child_nodes(tree):
-            if _is_candidate(node):
-                loc = (node.end_lineno or node.lineno) - node.lineno + 1
-                candidates.append((rel_to_project(filepath), node.name, node.lineno, loc))
+        refs.update(_collect_reference_names(tree))
+        candidates.extend(_collect_file_candidates(filepath, tree))
 
     entries = [
         {"file": rfile, "name": name, "line": line, "loc": loc}

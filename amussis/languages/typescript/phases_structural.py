@@ -6,18 +6,20 @@ from pathlib import Path
 
 from amussis.base.output.terminal import log
 from amussis.engine.contracts.issues import Issue, make_issue
-from amussis.engine.contracts.zones import adjust_potential, filter_entries
-from amussis.engine.detectors import complexity as complexity_detector_mod
+from amussis.engine.contracts.zones import adjust_potential
 from amussis.engine.detectors import flat_dirs as flat_dirs_detector_mod
 from amussis.engine.detectors import gods as gods_detector_mod
-from amussis.engine.detectors import large as large_detector_mod
 from amussis.engine.detectors import satd as satd_detector_mod
+from amussis.languages._framework.base.shared_phases_structural import (
+    collect_flat_dir_signals,
+    collect_satd_signals,
+    collect_base_structural_signals,
+)
 from amussis.languages._framework.base.structural import (
     add_structural_signal,
     merge_structural_signals,
 )
 from amussis.languages._framework.base.types import LangRuntimeContract
-from amussis.languages._framework.issue_factories import make_flat_dir_issues, make_satd_issues
 import amussis.languages.typescript.detectors.concerns as concerns_detector_mod
 import amussis.languages.typescript.detectors.props as props_detector_mod
 from amussis.languages.typescript.extractors_components import (
@@ -35,31 +37,9 @@ def _detect_structural_signals(
 ) -> tuple[list[Issue], int]:
     """Detect large files, complexity, god components, and mixed concerns."""
     structural: dict[str, dict] = {}
-
-    large_entries, file_count = large_detector_mod.detect_large_files(
-        path,
-        file_finder=lang.file_finder,
-        threshold=lang.large_threshold,
+    file_count = collect_base_structural_signals(
+        path, lang, structural, TS_COMPLEXITY_SIGNALS
     )
-    for entry in large_entries:
-        add_structural_signal(
-            structural, entry["file"], f"large ({entry['loc']} LOC)", {"loc": entry["loc"]}
-        )
-
-    complexity_entries, _ = complexity_detector_mod.detect_complexity(
-        path,
-        signals=TS_COMPLEXITY_SIGNALS,
-        file_finder=lang.file_finder,
-        threshold=lang.complexity_threshold,
-    )
-    for entry in complexity_entries:
-        add_structural_signal(
-            structural,
-            entry["file"],
-            f"complexity score {entry['score']}",
-            {"complexity_score": entry["score"], "complexity_signals": entry["signals"]},
-        )
-        lang.complexity_map[entry["file"]] = entry["score"]
 
     god_entries, _ = gods_detector_mod.detect_gods(
         extract_ts_components(path), TS_GOD_RULES, min_reasons=2
@@ -90,12 +70,9 @@ def _detect_structural_signals(
 
 def _detect_flat_dirs(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], int]:
     """Detect flat directories with too many files or missing sub-organization."""
-    flat_entries, dir_count = flat_dirs_detector_mod.detect_flat_dirs(
-        path,
-        file_finder=lang.file_finder,
-        config=flat_dirs_detector_mod.FlatDirDetectionConfig(),
+    return collect_flat_dir_signals(
+        path, lang, log, flat_dirs_detector_mod.detect_flat_dirs
     )
-    return make_flat_dir_issues(flat_entries, log), dir_count
 
 
 def _detect_props_bloat(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], int]:
@@ -166,9 +143,7 @@ def _detect_passthrough(path: Path) -> list[Issue]:
 
 def _detect_satd(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], int]:
     """Detect self-admitted technical debt markers."""
-    satd_entries, examined = satd_detector_mod.detect_satd(path, lang.file_finder)
-    satd_entries = filter_entries(lang.zone_map, satd_entries, "satd")
-    return make_satd_issues(satd_entries, log), examined
+    return collect_satd_signals(path, lang, log, satd_detector_mod.detect_satd)
 
 
 def phase_structural(

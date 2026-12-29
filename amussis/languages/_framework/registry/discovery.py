@@ -392,6 +392,29 @@ def load_all(*, read_only: bool = False) -> None:
         _report_load_errors_for_load_all()
 
 
+def _execute_user_plugin(f: Path, failures: dict[str, BaseException]) -> None:
+    decision = plugin_trust_decision(f)
+    if not decision.allowed:
+        logger.warning("%s", decision.message)
+        return
+    if decision.source is None:
+        failures[f"user:{f.name}"] = RuntimeError("trust decision carried no approved source bytes")
+        return
+    logger.info("%s", decision.message)
+    module_name = f"amussis_user_plugin_{f.stem}"
+    spec = importlib.util.spec_from_loader(module_name, loader=None)
+    if spec is None:
+        failures[f"user:{f.name}"] = RuntimeError(f"cannot build an import spec for plugin module {module_name!r}")
+        return
+    mod = importlib.util.module_from_spec(spec)
+    mod.__file__ = decision.resolved or str(f)
+    try:
+        exec(compile(decision.source, mod.__file__, "exec"), mod.__dict__)
+        _register_module_entrypoint(mod)
+    except _PLUGIN_IMPORT_ERRORS as ex:
+        failures[f"user:{f.name}"] = ex
+
+
 def _load_user_plugins(
     user_plugin_dir: Path,
     failures: dict[str, BaseException],
@@ -433,30 +456,7 @@ def _load_user_plugins(
         return
 
     for f in candidates:
-        decision = plugin_trust_decision(f)
-        if not decision.allowed:
-            logger.warning("%s", decision.message)
-            continue
-        if decision.source is None:
-            failures[f"user:{f.name}"] = RuntimeError(
-                "trust decision carried no approved source bytes"
-            )
-            continue
-        logger.info("%s", decision.message)
-        module_name = f"amussis_user_plugin_{f.stem}"
-        spec = importlib.util.spec_from_loader(module_name, loader=None)
-        if spec is None:
-            failures[f"user:{f.name}"] = RuntimeError(
-                f"cannot build an import spec for plugin module {module_name!r}"
-            )
-            continue
-        mod = importlib.util.module_from_spec(spec)
-        mod.__file__ = decision.resolved or str(f)
-        try:
-            exec(compile(decision.source, mod.__file__, "exec"), mod.__dict__)
-            _register_module_entrypoint(mod)
-        except _PLUGIN_IMPORT_ERRORS as ex:
-            failures[f"user:{f.name}"] = ex
+        _execute_user_plugin(f, failures)
 
 
 def user_plugins_present(project_root: Path | None = None) -> bool:

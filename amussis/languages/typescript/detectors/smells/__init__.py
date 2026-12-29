@@ -63,6 +63,61 @@ _MULTI_LINE_DETECTORS = (
 )
 
 
+def _read_candidate(filepath: str) -> tuple[str, list[str]] | None:
+    try:
+        content = resolve_typescript_source(filepath).read_text()
+        return content, content.splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        log_best_effort_failure(logger, f"read TypeScript smell candidate {filepath}", exc)
+        return None
+
+
+def _is_smell_line_match(
+    line: str,
+    compiled: re.Pattern[str],
+    *,
+    is_hardcoded_url: bool,
+) -> bool:
+    m = compiled.search(line)
+    if not m:
+        return False
+    if _ts_match_is_in_string(line, m.start()):
+        return False
+    if is_hardcoded_url and _URL_CONST_ASSIGN_RE.match(line.strip()):
+        return False
+    return True
+
+
+def _collect_single_line_smells(
+    filepath: str,
+    lines: list[str],
+    line_state: dict[int, str],
+    checks: list[dict],
+    smell_counts: dict[str, list[dict]],
+) -> None:
+    for check in checks:
+        pattern = check["pattern"]
+        if pattern is None:
+            continue
+        compiled = re.compile(pattern)
+        check_id = check["id"]
+        is_hardcoded_url = check_id == "hardcoded_url"
+        for i, line in enumerate(lines):
+            if i in line_state:
+                continue
+            if not _is_smell_line_match(
+                line, compiled, is_hardcoded_url=is_hardcoded_url
+            ):
+                continue
+            smell_counts[check_id].append(
+                {
+                    "file": filepath,
+                    "line": i + 1,
+                    "content": line.strip()[:100],
+                }
+            )
+
+
 def detect_smells(path: Path) -> tuple[list[dict], int]:
     """Detect TypeScript/React smell patterns across project sources."""
     checks = TS_SMELL_CHECKS
@@ -70,41 +125,15 @@ def detect_smells(path: Path) -> tuple[list[dict], int]:
     files = list_typescript_sources(path)
 
     for filepath in files:
-        try:
-            p = resolve_typescript_source(filepath)
-            content = p.read_text()
-            lines = content.splitlines()
-        except (OSError, UnicodeDecodeError) as exc:
-            log_best_effort_failure(logger, f"read TypeScript smell candidate {filepath}", exc)
+        candidate = _read_candidate(filepath)
+        if candidate is None:
             continue
-
+        content, lines = candidate
         line_state = _build_ts_line_state(lines)
         ctx = _FileContext(filepath, content, lines, line_state)
-
-        for check in checks:
-            if check["pattern"] is None:
-                continue
-            compiled = re.compile(check["pattern"])
-            check_id = check["id"]
-            is_hardcoded_url = check_id == "hardcoded_url"
-            for i, line in enumerate(lines):
-                if i in line_state:
-                    continue
-                m = compiled.search(line)
-                if not m:
-                    continue
-                if _ts_match_is_in_string(line, m.start()):
-                    continue
-                if is_hardcoded_url and _URL_CONST_ASSIGN_RE.match(line.strip()):
-                    continue
-                smell_counts[check_id].append(
-                    {
-                        "file": filepath,
-                        "line": i + 1,
-                        "content": line.strip()[:100],
-                    }
-                )
-
+        _collect_single_line_smells(
+            filepath, lines, line_state, checks, smell_counts
+        )
         for detector in _MULTI_LINE_DETECTORS:
             detector(ctx, smell_counts)
 

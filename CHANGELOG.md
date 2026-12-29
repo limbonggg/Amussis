@@ -29,7 +29,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and refuses non-builtin contract types in it before running the tool.
 
 ### Changed
-
+- Next.js route handlers that use the Edge runtime now report imports of Node.js
+  built-ins, matching the runtime incompatibility.
 - `amussis scan` and `amussis status` print detector coverage and stale-review
   share beside the headline score; the strict score is a pass rate over what
   was measured, and the qualifier now says so.

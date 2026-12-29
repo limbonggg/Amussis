@@ -94,6 +94,25 @@ def is_publishable_package(manifest_dir: Path) -> bool:
     return True
 
 
+def _workspace_package(manifest_dir: Path) -> dict[str, Any] | None:
+    workspace_data = _read_manifest_data(find_workspace_root(manifest_dir))
+    workspace = workspace_data.get("workspace")
+    if not isinstance(workspace, dict):
+        return None
+    package = workspace.get("package")
+    return package if isinstance(package, dict) else None
+
+
+def _version_from_workspace(manifest_dir: Path, version: object) -> bool:
+    if not (isinstance(version, dict) and version.get("workspace") is True):
+        return False
+    workspace_package = _workspace_package(manifest_dir)
+    if not isinstance(workspace_package, dict):
+        return False
+    ws_version = workspace_package.get("version")
+    return isinstance(ws_version, str) and bool(ws_version.strip())
+
+
 def package_has_version(manifest_dir: Path) -> bool:
     """True when the package declares a version (directly or via workspace).
 
@@ -108,16 +127,7 @@ def package_has_version(manifest_dir: Path) -> bool:
     version = package.get("version")
     if isinstance(version, str) and version.strip():
         return True
-    if isinstance(version, dict) and version.get("workspace") is True:
-        workspace_data = _read_manifest_data(find_workspace_root(manifest_dir))
-        workspace = workspace_data.get("workspace")
-        workspace_package = (
-            workspace.get("package") if isinstance(workspace, dict) else None
-        )
-        if isinstance(workspace_package, dict):
-            ws_version = workspace_package.get("version")
-            return isinstance(ws_version, str) and bool(ws_version.strip())
-    return False
+    return _version_from_workspace(manifest_dir, version)
 
 
 def _read_manifest_data(manifest_dir: Path) -> dict[str, Any]:
@@ -213,6 +223,46 @@ _toml_dict_cache: OrderedDict[tuple[str, int, int, int], dict[str, Any]] = Order
 _toml_dict_cache_lock = threading.Lock()
 
 
+def _cached_toml_dict(key: tuple[str, int, int, int]) -> dict[str, Any] | None:
+    with _toml_dict_cache_lock:
+        cached = _toml_dict_cache.get(key)
+        if cached is not None:
+            _toml_dict_cache.move_to_end(key)
+    return None if cached is None else copy.deepcopy(cached)
+
+
+def _parse_toml_text(text: str) -> dict[str, Any] | None:
+    try:
+        data: Any = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    return data
+
+
+def _store_toml_cache_if_unchanged(
+    key: tuple[str, int, int, int],
+    data: dict[str, Any],
+    manifest_stat: Any,
+    resolved: Path,
+) -> None:
+    try:
+        current_stat = resolved.stat()
+    except OSError:
+        return
+    if (current_stat.st_mtime_ns, current_stat.st_size, current_stat.st_ino) != (
+        manifest_stat.st_mtime_ns,
+        manifest_stat.st_size,
+        manifest_stat.st_ino,
+    ):
+        return
+    with _toml_dict_cache_lock:
+        _toml_dict_cache[key] = copy.deepcopy(data)
+        while len(_toml_dict_cache) > _TOML_DICT_CACHE_MAXSIZE:
+            _toml_dict_cache.popitem(last=False)
+
+
 def _load_toml_dict(path: Path) -> dict[str, Any] | None:
     """Parse a TOML file into a dictionary when possible.
 
@@ -237,34 +287,16 @@ def _load_toml_dict(path: Path) -> dict[str, Any] | None:
         manifest_stat.st_size,
         manifest_stat.st_ino,
     )
-    with _toml_dict_cache_lock:
-        cached = _toml_dict_cache.get(key)
-        if cached is not None:
-            _toml_dict_cache.move_to_end(key)
+    cached = _cached_toml_dict(key)
     if cached is not None:
-        return copy.deepcopy(cached)
+        return cached
     text = read_text_or_none(resolved)
     if text is None:
         return None
-    try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
+    data = _parse_toml_text(text)
+    if data is None:
         return None
-    if not isinstance(data, dict):
-        return None
-    try:
-        current_stat = resolved.stat()
-    except OSError:
-        return data
-    if (current_stat.st_mtime_ns, current_stat.st_size, current_stat.st_ino) == (
-        manifest_stat.st_mtime_ns,
-        manifest_stat.st_size,
-        manifest_stat.st_ino,
-    ):
-        with _toml_dict_cache_lock:
-            _toml_dict_cache[key] = copy.deepcopy(data)
-            while len(_toml_dict_cache) > _TOML_DICT_CACHE_MAXSIZE:
-                _toml_dict_cache.popitem(last=False)
+    _store_toml_cache_if_unchanged(key, data, manifest_stat, resolved)
     return data
 
 
@@ -288,53 +320,109 @@ def _nearest_manifest_owner(package_roots: list[Path], target: Path) -> Path | N
     return max(candidates, key=lambda root: len(root.parts))
 
 
+def _workspace_member(
+    package: object, workspace_members: set[object]
+) -> dict[str, Any] | None:
+    if not isinstance(package, dict) or package.get("id") not in workspace_members:
+        return None
+    return package
+
+
+def _member_roots(
+    packages: list[Any], workspace_members: set[object]
+) -> list[Path]:
+    member_roots: list[Path] = []
+    for package in packages:
+        member = _workspace_member(package, workspace_members)
+        if member is None:
+            continue
+        manifest_path = member.get("manifest_path")
+        if isinstance(manifest_path, str) and manifest_path.strip():
+            member_roots.append(Path(manifest_path).resolve().parent)
+    return member_roots
+
+
+def _scan_owner_root(
+    packages: list[Any],
+    workspace_members: set[object],
+    scan_path: Path | None,
+) -> Path | None:
+    if scan_path is None:
+        return None
+    member_roots = _member_roots(packages, workspace_members)
+    if not member_roots:
+        return None
+    return _nearest_manifest_owner(member_roots, scan_path)
+
+
+def _package_in_scan(
+    package: dict[str, Any], scan_path: Path, owner_root: Path | None
+) -> bool:
+    manifest_path = package.get("manifest_path")
+    if not isinstance(manifest_path, str):
+        return False
+    package_root = Path(manifest_path).resolve().parent
+    scan_root = scan_path.resolve()
+    inside_scan = package_root.is_relative_to(scan_root)
+    # Ancestry only when this package is the nearest owner of the
+    # scan path (scan inside ws/a/src → a, not also ws/root).
+    owned_by_me = owner_root is not None and package_root == owner_root
+    return inside_scan or owned_by_me
+
+
+def _target_is_lib(target: object) -> bool:
+    if not isinstance(target, dict):
+        return False
+    kinds = {str(kind) for kind in target.get("kind") or []}
+    crate_types = {str(kind) for kind in target.get("crate_types") or []}
+    return bool(kinds & _LIB_TARGET_KINDS or crate_types & _LIB_TARGET_KINDS)
+
+
+def _package_has_lib_target(package: dict[str, Any]) -> bool:
+    targets = package.get("targets") or []
+    for target in targets:
+        if _target_is_lib(target):
+            return True
+    return False
+
+
+def _package_lib_name(package: dict[str, Any]) -> str | None:
+    name = package.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    if not _package_has_lib_target(package):
+        return None
+    return name.strip()
+
+
+def _selected_workspace_package(
+    package: object,
+    workspace_members: set[object],
+    scan_path: Path | None,
+    owner_root: Path | None,
+) -> str | None:
+    member = _workspace_member(package, workspace_members)
+    if member is None:
+        return None
+    if scan_path is not None and not _package_in_scan(member, scan_path, owner_root):
+        return None
+    return _package_lib_name(member)
+
+
 def _extract_workspace_rustdoc_packages(
     payload: dict[str, Any], scan_path: Path | None = None
 ) -> list[str]:
     workspace_members = set(payload.get("workspace_members") or [])
+    packages_payload = payload.get("packages") or []
     # Collect every member root first so ancestry inclusion can apply
     # nearest-manifest ownership (§7.1): scan inside a nested member
     # must not leak its ancestor package.
-    member_roots: list[Path] = []
-    if scan_path is not None:
-        for package in payload.get("packages") or []:
-            if not isinstance(package, dict) or package.get("id") not in workspace_members:
-                continue
-            manifest_path = package.get("manifest_path")
-            if isinstance(manifest_path, str) and manifest_path.strip():
-                member_roots.append(Path(manifest_path).resolve().parent)
-    owner_root = _nearest_manifest_owner(member_roots, scan_path) if scan_path is not None and member_roots else None
+    owner_root = _scan_owner_root(packages_payload, workspace_members, scan_path)
     packages: list[str] = []
-    for package in payload.get("packages") or []:
-        if not isinstance(package, dict) or package.get("id") not in workspace_members:
-            continue
-        if scan_path is not None:
-            manifest_path = package.get("manifest_path")
-            if not isinstance(manifest_path, str):
-                continue
-            package_root = Path(manifest_path).resolve().parent
-            scan_root = scan_path.resolve()
-            inside_scan = package_root.is_relative_to(scan_root)
-            # Ancestry only when this package is the nearest owner of the
-            # scan path (scan inside ws/a/src → a, not also ws/root).
-            owned_by_me = (
-                owner_root is not None and package_root == owner_root
-            )
-            if not (inside_scan or owned_by_me):
-                continue
-        name = package.get("name")
-        if not isinstance(name, str) or not name.strip():
-            continue
-        targets = package.get("targets") or []
-        has_lib_target = False
-        for target in targets:
-            if not isinstance(target, dict):
-                continue
-            kinds = {str(kind) for kind in target.get("kind") or []}
-            crate_types = {str(kind) for kind in target.get("crate_types") or []}
-            if kinds & _LIB_TARGET_KINDS or crate_types & _LIB_TARGET_KINDS:
-                has_lib_target = True
-                break
-        if has_lib_target:
-            packages.append(name.strip())
+    for package in packages_payload:
+        name = _selected_workspace_package(
+            package, workspace_members, scan_path, owner_root
+        )
+        if name is not None:
+            packages.append(name)
     return sorted(dict.fromkeys(packages))

@@ -13,6 +13,10 @@ from amussis.engine.detectors.graph import (
     finalize_graph,
     get_coupling_score,
 )
+from amussis.languages._framework.commands._graph_report import (
+    emit_dependency_json,
+    render_cycle_report,
+)
 
 
 def safe_resolve_graph_path(raw_path: str) -> str:
@@ -60,25 +64,15 @@ def render_deps_for_graph(args: argparse.Namespace, *, graph: dict[str, dict]) -
         graph.items(),
         key=lambda item: (-item[1].get("importer_count", 0), rel(item[0])),
     )
-    if getattr(args, "json", False):
-        entries = [
-            {
-                "file": rel(filepath),
-                "importers": entry.get("importer_count", 0),
-                "imports": entry.get("import_count", 0),
-            }
-            for filepath, entry in by_importers
-        ]
-        print(
-            json.dumps(
-                {
-                    "count": len(entries),
-                    "entries": entries,
-                    "files": len(graph),
-                },
-                indent=2,
-            )
-        )
+    entries = [
+        {
+            "file": rel(filepath),
+            "importers": entry.get("importer_count", 0),
+            "imports": entry.get("import_count", 0),
+        }
+        for filepath, entry in by_importers
+    ]
+    if emit_dependency_json(args, entries, files=len(graph)):
         return
 
     print(colorize(f"\nC# dependency graph: {len(graph)} files\n", "bold"))
@@ -100,31 +94,15 @@ def render_cycles_for_graph(args: argparse.Namespace, *, graph: dict[str, dict])
     human output.
     """
     cycles, _ = detect_cycles(graph)
-    if getattr(args, "json", False):
-        entries = [
-            {"length": cycle["length"], "files": [rel(path) for path in cycle["files"]]}
-            for cycle in cycles
-        ]
-        print(
-            json.dumps(
-                {
-                    "count": len(entries),
-                    "entries": entries,
-                    "cycles": entries,
-                },
-                indent=2,
-            )
-        )
-        return
-
-    if not cycles:
-        print(colorize("No import cycles found.", "green"))
-        return
-
-    print(colorize(f"\nImport cycles: {len(cycles)}\n", "bold"))
-    for cycle in cycles[: getattr(args, "top", 20)]:
-        files = [rel(path) for path in cycle["files"]]
-        print(
-            f"  [{cycle['length']} files] {' -> '.join(files[:6])}"
-            + (f" -> +{len(files) - 6}" if len(files) > 6 else "")
-        )
+    render_cycle_report(
+        args,
+        cycles,
+        rel_fn=rel,
+        encode_entries=lambda items: [
+            {
+                "length": cycle["length"],
+                "files": [rel(path) for path in cycle["files"]],
+            }
+            for cycle in items
+        ],
+    )

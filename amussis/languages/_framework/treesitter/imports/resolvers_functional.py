@@ -5,11 +5,45 @@ from __future__ import annotations
 import os
 import re
 
+from .resolvers_candidates import first_existing_file
+
 
 def _camel_to_snake(name: str) -> str:
     """Convert CamelCase to snake_case."""
     s1 = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", name)
     return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s1).lower()
+
+
+def _find_elixir_lib_candidate(scan_path: str, snake_parts: list[str]) -> str | None:
+    rel_path = os.path.join(*snake_parts) + ".ex"
+    candidates = [os.path.join(scan_path, "lib", rel_path)]
+    if len(snake_parts) > 1:
+        inner = os.path.join(*snake_parts[1:]) + ".ex"
+        candidates.append(os.path.join(scan_path, "lib", snake_parts[0], inner))
+    return first_existing_file(candidates)
+
+
+def _find_elixir_umbrella_candidate(
+    apps_dir: str, snake_parts: list[str]
+) -> str | None:
+    rel_path = os.path.join(*snake_parts) + ".ex"
+    inner_rel = (
+        os.path.join(*snake_parts[1:]) + ".ex" if len(snake_parts) > 1 else None
+    )
+    try:
+        for app in os.listdir(apps_dir):
+            candidate = os.path.join(apps_dir, app, "lib", rel_path)
+            if os.path.isfile(candidate):
+                return candidate
+            if inner_rel is not None:
+                candidate = os.path.join(
+                    apps_dir, app, "lib", snake_parts[0], inner_rel
+                )
+                if os.path.isfile(candidate):
+                    return candidate
+    except OSError:
+        return None
+    return None
 
 
 def resolve_elixir_import(import_text: str, source_file: str, scan_path: str) -> str | None:
@@ -25,38 +59,14 @@ def resolve_elixir_import(import_text: str, source_file: str, scan_path: str) ->
         return None
 
     snake_parts = [_camel_to_snake(part) for part in parts]
-
-    rel_path = os.path.join(*snake_parts) + ".ex"
-    candidate = os.path.join(scan_path, "lib", rel_path)
-    if os.path.isfile(candidate):
+    candidate = _find_elixir_lib_candidate(scan_path, snake_parts)
+    if candidate is not None:
         return candidate
 
-    if len(snake_parts) > 1:
-        rel_path = os.path.join(*snake_parts[1:]) + ".ex"
-        candidate = os.path.join(scan_path, "lib", snake_parts[0], rel_path)
-        if os.path.isfile(candidate):
-            return candidate
-
-
     apps_dir = os.path.join(scan_path, "apps")
-    if os.path.isdir(apps_dir):
-        rel_path = os.path.join(*snake_parts) + ".ex"
-        try:
-            for app in os.listdir(apps_dir):
-                candidate = os.path.join(apps_dir, app, "lib", rel_path)
-                if os.path.isfile(candidate):
-                    return candidate
-                if len(snake_parts) > 1:
-                    inner_rel = os.path.join(*snake_parts[1:]) + ".ex"
-                    candidate = os.path.join(
-                        apps_dir, app, "lib", snake_parts[0], inner_rel
-                    )
-                    if os.path.isfile(candidate):
-                        return candidate
-        except OSError:
-            return None
-
-    return None
+    if not os.path.isdir(apps_dir):
+        return None
+    return _find_elixir_umbrella_candidate(apps_dir, snake_parts)
 
 
 def resolve_zig_import(import_text: str, source_file: str, scan_path: str) -> str | None:
@@ -102,11 +112,10 @@ def resolve_haskell_import(import_text: str, source_file: str, scan_path: str) -
         return None
 
     rel_path = import_text.replace(".", os.sep) + ".hs"
-    for base_dir in ["src", "lib", "app", "."]:
-        candidate = os.path.join(scan_path, base_dir, rel_path)
-        if os.path.isfile(candidate):
-            return candidate
-    return None
+    return first_existing_file(
+        os.path.join(scan_path, base_dir, rel_path)
+        for base_dir in ("src", "lib", "app", ".")
+    )
 
 
 def resolve_erlang_include(import_text: str, source_file: str, scan_path: str) -> str | None:
@@ -116,16 +125,13 @@ def resolve_erlang_include(import_text: str, source_file: str, scan_path: str) -
 
     text = import_text.strip('"')
     base = os.path.dirname(source_file)
-    candidate = os.path.normpath(os.path.join(base, text))
-    if os.path.isfile(candidate):
-        return candidate
-
-    candidate = os.path.join(scan_path, "include", text)
-    if os.path.isfile(candidate):
-        return candidate
-
-    candidate = os.path.join(scan_path, text)
-    return candidate if os.path.isfile(candidate) else None
+    return first_existing_file(
+        (
+            os.path.normpath(os.path.join(base, text)),
+            os.path.join(scan_path, "include", text),
+            os.path.join(scan_path, text),
+        )
+    )
 
 
 _OCAML_STDLIB_MODULES = frozenset(
@@ -180,11 +186,10 @@ def resolve_ocaml_import(import_text: str, source_file: str, scan_path: str) -> 
         return None
 
     filename = import_text.split(".")[-1].lower() + ".ml"
-    for base_dir in ["lib", "src", "."]:
-        candidate = os.path.join(scan_path, base_dir, filename)
-        if os.path.isfile(candidate):
-            return candidate
-    return None
+    return first_existing_file(
+        os.path.join(scan_path, base_dir, filename)
+        for base_dir in ("lib", "src", ".")
+    )
 
 
 def resolve_julia_include(import_text: str, source_file: str, scan_path: str) -> str | None:
@@ -201,16 +206,13 @@ def resolve_julia_include(import_text: str, source_file: str, scan_path: str) ->
         return None
 
     base = os.path.dirname(source_file)
-    candidate = os.path.normpath(os.path.join(base, text))
-    if os.path.isfile(candidate):
-        return candidate
-
-    candidate = os.path.join(scan_path, "src", text)
-    if os.path.isfile(candidate):
-        return candidate
-
-    candidate = os.path.join(scan_path, text)
-    return candidate if os.path.isfile(candidate) else None
+    return first_existing_file(
+        (
+            os.path.normpath(os.path.join(base, text)),
+            os.path.join(scan_path, "src", text),
+            os.path.join(scan_path, text),
+        )
+    )
 
 
 _FSHARP_STDLIB_PREFIXES = ("System", "Microsoft", "FSharp")
@@ -229,13 +231,10 @@ def resolve_fsharp_import(import_text: str, source_file: str, scan_path: str) ->
         return None
 
     filename = parts[-1] + ".fs"
-    for base_dir in ["src", ".", "lib"]:
-        if len(parts) > 1:
-            rel_path = os.path.join(*parts[:-1], filename)
-            candidate = os.path.join(scan_path, base_dir, rel_path)
-            if os.path.isfile(candidate):
-                return candidate
-        candidate = os.path.join(scan_path, base_dir, filename)
-        if os.path.isfile(candidate):
-            return candidate
-    return None
+    rel_path = os.path.join(*parts[:-1], filename) if len(parts) > 1 else None
+    candidates: list[str] = []
+    for base_dir in ("src", ".", "lib"):
+        if rel_path is not None:
+            candidates.append(os.path.join(scan_path, base_dir, rel_path))
+        candidates.append(os.path.join(scan_path, base_dir, filename))
+    return first_existing_file(candidates)

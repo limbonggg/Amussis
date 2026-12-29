@@ -7,7 +7,9 @@ formal parameters, rather than the names and arguments of enclosing calls.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from amussis.base.discovery.file_paths import resolve_path
 from amussis.engine.detectors.base import FunctionInfo
@@ -113,6 +115,74 @@ def _declarations(root):
         pending.extend(reversed(node.named_children))
 
 
+def _signature_declaration_body(signature):
+    declaration = signature
+    if signature.parent.type == "method_signature":
+        declaration = signature.parent
+    body = declaration.next_named_sibling
+    while body is not None and body.type in _COMMENTS:
+        body = body.next_named_sibling
+    if body is None or body.type != "function_body":
+        return None
+    return declaration, body
+
+
+@dataclass(frozen=True)
+class _SignatureSite:
+    name: str
+    absolute: str
+    declaration: Any
+    body: Any
+    signature: Any
+    source: bytes
+
+
+def _signature_function_info(site: _SignatureSite) -> FunctionInfo:
+    line = site.declaration.start_point[0] + 1
+    end_line = site.body.end_point[0] + 1
+    return FunctionInfo(
+        name=site.name,
+        file=site.absolute,
+        line=line,
+        end_line=end_line,
+        loc=end_line - line + 1,
+        body=site.source[
+            site.declaration.start_byte : site.body.end_byte
+        ].decode(errors="replace"),
+        params=_parameter_names(site.signature),
+    )
+
+
+def _file_signature_functions(filepath: str, parser) -> list[FunctionInfo]:
+    absolute = resolve_path(filepath)
+    cached = get_or_parse_tree(absolute, parser, "dart")
+    if cached is None:
+        return []
+    source, tree = cached
+    functions: list[FunctionInfo] = []
+    for signature in _declarations(tree.root_node):
+        name = _declaration_name(signature)
+        if name is None:
+            continue
+        found = _signature_declaration_body(signature)
+        if found is None:
+            continue
+        declaration, body = found
+        functions.append(
+            _signature_function_info(
+                _SignatureSite(
+                    name=name,
+                    absolute=absolute,
+                    declaration=declaration,
+                    body=body,
+                    signature=signature,
+                    source=source,
+                )
+            )
+        )
+    return functions
+
+
 def extract_signature_functions(path: Path) -> list[FunctionInfo]:
     """Extract implemented declarations, excluding expressions and callbacks.
 
@@ -122,36 +192,5 @@ def extract_signature_functions(path: Path) -> list[FunctionInfo]:
     parser = _get_parser()
     functions: list[FunctionInfo] = []
     for filepath in find_dart_files(path):
-        absolute = resolve_path(filepath)
-        cached = get_or_parse_tree(absolute, parser, "dart")
-        if cached is None:
-            continue
-        source, tree = cached
-        for signature in _declarations(tree.root_node):
-            name = _declaration_name(signature)
-            if name is None:
-                continue
-            declaration = signature
-            if signature.parent.type == "method_signature":
-                declaration = signature.parent
-            body = declaration.next_named_sibling
-            while body is not None and body.type in _COMMENTS:
-                body = body.next_named_sibling
-            if body is None or body.type != "function_body":
-                continue
-            line = declaration.start_point[0] + 1
-            end_line = body.end_point[0] + 1
-            functions.append(
-                FunctionInfo(
-                    name=name,
-                    file=absolute,
-                    line=line,
-                    end_line=end_line,
-                    loc=end_line - line + 1,
-                    body=source[declaration.start_byte : body.end_byte].decode(
-                        errors="replace"
-                    ),
-                    params=_parameter_names(signature),
-                )
-            )
+        functions.extend(_file_signature_functions(filepath, parser))
     return functions

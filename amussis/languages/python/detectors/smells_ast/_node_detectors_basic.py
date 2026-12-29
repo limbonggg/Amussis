@@ -43,6 +43,57 @@ def _detect_monster_functions(
     return []
 
 
+def _single_statement_dead_finding(
+    filepath: str,
+    node: ast.AST,
+    stmt: ast.AST,
+    providers: frozenset[tuple[str, str]],
+) -> list[dict]:
+    if not isinstance(stmt, ast.Pass) and not _is_return_none(stmt):
+        return []
+    if _is_explicit_return_none(stmt) and (
+        filepath,
+        node.name,
+    ) in providers:
+        return []
+    return [
+        {
+            "file": filepath,
+            "line": node.lineno,
+            "content": f"{node.name}() - body is only {ast.dump(stmt)[:40]}",
+        }
+    ]
+
+
+def _two_statement_dead_finding(
+    filepath: str,
+    node: ast.AST,
+    body: list[ast.stmt],
+    providers: frozenset[tuple[str, str]],
+) -> list[dict]:
+    first, second = body
+    if not _is_docstring(first):
+        return []
+    if isinstance(second, ast.Pass):
+        desc = "docstring + pass"
+    elif _is_return_none(second):
+        if _is_explicit_return_none(second) and (
+            filepath,
+            node.name,
+        ) in providers:
+            return []
+        desc = "docstring + return None"
+    else:
+        return []
+    return [
+        {
+            "file": filepath,
+            "line": node.lineno,
+            "content": f"{node.name}() - {desc}",
+        }
+    ]
+
+
 def _detect_dead_functions(
     filepath: str,
     node: ast.AST,
@@ -62,43 +113,42 @@ def _detect_dead_functions(
         return []
     body = node.body
     if len(body) == 1:
-        stmt = body[0]
-        if isinstance(stmt, ast.Pass) or _is_return_none(stmt):
-            if _is_explicit_return_none(stmt) and (
-                filepath,
-                node.name,
-            ) in return_none_callable_default_providers:
-                return []
-            return [
-                {
-                    "file": filepath,
-                    "line": node.lineno,
-                    "content": f"{node.name}() - body is only {ast.dump(stmt)[:40]}",
-                }
-            ]
-    elif len(body) == 2:
-        first, second = body
-        if not _is_docstring(first):
-            return []
-        if isinstance(second, ast.Pass):
-            desc = "docstring + pass"
-        elif _is_return_none(second):
-            if _is_explicit_return_none(second) and (
-                filepath,
-                node.name,
-            ) in return_none_callable_default_providers:
-                return []
-            desc = "docstring + return None"
-        else:
-            return []
-        return [
-            {
-                "file": filepath,
-                "line": node.lineno,
-                "content": f"{node.name}() - {desc}",
-            }
-        ]
+        return _single_statement_dead_finding(
+            filepath,
+            node,
+            body[0],
+            return_none_callable_default_providers,
+        )
+    if len(body) == 2:
+        return _two_statement_dead_finding(
+            filepath,
+            node,
+            body,
+            return_none_callable_default_providers,
+        )
     return []
+
+
+def _first_deferred_import(
+    node: ast.AST, skip_modules: tuple[str, ...]
+) -> tuple[ast.Import | ast.ImportFrom, str] | None:
+    for child in walk_nodes(node):
+        if not isinstance(child, IMPORT_NODES):
+            continue
+        if child.lineno <= node.lineno:
+            continue
+        module = getattr(child, "module", None) or ""
+        if module in skip_modules:
+            continue
+        return child, module
+    return None
+
+
+def _deferred_import_names(child: ast.Import | ast.ImportFrom) -> str:
+    names = ", ".join(a.name for a in child.names[:3])
+    if len(child.names) > 3:
+        names += f", +{len(child.names) - 3}"
+    return names
 
 
 def _detect_deferred_imports(
@@ -110,27 +160,20 @@ def _detect_deferred_imports(
     del tree
     if is_in_tests_dir(filepath):
         return []
-    skip_modules = ("typing", "typing_extensions", "__future__")
-    for child in walk_nodes(node):
-        if (
-            not isinstance(child, IMPORT_NODES)
-            or child.lineno <= node.lineno
-        ):
-            continue
-        module = getattr(child, "module", None) or ""
-        if module in skip_modules:
-            continue
-        names = ", ".join(a.name for a in child.names[:3])
-        if len(child.names) > 3:
-            names += f", +{len(child.names) - 3}"
-        return [
-            {
-                "file": filepath,
-                "line": child.lineno,
-                "content": f"import {module or names} inside {node.name}()",
-            }
-        ]
-    return []
+    found = _first_deferred_import(
+        node, ("typing", "typing_extensions", "__future__")
+    )
+    if found is None:
+        return []
+    child, module = found
+    names = _deferred_import_names(child)
+    return [
+        {
+            "file": filepath,
+            "line": child.lineno,
+            "content": f"import {module or names} inside {node.name}()",
+        }
+    ]
 
 
 def _detect_inline_classes(

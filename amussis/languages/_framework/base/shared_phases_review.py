@@ -21,13 +21,11 @@ from amussis.languages._framework.base.shared_phases_cache import (
     _detector_cache,
     _dupes_cache,
     _load_cached_boilerplate_entries,
-    _load_cached_security_result,
     _resolve_detector_files,
     _resolve_review_functions,
     _security_cache,
     _security_fingerprint,
     _store_cached_boilerplate_entries,
-    _store_cached_security_result,
 )
 from amussis.languages._framework.base.shared_phases_prefetch import (
     _NO_PREFETCH,
@@ -46,11 +44,14 @@ from amussis.languages._framework.base.shared_phases_review_helpers import (
     _record_security_coverage,
     _test_coverage_kwargs,
 )
+from amussis.languages._framework.base.shared_phases_review_security_helpers import (
+    _generic_security_entries,
+    _lang_security_result,
+)
 from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
     DetectorEntry,
     LangRuntimeContract,
-    LangSecurityResult,
     SignatureExtractionUnavailable,
 )
 from amussis.languages._framework.issue_factories import make_dupe_issues
@@ -130,11 +131,9 @@ def phase_dupes(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dic
     return issues, {"dupes": total_functions}
 
 
-def phase_boilerplate_duplication(
-    path: Path,
-    lang: LangRuntimeContract,
-) -> tuple[list[Issue], dict[str, int]]:
-    """Shared phase runner: detect repeated boilerplate code via jscpd."""
+def _boilerplate_detector_inputs(
+    path: Path, lang: LangRuntimeContract
+) -> tuple[dict[str, object] | None, list[str], str]:
     cache = _boilerplate_cache(
         getattr(lang, "review_cache", None), str(getattr(lang, "name", ""))
     )
@@ -151,71 +150,81 @@ def phase_boilerplate_duplication(
         fingerprint = _boilerplate_fingerprint(
             scan_root=path, lang=lang, files=detector_files
         )
+    return cache, detector_files, fingerprint
+
+
+def _boilerplate_result_entries(
+    path: Path,
+    lang: LangRuntimeContract,
+    cache: dict[str, object] | None,
+    detector_files: list[str],
+    fingerprint: str,
+) -> tuple[list[dict[str, Any]] | None, str | None]:
     entries: list[dict[str, Any]] | None = (
         _load_cached_boilerplate_entries(cache, fingerprint=fingerprint)
         if isinstance(cache, dict)
         else None
     )
-    refusal: str | None = None
-    if entries is None:
-        prefetched = _consume_prefetch_result(
-            lang, _PREFETCH_BOILERPLATE_KEY, scan_root=path, zone_map=None,
-            files=detector_files, fingerprint=fingerprint,
+    if entries is not None:
+        return entries, None
+    prefetched = _consume_prefetch_result(
+        lang, _PREFETCH_BOILERPLATE_KEY, scan_root=path, zone_map=None,
+        files=detector_files, fingerprint=fingerprint,
+    )
+    raw_result = (
+        detect_with_jscpd_result(path)
+        if prefetched is _NO_PREFETCH
+        else prefetched
+    )
+    # A future that resolved to a non-result shape ran the tool but
+    # measured nothing: keep it authoritative (no synchronous re-run),
+    # mirroring the old non-list -> None consumption.
+    result = (
+        raw_result
+        if isinstance(raw_result, JscpdResult)
+        else JscpdResult(entries=None)
+    )
+    entries = result.entries
+    if isinstance(cache, dict) and entries is not None:
+        _store_cached_boilerplate_entries(
+            cache,
+            fingerprint=fingerprint,
+            entries=entries,
         )
-        raw_result = (
-            detect_with_jscpd_result(path)
-            if prefetched is _NO_PREFETCH
-            else prefetched
-        )
-        # A future that resolved to a non-result shape ran the tool but
-        # measured nothing: keep it authoritative (no synchronous re-run),
-        # mirroring the old non-list -> None consumption.
-        result = (
-            raw_result
-            if isinstance(raw_result, JscpdResult)
-            else JscpdResult(entries=None)
-        )
-        entries = result.entries
-        refusal = result.refusal
-        if isinstance(cache, dict) and entries is not None:
-            _store_cached_boilerplate_entries(
-                cache,
-                fingerprint=fingerprint,
-                entries=entries,
-            )
-    if entries is None:
-        _record_boilerplate_unavailable(lang, refusal)
-        return [], {}
+    return entries, result.refusal
+
+
+def _filtered_boilerplate_entries(
+    entries: list[dict[str, Any]], path: Path, lang: LangRuntimeContract
+) -> list[dict[str, Any]]:
     entries = _filter_boilerplate_entries_by_zone(
         entries, lang.zone_map, scan_root=path
     )
     minimum_lines = max(1, int(getattr(lang, "boilerplate_min_lines", 4)))
-    entries = [
-        entry
-        for entry in entries
-        if int(entry.get("window_size", 0)) >= minimum_lines
+    return [
+        entry for entry in entries if int(entry.get("window_size", 0)) >= minimum_lines
     ]
 
+
+def phase_boilerplate_duplication(
+    path: Path,
+    lang: LangRuntimeContract,
+) -> tuple[list[Issue], dict[str, int]]:
+    """Shared phase runner: detect repeated boilerplate code via jscpd."""
+    cache, detector_files, fingerprint = _boilerplate_detector_inputs(path, lang)
+    entries, refusal = _boilerplate_result_entries(
+        path, lang, cache, detector_files, fingerprint
+    )
+    if entries is None:
+        _record_boilerplate_unavailable(lang, refusal)
+        return [], {}
+    entries = _filtered_boilerplate_entries(entries, path, lang)
     issues = _boilerplate_issues(path, entries)
     distinct_files = len({loc["file"] for entry in entries for loc in entry["locations"]})
     return issues, {"boilerplate_duplication": distinct_files}
 
 
-def _unreadable_file_count(scanned: object) -> int:
-    """Files the security detector could not read, carried on its scan count.
-
-    Injectable detector doubles return a plain ``int``; only the real detector
-    attaches ``.skipped`` (see ``SecurityScanCount``), so an unknown shape reads
-    as "nothing skipped" rather than inventing reduced coverage.
-    """
-    try:
-        return max(0, int(getattr(scanned, "skipped", 0)))
-    except (TypeError, ValueError):
-        return 0
-
-
 _SECURITY_GENERIC_CACHE_DETECTOR = "security_generic"
-_SECURITY_GENERIC_SKIPPED_KEY = "skipped"
 
 
 def _security_generic_cache(
@@ -231,15 +240,22 @@ def _security_generic_cache(
     return _detector_cache(review_cache, _SECURITY_GENERIC_CACHE_DETECTOR, lang_name)
 
 
-def _cached_unreadable_file_count(cache: dict[str, object]) -> int:
-    """Replay the skipped-file count stored beside the cached generic entries."""
-    raw_count = cache.get(_SECURITY_GENERIC_SKIPPED_KEY, 0)
-    if not isinstance(raw_count, (str, bytes, int, float)):
-        return 0
-    try:
-        return max(0, int(raw_count))
-    except (TypeError, ValueError):
-        return 0
+def _security_inputs(
+    path: Path, lang: LangRuntimeContract, zone_map: FileZoneMap | None
+) -> tuple[list[str], str]:
+    stashed = _consume_detector_inputs(
+        lang,
+        detector=_PREFETCH_SECURITY_KEY,
+        scan_root=path,
+        zone_map=zone_map,
+    )
+    if stashed is not None:
+        return stashed
+    files = lang.file_finder(path) if lang.file_finder else []
+    security_fingerprint = _security_fingerprint(
+        scan_root=path, lang=lang, files=files, zone_map=zone_map
+    )
+    return files, security_fingerprint
 
 
 def phase_security(
@@ -252,86 +268,33 @@ def phase_security(
 ) -> tuple[list[Issue], dict[str, int]]:
     """Shared phase: detect security issues (cross-language + lang-specific)."""
     zone_map = lang.zone_map
-    stashed = _consume_detector_inputs(
-        lang,
-        detector=_PREFETCH_SECURITY_KEY,
-        scan_root=path,
-        zone_map=zone_map,
-    )
-    if stashed is not None:
-        files, security_fingerprint = stashed
-    else:
-        files = lang.file_finder(path) if lang.file_finder else []
-        security_fingerprint = _security_fingerprint(
-            scan_root=path, lang=lang, files=files, zone_map=zone_map
-        )
+    files, security_fingerprint = _security_inputs(path, lang, zone_map)
     review_cache = getattr(lang, "review_cache", None)
     lang_name = str(getattr(lang, "name", ""))
     security_cache = _security_cache(review_cache, lang_name)
     generic_cache = _security_generic_cache(review_cache, lang_name)
-    generic_result = (
-        _load_cached_security_result(
-            generic_cache,
-            fingerprint=security_fingerprint,
-        )
-        if isinstance(generic_cache, dict)
-        else None
+    entries, cross_lang_scanned, skipped_files = _generic_security_entries(
+        path,
+        lang,
+        generic_cache,
+        files,
+        zone_map,
+        security_fingerprint,
+        detect_security_issues,
     )
-    if generic_result is not None:
-        entries = list(generic_result.entries)
-        cross_lang_scanned = generic_result.files_scanned
-        assert isinstance(generic_cache, dict)
-        skipped_files = _cached_unreadable_file_count(generic_cache)
-    else:
-        entries, cross_lang_scanned = detect_security_issues(
-            files,
-            zone_map,
-            lang.name,
-            scan_root=path,
-        )
-        skipped_files = _unreadable_file_count(cross_lang_scanned)
-        if isinstance(generic_cache, dict):
-            _store_cached_security_result(
-                generic_cache,
-                fingerprint=security_fingerprint,
-                result=LangSecurityResult(
-                    entries=list(entries),
-                    files_scanned=max(0, int(cross_lang_scanned)),
-                ),
-            )
-            generic_cache[_SECURITY_GENERIC_SKIPPED_KEY] = skipped_files
-    lang_scanned = 0
-
-    lang_result = (
-        _load_cached_security_result(
-            security_cache,
-            fingerprint=security_fingerprint,
-        )
-        if isinstance(security_cache, dict)
-        else None
+    lang_result = _lang_security_result(
+        path,
+        lang,
+        zone_map,
+        files,
+        security_fingerprint,
+        security_cache,
     )
-    if lang_result is None:
-        prefetched = _consume_prefetch_result(
-            lang, _PREFETCH_SECURITY_KEY, scan_root=path, zone_map=zone_map,
-            files=files, fingerprint=security_fingerprint,
-        )
-        lang_result = prefetched if isinstance(prefetched, LangSecurityResult) else None
-        if lang_result is None:
-            lang_result = lang.detect_lang_security_detailed(files, zone_map)
-        if isinstance(security_cache, dict):
-            _store_cached_security_result(
-                security_cache,
-                fingerprint=security_fingerprint,
-                result=lang_result,
-            )
-    lang_entries = lang_result.entries
-    lang_scanned = max(0, int(lang_result.files_scanned))
     _record_detector_coverage(lang, lang_result.coverage)
-    entries.extend(lang_entries)
-
+    entries.extend(lang_result.entries)
+    lang_scanned = max(0, int(lang_result.files_scanned))
     filtered_entries = _filter_typed_detector_entries(zone_map, entries, "security")
     potential = max(cross_lang_scanned, lang_scanned)
-
     results = _entries_to_issues(
         "security",
         filtered_entries,
@@ -345,7 +308,6 @@ def phase_security(
         skipped_files=skipped_files,
         log_phase_summary=_log_phase_summary,
     )
-
     return results, {"security": potential}
 
 

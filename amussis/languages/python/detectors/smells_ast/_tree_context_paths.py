@@ -19,27 +19,37 @@ def _path_like_name(obj: ast.AST) -> str:
     return ""
 
 
+def _split_slash_target(node: ast.Call) -> ast.expr | None:
+    if not isinstance(node.func, ast.Attribute):
+        return None
+    if node.func.attr != "split" or len(node.args) != 1:
+        return None
+    arg = node.args[0]
+    if not isinstance(arg, ast.Constant) or arg.value != "/":
+        return None
+    return node.func.value
+
+
+def _relpath_func(obj: ast.AST) -> ast.Attribute | None:
+    if not isinstance(obj, ast.Call) or not isinstance(obj.func, ast.Attribute):
+        return None
+    if obj.func.attr not in ("relpath", "relative_to"):
+        return None
+    return obj.func
+
+
 def _match_split_slash(filepath: str, node: ast.Call) -> dict | None:
     """Match ``path_var.split('/')`` style hardcoded separator usage."""
-    if not (
-        isinstance(node.func, ast.Attribute)
-        and node.func.attr == "split"
-        and len(node.args) == 1
-        and isinstance(node.args[0], ast.Constant)
-        and node.args[0].value == "/"
-    ):
+    obj = _split_slash_target(node)
+    if obj is None:
         return None
 
-    obj = node.func.value
-    if (
-        isinstance(obj, ast.Call)
-        and isinstance(obj.func, ast.Attribute)
-        and obj.func.attr in ("relpath", "relative_to")
-    ):
+    relpath_func = _relpath_func(obj)
+    if relpath_func is not None:
         return {
             "file": filepath,
             "line": node.lineno,
-            "content": f'{ast.dump(obj.func)[:40]}.split("/")',
+            "content": f'{ast.dump(relpath_func)[:40]}.split("/")',
         }
 
     var_name = _path_like_name(obj)
@@ -52,25 +62,36 @@ def _match_split_slash(filepath: str, node: ast.Call) -> dict | None:
     return None
 
 
+def _startswith_literal_call(node: ast.Call) -> tuple[str, ast.expr] | None:
+    if not isinstance(node.func, ast.Attribute) or node.func.attr != "startswith":
+        return None
+    if len(node.args) != 1:
+        return None
+    arg = node.args[0]
+    if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):
+        return None
+    return arg.value, node.func.value
+
+
+def _is_path_startswith_literal(value: str) -> bool:
+    return "/" in value and not value.startswith(("@", "http", "//"))
+
+
 def _match_startswith_slash(filepath: str, node: ast.Call) -> dict | None:
     """Match ``path_var.startswith('x/y')`` patterns with hardcoded slashes."""
-    if not (
-        isinstance(node.func, ast.Attribute)
-        and node.func.attr == "startswith"
-        and len(node.args) == 1
-        and isinstance(node.args[0], ast.Constant)
-        and isinstance(node.args[0].value, str)
-        and "/" in node.args[0].value
-        and not node.args[0].value.startswith(("@", "http", "//"))
-    ):
+    match = _startswith_literal_call(node)
+    if match is None:
+        return None
+    value, obj = match
+    if not _is_path_startswith_literal(value):
         return None
 
-    var_name = _path_like_name(node.func.value)
+    var_name = _path_like_name(obj)
     if var_name and _looks_like_path_var(var_name):
         return {
             "file": filepath,
             "line": node.lineno,
-            "content": f'{var_name}.startswith("{node.args[0].value}")',
+            "content": f'{var_name}.startswith("{value}")',
         }
     return None
 

@@ -172,20 +172,51 @@ def _count_importers(
     return count
 
 
+def _deprecated_json_payload(result: DetectorResult[dict[str, Any]]) -> dict[str, Any]:
+    entries = result.entries
+    return {
+        "count": len(entries),
+        "entries": entries,
+        "population_size": result.population_size,
+    }
+
+
+def _top_level_status(entry: dict[str, Any]) -> str:
+    importers = entry["importers"]
+    if importers == 0:
+        return colorize("safe to remove", "green")
+    display = str(importers) if importers >= 0 else "?"
+    return f"{display} importers"
+
+
+def _print_top_level_deprecated(entries: list[dict[str, Any]], top: int) -> None:
+    if not entries:
+        return
+    print(colorize("Top-level (importable):", "cyan"))
+    rows = [
+        [entry["symbol"], rel(entry["file"]), _top_level_status(entry)]
+        for entry in entries[:top]
+    ]
+    print_table(["Symbol", "File", "Status"], rows, [30, 55, 20])
+    print()
+
+
+def _print_property_deprecated(entries: list[dict[str, Any]], top: int) -> None:
+    if not entries:
+        return
+    print(colorize("Properties (inline):", "cyan"))
+    rows = [
+        [entry["symbol"], rel(entry["file"]), f"line {entry['line']}"]
+        for entry in entries[:top]
+    ]
+    print_table(["Property", "File", "Line"], rows, [30, 55, 10])
+
+
 def cmd_deprecated(args: Any) -> None:
     result = detect_deprecated_result(Path(args.path))
     entries = result.entries
     if args.json:
-        print(
-            json.dumps(
-                {
-                    "count": len(entries),
-                    "entries": entries,
-                    "population_size": result.population_size,
-                },
-                indent=2,
-            )
-        )
+        print(json.dumps(_deprecated_json_payload(result), indent=2))
         return
 
     if not entries:
@@ -201,24 +232,5 @@ def cmd_deprecated(args: Any) -> None:
             "bold",
         )
     )
-
-    if top_level:
-        print(colorize("Top-level (importable):", "cyan"))
-        rows = []
-        for e in top_level[: args.top]:
-            imp = str(e["importers"]) if e["importers"] >= 0 else "?"
-            status = (
-                colorize("safe to remove", "green")
-                if e["importers"] == 0
-                else f"{imp} importers"
-            )
-            rows.append([e["symbol"], rel(e["file"]), status])
-        print_table(["Symbol", "File", "Status"], rows, [30, 55, 20])
-        print()
-
-    if properties:
-        print(colorize("Properties (inline):", "cyan"))
-        rows = []
-        for e in properties[: args.top]:
-            rows.append([e["symbol"], rel(e["file"]), f"line {e['line']}"])
-        print_table(["Property", "File", "Line"], rows, [30, 55, 10])
+    _print_top_level_deprecated(top_level, args.top)
+    _print_property_deprecated(properties, args.top)

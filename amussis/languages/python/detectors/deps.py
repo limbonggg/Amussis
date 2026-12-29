@@ -78,6 +78,77 @@ def build_dep_graph(
     return finalize_graph(dict(graph))
 
 
+def _load_parsed_file(filepath: str) -> ast.Module | None:
+    abs_path = (
+        filepath if Path(filepath).is_absolute() else str(get_project_root() / filepath)
+    )
+    try:
+        content = read_python_source(abs_path)
+        if content is None:
+            logger.debug(
+                "Skipping unreadable python file %s in deps detector", filepath
+            )
+            return None
+        return parse_python_ast(content, filename=abs_path)
+    except SyntaxError as exc:
+        logger.debug(
+            "Skipping unreadable/unparseable python file %s in deps detector: %s",
+            filepath,
+            exc,
+        )
+        return None
+
+
+def _top_level_scopes(tree: ast.Module) -> list[tuple[int, int]]:
+    scopes: list[tuple[int, int]] = []
+    for node in ast.iter_child_nodes(tree):
+        if isinstance(node, FUNCTION_OR_CLASS_NODES):
+            end = getattr(node, "end_lineno", node.lineno)
+            scopes.append((node.lineno, end))
+        elif isinstance(node, ast.If) and _is_type_checking_guard(node):
+            end = getattr(node, "end_lineno", node.lineno)
+            scopes.append((node.lineno, end))
+    return scopes
+
+
+def _record_edge(
+    graph: dict[str, dict],
+    source_resolved: str,
+    target: str,
+    *,
+    deferred: bool,
+) -> None:
+    graph[source_resolved]["imports"].add(target)
+    graph[target]["importers"].add(source_resolved)
+    if deferred:
+        graph[source_resolved]["deferred_imports"].add(target)
+
+
+def _record_import_node(
+    node: ast.AST,
+    *,
+    filepath: str,
+    path: Path,
+    graph: dict[str, dict],
+    source_resolved: str,
+    deferred: bool,
+) -> None:
+    if isinstance(node, ast.ImportFrom):
+        dots = "." * (node.level or 0)
+        module = node.module or ""
+        import_names = ", ".join(a.name for a in node.names)
+        targets = _resolve_python_from_import(
+            dots + module, import_names, filepath, path
+        )
+        for target in targets:
+            _record_edge(graph, source_resolved, target, deferred=deferred)
+    elif isinstance(node, ast.Import):
+        for alias in node.names:
+            target = _resolve_python_import(alias.name, filepath, path)
+            if target:
+                _record_edge(graph, source_resolved, target, deferred=deferred)
+
+
 def _collect_graph_edges(
     py_files: list[str],
     path: Path,
@@ -85,37 +156,14 @@ def _collect_graph_edges(
 ) -> None:
     """Walk every python file's imports and record resolved edges into ``graph``."""
     for filepath in py_files:
-        abs_path = (
-            filepath if Path(filepath).is_absolute() else str(get_project_root() / filepath)
-        )
-        try:
-            content = read_python_source(abs_path)
-            if content is None:
-                logger.debug(
-                    "Skipping unreadable python file %s in deps detector", filepath
-                )
-                continue
-            tree = parse_python_ast(content, filename=abs_path)
-        except SyntaxError as exc:
-            logger.debug(
-                "Skipping unreadable/unparseable python file %s in deps detector: %s",
-                filepath,
-                exc,
-            )
+        tree = _load_parsed_file(filepath)
+        if tree is None:
             continue
 
         source_resolved = resolve_path(filepath)
         graph[source_resolved]
 
-        top_level_scopes: list[tuple[int, int]] = []
-        for node in ast.iter_child_nodes(tree):
-            if isinstance(node, FUNCTION_OR_CLASS_NODES):
-                end = getattr(node, "end_lineno", node.lineno)
-                top_level_scopes.append((node.lineno, end))
-            elif isinstance(node, ast.If) and _is_type_checking_guard(node):
-                end = getattr(node, "end_lineno", node.lineno)
-                top_level_scopes.append((node.lineno, end))
-
+        top_level_scopes = _top_level_scopes(tree)
         for node in walk_nodes(tree):
             if not isinstance(node, IMPORT_NODES):
                 continue
@@ -123,31 +171,14 @@ def _collect_graph_edges(
             is_deferred = any(
                 start <= node.lineno <= end for start, end in top_level_scopes
             )
-
-            if isinstance(node, ast.ImportFrom):
-                dots = "." * (node.level or 0)
-                module = node.module or ""
-                module_path = dots + module
-
-                import_names = ", ".join(a.name for a in node.names)
-                targets = _resolve_python_from_import(
-                    module_path, import_names, filepath, path
-                )
-
-                for target in targets:
-                    graph[source_resolved]["imports"].add(target)
-                    graph[target]["importers"].add(source_resolved)
-                    if is_deferred:
-                        graph[source_resolved]["deferred_imports"].add(target)
-
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    target = _resolve_python_import(alias.name, filepath, path)
-                    if target:
-                        graph[source_resolved]["imports"].add(target)
-                        graph[target]["importers"].add(source_resolved)
-                        if is_deferred:
-                            graph[source_resolved]["deferred_imports"].add(target)
+            _record_import_node(
+                node,
+                filepath=filepath,
+                path=path,
+                graph=graph,
+                source_resolved=source_resolved,
+                deferred=is_deferred,
+            )
 
 
 __all__ = ["build_dep_graph", "find_python_dynamic_imports"]

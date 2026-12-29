@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 
 def _normalize_binding_name(token: str) -> str:
@@ -23,20 +24,16 @@ def _binding_symbol_names(binding: str) -> set[str]:
     return {name for name in names if name and name != "*"}
 
 
-def remove_symbols_from_import_stmt(
-    import_stmt: str,
-    symbols_to_remove: set[str],
-) -> tuple[str | None, set[str]]:
-    """Remove specific symbols from an import statement."""
-    stmt = import_stmt.strip()
-    from_match = re.search(
-        r"""from\s+(?P<module>['"][^'"]+['"])(?P<attrs>\s+(?:assert|with)\s*\{.*?\})?\s*;?(?P<trailing>\s*(?://.*|/\*.*?\*/\s*)?)$""",
-        stmt,
-        re.DOTALL,
-    )
-    if not from_match:
-        return import_stmt, set()
+_FROM_CLAUSE_RE = re.compile(
+    r"""from\s+(?P<module>['"][^'"]+['"])(?P<attrs>\s+(?:assert|with)\s*\{.*?\})?\s*;?(?P<trailing>\s*(?://.*|/\*.*?\*/\s*)?)$""",
+    re.DOTALL,
+)
 
+
+def _parse_import_from_clause(stmt: str) -> tuple[str, str] | None:
+    from_match = _FROM_CLAUSE_RE.search(stmt)
+    if not from_match:
+        return None
     module_part = from_match.group("module")
     attrs = from_match.group("attrs") or ""
     trailing = (from_match.group("trailing") or "").strip()
@@ -44,85 +41,176 @@ def remove_symbols_from_import_stmt(
     if trailing:
         from_clause += f" {trailing}"
     before_from = stmt[:from_match.start()].strip()
+    return from_clause, before_from
 
-    type_prefix = ""
+
+def _parse_import_prefix(before_from: str) -> tuple[str, str] | None:
     if before_from.startswith("import type"):
-        type_prefix = "type "
-        before_from = before_from[len("import type"):].strip()
-    elif before_from.startswith("import"):
-        before_from = before_from[len("import"):].strip()
-    else:
-        return import_stmt, set()
+        return "type ", before_from[len("import type"):].strip()
+    if before_from.startswith("import"):
+        return "", before_from[len("import"):].strip()
+    return None
 
-    default_import = None
-    namespace_import = None
-    named_imports = []
+
+def _parse_named_bindings(
+    before_from: str, brace_match: re.Match[str]
+) -> tuple[str | None, str | None, list[str]]:
+    named_str = brace_match.group(1)
+    named_imports = [name.strip() for name in named_str.split(",") if name.strip()]
+    before_brace = before_from[:brace_match.start()].strip().rstrip(",").strip()
+    return (before_brace or None), None, named_imports
+
+
+def _parse_bare_bindings(
+    bare_import: str,
+) -> tuple[str | None, str | None, list[str]]:
+    if "," in bare_import:
+        first, second = [part.strip() for part in bare_import.split(",", 1)]
+        return (first or None), (second or None), []
+    if bare_import.startswith("* as "):
+        return None, bare_import, []
+    return (bare_import or None), None, []
+
+
+def _parse_import_bindings(
+    before_from: str,
+) -> tuple[str | None, str | None, list[str]]:
     brace_match = re.search(r"\{([^}]*)\}", before_from, re.DOTALL)
     if brace_match:
-        named_str = brace_match.group(1)
-        named_imports = [name.strip() for name in named_str.split(",") if name.strip()]
-        before_brace = before_from[:brace_match.start()].strip().rstrip(",").strip()
-        if before_brace:
-            default_import = before_brace
-    else:
-        bare_import = before_from.strip().rstrip(",").strip()
-        if "," in bare_import:
-            first, second = [part.strip() for part in bare_import.split(",", 1)]
-            default_import = first or None
-            namespace_import = second or None
-        elif bare_import.startswith("* as "):
-            namespace_import = bare_import
-        else:
-            default_import = bare_import or None
+        return _parse_named_bindings(before_from, brace_match)
+    bare_import = before_from.strip().rstrip(",").strip()
+    return _parse_bare_bindings(bare_import)
 
-    removed_symbols: set[str] = set()
 
-    default_names = _binding_symbol_names(default_import or "")
-    remove_default = bool(default_names & symbols_to_remove)
-    if remove_default:
-        removed_symbols.update(default_names & symbols_to_remove)
+def _remove_binding(
+    binding: str | None,
+    symbols_to_remove: set[str],
+    removed_symbols: set[str],
+) -> bool:
+    matched = _binding_symbol_names(binding or "") & symbols_to_remove
+    if not matched:
+        return False
+    removed_symbols.update(matched)
+    return True
 
-    namespace_names = _binding_symbol_names(namespace_import or "")
-    remove_namespace = bool(namespace_names & symbols_to_remove)
-    if remove_namespace:
-        removed_symbols.update(namespace_names & symbols_to_remove)
 
-    remaining_named = []
+def _partition_named_imports(
+    named_imports: list[str],
+    symbols_to_remove: set[str],
+    removed_symbols: set[str],
+) -> list[str]:
+    remaining: list[str] = []
     for named in named_imports:
-        named_names = _binding_symbol_names(named)
-        matched = named_names & symbols_to_remove
-        if matched:
-            removed_symbols.update(matched)
+        if _remove_binding(named, symbols_to_remove, removed_symbols):
             continue
-        remaining_named.append(named)
+        remaining.append(named)
+    return remaining
 
+
+def _kept_binding(removed: bool, binding: str | None) -> str | None:
+    if removed:
+        return None
+    return binding
+
+
+def _format_named_part(named_imports: list[str]) -> str:
+    if len(named_imports) <= 3:
+        return "{ " + ", ".join(named_imports) + " }"
+    inner = ",\n  ".join(named_imports)
+    return "{\n  " + inner + "\n}"
+
+
+def _format_import_parts(
+    default_import: str | None,
+    namespace_import: str | None,
+    named_imports: list[str],
+) -> list[str]:
+    parts: list[str] = []
+    if default_import:
+        parts.append(default_import)
+    if namespace_import:
+        parts.append(namespace_import)
+    if named_imports:
+        parts.append(_format_named_part(named_imports))
+    return parts
+
+
+def _leading_indent(text: str) -> str:
+    indent = ""
+    for ch in text:
+        if ch not in " \t":
+            break
+        indent += ch
+    return indent
+
+
+@dataclass(frozen=True)
+class _ImportClause:
+    type_prefix: str
+    from_clause: str
+    default_import: str | None
+    namespace_import: str | None
+    named_imports: list[str]
+
+
+def _rebuild_import_line(import_stmt: str, clause: _ImportClause) -> str | None:
+    if not any(
+        (
+            clause.default_import,
+            clause.namespace_import,
+            clause.named_imports,
+        )
+    ):
+        return None
+    parts = _format_import_parts(
+        clause.default_import,
+        clause.namespace_import,
+        clause.named_imports,
+    )
+    indent = _leading_indent(import_stmt)
+    return f"{indent}import {clause.type_prefix}{', '.join(parts)} {clause.from_clause}\n"
+
+
+def remove_symbols_from_import_stmt(
+    import_stmt: str,
+    symbols_to_remove: set[str],
+) -> tuple[str | None, set[str]]:
+    """Remove specific symbols from an import statement."""
+    stmt = import_stmt.strip()
+    parsed_from = _parse_import_from_clause(stmt)
+    if parsed_from is None:
+        return import_stmt, set()
+    from_clause, before_from = parsed_from
+    parsed_prefix = _parse_import_prefix(before_from)
+    if parsed_prefix is None:
+        return import_stmt, set()
+    type_prefix, spec = parsed_prefix
+    default_import, namespace_import, named_imports = _parse_import_bindings(spec)
+    removed_symbols: set[str] = set()
+    remove_default = _remove_binding(
+        default_import, symbols_to_remove, removed_symbols
+    )
+    remove_namespace = _remove_binding(
+        namespace_import, symbols_to_remove, removed_symbols
+    )
+    remaining_named = _partition_named_imports(
+        named_imports, symbols_to_remove, removed_symbols
+    )
     if not removed_symbols:
         return import_stmt, set()
-
-    new_default = None if remove_default else default_import
-    new_namespace = None if remove_namespace else namespace_import
-    if not new_default and not new_namespace and not remaining_named:
+    rebuilt = _rebuild_import_line(
+        import_stmt,
+        _ImportClause(
+            type_prefix=type_prefix,
+            from_clause=from_clause,
+            default_import=_kept_binding(remove_default, default_import),
+            namespace_import=_kept_binding(remove_namespace, namespace_import),
+            named_imports=remaining_named,
+        ),
+    )
+    if rebuilt is None:
         return None, removed_symbols
-
-    parts = []
-    if new_default:
-        parts.append(new_default)
-    if new_namespace:
-        parts.append(new_namespace)
-    if remaining_named:
-        if len(remaining_named) <= 3:
-            parts.append("{ " + ", ".join(remaining_named) + " }")
-        else:
-            inner = ",\n  ".join(remaining_named)
-            parts.append("{\n  " + inner + "\n}")
-
-    indent = ""
-    for ch in import_stmt:
-        if ch in " \t":
-            indent += ch
-        else:
-            break
-    return f"{indent}import {type_prefix}{', '.join(parts)} {from_clause}\n", removed_symbols
+    return rebuilt, removed_symbols
 
 
 def process_unused_import_lines(
@@ -236,6 +324,10 @@ def _advance_after_removed_import(lines: list[str], import_end: int, prior_outpu
     return next_idx
 
 
+def _quoted_module_complete(trailing: str, quote: str) -> bool:
+    return trailing.startswith(quote) and trailing.count(quote) >= 2
+
+
 def _is_import_complete(text: str) -> bool:
     stripped = text.strip()
     if stripped.endswith(";"):
@@ -243,11 +335,9 @@ def _is_import_complete(text: str) -> bool:
     if "from " not in stripped:
         return False
     trailing = stripped.split("from ", 1)[-1].strip()
-    if (trailing.startswith("'") and trailing.count("'") >= 2) or (
-        trailing.startswith('"') and trailing.count('"') >= 2
-    ):
-        return True
-    return False
+    return _quoted_module_complete(trailing, "'") or _quoted_module_complete(
+        trailing, '"'
+    )
 
 
 __all__ = [

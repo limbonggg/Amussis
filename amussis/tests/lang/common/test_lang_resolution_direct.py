@@ -411,7 +411,28 @@ def test_auto_detect_lang_cold_with_tsconfig_matches_warm_answer(tmp_path):
     assert payload["keys"] > 1
 
 
-def test_auto_detect_lang_real_registry_acceptance_cases(tmp_path):
+@pytest.mark.parametrize(
+    ("label", "files", "expected"),
+    [
+        (
+            "package.json + index.ts",
+            (("package.json", "{}\n"), ("index.ts", "export const x = 1;\n")),
+            "typescript",
+        ),
+        (
+            "pyproject.toml + main.py",
+            (
+                ("pyproject.toml", "[project]\nname='x'\n"),
+                ("main.py", "print('x')\n"),
+            ),
+            "python",
+        ),
+        ("Cargo.toml alone", (("Cargo.toml", "[package]\nname='x'\n"),), "rust"),
+    ],
+)
+def test_auto_detect_lang_real_registry_acceptance_cases(
+    tmp_path, label, files, expected
+):
     """Cold, the measured cases keep their answers (one interpreter each).
 
     ``Cargo.toml`` alone must still detect ``rust``: one marker is evidence of
@@ -419,35 +440,30 @@ def test_auto_detect_lang_real_registry_acceptance_cases(tmp_path):
     the dynamic path keeps the answer.  A single marker with sources behind it
     (``pyproject.toml + main.py``) still takes the one-plugin shortcut.
     """
-    cases = [
-        ("package.json + index.ts", {"package.json": "{}\n", "index.ts": "export const x = 1;\n"}, "typescript"),
-        ("pyproject.toml + main.py", {"pyproject.toml": "[project]\nname='x'\n", "main.py": "print('x')\n"}, "python"),
-        ("Cargo.toml alone", {"Cargo.toml": "[package]\nname='x'\n"}, "rust"),
-    ]
-    for label, files, expected in cases:
-        root = tmp_path / label.replace(" ", "_").replace(".", "_")
-        root.mkdir()
-        for name, text in files.items():
-            (root / name).write_text(text)
+    root = tmp_path / label.replace(" ", "_").replace(".", "_")
+    root.mkdir()
+    (root / files[0][0]).write_text(files[0][1])
+    if len(files) > 1:
+        (root / files[1][0]).write_text(files[1][1])
 
-        code = (
-            "import json, os, sys;"
-            f"sys.path.insert(0, {str(REPO_ROOT)!r});"
-            "os.environ.pop('AMUSSIS_ROOT', None);"
-            "from pathlib import Path;"
-            "from amussis.languages._framework.registry import resolution, state;"
-            f"d = resolution.auto_detect_lang(Path({str(root)!r}));"
-            "print(json.dumps({'detected': d, 'keys': len(state.all_keys())}))"
-        )
-        proc = _fresh_interpreter(code)
-        assert proc.returncode == 0, f"{label}: {proc.stderr[:2000]}"
-        payload = json.loads(proc.stdout)
-        assert payload["detected"] == expected, label
+    code = (
+        "import json, os, sys;"
+        f"sys.path.insert(0, {str(REPO_ROOT)!r});"
+        "os.environ.pop('AMUSSIS_ROOT', None);"
+        "from pathlib import Path;"
+        "from amussis.languages._framework.registry import resolution, state;"
+        f"d = resolution.auto_detect_lang(Path({str(root)!r}));"
+        "print(json.dumps({'detected': d, 'keys': len(state.all_keys())}))"
+    )
+    proc = _fresh_interpreter(code)
+    assert proc.returncode == 0, f"{label}: {proc.stderr[:2000]}"
+    payload = json.loads(proc.stdout)
+    assert payload["detected"] == expected, label
 
-        if label == "Cargo.toml alone":
-            assert payload["keys"] > 1, label
-        if label == "pyproject.toml + main.py":
-            assert payload["keys"] == 1, label
+    if label == "Cargo.toml alone":
+        assert payload["keys"] > 1, label
+    if label == "pyproject.toml + main.py":
+        assert payload["keys"] == 1, label
 
 
 def test_auto_detect_lang_cold_pyproject_with_js_sources_matches_warm_answer(tmp_path):
@@ -586,5 +602,40 @@ def test_available_langs_returns_sorted_list(monkeypatch):
     langs = lang_resolution_mod.available_langs()
     assert langs == ["alpha", "zeta"]
     assert langs[0] < langs[1]
+
+
+def test_php_psr4_resolves_empty_prefix_and_all_composer_directories(tmp_path):
+    import amussis.languages._framework.treesitter.imports.resolvers_scripts as scripts_mod
+
+    scripts_mod.reset_script_import_caches()
+    try:
+        backup_file = tmp_path / "backup" / "Foo" / "Bar.php"
+        backup_file.parent.mkdir(parents=True)
+        backup_file.write_text("<?php\n", encoding="utf-8")
+        dev_file = tmp_path / "dev" / "Model.php"
+        dev_file.parent.mkdir(parents=True)
+        dev_file.write_text("<?php\n", encoding="utf-8")
+        (tmp_path / "composer.json").write_text(
+            json.dumps(
+                {
+                    "autoload": {
+                        "psr-4": {"": ["src/"], "App\\": "app/"},
+                    },
+                    "autoload-dev": {
+                        "psr-4": {"": ["backup/"], "App\\": ["dev/"]},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        assert scripts_mod.resolve_php_import("Foo\\Bar", "", str(tmp_path)) == str(
+            backup_file
+        )
+        assert scripts_mod.resolve_php_import("App\\Model", "", str(tmp_path)) == str(
+            dev_file
+        )
+    finally:
+        scripts_mod.reset_script_import_caches()
 
 

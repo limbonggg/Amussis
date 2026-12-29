@@ -2,55 +2,48 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-import logging
 import re
 from collections.abc import Callable
 from pathlib import Path
 
-logger = logging.getLogger(__name__)
+from amussis.languages._framework.generic_parts.parsers_helpers import (
+    ToolParserError,
+    _cargo_line_entry,
+    _coerce_line,
+    _eslint_file_entries,
+    _ktlint_file_entries,
+    _load_json_output,
+    _looks_like_json,
+    _next_lint_entries,
+    _parse_json_item,
+    _phpstan_file_entries,
+    _rubocop_entries,
+)
 
 
-class ToolParserError(ValueError):
-    """Raised when a parser cannot decode tool output for its declared format."""
-
-
-def _load_json_output(output: str, *, parser_name: str) -> object:
-    """Decode JSON output or raise a typed parser error."""
-    try:
-        return json.loads(output)
-    except (json.JSONDecodeError, ValueError) as exc:
-        raise ToolParserError(
-            f"{parser_name} parser could not decode JSON output"
-        ) from exc
-
-
-def _coerce_line(value: object) -> int | None:
-    if isinstance(value, bool):
+def _diagnostic_entry(
+    filename: object,
+    line: object,
+    message: object,
+    *,
+    detail: dict | None = None,
+) -> dict | None:
+    """Shape one parsed diagnostic; an incomplete row returns ``None``."""
+    number = _coerce_line(line)
+    if not isinstance(filename, str):
         return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
-        try:
-            return int(text)
-        except ValueError:
-            return None
-    return None
-
-
-def _looks_like_json(output: str) -> bool:
-    """Return True when *output* looks like JSON (even if malformed)."""
-    for line in output.splitlines():
-        text = line.strip()
-        if text.startswith("{") or re.match(r'^\[\s*(?:[\[\]{}"0-9-]|$)', text):
-            return True
-    return False
+    if not filename:
+        return None
+    if number is None:
+        return None
+    if not isinstance(message, str):
+        return None
+    if not message:
+        return None
+    entry: dict = {"file": filename, "line": number, "message": message}
+    if detail:
+        entry["detail"] = detail
+    return entry
 
 
 def parse_gnu(output: str, scan_path: Path) -> list[dict]:
@@ -97,43 +90,10 @@ def parse_json(output: str, scan_path: Path) -> list[dict]:
     data = _load_json_output(output, parser_name="json")
     items = data if isinstance(data, list) else []
     for item in items:
-        if not isinstance(item, dict):
-            continue
-        filename = item.get("file") or item.get("filename") or item.get("path") or ""
-        line = _coerce_line(item.get("line") or item.get("line_no") or item.get("row") or 0)
-        message = item.get("message") or item.get("text") or item.get("reason") or ""
-        if filename and message and line is not None:
-            entries.append(
-                {
-                    "file": str(filename),
-                    "line": line,
-                    "message": str(message),
-                }
-            )
+        entry = _parse_json_item(item)
+        if entry is not None:
+            entries.append(entry)
     return entries
-
-
-def _diagnostic_entry(
-    filename: object,
-    line: object,
-    message: object,
-    *,
-    detail: dict | None = None,
-) -> dict | None:
-    """Shape one parsed diagnostic; an incomplete row returns ``None``."""
-    number = _coerce_line(line)
-    if not (
-        isinstance(filename, str)
-        and filename
-        and number is not None
-        and isinstance(message, str)
-        and message
-    ):
-        return None
-    entry: dict = {"file": filename, "line": number, "message": message}
-    if detail:
-        entry["detail"] = detail
-    return entry
 
 
 def parse_hlint(output: str, scan_path: Path) -> list[dict]:
@@ -214,69 +174,27 @@ def parse_ktlint(output: str, scan_path: Path) -> list[dict]:
         raise ToolParserError("ktlint output must be a JSON array")
     entries: list[dict] = []
     for item in data:
-        if not isinstance(item, dict) or not isinstance(item.get("errors"), list):
-            raise ToolParserError("ktlint file entry must contain an errors array")
-        filename = item.get("file")
-        if not isinstance(filename, str) or not filename:
-            raise ToolParserError("ktlint file entry is missing its filename")
-        for error in item["errors"]:
-            if not isinstance(error, dict):
-                raise ToolParserError("ktlint error must be an object")
-            line = _coerce_line(error.get("line"))
-            column = _coerce_line(error.get("column"))
-            message, rule = error.get("message"), error.get("rule")
-            if line is None or column is None or not isinstance(message, str) or not isinstance(rule, str):
-                raise ToolParserError("ktlint error is missing location, message or rule")
-            entries.append({
-                "file": filename, "line": line, "message": message,
-                "id": f"ktlint_violation::{rule}::{hashlib.sha1(message.encode('utf-8')).hexdigest()[:8]}",
-                "detail": {"rule": rule, "column": column},
-            })
+        entries.extend(_ktlint_file_entries(item))
     return entries
 
 
 def parse_rubocop(output: str, scan_path: Path) -> list[dict]:
     """Parse RuboCop JSON: `{"files": [{"path": ..., "offenses": [...]}]}`."""
     del scan_path
-    entries: list[dict] = []
     data = _load_json_output(output, parser_name="rubocop")
-    files = data.get("files") if isinstance(data, dict) else []
-    for fobj in files or []:
-        filepath = fobj.get("path", "")
-        for offense in fobj.get("offenses") or []:
-            loc = offense.get("location") or {}
-            line = _coerce_line(loc.get("line", 0))
-            message = offense.get("message", "")
-            if filepath and message and line is not None:
-                entries.append({"file": str(filepath), "line": line, "message": str(message)})
-    return entries
+    return _rubocop_entries(data)
 
 
 def parse_cargo(output: str, scan_path: Path) -> list[dict]:
     """Parse cargo clippy/check JSON Lines output."""
     entries: list[dict] = []
-    for line in output.splitlines():
-        line = line.strip()
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
         if not line:
             continue
-        try:
-            data = json.loads(line)
-        except (json.JSONDecodeError, ValueError) as exc:
-            logger.debug("Skipping unparseable cargo output line: %s", exc)
-            continue
-        if data.get("reason") != "compiler-message":
-            continue
-        msg = data.get("message") or {}
-        spans = msg.get("spans") or []
-        rendered = msg.get("rendered") or msg.get("message") or ""
-        if not spans or not rendered:
-            continue
-        span = spans[0]
-        filename = span.get("file_name", "")
-        line_no = _coerce_line(span.get("line_start", 0))
-        summary = rendered.split("\n")[0].strip() if rendered else ""
-        if filename and summary and line_no is not None:
-            entries.append({"file": str(filename), "line": line_no, "message": summary})
+        entry = _cargo_line_entry(line)
+        if entry is not None:
+            entries.append(entry)
     return entries
 
 
@@ -309,12 +227,7 @@ def parse_eslint(output: str, scan_path: Path) -> list[dict]:
     for fobj in data if isinstance(data, list) else []:
         if not isinstance(fobj, dict):
             continue
-        filepath = fobj.get("filePath", "")
-        for msg in fobj.get("messages") or []:
-            line = _coerce_line(msg.get("line", 0))
-            message = msg.get("message", "")
-            if filepath and message and line is not None:
-                entries.append({"file": str(filepath), "line": line, "message": str(message)})
+        entries.extend(_eslint_file_entries(fobj))
     return entries
 
 
@@ -327,13 +240,7 @@ def parse_phpstan(output: str, scan_path: Path) -> list[dict]:
     for filepath, fdata in (files or {}).items():
         if not isinstance(fdata, dict):
             continue
-        for msg in fdata.get("messages") or []:
-            if not isinstance(msg, dict):
-                continue
-            line = _coerce_line(msg.get("line", 0))
-            message = msg.get("message", "")
-            if filepath and message and line is not None:
-                entries.append({"file": str(filepath), "line": line, "message": str(message)})
+        entries.extend(_phpstan_file_entries(filepath, fdata))
     return entries
 
 
@@ -347,21 +254,6 @@ def _extract_json_array(text: str) -> str | None:
         return None
     return text[start : end + 1]
 
-
-def _relativize_to_project_root(filepath: str, *, scan_path: Path) -> str:
-    """Resolve a tool-emitted path to a project-root-relative string when possible."""
-    from amussis.base.discovery.paths import get_project_root
-
-    project_root = get_project_root().resolve()
-    try:
-        p = Path(filepath)
-        abs_path = p.resolve() if p.is_absolute() else (scan_path / p).resolve()
-        try:
-            return str(abs_path.relative_to(project_root)).replace("\\", "/")
-        except ValueError:
-            return str(abs_path)
-    except Exception:  # pragma: no cover
-        return filepath
 
 
 def parse_next_lint(output: str, scan_path: Path) -> tuple[list[dict], dict]:
@@ -380,46 +272,7 @@ def parse_next_lint(output: str, scan_path: Path) -> tuple[list[dict], dict]:
     if not isinstance(data, list):
         raise ToolParserError("next_lint parser expected a JSON array")
 
-    potential = len(data)
-    entries: list[dict] = []
-    for fobj in data:
-        if not isinstance(fobj, dict):
-            continue
-        file_path = fobj.get("filePath") or ""
-        messages = fobj.get("messages") or []
-        if not file_path or not isinstance(messages, list) or not messages:
-            continue
-
-        rel = _relativize_to_project_root(str(file_path), scan_path=scan_path)
-        first = next((m for m in messages if isinstance(m, dict)), None)
-        if first is None:
-            continue
-        line = _coerce_line(first.get("line", 0)) or 1
-        msg = first.get("message") if isinstance(first.get("message"), str) else "Lint issue"
-        entries.append(
-            {
-                "file": rel,
-                "line": line if line > 0 else 1,
-                "id": "lint",
-                "message": f"Next.js ESLint: {msg} ({len(messages)} issue(s) in file)",
-                "detail": {
-                    "count": len(messages),
-                    "messages": [
-                        {
-                            "line": _coerce_line(m.get("line", 0)) or 0,
-                            "column": _coerce_line(m.get("column", 0)) or 0,
-                            "ruleId": m.get("ruleId", "") if isinstance(m.get("ruleId", ""), str) else "",
-                            "message": m.get("message", "") if isinstance(m.get("message", ""), str) else "",
-                            "severity": _coerce_line(m.get("severity", 0)) or 0,
-                        }
-                        for m in messages
-                        if isinstance(m, dict)
-                    ][:50],
-                },
-            }
-        )
-
-    return entries, {"potential": potential}
+    return _next_lint_entries(data, scan_path), {"potential": len(data)}
 
 
 def parse_air(output: str, scan_path: Path) -> list[dict]:

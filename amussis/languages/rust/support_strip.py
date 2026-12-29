@@ -27,7 +27,7 @@ def _strip_rust_comments_impl(text: str, *, preserve_lines: bool) -> str:
     in_str: str | None = None
     while i < length:
         if in_str is not None:
-            i, in_str = _copy_string_char(text, i, result, in_str, length)
+            i, in_str = _copy_string_char(text, i, result, in_str)
             continue
         opened = _copy_literal_opening(text, i, result)
         if opened is not None:
@@ -43,11 +43,11 @@ def _strip_rust_comments_impl(text: str, *, preserve_lines: bool) -> str:
 
 
 def _copy_string_char(
-    text: str, i: int, result: list[str], delimiter: str, length: int
+    text: str, i: int, result: list[str], delimiter: str
 ) -> tuple[int, str | None]:
     """Copy one character inside a string, honoring backslash escapes."""
     ch = text[i]
-    if ch == "\\" and i + 1 < length:
+    if ch == "\\" and i + 1 < len(text):
         result.append(text[i : i + 2])
         return i + 2, delimiter
     result.append(ch)
@@ -129,7 +129,7 @@ def mask_rust_string_literals_preserve_lines(content: str) -> str:
     while i < length:
         if raw_hash_count is not None:
             i, raw_hash_count = _advance_raw_string(
-                content, chars, result, i, raw_hash_count
+                chars, result, i, raw_hash_count
             )
             continue
         if in_normal_string:
@@ -146,7 +146,6 @@ def mask_rust_string_literals_preserve_lines(content: str) -> str:
 
 
 def _advance_raw_string(
-    content: str,
     chars: Sequence[str],
     result: list[str],
     i: int,
@@ -158,7 +157,7 @@ def _advance_raw_string(
             result[i] = " "
             return i + 1, None
         hashes = "#" * hash_count
-        if content.startswith(hashes, i + 1):
+        if "".join(chars[i + 1 : i + 1 + hash_count]) == hashes:
             _mask_range(chars, result, i, i + 1 + hash_count)
             return i + 1 + hash_count, None
     result[i] = "\n" if ch == "\n" else " "
@@ -274,21 +273,39 @@ def _escaped_char_end(chars: Sequence[str], backslash: int) -> int | None:
     return _simple_escape_end(chars, backslash)
 
 
-def _unicode_escape_end(chars: Sequence[str], backslash: int) -> int | None:
-    length = len(chars)
+def _unicode_escape_body_start(
+    chars: Sequence[str], backslash: int, length: int
+) -> int | None:
     if backslash + 2 >= length or chars[backslash + 2] != "{":
         return None
-    j = backslash + 3
+    return backslash + 3
+
+
+def _unicode_escape_close(
+    chars: Sequence[str], body_start: int, length: int
+) -> int | None:
+    j = body_start
     while j < length and chars[j] != "}":
         if chars[j] not in _HEX_DIGITS:
             return None
         j += 1
-    if j >= length or j == backslash + 3:
+    if j >= length or j == body_start:
         return None
-    closing = j + 1
+    return j
+
+
+def _unicode_escape_end(chars: Sequence[str], backslash: int) -> int | None:
+    length = len(chars)
+    body_start = _unicode_escape_body_start(chars, backslash, length)
+    if body_start is None:
+        return None
+    closing_brace = _unicode_escape_close(chars, body_start, length)
+    if closing_brace is None:
+        return None
+    closing = closing_brace + 1
     if closing >= length or chars[closing] != "'":
         return None
-    return j + 2
+    return closing_brace + 2
 
 
 def _hex_escape_end(chars: Sequence[str], backslash: int) -> int | None:

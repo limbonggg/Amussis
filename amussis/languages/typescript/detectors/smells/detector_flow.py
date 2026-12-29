@@ -37,6 +37,112 @@ from .helpers import (
 )
 
 
+def _find_matching_paren(code: str, opening: int) -> int | None:
+    depth = 0
+    for cursor in range(opening, len(code)):
+        char = code[cursor]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return cursor
+    return None
+
+
+def _skip_whitespace(code: str, cursor: int) -> int:
+    while cursor < len(code) and code[cursor].isspace():
+        cursor += 1
+    return cursor
+
+
+def _async_return_cursor(code: str, cursor: int) -> tuple[int, bool]:
+    cursor = _skip_whitespace(code, cursor)
+    has_return_type = cursor < len(code) and code[cursor] == ":"
+    if has_return_type:
+        cursor = _skip_whitespace(code, cursor + 1)
+    direct_object_return = (
+        has_return_type and cursor < len(code) and code[cursor] == "{"
+    )
+    return cursor, direct_object_return
+
+
+class _AsyncBodyScanner:
+    """Track angle/square/type-brace nesting to locate the declaration body."""
+
+    def __init__(
+        self,
+        code: str,
+        fragment: str,
+        cursor: int,
+        direct_object_return: bool,
+    ) -> None:
+        self.code = code
+        self.fragment = fragment
+        self.cursor = cursor
+        self.angle_depth = 0
+        self.square_depth = 0
+        self.type_brace_depth = 0
+        self.direct_object_return = direct_object_return
+
+    def _handle_angle(self, char: str) -> bool:
+        if self.type_brace_depth != 0:
+            return False
+        if char == "<":
+            self.angle_depth += 1
+            return True
+        if char == ">" and self.angle_depth > 0:
+            self.angle_depth -= 1
+            return True
+        return False
+
+    def _handle_square(self, char: str) -> bool:
+        if self.type_brace_depth != 0:
+            return False
+        if char == "[":
+            self.square_depth += 1
+            return True
+        if char == "]" and self.square_depth > 0:
+            self.square_depth -= 1
+            return True
+        return False
+
+    def _open_brace(self, body_cursor: int) -> str | None:
+        if self.angle_depth > 0 or self.square_depth > 0:
+            return None
+        if self.direct_object_return or self.type_brace_depth > 0:
+            self.type_brace_depth += 1
+            self.direct_object_return = False
+            return None
+        return _extract_block_body(
+            self.fragment,
+            body_cursor,
+            max_scan=len(self.fragment) - body_cursor,
+        )
+
+    def _handle_brace(self, body_cursor: int, char: str) -> str | None:
+        if char == "{":
+            return self._open_brace(body_cursor)
+        if char == "}" and self.type_brace_depth > 0:
+            self.type_brace_depth -= 1
+        return None
+
+    def _scan_char(self, body_cursor: int) -> str | None:
+        char = self.code[body_cursor]
+        if self._handle_angle(char):
+            return None
+        if self._handle_square(char):
+            return None
+        return self._handle_brace(body_cursor, char)
+
+    def find_body(self) -> str | None:
+        for body_cursor in range(self.cursor, len(self.code)):
+            found = self._scan_char(body_cursor)
+            if found is not None:
+                return found
+        return None
+
+
 def _extract_async_declaration_body(lines: list[str], index: int) -> str | None:
     """Extract an async declaration body without mistaking typed parameter braces for it."""
     fragment = "\n".join(lines[index : index + 2000])
@@ -44,55 +150,13 @@ def _extract_async_declaration_body(lines: list[str], index: int) -> str | None:
     opening_paren = code.find("(")
     if opening_paren == -1:
         return None
-
-    paren_depth = 0
-    closing_paren = None
-    for cursor in range(opening_paren, len(code)):
-        char = code[cursor]
-        if char == "(":
-            paren_depth += 1
-        elif char == ")":
-            paren_depth -= 1
-            if paren_depth == 0:
-                closing_paren = cursor
-                break
+    closing_paren = _find_matching_paren(code, opening_paren)
     if closing_paren is None:
         return None
-
-    cursor = closing_paren + 1
-    while cursor < len(code) and code[cursor].isspace():
-        cursor += 1
-    has_return_type = cursor < len(code) and code[cursor] == ":"
-    if has_return_type:
-        cursor += 1
-        while cursor < len(code) and code[cursor].isspace():
-            cursor += 1
-    direct_object_return = has_return_type and cursor < len(code) and code[cursor] == "{"
-
-    angle_depth = 0
-    square_depth = 0
-    type_brace_depth = 0
-    for body_cursor in range(cursor, len(code)):
-        char = code[body_cursor]
-        if char == "<" and type_brace_depth == 0:
-            angle_depth += 1
-        elif char == ">" and angle_depth > 0 and type_brace_depth == 0:
-            angle_depth -= 1
-        elif char == "[" and type_brace_depth == 0:
-            square_depth += 1
-        elif char == "]" and square_depth > 0 and type_brace_depth == 0:
-            square_depth -= 1
-        elif char == "{" and angle_depth == 0 and square_depth == 0:
-            if direct_object_return or type_brace_depth > 0:
-                type_brace_depth += 1
-                direct_object_return = False
-            else:
-                return _extract_block_body(
-                    fragment, body_cursor, max_scan=len(fragment) - body_cursor
-                )
-        elif char == "}" and type_brace_depth > 0:
-            type_brace_depth -= 1
-    return None
+    cursor, direct_object_return = _async_return_cursor(code, closing_paren + 1)
+    return _AsyncBodyScanner(
+        code, fragment, cursor, direct_object_return
+    ).find_body()
 
 
 def _detect_async_no_await(ctx, smell_counts: dict[str, list[dict]]) -> None:
@@ -134,38 +198,60 @@ def _scan_single_line_chain(ctx, index: int, smell_counts: dict[str, list[dict]]
     return cursor
 
 
+def _is_ignorable_chain_line(current: str) -> bool:
+    if current == "":
+        return True
+    return bool(
+        _MULTI_ELSE_IF_OPEN.match(current) or _MULTI_ELSE_OPEN.match(current)
+    )
+
+
+class _MultiLineChainScanner:
+    """Consume a multi-line empty if/else chain and track its extent."""
+
+    def __init__(self, lines: list[str], index: int) -> None:
+        self.lines = lines
+        self.index = index
+        self.cursor = index
+        self.chain_all_empty = True
+
+    def _after_closing_brace(self) -> bool:
+        tail = self.cursor + 1
+        while tail < len(self.lines) and self.lines[tail].strip() == "":
+            tail += 1
+        if tail < len(self.lines) and _ELSE_CONT.match(self.lines[tail].strip()):
+            self.cursor = tail
+            return True
+        self.cursor += 1
+        return False
+
+    def run(self) -> int:
+        if self.cursor >= len(self.lines):
+            return self.index + 1
+        if not _MULTI_IF_OPEN.match(self.lines[self.cursor].strip()):
+            return self.index + 1
+        self.cursor += 1
+        while self.cursor < len(self.lines):
+            current = self.lines[self.cursor].strip()
+            if _is_ignorable_chain_line(current):
+                self.cursor += 1
+                continue
+            if current == "}":
+                if self._after_closing_brace():
+                    continue
+                break
+            self.chain_all_empty = False
+            break
+        return max(self.index + 1, self.cursor)
+
+
 def _scan_multi_line_chain(ctx, index: int, smell_counts: dict[str, list[dict]]) -> int:
     """Consume a multi-line empty if/else chain and return next index."""
-    chain_all_empty = True
-    cursor = index
-    while cursor < len(ctx.lines):
-        current = ctx.lines[cursor].strip()
-        if cursor == index:
-            if not _MULTI_IF_OPEN.match(current):
-                chain_all_empty = False
-                break
-        elif _MULTI_ELSE_IF_OPEN.match(current) or _MULTI_ELSE_OPEN.match(current):
-            pass
-        elif current == "}":
-            tail = cursor + 1
-            while tail < len(ctx.lines) and ctx.lines[tail].strip() == "":
-                tail += 1
-            if tail < len(ctx.lines) and _ELSE_CONT.match(ctx.lines[tail].strip()):
-                cursor = tail
-                continue
-            cursor += 1
-            break
-        elif current == "":
-            cursor += 1
-            continue
-        else:
-            chain_all_empty = False
-            break
-        cursor += 1
-
-    if chain_all_empty and cursor > index + 1:
+    scanner = _MultiLineChainScanner(ctx.lines, index)
+    cursor = scanner.run()
+    if scanner.chain_all_empty and cursor > index + 1:
         _emit(smell_counts, "empty_if_chain", ctx, index + 1, ctx.lines[index].strip()[:100])
-    return max(index + 1, cursor)
+    return cursor
 
 
 def _detect_empty_if_chains(ctx, smell_counts: dict[str, list[dict]]) -> None:

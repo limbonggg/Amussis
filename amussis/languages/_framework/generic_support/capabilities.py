@@ -11,6 +11,17 @@ from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_fi
 from amussis.base.optional_deps import TREESITTER_EXTRAS_HINT
 from amussis.engine.contracts.zones import COMMON_ZONE_RULES, Zone, ZoneRule
 from amussis.languages._framework.base import phase_registry
+from amussis.languages._framework.generic_support.capabilities_helpers import (
+    absent_extras_losses,
+    complexity_signal_loss_record,
+    extraction_fallback_loss_record,
+    has_declared_surface,
+    missing_phase_labels,
+    ordered_labels,
+    phase_loss_records,
+    present_phase_labels,
+    shallow_capability_lists,
+)
 from amussis.languages._framework.generic_support.treesitter_probe import (
     probe_treesitter_extras,
 )
@@ -205,11 +216,12 @@ def declare_treesitter(
         )
     if borrowed:
         excluded = {str(label) for label in exclude}
-        ordered_labels: dict[str, None] = {}
-        for spec in borrowed:
-            for label in treesitter_phase_labels_for_spec(spec, exclude=excluded):
-                ordered_labels.setdefault(label, None)
-        declared = list(ordered_labels)
+        declared = list(
+            ordered_labels(
+                treesitter_phase_labels_for_spec(spec, exclude=excluded)
+                for spec in borrowed
+            )
+        )
     _DECLARATIONS[key] = TreesitterDeclaration(
         phases=tuple(declared),
         complexity_signals=bool(complexity_signals),
@@ -288,6 +300,26 @@ def treesitter_phase_labels(
     return tuple(p for p in phases if p not in dropped)
 
 
+def _owned_spec_phases(name: str) -> tuple[str, ...] | None:
+    if name not in _SPEC_OWNERS:
+        return None
+    owned = _SPEC_OWNERS[name]
+    if not owned:
+        return ()
+    return ordered_labels(
+        treesitter_phase_labels_for_spec(spec) for spec in owned
+    )
+
+
+def _derived_declaration(
+    phases: tuple[str, ...], cfg: Any
+) -> TreesitterDeclaration:
+    return TreesitterDeclaration(
+        phases=phases,
+        complexity_signals=getattr(cfg, "integration_depth", "full") != "full",
+    )
+
+
 def _expected_treesitter_capability(cfg: Any) -> TreesitterDeclaration:
     """Resolve what ``cfg`` registers whenever the extras import.
 
@@ -307,27 +339,16 @@ def _expected_treesitter_capability(cfg: Any) -> TreesitterDeclaration:
     if declared is not None:
         return declared
 
-    if name in _SPEC_OWNERS:
-        owned = _SPEC_OWNERS[name]
-        if not owned:
+    owned_phases = _owned_spec_phases(name)
+    if owned_phases is not None:
+        if not _SPEC_OWNERS[name]:
             return TreesitterDeclaration()
-        ordered_labels: dict[str, None] = {}
-        for spec in owned:
-            for label in treesitter_phase_labels_for_spec(spec):
-                ordered_labels.setdefault(label, None)
-        labels = list(ordered_labels)
-        return TreesitterDeclaration(
-            phases=tuple(labels),
-            complexity_signals=getattr(cfg, "integration_depth", "full") != "full",
-        )
+        return _derived_declaration(owned_phases, cfg)
 
     phases = registered_spec_phase_labels(name)
     if not phases:
         return TreesitterDeclaration()
-    return TreesitterDeclaration(
-        phases=phases,
-        complexity_signals=getattr(cfg, "integration_depth", "full") != "full",
-    )
+    return _derived_declaration(phases, cfg)
 
 
 def _extras_missing_hint() -> str:
@@ -350,26 +371,30 @@ def _extras_missing_hint() -> str:
 def _missing_optional_phases(cfg: Any) -> list[str]:
     """Return declared tree-sitter capabilities the runtime cannot execute."""
     expected = _expected_treesitter_capability(cfg)
-    if not (
-        expected.phases
-        or expected.complexity_signals
-        or expected.extraction_fallback
+    if not has_declared_surface(
+        expected.phases,
+        expected.complexity_signals,
+        expected.extraction_fallback,
     ):
         return []
 
-    present = {phase.label for phase in getattr(cfg, "phases", ()) or ()}
-    missing = [label for label in expected.phases if label not in present]
+    present = present_phase_labels(cfg)
+    missing = missing_phase_labels(expected.phases, present)
 
     # Unknown (never probed) is not absent: do not synthesize the
     # extras-absent losses below from a missing answer.
     extras_absent = not has_tree_sitter_language_pack() and not _treesitter_unknown()
-    if extras_absent and expected.complexity_signals:
-        missing.append(COMPLEXITY_SIGNALS_LABEL)
-    if extras_absent and expected.extraction_fallback:
-        missing.append(EXTRACTION_FALLBACK_LABEL)
-    if missing and extras_absent:
-        missing.append(_extras_missing_hint())
-    return missing
+    if not extras_absent:
+        return missing
+    losses = absent_extras_losses(
+        complexity_signals=expected.complexity_signals,
+        extraction_fallback=expected.extraction_fallback,
+        complexity_label=COMPLEXITY_SIGNALS_LABEL,
+        fallback_label=EXTRACTION_FALLBACK_LABEL,
+    )
+    if missing or losses:
+        losses.append(_extras_missing_hint())
+    return missing + losses
 
 
 TREESITTER_EXTRAS_UNAVAILABLE_REASON = "treesitter_extras_unavailable"
@@ -428,52 +453,45 @@ def treesitter_extras_coverage_records(cfg: Any) -> list[DetectorCoverageStatus]
         return []
 
     expected = _expected_treesitter_capability(cfg)
-    present = {phase.label for phase in getattr(cfg, "phases", ()) or ()}
+    present = present_phase_labels(cfg)
     remediation = _extras_remediation()
-    records: list[DetectorCoverageStatus] = []
-
-    def reduced(coverage, summary, impact, reason):
-        detector, confidence = coverage
-        return DetectorCoverageStatus(
-            detector=detector, status="reduced", confidence=confidence,
-            summary=summary, impact=impact, remediation=remediation, reason=reason,
-        )
-
-    for label in expected.phases:
-        coverage = _TREESITTER_PHASE_COVERAGE.get(label)
-        if coverage is None or label in present:
-            continue
-        records.append(reduced(
-            coverage,
-            f"{label} did not run: the tree-sitter extras are not "
-            "installed, so its phase was never registered.",
-            f"{label} findings are missing from this scan; their clean "
-            "result is not evidence of clean code.",
-            TREESITTER_EXTRAS_UNAVAILABLE_REASON,
-        ))
+    records = phase_loss_records(
+        expected.phases,
+        _TREESITTER_PHASE_COVERAGE,
+        present,
+        remediation=remediation,
+        reason=TREESITTER_EXTRAS_UNAVAILABLE_REASON,
+    )
     if expected.complexity_signals:
-        records.append(reduced(
-            _COMPLEXITY_SIGNALS_COVERAGE,
-            "Tree-sitter complexity signals did not run: the tree-sitter "
-            "extras are not installed, so structural analysis used its "
-            "regex signals only.",
-            "Nesting depth, long-function, cyclomatic-complexity, "
-            "parameter-count and callback-depth findings are missing "
-            "from this scan.",
-            TREESITTER_EXTRAS_FALLBACK_REASON,
-        ))
+        records.append(
+            complexity_signal_loss_record(
+                _COMPLEXITY_SIGNALS_COVERAGE,
+                remediation=remediation,
+                reason=TREESITTER_EXTRAS_FALLBACK_REASON,
+            )
+        )
     if expected.extraction_fallback:
-        records.append(reduced(
-            _EXTRACTION_FALLBACK_COVERAGE,
-            "Function extraction ran on the regex fallback: the "
-            "tree-sitter extras are not installed, so declarations "
-            "were recovered without a grammar.",
-            "Signature and structural conclusions rest on regex-extracted "
-            "declarations, which miss call- and nesting-shaped "
-            "declarations a grammar resolves.",
-            TREESITTER_EXTRAS_FALLBACK_REASON,
-        ))
+        records.append(
+            extraction_fallback_loss_record(
+                _EXTRACTION_FALLBACK_COVERAGE,
+                remediation=remediation,
+                reason=TREESITTER_EXTRAS_FALLBACK_REASON,
+            )
+        )
     return records
+
+
+def _refresh_optional_missing(cfg: LangConfig) -> list[str]:
+    optional_missing = _missing_optional_phases(cfg)
+    if optional_missing:
+        return optional_missing
+    try:
+        from amussis.languages._framework import treesitter as _ts
+
+        _ts.publish_spec_phases()
+    except ImportError:  # pragma: no cover - layer cycle guard
+        pass
+    return _missing_optional_phases(cfg)
 
 
 def capability_report(cfg: LangConfig) -> tuple[list[str], list[str]] | None:
@@ -482,51 +500,20 @@ def capability_report(cfg: LangConfig) -> tuple[list[str], list[str]] | None:
     Full-depth plugins return a report only when an optional dependency is
     missing, so a provisioned host keeps printing nothing extra.
     """
-    optional_missing = _missing_optional_phases(cfg)
-    if not optional_missing:
-        try:
-            from amussis.languages._framework import treesitter as _ts
-
-            _ts.publish_spec_phases()
-        except ImportError:  # pragma: no cover - layer cycle guard
-            pass
-        optional_missing = _missing_optional_phases(cfg)
-
+    optional_missing = _refresh_optional_missing(cfg)
     if cfg.integration_depth == "full":
-        return ([], optional_missing) if optional_missing else None
-
-    phase_labels = {p.label for p in cfg.phases}
-    present: list[str] = []
-    missing: list[str] = []
-
-    def check(condition: bool, label: str) -> None:
-        (present if condition else missing).append(label)
-
-    tool_labels = tool_phase_labels(cfg)
-    if tool_labels is None:
-        tool_labels = tuple(
-            p.label for p in cfg.phases if p.label not in SHARED_PHASE_LABELS
-        )
-    check(
-        bool(tool_labels),
-        f"linting ({', '.join(tool_labels)})" if tool_labels else "linting",
+        if not optional_missing:
+            return None
+        return [], optional_missing
+    return shallow_capability_lists(
+        cfg.phases,
+        optional_missing=optional_missing,
+        tool_labels=tool_phase_labels(cfg),
+        has_fixers=bool(cfg.fixers),
+        has_import_analysis=cfg.build_dep_graph is not empty_dep_graph,
+        has_function_extraction=cfg.extract_functions is not noop_extract_functions,
+        shared_phase_labels=SHARED_PHASE_LABELS,
     )
-    custom_labels = [
-        p.label
-        for p in cfg.phases
-        if p.label not in SHARED_PHASE_LABELS and p.label not in tool_labels
-    ]
-    if custom_labels:
-        present.append(f"custom detectors ({', '.join(custom_labels)})")
-    check(bool(cfg.fixers), "auto-fix")
-    check(cfg.build_dep_graph is not empty_dep_graph, "import analysis")
-    check(cfg.extract_functions is not noop_extract_functions, "function extraction")
-    check("Security" in phase_labels, "security scan")
-    check("Boilerplate duplication" in phase_labels, "boilerplate detection")
-    check("Subjective review" in phase_labels, "design review")
-    missing.extend(optional_missing)
-
-    return present, missing
 
 
 __all__ = [

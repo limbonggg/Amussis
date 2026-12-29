@@ -25,11 +25,8 @@ from amussis.base.discovery.paths import get_project_root, is_within
 from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize, print_table
-from amussis.base.process_runner import DEFAULT_MAX_OUTPUT_BYTES, run_bounded
+from amussis.base.process_runner import run_bounded
 from amussis.base.tool_execution_policy import tool_execution_refusal
-from amussis.languages._framework.generic_parts.tool_runner import (
-    output_truncated_message,
-)
 from amussis.languages.typescript.detectors.unused_config import (
     declares_root_files,
     ensure_external_temp_base,
@@ -46,6 +43,12 @@ from amussis.languages.typescript.detectors.unused_fallback import (
     _identifier_occurrences,
     detect_unused_fallback,
     should_use_deno_fallback,
+)
+from amussis.languages.typescript.detectors.unused_helpers import (
+    _ensure_complete_result,
+    _located_diagnostics,
+    _project_guard_roots,
+    _raise_for_failed_check,
 )
 from amussis.languages.typescript.detectors.unused_source import (
     categorize_unused as _categorize_unused,
@@ -255,6 +258,14 @@ def _show_config(
     return getattr(shown, "stdout", "") or ""
 
 
+def _should_run_direct_check(effective: dict[str, object] | None) -> bool:
+    return (
+        effective is None
+        or has_no_references(effective)
+        or not declares_root_files(effective)
+    )
+
+
 def _project_diagnostics(
     config: Path, scan_root: Path | None = None
 ) -> tuple[list[str], list[Path]]:
@@ -263,9 +274,7 @@ def _project_diagnostics(
     if refusal is not None:
         raise CommandError(refusal)
     allowed_root = (scan_root or get_project_root()).resolve()
-    guard_roots = [config.parent, get_project_root()]
-    if scan_root is not None:
-        guard_roots.append(scan_root)
+    guard_roots = _project_guard_roots(config, scan_root)
     temp_base = ensure_external_temp_base(guard_roots)
     shown = _show_config(config.parent, config, allowed_root=allowed_root)
     effective = parse_show_config(shown)
@@ -279,21 +288,13 @@ def _project_diagnostics(
     # references) all run the original project directly, so no file set is
     # ever guessed here. A wrapper exists only to compile a reference-bearing
     # root program whose referenced projects were never built.
-    if (
-        effective is None
-        or has_no_references(effective)
-        or not declares_root_files(effective)
-    ):
-        try:
+    try:
+        if _should_run_direct_check(effective):
             result = _run_tsc_unused_check(
                 config.parent, config, allowed_root=allowed_root
             )
-        except (subprocess.SubprocessError, OSError, UnsafeToolInvocationError) as exc:
-            raise CommandError(
-                f"Cannot check unused declarations in TypeScript project {config}: {exc}"
-            ) from exc
-    else:
-        try:
+        else:
+            assert effective is not None
             result = run_wrapper_check(
                 config,
                 effective,
@@ -303,34 +304,19 @@ def _project_diagnostics(
                     project_dir, wrapper, allowed_root=allowed_root
                 ),
             )
-        except CommandError:
-            raise
-        except (subprocess.SubprocessError, OSError, UnsafeToolInvocationError) as exc:
-            raise CommandError(
-                f"Cannot check unused declarations in TypeScript project {config}: {exc}"
-            ) from exc
+    except CommandError:
+        raise
+    except (subprocess.SubprocessError, OSError, UnsafeToolInvocationError) as exc:
+        raise CommandError(
+            f"Cannot check unused declarations in TypeScript project {config}: {exc}"
+        ) from exc
     # Truncated compiler output is an incomplete diagnostic set: the
     # located lines in the kept prefix would read as a measured subset
     # (or a clean zero), so fail through the same CommandError channel
     # as an invocation failure instead of extracting partial findings.
-    if getattr(result, "truncated", False):
-        raise CommandError(
-            f"TypeScript unused check failed for {config}: "
-            + output_truncated_message(
-                tool="tsc", max_output_bytes=DEFAULT_MAX_OUTPUT_BYTES
-            )
-        )
+    _ensure_complete_result(result, config)
     lines = result.stdout.splitlines() + result.stderr.splitlines()
-    located = [
-        match
-        for line in lines
-        if (match := re.match(r"^(.+)\(\d+,\d+\): error TS\d+:", line))
-    ]
-    config_error = any(
-        Path(match[1]).suffix in {".json", ".jsonc"}
-        or (config.parent / match[1]).resolve() == config
-        for match in located
-    )
+    located = _located_diagnostics(lines)
     # A compiler invocation that never ran the compiler — ``npx
     # --no-install tsc`` reporting it could not determine the executable,
     # a crashed shim, a nonzero exit with no output — produces no located
@@ -345,27 +331,49 @@ def _project_diagnostics(
     # recognisable from its own error lines even on a result carrying no
     # usable returncode. A clean run (exit 0, no output, no diagnostics)
     # trips neither arm and stays a clean zero.
-    returncode = getattr(result, "returncode", None)
-    npm_invocation_failed = not located and any(
-        line.startswith(("npm error", "npm ERR!"))
-        or "could not determine executable" in line
-        for line in lines
-    )
-    invocation_failed = npm_invocation_failed or (
-        isinstance(returncode, int)
-        and not isinstance(returncode, bool)
-        and returncode != 0
-        and not located
-    )
-    if (
-        config_error
-        or invocation_failed
-        or any(line.startswith("error TS") for line in lines)
-    ):
-        raise CommandError(
-            f"TypeScript unused check failed for {config}:\n{result.stdout}{result.stderr}".strip()
-        )
+    _raise_for_failed_check(result, lines, located, config)
     return lines, references
+
+
+def _parse_unused_diagnostic(line: str) -> tuple[str, int, int, str] | None:
+    m = TS6133_RE.match(line)
+    if m is not None:
+        name = m.group(4)
+        if name.startswith("_"):
+            return None
+        return m.group(1), int(m.group(2)), int(m.group(3)), name
+    m2 = TS6192_RE.match(line)
+    if m2 is None:
+        return None
+    return m2.group(1), int(m2.group(2)), int(m2.group(3)), "(entire import)"
+
+
+def _collect_unused_entries(
+    config: Path,
+    lines: list[str],
+    scan_files: set[Path],
+    entries: dict[tuple[str, int, int, str], dict],
+    category: str,
+) -> None:
+    for line in lines:
+        parsed = _parse_unused_diagnostic(line)
+        if parsed is None:
+            continue
+        filepath, lineno, col, name = parsed
+        full = (config.parent / filepath).resolve()
+        if full not in scan_files:
+            continue
+        rel_path = rel(full)
+        cat = _categorize_unused(rel_path, lineno)
+        if category != "all" and cat != category:
+            continue
+        entries[(rel_path, lineno, col, name)] = {
+            "file": rel_path,
+            "line": lineno,
+            "col": col,
+            "name": name,
+            "category": cat,
+        }
 
 
 def detect_unused(path: Path, category: str = "all") -> tuple[list[dict], int]:
@@ -393,43 +401,11 @@ def detect_unused(path: Path, category: str = "all") -> tuple[list[dict], int]:
         checked.add(config)
         lines, references = _project_diagnostics(config, path)
         configs.extend(references)
-        for line in lines:
-            m = TS6133_RE.match(line)
-            m2 = TS6192_RE.match(line) if not m else None
-            if not m and not m2:
-                continue
-            if m:
-                filepath, lineno, col, name = (
-                    m.group(1),
-                    int(m.group(2)),
-                    int(m.group(3)),
-                    m.group(4),
-                )
-                if name.startswith("_"):
-                    continue
-            else:
-                filepath, lineno, col = m2.group(1), int(m2.group(2)), int(m2.group(3))
-                name = "(entire import)"
-
-            full = (config.parent / filepath).resolve()
-            if full not in scan_files:
-                continue
-            filepath = rel(full)
-            cat = _categorize_unused(filepath, lineno)
-            if category != "all" and cat != category:
-                continue
-            entries[(filepath, lineno, col, name)] = {
-                "file": filepath,
-                "line": lineno,
-                "col": col,
-                "name": name,
-                "category": cat,
-            }
+        _collect_unused_entries(config, lines, scan_files, entries, category)
     return list(entries.values()), total_files
 
 
-def cmd_unused(args: argparse.Namespace) -> None:
-    path = Path(args.path)
+def _print_unused_mode(path: Path) -> None:
     if _should_use_deno_fallback(path, find_ts_and_tsx_files(path)):
         print(
             colorize(
@@ -443,6 +419,32 @@ def cmd_unused(args: argparse.Namespace) -> None:
             colorize("Running tsc... (this may take a moment)", "dim"), file=sys.stderr
         )
 
+
+def _category_counts(entries: list[dict]) -> dict[str, int]:
+    by_cat: dict[str, int] = defaultdict(int)
+    for entry in entries:
+        by_cat[entry["category"]] += 1
+    return by_cat
+
+
+def _unused_table_rows(entries: list[dict], top: int) -> list[list[str]]:
+    by_file: dict[str, list] = defaultdict(list)
+    for entry in entries:
+        by_file[entry["file"]].append(entry)
+    sorted_files = sorted(by_file.items(), key=lambda item: -len(item[1]))
+    rows: list[list[str]] = []
+    for filepath, file_entries in sorted_files[:top]:
+        names = ", ".join(entry["name"] for entry in file_entries[:5])
+        if len(file_entries) > 5:
+            names += f", ... (+{len(file_entries) - 5})"
+        rows.append([rel(filepath), str(len(file_entries)), names])
+    return rows
+
+
+def cmd_unused(args: argparse.Namespace) -> None:
+    path = Path(args.path)
+    _print_unused_mode(path)
+
     entries, _ = detect_unused(path, args.category)
     if args.json:
         print(json.dumps({"count": len(entries), "entries": entries}, indent=2))
@@ -452,17 +454,11 @@ def cmd_unused(args: argparse.Namespace) -> None:
         print(colorize("No unused declarations found.", "green"))
         return
 
-    by_file: dict[str, list] = defaultdict(list)
-    for entry in entries:
-        by_file[entry["file"]].append(entry)
-
-    by_cat: dict[str, int] = defaultdict(int)
-    for entry in entries:
-        by_cat[entry["category"]] += 1
-
+    by_cat = _category_counts(entries)
+    file_count = len({entry["file"] for entry in entries})
     print(
         colorize(
-            f"\nUnused declarations: {len(entries)} across {len(by_file)} files\n",
+            f"\nUnused declarations: {len(entries)} across {file_count} files\n",
             "bold",
         )
     )
@@ -473,13 +469,7 @@ def cmd_unused(args: argparse.Namespace) -> None:
     print()
 
     print(colorize("Top files:", "cyan"))
-    sorted_files = sorted(by_file.items(), key=lambda item: -len(item[1]))
-    rows = []
-    for filepath, file_entries in sorted_files[: args.top]:
-        names = ", ".join(entry["name"] for entry in file_entries[:5])
-        if len(file_entries) > 5:
-            names += f", ... (+{len(file_entries) - 5})"
-        rows.append([rel(filepath), str(len(file_entries)), names])
+    rows = _unused_table_rows(entries, args.top)
     print_table(["File", "Count", "Names"], rows, [55, 6, 50])
 
 

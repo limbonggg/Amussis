@@ -13,7 +13,7 @@ import hashlib
 import importlib.metadata
 import json
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 from amussis.base.config.operator_inputs import (
     allow_jscpd_npx_override,
@@ -23,16 +23,20 @@ from amussis.base.discovery.file_paths import resolve_scan_file
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.tooling import compute_tool_hash
+from amussis.languages._framework.base.shared_phases_cache_helpers import (
+    _all_security_entries_valid,
+    _cache_header_matches,
+    _cached_security_coverage,
+    _valid_cache_scanned_count,
+)
 from amussis.languages._framework.base.shared_phases_helpers import _coverage_to_dict
 from amussis.languages._framework.base.types import (
-    DetectorCoverageStatus,
     DetectorEntry,
     LangSecurityResult,
     LangRuntimeContract,
 )
 from amussis.languages._framework.base.shared_phases_cache_validation import (
     _valid_cached_boilerplate_entry,
-    _valid_cached_security_entry,
     _valid_cached_smell_entry,
 )
 
@@ -383,38 +387,6 @@ def _store_cached_boilerplate_entries(
     )
 
 
-def _coverage_from_record(payload: object) -> DetectorCoverageStatus | None:
-    """Rebuild coverage dataclass from serialized cache payload."""
-    if not isinstance(payload, dict):
-        return None
-    detector = str(payload.get("detector", "")).strip()
-    status = str(payload.get("status", "")).strip()
-    if not detector:
-        return None
-    status_value: Literal["full", "reduced"]
-    if status == "full":
-        status_value = "full"
-    elif status == "reduced":
-        status_value = "reduced"
-    else:
-        return None
-    confidence_raw = payload.get("confidence", 1.0)
-    try:
-        confidence = float(confidence_raw)
-    except (TypeError, ValueError):
-        confidence = 1.0
-    return DetectorCoverageStatus(
-        detector=detector,
-        status=status_value,
-        confidence=confidence,
-        summary=str(payload.get("summary", "") or ""),
-        impact=str(payload.get("impact", "") or ""),
-        remediation=str(payload.get("remediation", "") or ""),
-        tool=str(payload.get("tool", "") or ""),
-        reason=str(payload.get("reason", "") or ""),
-    )
-
-
 def _security_result_is_complete(result: LangSecurityResult) -> bool:
     """Whether a language security result represents a finished analysis.
 
@@ -438,23 +410,20 @@ def _load_cached_security_result(
     result, or a coverage record that cannot be decoded, is a cache miss so the
     detector runs again.
     """
-    if cache.get("version") != _DETECTOR_CACHE_VERSION:
-        return None
-    if cache.get("fingerprint") != fingerprint:
+    if not _cache_header_matches(
+        cache, version=_DETECTOR_CACHE_VERSION, fingerprint=fingerprint
+    ):
         return None
     entries = cache.get("entries")
     files_scanned = cache.get("files_scanned")
     if not isinstance(entries, list) or not isinstance(files_scanned, int):
         return None
-    if isinstance(files_scanned, bool) or files_scanned < 0:
+    if not _valid_cache_scanned_count(files_scanned):
         return None
-    raw_coverage = cache.get("coverage")
-    coverage = _coverage_from_record(raw_coverage) if raw_coverage is not None else None
-    if raw_coverage is not None and coverage is None:
+    coverage, coverage_ok = _cached_security_coverage(cache)
+    if not coverage_ok:
         return None
-    if coverage is not None and coverage.status != "full":
-        return None
-    if any(not _valid_cached_security_entry(entry) for entry in entries):
+    if not _all_security_entries_valid(entries):
         return None
     normalized_entries = cast(list[DetectorEntry], list(entries))
     return LangSecurityResult(
@@ -469,17 +438,18 @@ def _store_cached_security_result(
     *,
     fingerprint: str,
     result: LangSecurityResult,
+    extra: dict[str, object] | None = None,
 ) -> None:
     """Persist language-specific security results for unchanged scans.
 
     A degraded result is dropped instead of stored, so the next scan retries
     the skipped detector and picks up a tool installed in the meantime.
     """
-    cache.clear()
-    if not _security_result_is_complete(result):
-        return
-    cache.update(
-        {
+    with _CACHE_LOCK:
+        cache.clear()
+        if not _security_result_is_complete(result):
+            return
+        payload: dict[str, object] = {
             "version": _DETECTOR_CACHE_VERSION,
             "fingerprint": fingerprint,
             "entries": [entry for entry in result.entries if isinstance(entry, dict)],
@@ -488,4 +458,6 @@ def _store_cached_security_result(
                 _coverage_to_dict(result.coverage) if result.coverage is not None else None
             ),
         }
-    )
+        if extra:
+            payload = {**extra, **payload}
+        cache.update(payload)

@@ -25,6 +25,19 @@ from amussis.base.discovery.source import DEFAULT_EXCLUSIONS, get_exclusions
 __all__ = ["drop_excluded_entries"]
 
 
+def _entry_relative_path(entry: dict[str, Any], run_path: Path) -> str | None:
+    raw = str(entry.get("file") or "")
+    if not raw:
+        return None
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        try:
+            candidate = candidate.relative_to(run_path)
+        except ValueError:
+            return None
+    return candidate.as_posix()
+
+
 def drop_excluded_entries(
     entries: list[dict[str, Any]],
     run_path: Path,
@@ -41,18 +54,9 @@ def drop_excluded_entries(
 
     kept: list[dict[str, Any]] = []
     for entry in entries:
-        raw = str(entry.get("file") or "")
-        if not raw:
-            kept.append(entry)
-            continue
-        candidate = Path(raw)
-        if candidate.is_absolute():
-            try:
-                candidate = candidate.relative_to(run_path)
-            except ValueError:
-                kept.append(entry)
-                continue
-        rel_path = candidate.as_posix()
-        if not any(matches_exclusion(rel_path, pat) for pat in exclusions if pat):
+        rel_path = _entry_relative_path(entry, run_path)
+        if rel_path is None or not any(
+            matches_exclusion(rel_path, pat) for pat in exclusions if pat
+        ):
             kept.append(entry)
     return kept

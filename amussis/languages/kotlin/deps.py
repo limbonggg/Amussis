@@ -26,6 +26,9 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.discovery.source import read_file_text
+from amussis.languages._framework.treesitter.imports.graph_counts import (
+    finalize_graph_counts,
+)
 
 ENTRYPOINT_IMPORTER = "__entrypoint__"
 
@@ -383,12 +386,6 @@ def _mark_entrypoints(
             graph[entry_file]["importers"].add(ENTRYPOINT_IMPORTER)
 
 
-def _finalize_graph(graph: dict[str, dict[str, Any]]) -> None:
-    for data in graph.values():
-        data["import_count"] = len(data["imports"])
-        data["importer_count"] = len(data["importers"])
-
-
 def build_kotlin_dep_graph(path: Path, file_list: list[str]) -> dict[str, dict[str, Any]]:
     """Build ``{file: {imports, importers, import_count, importer_count}}``."""
     graph: dict[str, dict[str, Any]] = {f: {"imports": set(), "importers": set()} for f in file_list}
@@ -397,7 +394,7 @@ def build_kotlin_dep_graph(path: Path, file_list: list[str]) -> dict[str, dict[s
     for kf in files:
         _link_import_edges(kf, _file_targets(kf, index), graph)
     _mark_entrypoints(Path(path), index, graph)
-    _finalize_graph(graph)
+    finalize_graph_counts(graph)
     return graph
 
 

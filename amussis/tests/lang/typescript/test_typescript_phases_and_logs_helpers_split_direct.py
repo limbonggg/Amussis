@@ -14,6 +14,7 @@ import amussis.languages.typescript.phases_config as phases_config_mod
 import amussis.languages.typescript.phases_coupling as phases_coupling_mod
 import amussis.languages.typescript.phases_smells as phases_smells_mod
 import amussis.languages.typescript.phases_structural as phases_structural_mod
+import amussis.languages._framework.base.shared_phases_structural as shared_structural_mod
 
 
 def test_logs_cleanup_helpers_cover_comment_marking_dead_vars_and_block_cleanup() -> None:
@@ -258,7 +259,10 @@ def test_phase_smells_aggregates_smells_and_react_issues(monkeypatch) -> None:
     )
 
     issues, potentials = phases_smells_mod.phase_smells(Path("."), lang)
-    assert len(issues) >= 5
+    assert len(issues) == 5
+    detectors = [issue.get("detector") for issue in issues]
+    assert detectors.count("smells") == 1
+    assert detectors.count("react") == 4
     assert potentials == {"smells": 9, "react": 4}
 
 
@@ -272,8 +276,8 @@ def test_phase_structural_and_subdetectors_cover_threshold_and_passthrough_paths
         zone_map=None,
     )
 
-    monkeypatch.setattr(phases_structural_mod.large_detector_mod, "detect_large_files", lambda _path, **_kwargs: ([{"file": "src/large.ts", "loc": 350}], 8))
-    monkeypatch.setattr(phases_structural_mod.complexity_detector_mod, "detect_complexity", lambda _path, **_kwargs: ([{"file": "src/complex.ts", "score": 22, "signals": ["TODOs"]}], 1))
+    monkeypatch.setattr(shared_structural_mod, "detect_large_files", lambda _path, **_kwargs: ([{"file": "src/large.ts", "loc": 350}], 8))
+    monkeypatch.setattr(shared_structural_mod, "detect_complexity", lambda _path, **_kwargs: ([{"file": "src/complex.ts", "score": 22, "signals": ["TODOs"]}], 1))
     monkeypatch.setattr(
         phases_structural_mod.gods_detector_mod,
         "detect_gods",
@@ -452,8 +456,13 @@ def test_phases_coupling_helpers_and_orchestration(monkeypatch) -> None:
     assert total_shared == 3
 
     issues, potentials = phases_coupling_mod.phase_coupling(Path("."), lang)
-    assert len(issues) >= 7
+    assert len(issues) == 9
     assert lang.dep_graph == graph
+    kinds = [issue.get("kind") for issue in issues]
+    assert {"single", "cycle", "orphaned", "facade"} <= set(kinds)
+    detectors = [issue.get("detector") for issue in issues]
+    assert detectors.count("coupling") == 3
+    assert {"patterns", "naming"} <= set(detectors)
     assert potentials == {
         "single_use": 4,
         "coupling": 11,

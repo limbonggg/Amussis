@@ -43,6 +43,7 @@ from __future__ import annotations
 import logging
 import subprocess  # nosec B404
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import (
@@ -111,19 +112,16 @@ def run_tool_argv(
             ),
             returncode=result.returncode,
         )
-    parse_input, combined = _tool_output(result)
-    returncode = result.returncode
-    if not combined.strip():
-        return _empty_output_result(returncode)
-    parsed, parse_error = _parse_output(
-        parser, parse_input, scan_root, combined, returncode
-    )
+    output = _tool_output(result)
+    if not output.combined.strip():
+        return _empty_output_result(output.returncode)
+    parsed, parse_error = _parse_output(parser, output, scan_root)
     if parse_error is not None:
         return parse_error
-    entries, meta, shape_error = _normalize_parsed(parsed, returncode)
+    entries, meta, shape_error = _normalize_parsed(parsed, output.returncode)
     if shape_error is not None:
         return shape_error
-    return _final_result(entries, meta, returncode, combined, scan_root)
+    return _final_result(entries, meta, output.returncode, output.combined, scan_root)
 
 
 def _error_result(
@@ -191,13 +189,22 @@ def _spawn_tool(
         )
 
 
-def _tool_output(result: subprocess.CompletedProcess[str]) -> tuple[str, str]:
-    """Return ``(parse_input, combined_output)`` for *result*."""
+@dataclass(frozen=True)
+class _ToolOutput:
+    """Captured text streams and exit status of one bounded tool run."""
+
+    parse_input: str
+    combined: str
+    returncode: int | None
+
+
+def _tool_output(result: subprocess.CompletedProcess[str]) -> _ToolOutput:
+    """Bundle *result*'s parse input, combined output and exit status."""
     stdout = result.stdout or ""
     stderr = result.stderr or ""
     parse_input = stdout if stdout.strip() else (stdout + stderr)
     combined = stdout + stderr
-    return parse_input, combined
+    return _ToolOutput(parse_input, combined, result.returncode)
 
 
 def _empty_output_result(returncode: int | None) -> ToolRunResult:
@@ -213,29 +220,27 @@ def _empty_output_result(returncode: int | None) -> ToolRunResult:
 
 def _parse_output(
     parser: ToolParser,
-    parse_input: str,
+    output: _ToolOutput,
     scan_root: Path,
-    combined: str,
-    returncode: int | None,
 ) -> tuple[object, ToolRunResult | None]:
     """Parse tool output, mapping parser failures to error results."""
     try:
-        return parser(parse_input, scan_root), None
+        return parser(output.parse_input, scan_root), None
     except ToolParserError as exc:
         logger.debug("Parser decode error for tool output: %s", exc)
-        preview = output_preview(combined)
+        preview = output_preview(output.combined)
         return None, _error_result(
             "parser_error",
             f"{exc}" + (f": {preview}" if preview else ""),
-            returncode=returncode,
+            returncode=output.returncode,
         )
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         logger.debug("Skipping tool output due to parser exception: %s", exc)
-        preview = output_preview(combined)
+        preview = output_preview(output.combined)
         return None, _error_result(
             "parser_exception",
             f"{exc}" + (f": {preview}" if preview else ""),
-            returncode=returncode,
+            returncode=output.returncode,
         )
 
 

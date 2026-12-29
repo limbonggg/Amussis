@@ -7,9 +7,11 @@ import os
 import re
 from pathlib import Path
 
-from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.discovery.paths import get_project_root
-from amussis.languages._framework.base.move_helpers import dedup_replacements
+from amussis.languages._framework.base.move_sources import (
+    compute_importer_changes,
+    move_self_replacements,
+)
 
 VERIFY_HINT = ""
 logger = logging.getLogger(__name__)
@@ -107,87 +109,121 @@ def _compute_py_relative_import(from_file: str, to_file: str) -> str | None:
     return f"{dots}{remainder}"
 
 
+def _relative_import_replacement(
+    stripped: str,
+    *,
+    importer: str,
+    importer_dir: Path,
+    source_abs: str,
+    dest_abs: str,
+) -> tuple[str, str] | None:
+    match = re.match(r"from\s+(\.+)(\w*(?:\.\w+)*)\s+import", stripped)
+    if not match:
+        return None
+    dots = match.group(1)
+    remainder = match.group(2)
+    resolved = _resolve_py_relative(importer_dir, dots, remainder)
+    if not resolved or str(Path(resolved).resolve()) != source_abs:
+        return None
+    new_rel = _compute_py_relative_import(importer, dest_abs)
+    if not new_rel:
+        return None
+    new_line = _replace_relative_from_module(
+        stripped, f"{dots}{remainder}", new_rel
+    )
+    if new_line == stripped:
+        return None
+    return (stripped, new_line)
+
+
+def _import_line_replacement(
+    stripped: str,
+    *,
+    old_module: str,
+    new_module: str,
+    importer: str,
+    importer_dir: Path,
+    source_abs: str,
+    dest_abs: str,
+) -> tuple[str, str] | None:
+    if not (stripped.startswith("from ") or stripped.startswith("import ")):
+        return None
+    if _has_exact_module(stripped, old_module):
+        new_line = _replace_exact_module(stripped, old_module, new_module)
+        if new_line != stripped:
+            return (stripped, new_line)
+    return _relative_import_replacement(
+        stripped,
+        importer=importer,
+        importer_dir=importer_dir,
+        source_abs=source_abs,
+        dest_abs=dest_abs,
+    )
+
+
+def _importer_replacements(
+    importer: str,
+    content: str,
+    *,
+    old_module: str,
+    new_module: str,
+    source_abs: str,
+    dest_abs: str,
+) -> list[tuple[str, str]]:
+    replacements: list[tuple[str, str]] = []
+    importer_dir = Path(importer).parent
+    for line in content.splitlines():
+        replacement = _import_line_replacement(
+            line.strip(),
+            old_module=old_module,
+            new_module=new_module,
+            importer=importer,
+            importer_dir=importer_dir,
+            source_abs=source_abs,
+            dest_abs=dest_abs,
+        )
+        if replacement is not None:
+            replacements.append(replacement)
+    return replacements
+
+
 def find_replacements(
     source_abs: str,
     dest_abs: str,
     graph: dict,
 ) -> dict[str, list[tuple[str, str]]]:
     """Compute all import string replacements needed for a Python file move."""
-    changes: dict[str, list[tuple[str, str]]] = {}
     entry = graph.get(source_abs)
     if not entry:
-        return changes
+        return {}
 
     old_module = _path_to_py_module(source_abs, get_project_root())
     new_module = _path_to_py_module(dest_abs, get_project_root())
     if not old_module or not new_module:
-        return changes
+        return {}
 
-    importers = entry.get("importers", set())
-
-    for importer in importers:
-        if importer == source_abs:
-            continue
-
-        try:
-            content = Path(importer).read_text()
-        except (OSError, UnicodeDecodeError) as exc:
-            log_best_effort_failure(
-                logger, f"read importer for Python move {importer}", exc
-            )
-            continue
-
-        replacements = []
-        importer_dir = Path(importer).parent
-
-        for line in content.splitlines():
-            stripped = line.strip()
-            if not (stripped.startswith("from ") or stripped.startswith("import ")):
-                continue
-
-            if _has_exact_module(stripped, old_module):
-                new_line = _replace_exact_module(stripped, old_module, new_module)
-                if new_line != stripped:
-                    replacements.append((stripped, new_line))
-                    continue
-
-            m = re.match(r"from\s+(\.+)(\w*(?:\.\w+)*)\s+import", stripped)
-            if m:
-                dots = m.group(1)
-                remainder = m.group(2)
-                resolved = _resolve_py_relative(importer_dir, dots, remainder)
-                if resolved and str(Path(resolved).resolve()) == source_abs:
-                    new_rel = _compute_py_relative_import(importer, dest_abs)
-                    if new_rel:
-                        new_line = _replace_relative_from_module(
-                            stripped, f"{dots}{remainder}", new_rel
-                        )
-                        if new_line != stripped:
-                            replacements.append((stripped, new_line))
-
-        if replacements:
-            changes[importer] = dedup_replacements(replacements)
-
-    return changes
+    return compute_importer_changes(
+        entry,
+        source_abs,
+        language="Python",
+        logger=logger,
+        replacements_for=lambda importer, content: _importer_replacements(
+            importer,
+            content,
+            old_module=old_module,
+            new_module=new_module,
+            source_abs=source_abs,
+            dest_abs=dest_abs,
+        ),
+    )
 
 
-def find_self_replacements(
+def _self_import_replacements(
+    content: str,
     source_abs: str,
     dest_abs: str,
-    graph: dict,
 ) -> list[tuple[str, str]]:
-    """Compute replacements for the moved file's own relative imports."""
-    replacements = []
-    entry = graph.get(source_abs)
-    if not entry:
-        return replacements
-
-    try:
-        content = Path(source_abs).read_text()
-    except (OSError, UnicodeDecodeError) as exc:
-        log_best_effort_failure(logger, f"read moved Python source {source_abs}", exc)
-        return replacements
-
+    replacements: list[tuple[str, str]] = []
     source_dir = Path(source_abs).parent
 
     for line in content.splitlines():
@@ -212,7 +248,24 @@ def find_self_replacements(
         if new_line != stripped:
             replacements.append((stripped, new_line))
 
-    return dedup_replacements(replacements)
+    return replacements
+
+
+def find_self_replacements(
+    source_abs: str,
+    dest_abs: str,
+    graph: dict,
+) -> list[tuple[str, str]]:
+    """Compute replacements for the moved file's own relative imports."""
+    return move_self_replacements(
+        source_abs,
+        graph,
+        language="Python",
+        logger=logger,
+        build=lambda content, _entry: _self_import_replacements(
+            content, source_abs, dest_abs
+        ),
+    )
 
 
 def filter_intra_package_importer_changes(

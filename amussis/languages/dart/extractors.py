@@ -11,11 +11,13 @@ from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_fi
 from amussis.base.text_utils import strip_c_style_comments
 from amussis.engine.detectors.base import FunctionInfo
 from amussis.languages._framework.base.parse_helpers import (
-    body_digest,
     collapse_body_lines,
+    extract_functions_from_directory,
+    extracted_function,
     find_matching_brace,
     iter_param_tokens,
-    make_function_info,
+    iter_unquoted_chars,
+    read_source_text,
 )
 
 DART_FILE_EXCLUSIONS = ["build", ".dart_tool", ".fvm", ".git", "node_modules"]
@@ -46,42 +48,33 @@ def find_dart_files(path: Path | str) -> list[str]:
 
 
 def _find_statement_end(content: str, start_pos: int) -> int | None:
-    in_string: str | None = None
-    escape = False
-    for i in range(start_pos, len(content)):
-        ch = content[i]
-        if in_string:
-            if escape:
-                escape = False
-                continue
-            if ch == "\\":
-                escape = True
-                continue
-            if ch == in_string:
-                in_string = None
-            continue
-        if ch in {'"', "'"}:
-            in_string = ch
-            continue
+    for i, ch in iter_unquoted_chars(content, start_pos):
         if ch == ";":
             return i
     return None
 
 
+def _is_wrapped_param_token(name: str) -> bool:
+    return name.startswith(("{", "[")) or name.endswith(("}", "]"))
+
+
+def _param_name_from_token(token: str) -> str | None:
+    parts = [part for part in token.split() if part]
+    if not parts:
+        return None
+    name = parts[-1].strip()
+    if _is_wrapped_param_token(name):
+        return None
+    if name.startswith("@"):
+        name = name[1:]
+    return name if re.fullmatch(r"[A-Za-z_]\w*", name) else None
+
+
 def _extract_params(raw_params: str) -> list[str]:
     names: list[str] = []
     for token in iter_param_tokens(raw_params):
-        parts = [part for part in token.split() if part]
-        if not parts:
-            continue
-        name = parts[-1].strip()
-        if name.startswith("{") or name.startswith("["):
-            continue
-        if name.endswith("}") or name.endswith("]"):
-            continue
-        if name.startswith("@"):
-            name = name[1:]
-        if re.fullmatch(r"[A-Za-z_]\w*", name):
+        name = _param_name_from_token(token)
+        if name is not None:
             names.append(name)
     return names
 
@@ -92,10 +85,10 @@ def _normalize_body(body: str) -> str:
 
 def extract_dart_functions(filepath: str) -> list[FunctionInfo]:
     """Extract Dart functions/methods from one file."""
-    try:
-        content = Path(resolve_path(filepath)).read_text(errors="replace")
-    except OSError:
+    source = read_source_text(filepath, resolve_path)
+    if source is None:
         return []
+    resolved, content = source
 
     functions: list[FunctionInfo] = []
     for match in _FUNC_DECL_RE.finditer(content):
@@ -105,33 +98,24 @@ def extract_dart_functions(filepath: str) -> list[FunctionInfo]:
         params = _extract_params(match.group(2))
         body_kind = match.group(3)
         start = match.start()
-        start_line = content.count("\n", 0, start) + 1
 
         if body_kind == "{":
             open_pos = match.end() - 1
             end = find_matching_brace(content, open_pos)
-            if end is None:
-                continue
-            end_line = content.count("\n", 0, end) + 1
-            body = content[start : end + 1]
         else:
             end = _find_statement_end(content, match.end())
-            if end is None:
-                continue
-            end_line = content.count("\n", 0, end) + 1
-            body = content[start : end + 1]
-
-        normalized = _normalize_body(body)
+        if end is None:
+            continue
         functions.append(
-            make_function_info(
+            extracted_function(
+                content,
+                start,
+                end,
                 name=name,
-                file=resolve_path(filepath),
-                start_line=start_line,
-                end_line=end_line,
-                body=body,
-                normalized=normalized,
-                body_hash=body_digest(normalized, size=12),
+                file=resolved,
                 params=params,
+                normalize=_normalize_body,
+                digest_size=12,
             )
         )
 
@@ -140,7 +124,6 @@ def extract_dart_functions(filepath: str) -> list[FunctionInfo]:
 
 def extract_functions(path: Path) -> list[FunctionInfo]:
     """Extract all Dart functions below a directory path."""
-    functions: list[FunctionInfo] = []
-    for filepath in find_dart_files(path):
-        functions.extend(extract_dart_functions(filepath))
-    return functions
+    return extract_functions_from_directory(
+        path, find_dart_files, extract_dart_functions
+    )

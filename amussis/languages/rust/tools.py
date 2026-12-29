@@ -2,38 +2,31 @@
 
 from __future__ import annotations
 
-import json
 import math
 import os
 import shlex
-import subprocess  # nosec B404
-import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from amussis.base.exec_resolution import (
-    UnsafeToolInvocationError,
-    build_child_env,
-    prepare_spawn_command,
-)
+from amussis.base.exec_resolution import prepare_spawn_command
 from amussis.base.process_runner import run_bounded
 from amussis.base.runtime_state import (
     ChildProcessDeadlineExceeded,
     cap_child_process_timeout,
 )
-from amussis.base.tool_execution_policy import (
-    TOOL_EXECUTION_REFUSED_KIND,
-    tool_execution_refusal,
-)
 from amussis.languages._framework.generic_parts.tool_runner import (
     SubprocessRun,
     ToolRunResult,
-    output_truncated_message,
     is_unresolvable_argv,
     resolve_command_argv,
-    run_tool_result,
+)
+from amussis.languages.rust.tools_helpers import (
+    _run_cargo_metadata_impl,
+    _run_cargo_result_impl,
+    _run_rustdoc_per_package_impl,
+    _run_rustdoc_result_impl,
 )
 from amussis.languages.rust.support_manifest import (
     _extract_workspace_rustdoc_packages,
@@ -225,51 +218,21 @@ def run_cargo_result(
     env_overlay: dict[str, str] | None = None,
 ) -> ToolRunResult:
     """Run scoped Cargo without mistaking partial diagnostics for full coverage."""
-    if not has_enclosing_manifest(scan_path):
-        return no_manifest_failure(scan_path)
-    timeout, timeout_error = _resolve_cargo_timeout(timeout_seconds)
-    if timeout_error is not None or timeout is None:
-        assert timeout_error is not None
-        return timeout_error
-
-    runner = run_subprocess or run_bounded
-    partial_output = ""
-
-    def run(args, **kwargs):
-        nonlocal partial_output
-        kwargs["timeout"] = timeout
-        kwargs["env"] = build_child_env(env_overlay)
-        try:
-            return runner(args, **kwargs)
-        except subprocess.TimeoutExpired as exc:
-            output = exc.stdout or ""
-            partial_output = (
-                output.decode(errors="replace") if isinstance(output, bytes) else output
-            )
-            raise
-
-    command = scope_cargo_command(command, scan_path)
-    result = run_tool_result(
+    return _run_cargo_result_impl(
         command,
-        find_workspace_root(scan_path),
-        lambda output, _: parser(output, scan_path),
-        run_subprocess=run,
+        scan_path,
+        parser,
+        run_subprocess=run_subprocess,
+        timeout_seconds=timeout_seconds,
+        env_overlay=env_overlay,
+        runner_fallback=run_bounded,
+        has_manifest_fn=has_enclosing_manifest,
+        no_manifest_fn=no_manifest_failure,
+        scope_command_fn=scope_cargo_command,
+        resolve_timeout_fn=_resolve_cargo_timeout,
+        workspace_root_fn=find_workspace_root,
         capabilities=CARGO_BUILD_CAPABILITIES,
     )
-    if result.error_kind == "tool_timeout" and partial_output:
-        parsed = parser(partial_output, scan_path)
-        parsed_entries, parsed_meta = (
-            parsed if isinstance(parsed, tuple) else (parsed, result.meta)
-        )
-        return replace(result, entries=parsed_entries, meta=parsed_meta)
-    if result.returncode not in (0, None) and result.status != "error":
-        return replace(
-            result,
-            status="error",
-            error_kind="tool_failed",
-            message=f"Cargo exited with code {result.returncode}; diagnostics are partial",
-        )
-    return result
 
 
 def _entry_file_exists(entry: dict[str, Any], workspace_root: Path) -> bool:
@@ -303,139 +266,17 @@ def _run_cargo_metadata(
     run_subprocess: SubprocessRun | None = None,
     timeout_seconds: float = 120,
 ) -> tuple[ToolRunResult | None, list[str], list[str], dict[str, str]]:
-    runner: Callable[..., subprocess.CompletedProcess[str]] = run_subprocess or run_bounded
-    workspace_root = find_workspace_root(scan_path)
-    metadata_argv = resolve_command_argv(
-        _CARGO_METADATA_CMD, scan_root=workspace_root
-    )
-    if is_unresolvable_argv(metadata_argv):
-        return (
-            ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_not_found",
-                message="cargo not found outside the scanned tree",
-            ),
-            [],
-            [],
-            {},
-        )
-    try:
-        timeout_seconds = cap_child_process_timeout(timeout_seconds)
-    except ChildProcessDeadlineExceeded:
-        return (
-            ToolRunResult(
-                entries=[], status="error", error_kind="tool_timeout",
-                message="scan child-process deadline exhausted before cargo metadata",
-            ), [], [], {},
-        )
-    refusal = tool_execution_refusal(CARGO_METADATA_CAPABILITIES)
-    if refusal is not None:
-        return (
-            ToolRunResult(entries=[], status="error", error_kind=TOOL_EXECUTION_REFUSED_KIND, message=refusal),
-            [], [], {},
-        )
-    try:
-        result = runner(
-            prepare_spawn_command(metadata_argv),
-            shell=False,
-            cwd=str(workspace_root),
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            env=build_child_env(),
-        )
-    except (
-        FileNotFoundError,
-        subprocess.TimeoutExpired,
-        UnsafeToolInvocationError,
-    ) as exc:
-        if isinstance(exc, UnsafeToolInvocationError):
-            error_kind = "unsafe_tool_invocation"
-        elif isinstance(exc, FileNotFoundError):
-            error_kind = "tool_not_found"
-        else:
-            error_kind = "tool_timeout"
-        return (
-            ToolRunResult(
-                entries=[], status="error", error_kind=error_kind, message=str(exc),
-            ),
-            [], [], {},
-        )
-
-    if getattr(result, "truncated", False):
-        return (
-            ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="output_truncated",
-                message=output_truncated_message(tool="cargo metadata"),
-                returncode=result.returncode,
-            ),
-            [],
-            [],
-            {},
-        )
-    output = (result.stdout or "") + (result.stderr or "")
-    if result.returncode not in (0, None):
-        preview = " ".join(output.split())
-        return (
-            ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_failed_unparsed_output",
-                message=(
-                    f"cargo metadata exited with code {result.returncode}"
-                    + (f": {preview[:160].rstrip()}..." if len(preview) > 160 else f": {preview}" if preview else "")
-                ),
-                returncode=result.returncode,
-            ),
-            [],
-            [],
-            {},
-        )
-    try:
-        data = json.loads(result.stdout or "")
-    except json.JSONDecodeError as exc:
-        return (
-            ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="parser_error",
-                message=str(exc),
-                returncode=result.returncode,
-            ),
-            [],
-            [],
-            {},
-        )
-    if not isinstance(data, dict):
-        return (
-            ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="parser_shape_error",
-                message="cargo metadata returned non-object JSON",
-                returncode=result.returncode,
-            ),
-            [],
-            [],
-            {},
-        )
-    scoped_path = scan_path if scan_path.resolve() != workspace_root else None
-    workspace_members = set(data.get("workspace_members") or [])
-    id_to_name = {
-        str(package["id"]): str(package["name"])
-        for package in data.get("packages") or []
-        if isinstance(package, dict)
-        and package.get("id") in workspace_members
-        and isinstance(package.get("name"), str)
-    }
-    return (
-        None,
-        _extract_workspace_rustdoc_packages(data, scoped_path),
-        _extract_workspace_rustdoc_packages(data, None),
-        id_to_name,
+    return _run_cargo_metadata_impl(
+        scan_path,
+        run_subprocess=run_subprocess,
+        timeout_seconds=timeout_seconds,
+        runner_fallback=run_bounded,
+        workspace_root_fn=find_workspace_root,
+        resolve_argv_fn=resolve_command_argv,
+        argv_unresolvable_fn=is_unresolvable_argv,
+        spawn_prep_fn=prepare_spawn_command,
+        metadata_command=_CARGO_METADATA_CMD,
+        capabilities=CARGO_METADATA_CAPABILITIES,
     )
 
 
@@ -531,51 +372,18 @@ def _run_rustdoc_per_package(
     tool_timeout: float,
     run_subprocess: SubprocessRun | None = None,
 ) -> ToolRunResult:
-    """Subset-scope fallback: one `cargo rustdoc` per package, deadline-bounded.
-
-    On budget exhaustion the loop stops and reports `tool_timeout` with the
-    entries collected so far — the same reduced-coverage shape as a
-    mid-loop tool failure, never a crash or a silent clean zero.
-    """
-    entries: list[dict[str, Any]] = []
-    failure: ToolRunResult | None = None
-    returncode = 0
-    for package in packages:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            if failure is None:
-                failure = ToolRunResult(
-                    entries=[],
-                    status="error",
-                    error_kind="tool_timeout",
-                    message=(
-                        f"rustdoc phase budget of {budget:g}s exhausted "
-                        f"before {package}"
-                    ),
-                )
-            break
-        result = run_cargo_result(
-            build_rustdoc_warning_cmd(package),
-            scan_path,
-            parse_rustdoc_messages,
-            run_subprocess=run_subprocess,
-            timeout_seconds=min(tool_timeout, remaining),
-        )
-        entries.extend(
-            _filter_existing_rustdoc_entries(result.entries, scan_path.resolve())
-        )
-        if result.status == "error":
-            message = result.message or "cargo rustdoc failed"
-            if failure is None:
-                failure = replace(result, message=f"{package}: {message}")
-        if result.status == "ok":
-            if result.returncode not in (0, None):
-                returncode = result.returncode
-    if failure is not None:
-        return replace(failure, entries=entries)
-    if not entries:
-        return ToolRunResult(entries=[], status="empty", returncode=returncode)
-    return ToolRunResult(entries=entries, status="ok", returncode=returncode)
+    return _run_rustdoc_per_package_impl(
+        scan_path,
+        packages,
+        deadline=deadline,
+        budget=budget,
+        tool_timeout=tool_timeout,
+        run_subprocess=run_subprocess,
+        run_cargo_fn=run_cargo_result,
+        build_command_fn=build_rustdoc_warning_cmd,
+        filter_entries_fn=_filter_existing_rustdoc_entries,
+        parse_messages_fn=parse_rustdoc_messages,
+    )
 
 
 def run_rustdoc_result(
@@ -592,72 +400,14 @@ def run_rustdoc_result(
     budget caps the entire phase: exhaustion is a `tool_timeout` error
     result (reduced coverage downstream), never a crash or a silent zero.
     """
-    tool_timeout, timeout_error = _resolve_cargo_timeout(None)
-    if timeout_error is not None or tool_timeout is None:
-        assert timeout_error is not None
-        return timeout_error
-    budget, budget_error = _rustdoc_phase_budget_seconds(tool_timeout)
-    if budget_error is not None or budget is None:
-        assert budget_error is not None
-        return budget_error
-    try:
-        budget = cap_child_process_timeout(budget)
-    except ChildProcessDeadlineExceeded:
-        return ToolRunResult(
-            entries=[], status="error", error_kind="tool_timeout",
-            message="scan child-process deadline exhausted before cargo metadata",
-        )
-    deadline = time.monotonic() + budget
-    metadata_remaining = deadline - time.monotonic()
-    if metadata_remaining <= 0:
-        return ToolRunResult(
-            entries=[],
-            status="error",
-            error_kind="tool_timeout",
-            message=f"rustdoc phase budget of {budget:g}s exhausted before cargo metadata",
-        )
-    metadata_error, packages, all_packages, id_to_name = _run_cargo_metadata(
+    return _run_rustdoc_result_impl(
         scan_path,
         run_subprocess=run_subprocess,
-        timeout_seconds=min(120.0, metadata_remaining),
-    )
-    if metadata_error is not None:
-        return metadata_error
-    if not packages:
-        return ToolRunResult(
-            entries=[],
-            status="empty",
-            meta={
-                "skipped": "no_library_packages",
-                "message": "no library package in scope",
-            },
-            returncode=0,
-        )
-    if packages == all_packages:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_timeout",
-                message=(
-                    f"rustdoc phase budget of {budget:g}s exhausted "
-                    "before cargo doc"
-                ),
-            )
-        return _run_rustdoc_consolidated(
-            scan_path,
-            id_to_name,
-            timeout_seconds=remaining,
-            run_subprocess=run_subprocess,
-        )
-    return _run_rustdoc_per_package(
-        scan_path,
-        packages,
-        deadline=deadline,
-        budget=budget,
-        tool_timeout=tool_timeout,
-        run_subprocess=run_subprocess,
+        resolve_timeout_fn=_resolve_cargo_timeout,
+        phase_budget_fn=_rustdoc_phase_budget_seconds,
+        run_metadata_fn=_run_cargo_metadata,
+        consolidated_fn=_run_rustdoc_consolidated,
+        per_package_fn=_run_rustdoc_per_package,
     )
 
 

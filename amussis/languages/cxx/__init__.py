@@ -3,12 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.discovery.paths import get_area
-from amussis.languages._framework.base.phase_builders import (
-    detector_phase_security,
-    detector_phase_signature,
-    detector_phase_test_coverage,
-    shared_subjective_duplicates_tail,
-)
+from amussis.languages._framework.base.plugin_phases import build_full_plugin_phases
 from amussis.languages._framework.base.types import (
     DetectorPhase,
     LangConfig,
@@ -66,28 +61,18 @@ class CxxConfig(LangConfig):
             build_dep_graph=build_cxx_dep_graph,
             entry_patterns=CXX_ENTRY_PATTERNS,
             barrel_names=set(),
-            phases=[
-                DetectorPhase(
-                    "Structural analysis",
-                    phase_structural,
-                    detector_ids=("structural", "flat_dirs", "satd"),
-                ),
-                DetectorPhase(
-                    "Coupling + cycles + orphaned",
-                    phase_coupling,
-                    detector_ids=("single_use", "cycles", "orphaned"),
-                ),
-                DetectorPhase(
-                    "cppcheck",
-                    phase_cppcheck_issue,
-                    detector_ids=("cppcheck_issue",),
-                ),
-                *make_cxx_treesitter_phases(),
-                detector_phase_signature(),
-                detector_phase_test_coverage(),
-                detector_phase_security(),
-                *shared_subjective_duplicates_tail(),
-            ],
+            phases=build_full_plugin_phases(
+                phase_structural,
+                phase_coupling,
+                middle_phases=[
+                    DetectorPhase(
+                        "cppcheck",
+                        phase_cppcheck_issue,
+                        detector_ids=("cppcheck_issue",),
+                    ),
+                    *make_cxx_treesitter_phases(),
+                ],
+            ),
             fixers={},
             get_area=get_area,
             detect_commands=get_detect_commands(),

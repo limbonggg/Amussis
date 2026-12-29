@@ -6,6 +6,7 @@ import ast
 import re
 
 from amussis.languages.python._ast_cache import walk_nodes
+from amussis.languages.python._ast_literals import string_constant
 
 from amussis.languages.python.detectors.smells_ast._helpers import _iter_nodes
 from amussis.languages.python.detectors.smells_ast._tree_safety_detectors_runtime import (
@@ -29,27 +30,40 @@ __all__ = [
 ]
 
 
+def _subprocess_call_without_timeout(
+    node: ast.Call, funcs: set[str]
+) -> str | None:
+    func = node.func
+    if not (
+        isinstance(func, ast.Attribute)
+        and func.attr in funcs
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "subprocess"
+    ):
+        return None
+    if any(kw.arg == "timeout" for kw in node.keywords):
+        return None
+    return func.attr
+
+
 def _detect_subprocess_no_timeout(
     filepath: str,
     tree: ast.Module,
     all_nodes: tuple[ast.AST, ...] | None = None,
 ) -> list[dict]:
     """Flag synchronous subprocess helpers without timeout=."""
-    _SUBPROCESS_FUNCS = {"run", "call", "check_call", "check_output"}
+    subprocess_funcs = {"run", "call", "check_call", "check_output"}
     results: list[dict] = []
     for node in _iter_nodes(tree, all_nodes, ast.Call):
-        func = node.func
-        if isinstance(func, ast.Attribute) and func.attr in _SUBPROCESS_FUNCS:
-            if isinstance(func.value, ast.Name) and func.value.id == "subprocess":
-                has_timeout = any(kw.arg == "timeout" for kw in node.keywords)
-                if not has_timeout:
-                    results.append(
-                        {
-                            "file": filepath,
-                            "line": node.lineno,
-                            "content": f"subprocess.{func.attr}() without timeout",
-                        }
-                    )
+        attr = _subprocess_call_without_timeout(node, subprocess_funcs)
+        if attr is not None:
+            results.append(
+                {
+                    "file": filepath,
+                    "line": node.lineno,
+                    "content": f"subprocess.{attr}() without timeout",
+                }
+            )
     return results
 
 
@@ -74,6 +88,67 @@ def _open_write_mode(call: ast.Call) -> str | None:
     return None
 
 
+def _module_aliases(tree: ast.Module) -> set[str]:
+    aliases: set[str] = set()
+    for statement in tree.body:
+        if not isinstance(statement, ast.Import):
+            continue
+        for alias in statement.names:
+            aliases.add(alias.asname or alias.name.split(".", 1)[0])
+    return aliases
+
+
+def _is_atomic_call(func: ast.expr) -> bool:
+    if not isinstance(func, ast.Attribute):
+        return False
+    if not isinstance(func.value, ast.Name):
+        return False
+    if func.attr in ("replace", "rename"):
+        return func.value.id == "os"
+    if func.attr == "move":
+        return func.value.id == "shutil"
+    return False
+
+
+def _path_write_attr(func: ast.expr, module_aliases: set[str]) -> str | None:
+    """Return the write method name when *func* writes through a path object."""
+    if not isinstance(func, ast.Attribute):
+        return None
+    if func.attr not in ("write_text", "write_bytes"):
+        return None
+    if isinstance(func.value, ast.Name) and func.value.id in module_aliases:
+        return None
+    return func.attr
+
+
+def _write_call_label(call: ast.Call, module_aliases: set[str]) -> str | None:
+    func = call.func
+    attr = _path_write_attr(func, module_aliases)
+    if attr is not None:
+        return f".{attr}()"
+    if isinstance(func, ast.Name) and func.id == "open":
+        mode = _open_write_mode(call)
+        if mode is not None:
+            return f"open(..., {mode!r})"
+    return None
+
+
+def _append_write_findings(
+    results: list[dict],
+    filepath: str,
+    func_name: str,
+    write_calls: list[tuple[ast.Call, str]],
+) -> None:
+    for call, label in write_calls:
+        results.append(
+            {
+                "file": filepath,
+                "line": call.lineno,
+                "content": f"{label} in {func_name}() without atomic write pattern",
+            }
+        )
+
+
 def _detect_unsafe_file_write(
     filepath: str,
     tree: ast.Module,
@@ -86,12 +161,7 @@ def _detect_unsafe_file_write(
     Also flags open(file, 'w') without evidence of temp+rename.
     """
     results: list[dict] = []
-    module_aliases = {
-        alias.asname or alias.name.split(".", 1)[0]
-        for statement in tree.body
-        if isinstance(statement, ast.Import)
-        for alias in statement.names
-    }
+    aliases = _module_aliases(tree)
     for node in _iter_nodes(tree, all_nodes, (ast.FunctionDef, ast.AsyncFunctionDef)):
         has_atomic_pattern = False
         write_calls: list[tuple[ast.Call, str]] = []
@@ -99,39 +169,45 @@ def _detect_unsafe_file_write(
         for child in walk_nodes(node):
             if not isinstance(child, ast.Call):
                 continue
-            func = child.func
-
-            if isinstance(func, ast.Attribute) and func.attr in ("replace", "rename"):
-                if isinstance(func.value, ast.Name) and func.value.id == "os":
-                    has_atomic_pattern = True
-
-            if isinstance(func, ast.Attribute) and func.attr == "move":
-                if isinstance(func.value, ast.Name) and func.value.id == "shutil":
-                    has_atomic_pattern = True
-
-            if isinstance(func, ast.Attribute) and func.attr in (
-                "write_text",
-                "write_bytes",
-            ):
-                if isinstance(func.value, ast.Name) and func.value.id in module_aliases:
-                    continue
-                write_calls.append((child, f".{func.attr}()"))
-
-            if isinstance(func, ast.Name) and func.id == "open":
-                mode = _open_write_mode(child)
-                if mode is not None:
-                    write_calls.append((child, f"open(..., {mode!r})"))
+            if _is_atomic_call(child.func):
+                has_atomic_pattern = True
+            label = _write_call_label(child, aliases)
+            if label is not None:
+                write_calls.append((child, label))
 
         if not has_atomic_pattern:
-            for call, label in write_calls:
-                results.append(
-                    {
-                        "file": filepath,
-                        "line": call.lineno,
-                        "content": f"{label} in {node.name}() without atomic write pattern",
-                    }
-                )
+            _append_write_findings(results, filepath, node.name, write_calls)
     return results
+
+
+def _is_regex_call(func: ast.expr, re_funcs: set[str]) -> bool:
+    if isinstance(func, ast.Attribute):
+        return (
+            func.attr in re_funcs
+            and isinstance(func.value, ast.Name)
+            and func.value.id == "re"
+        )
+    return isinstance(func, ast.Name) and func.id in re_funcs
+
+
+def _regex_pattern_arg(node: ast.Call) -> str | None:
+    if not node.args:
+        return None
+    return string_constant(node.args[0])
+
+
+def _is_backtracking_pattern(
+    pattern: str, nested_quant: re.Pattern[str]
+) -> bool:
+    m_bt = nested_quant.search(pattern)
+    if not m_bt:
+        return False
+    frag = m_bt.group(0)
+    if re.search(r"\[\^[^\]]+\][+*]", frag):
+        return False
+    if re.search(r"\\.\w*[+*]", frag):
+        return False
+    return True
 
 
 def _detect_regex_backtrack(
@@ -144,7 +220,7 @@ def _detect_regex_backtrack(
     Detects nested quantifiers like (a+)+, (a*)*b, ([^)]*|.)*,
     and overlapping alternation inside quantifiers.
     """
-    _RE_FUNCS = {
+    re_funcs = {
         "compile",
         "search",
         "match",
@@ -155,7 +231,7 @@ def _detect_regex_backtrack(
         "subn",
         "split",
     }
-    _NESTED_QUANT = re.compile(
+    nested_quant = re.compile(
         r"\([^)]*[+*][^)]*\)[+*]"
         r"|"
         r"\(\?:[^)]*[+*][^)]*\)[+*]"
@@ -163,38 +239,13 @@ def _detect_regex_backtrack(
 
     results: list[dict] = []
     for node in _iter_nodes(tree, all_nodes, ast.Call):
-        func = node.func
-        if isinstance(func, ast.Attribute) and func.attr in _RE_FUNCS:
-            if isinstance(func.value, ast.Name) and func.value.id == "re":
-                pass
-            else:
-                continue
-        elif isinstance(func, ast.Name) and func.id in _RE_FUNCS:
-            pass
-        else:
+        if not _is_regex_call(node.func, re_funcs):
             continue
-
-        if not node.args:
+        pattern = _regex_pattern_arg(node)
+        if pattern is None:
             continue
-        pat_node = node.args[0]
-        if not isinstance(pat_node, ast.Constant) or not isinstance(
-            pat_node.value, str
-        ):
+        if not _is_backtracking_pattern(pattern, nested_quant):
             continue
-        pattern = pat_node.value
-
-        m_bt = _NESTED_QUANT.search(pattern)
-        if not m_bt:
-            continue
-
-        frag = m_bt.group(0)
-
-        if re.search(r"\[\^[^\]]+\][+*]", frag):
-            continue
-
-        if re.search(r"\\.\w*[+*]", frag):
-            continue
-
         results.append(
             {
                 "file": filepath,
@@ -203,6 +254,31 @@ def _detect_regex_backtrack(
             }
         )
     return results
+
+
+def _is_re_sub_call(func: ast.expr) -> bool:
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == "sub"
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "re"
+    )
+
+
+def _comment_strip_pattern(
+    node: ast.Call, comment_patterns: tuple[str, ...]
+) -> str | None:
+    if len(node.args) < 2:
+        return None
+    pattern = string_constant(node.args[0])
+    if pattern is None:
+        return None
+    if not any(sig in pattern for sig in comment_patterns):
+        return None
+    replacement = string_constant(node.args[1])
+    if replacement is None or replacement.strip() != "":
+        return None
+    return pattern
 
 
 def _detect_naive_comment_strip(
@@ -215,7 +291,7 @@ def _detect_naive_comment_strip(
     Detects patterns like re.sub(r"//[^\\n]*", "") or re.sub(r"/\\*.*?\\*/", "")
     which corrupt URLs and other legitimate // or /* sequences inside strings.
     """
-    _COMMENT_PATTERNS = (
+    comment_patterns = (
         r"//",
         r"/\*",
         r"#[^\n]",
@@ -223,37 +299,16 @@ def _detect_naive_comment_strip(
 
     results: list[dict] = []
     for node in _iter_nodes(tree, all_nodes, ast.Call):
-        func = node.func
-        if not (
-            isinstance(func, ast.Attribute)
-            and func.attr == "sub"
-            and isinstance(func.value, ast.Name)
-            and func.value.id == "re"
-        ):
+        if not _is_re_sub_call(node.func):
             continue
-
-        if len(node.args) < 2:
+        pattern = _comment_strip_pattern(node, comment_patterns)
+        if pattern is None:
             continue
-        pat_node = node.args[0]
-        if not isinstance(pat_node, ast.Constant) or not isinstance(
-            pat_node.value, str
-        ):
-            continue
-        pattern = pat_node.value
-
-        for comment_sig in _COMMENT_PATTERNS:
-            if comment_sig in pattern:
-                repl_node = node.args[1]
-                if isinstance(repl_node, ast.Constant) and isinstance(
-                    repl_node.value, str
-                ):
-                    if repl_node.value.strip() == "":
-                        results.append(
-                            {
-                                "file": filepath,
-                                "line": node.lineno,
-                                "content": f're.sub(r"{pattern[:60]}", "") — not string-aware',
-                            }
-                        )
-                        break
+        results.append(
+            {
+                "file": filepath,
+                "line": node.lineno,
+                "content": f're.sub(r"{pattern[:60]}", "") — not string-aware',
+            }
+        )
     return results

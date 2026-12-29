@@ -16,6 +16,7 @@ import amussis.languages._framework.generic_support.structural as generic_struct
 from amussis.engine.contracts.zones import Zone
 from amussis.engine.detectors.jscpd_adapter import JscpdResult
 from amussis.languages._framework.base.types import LangSecurityResult
+from amussis.tests.lang.common._boilerplate_entries import run_rust_boilerplate_phase
 
 
 def test_phase_dupes_filters_non_production_functions(monkeypatch) -> None:
@@ -90,27 +91,8 @@ def test_phase_boilerplate_duplication_handles_none_and_entries(monkeypatch) -> 
 
 
 def test_phase_boilerplate_duplication_honors_language_minimum(monkeypatch) -> None:
-    entries = [
-        {
-            "id": f"cluster-{window}",
-            "distinct_files": 2,
-            "window_size": window,
-            "sample": ["x = 1"],
-            "locations": [
-                {"file": "src/a.rs", "line": 1},
-                {"file": "src/b.rs", "line": 2},
-            ],
-        }
-        for window in (7, 8)
-    ]
     lang = SimpleNamespace(zone_map=None, boilerplate_min_lines=8)
-    monkeypatch.setattr(
-        review_mod,
-        "detect_with_jscpd_result",
-        lambda _path: JscpdResult(entries=entries),
-    )
-
-    issues, _potentials = review_mod.phase_boilerplate_duplication(Path("."), lang)
+    issues = run_rust_boilerplate_phase(monkeypatch, lang)
 
     assert [issue["id"].rsplit("::", 1)[-1] for issue in issues] == ["cluster-8"]
 
@@ -1098,7 +1080,13 @@ def test_run_coupling_phase_wires_single_cycles_orphaned_and_post_process(monkey
         lambda _path, _graph, **_kwargs: ([{"file": "src/a.py"}], 2),
     )
     monkeypatch.setattr(structural_mod, "filter_entries", lambda _zones, entries, _detector, file_key="file": entries)
-    monkeypatch.setattr(structural_mod, "make_single_use_issues", lambda entries, _get_area, stderr_fn=None: [{"kind": "single", "entries": entries}])
+    monkeypatch.setattr(
+        structural_mod,
+        "make_single_use_issues",
+        lambda entries, _get_area, skip_dir_names=None, stderr_fn=None: [
+            {"kind": "single", "entries": entries}
+        ],
+    )
     monkeypatch.setattr(structural_mod, "detect_cycles", lambda _graph: ([{"length": 2, "files": ["src/a.py", "src/b.py"]}], 0))
     monkeypatch.setattr(structural_mod, "make_cycle_issues", lambda entries, _log_fn: [{"kind": "cycle", "entries": entries}])
     monkeypatch.setattr(
@@ -1239,3 +1227,32 @@ def test_extract_ts_classes_populates_methods_and_handles_errors(monkeypatch) ->
         )
         == []
     )
+
+
+def test_security_cache_store_keeps_extra_metadata_in_same_payload() -> None:
+    cache: dict[str, object] = {"stale": True}
+    result = LangSecurityResult(entries=[], files_scanned=2)
+
+    cache_mod._store_cached_security_result(
+        cache,
+        fingerprint="fp",
+        result=result,
+        extra={"skipped": 2},
+    )
+
+    assert "stale" not in cache
+    assert cache["skipped"] == 2
+    assert cache_mod._load_cached_security_result(cache, fingerprint="fp") == result
+
+    degraded = LangSecurityResult(
+        entries=[],
+        files_scanned=2,
+        coverage=SimpleNamespace(status="reduced"),
+    )
+    cache_mod._store_cached_security_result(
+        cache,
+        fingerprint="fp-degraded",
+        result=degraded,
+        extra={"skipped": 3},
+    )
+    assert cache == {}

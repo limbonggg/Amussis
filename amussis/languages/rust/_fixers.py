@@ -93,10 +93,9 @@ def fix_crate_imports(
     return FixResult(entries=results, skip_reasons=skip_reasons)
 
 
-def fix_missing_features(
-    entries: list[dict], *, dry_run: bool = False, path: Path | None = None
-) -> FixResult:
-    """Add missing `[features]` declarations to Cargo.toml."""
+def _group_feature_entries(
+    entries: list[dict],
+) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     grouped: dict[str, set[str]] = {}
     sources: dict[str, set[str]] = {}
     for entry in entries:
@@ -108,38 +107,72 @@ def fix_missing_features(
             source_file = detail.get("source_file")
             if source_file:
                 sources.setdefault(manifest, set()).add(str(source_file))
+    return grouped, sources
 
+
+def _bump_skip_reason(
+    skip_reasons: dict[str, int], reason: str, count: int
+) -> None:
+    skip_reasons[reason] = skip_reasons.get(reason, 0) + count
+
+
+def _manifest_ownership_refusal(
+    manifest: str, sources: dict[str, set[str]]
+) -> str | None:
+    refusal: str | None = None
+    for source_file in sorted(sources.get(manifest, set())):
+        refusal = manifest_ownership_skip_reason(manifest, source_file)
+        if refusal is not None:
+            break
+    if refusal is None and manifest not in sources:
+        refusal = manifest_ownership_skip_reason(manifest)
+    return refusal
+
+
+def _updated_manifest_for_features(
+    manifest: str, features: set[str]
+) -> tuple[str, set[str]] | None:
+    added = undeclared_features(manifest, features)
+    if added is None:
+        return None
+    updated = add_missing_features_to_manifest(manifest, sorted(added))
+    if updated is None:
+        return None
+    return updated, added
+
+
+def _removed_feature_names(
+    entries: list[dict], manifest: str, added: set[str]
+) -> list[str]:
+    names: list[str] = []
+    for entry in entries:
+        detail = coerce_mapping(entry.get("detail"))
+        if detail.get("manifest") == manifest and detail.get("feature") in added:
+            names.append(entry["name"])
+    return names
+
+
+def fix_missing_features(
+    entries: list[dict], *, dry_run: bool = False, path: Path | None = None
+) -> FixResult:
+    """Add missing `[features]` declarations to Cargo.toml."""
+    grouped, sources = _group_feature_entries(entries)
     results: list[dict] = []
     skip_reasons: dict[str, int] = {}
     for manifest, features in grouped.items():
         absolute = _contained_path(manifest)
         if absolute is None:
-            skip_reasons["manifest_outside_root"] = skip_reasons.get(
-                "manifest_outside_root", 0
-            ) + len(features)
+            _bump_skip_reason(skip_reasons, "manifest_outside_root", len(features))
             continue
-        refusal: str | None = None
-        for source_file in sorted(sources.get(manifest, set())):
-            refusal = manifest_ownership_skip_reason(manifest, source_file)
-            if refusal is not None:
-                break
-        if refusal is None and manifest not in sources:
-            refusal = manifest_ownership_skip_reason(manifest)
+        refusal = _manifest_ownership_refusal(manifest, sources)
         if refusal is not None:
-            skip_reasons[refusal] = skip_reasons.get(refusal, 0) + len(features)
+            _bump_skip_reason(skip_reasons, refusal, len(features))
             continue
-        added = undeclared_features(manifest, features)
-        if added is None:
-            skip_reasons["manifest_unmutable"] = skip_reasons.get(
-                "manifest_unmutable", 0
-            ) + len(features)
+        outcome = _updated_manifest_for_features(manifest, features)
+        if outcome is None:
+            _bump_skip_reason(skip_reasons, "manifest_unmutable", len(features))
             continue
-        updated = add_missing_features_to_manifest(manifest, sorted(added))
-        if updated is None:
-            skip_reasons["manifest_unmutable"] = skip_reasons.get(
-                "manifest_unmutable", 0
-            ) + len(features)
-            continue
+        updated, added = outcome
         current = read_text_or_none(absolute)
         if updated == current:
             # Nothing needed adding (stale entries): claim nothing.
@@ -149,12 +182,7 @@ def fix_missing_features(
         results.append(
             {
                 "file": rel(absolute),
-                "removed": [
-                    entry["name"]
-                    for entry in entries
-                    if coerce_mapping(entry.get("detail")).get("manifest") == manifest
-                    and coerce_mapping(entry.get("detail")).get("feature") in added
-                ],
+                "removed": _removed_feature_names(entries, manifest, added),
                 "lines_removed": len(added),
             }
         )

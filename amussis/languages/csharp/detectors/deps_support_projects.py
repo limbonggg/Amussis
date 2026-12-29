@@ -197,24 +197,29 @@ def parse_csproj_references(csproj_file: Path) -> tuple[set[Path], str | None]:
     return refs, root_ns
 
 
-def resolve_project_ref_path(raw_ref: str, base_dirs: tuple[Path, ...]) -> Path | None:
-    """Resolve a .csproj path against a list of base directories."""
-    ref = (raw_ref or "").strip().strip('"').replace("\\", "/")
-    if not ref or not ref.lower().endswith(".csproj"):
+def _normalize_project_ref(raw_ref: str) -> str:
+    return (raw_ref or "").strip().strip('"').replace("\\", "/")
+
+
+def _has_csproj_suffix(ref: str) -> bool:
+    return bool(ref) and ref.lower().endswith(".csproj")
+
+
+def _resolve_absolute_project_ref(ref_path: Path) -> Path | None:
+    try:
+        return ref_path.resolve()
+    except OSError as exc:
+        logger.debug(
+            "Skipping unresolved absolute project reference %s: %s",
+            ref_path,
+            exc,
+        )
         return None
 
-    ref_path = Path(ref)
-    if ref_path.is_absolute():
-        try:
-            return ref_path.resolve()
-        except OSError as exc:
-            logger.debug(
-                "Skipping unresolved absolute project reference %s: %s",
-                ref_path,
-                exc,
-            )
-            return None
 
+def _resolve_relative_project_ref(
+    ref_path: Path, base_dirs: tuple[Path, ...]
+) -> Path | None:
     fallback: Path | None = None
     for base_dir in base_dirs:
         try:
@@ -234,22 +239,38 @@ def resolve_project_ref_path(raw_ref: str, base_dirs: tuple[Path, ...]) -> Path 
     return fallback
 
 
-def parse_project_assets_references(csproj_file: Path) -> set[Path]:
-    """Parse project refs from obj/project.assets.json, if available."""
+def resolve_project_ref_path(raw_ref: str, base_dirs: tuple[Path, ...]) -> Path | None:
+    """Resolve a .csproj path against a list of base directories."""
+    ref = _normalize_project_ref(raw_ref)
+    if not _has_csproj_suffix(ref):
+        return None
+    ref_path = Path(ref)
+    if ref_path.is_absolute():
+        return _resolve_absolute_project_ref(ref_path)
+    return _resolve_relative_project_ref(ref_path, base_dirs)
+
+
+def _resolve_assets_location(csproj_file: Path) -> Path | None:
     assets_file = csproj_file.parent / "obj" / "project.assets.json"
     try:
         project_dir = csproj_file.parent.resolve(strict=True)
         resolved_assets = assets_file.resolve(strict=True)
     except (OSError, RuntimeError) as exc:
-        logger.debug("Skipping unresolvable assets file %s: %s", assets_file, exc)
-        return set()
+        logger.debug(
+            "Skipping unresolvable assets file %s: %s", assets_file, exc
+        )
+        return None
     if not is_within(resolved_assets, project_dir):
         logger.debug(
             "Skipping assets file %s outside project directory %s",
             resolved_assets,
             project_dir,
         )
-        return set()
+        return None
+    return resolved_assets
+
+
+def _read_assets_payload(resolved_assets: Path) -> dict | None:
     try:
         if resolved_assets.stat().st_size > MAX_PROJECT_ASSETS_BYTES:
             logger.warning(
@@ -257,48 +278,87 @@ def parse_project_assets_references(csproj_file: Path) -> set[Path]:
                 resolved_assets,
                 MAX_PROJECT_ASSETS_BYTES,
             )
-            return set()
+            return None
         payload = json.loads(
             read_document_text(
                 resolved_assets, max_bytes=MAX_PROJECT_ASSETS_BYTES
             )
         )
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, DocumentTooLargeError):
-        return set()
+        return None
     if not isinstance(payload, dict):
+        return None
+    return payload
+
+
+def _library_project_refs(
+    lib_meta: object, base_dirs: tuple[Path, ...]
+) -> set[Path]:
+    if not isinstance(lib_meta, dict):
         return set()
-
+    if str(lib_meta.get("type", "")).lower() != "project":
+        return set()
     refs: set[Path] = set()
+    for key in ("path", "msbuildProject"):
+        raw_ref = lib_meta.get(key)
+        if not isinstance(raw_ref, str):
+            continue
+        resolved = resolve_project_ref_path(raw_ref, base_dirs)
+        if resolved is not None:
+            refs.add(resolved)
+    return refs
+
+
+def _library_refs(libraries: object, base_dirs: tuple[Path, ...]) -> set[Path]:
+    if not isinstance(libraries, dict):
+        return set()
+    refs: set[Path] = set()
+    for lib_meta in libraries.values():
+        refs.update(_library_project_refs(lib_meta, base_dirs))
+    return refs
+
+
+def _listed_dependency_refs(
+    deps: list, base_dirs: tuple[Path, ...]
+) -> set[Path]:
+    refs: set[Path] = set()
+    for dep in deps:
+        if not isinstance(dep, str):
+            continue
+        tokens = dep.split(maxsplit=1)
+        if not tokens:
+            continue
+        dep_token = tokens[0]
+        resolved = resolve_project_ref_path(dep_token, base_dirs)
+        if resolved is not None:
+            refs.add(resolved)
+    return refs
+
+
+def _dependency_refs(dep_groups: object, base_dirs: tuple[Path, ...]) -> set[Path]:
+    if not isinstance(dep_groups, dict):
+        return set()
+    refs: set[Path] = set()
+    for deps in dep_groups.values():
+        if isinstance(deps, list):
+            refs.update(_listed_dependency_refs(deps, base_dirs))
+    return refs
+
+
+def parse_project_assets_references(csproj_file: Path) -> set[Path]:
+    """Parse project refs from obj/project.assets.json, if available."""
+    resolved_assets = _resolve_assets_location(csproj_file)
+    if resolved_assets is None:
+        return set()
+    payload = _read_assets_payload(resolved_assets)
+    if payload is None:
+        return set()
+    assets_file = csproj_file.parent / "obj" / "project.assets.json"
     base_dirs = (csproj_file.parent, assets_file.parent)
-
-    libraries = payload.get("libraries")
-    if isinstance(libraries, dict):
-        for lib_meta in libraries.values():
-            if not isinstance(lib_meta, dict):
-                continue
-            if str(lib_meta.get("type", "")).lower() != "project":
-                continue
-            for key in ("path", "msbuildProject"):
-                raw_ref = lib_meta.get(key)
-                if not isinstance(raw_ref, str):
-                    continue
-                resolved = resolve_project_ref_path(raw_ref, base_dirs)
-                if resolved is not None:
-                    refs.add(resolved)
-
-    dep_groups = payload.get("projectFileDependencyGroups")
-    if isinstance(dep_groups, dict):
-        for deps in dep_groups.values():
-            if not isinstance(deps, list):
-                continue
-            for dep in deps:
-                if not isinstance(dep, str):
-                    continue
-                dep_token = dep.split(maxsplit=1)[0]
-                resolved = resolve_project_ref_path(dep_token, base_dirs)
-                if resolved is not None:
-                    refs.add(resolved)
-
+    refs = _library_refs(payload.get("libraries"), base_dirs)
+    refs.update(
+        _dependency_refs(payload.get("projectFileDependencyGroups"), base_dirs)
+    )
     refs.discard(csproj_file.resolve())
     return refs
 

@@ -137,6 +137,86 @@ cmd_dupes = make_cmd_dupes(
 )
 
 
+def _print_coupling_json(violations: list[dict], candidates: list[dict]) -> None:
+    print(
+        json.dumps(
+            {
+                "violations": len(violations),
+                "boundary_candidates": len(candidates),
+                "coupling_violations": violations,
+                "boundary_candidates_detail": [
+                    {**entry, "file": rel(entry["file"])} for entry in candidates
+                ],
+            },
+            indent=2,
+        )
+    )
+
+
+def _print_coupling_violations(violations: list[dict], top: int) -> None:
+    if not violations:
+        print(colorize("\nNo coupling violations (shared -> tools).", "green"))
+        return
+    print(
+        colorize(
+            f"\nCoupling violations (shared -> tools): {len(violations)}\n",
+            "bold",
+        )
+    )
+    rows = [
+        [rel(entry["file"]), entry["target"], entry["tool"]]
+        for entry in violations[:top]
+    ]
+    print_table(["Shared File", "Imports From", "Tool"], rows, [50, 50, 20])
+
+
+def _print_cross_tool_imports(cross_tool: list[dict], top: int) -> None:
+    if not cross_tool:
+        print(colorize("No cross-tool imports.", "green"))
+        return
+    print(
+        colorize(
+            f"Cross-tool imports (tools -> tools): {len(cross_tool)}\n",
+            "bold",
+        )
+    )
+    rows = [
+        [
+            rel(entry["file"]),
+            entry["target"],
+            f"{entry['source_tool']}->{entry['target_tool']}",
+        ]
+        for entry in cross_tool[:top]
+    ]
+    print_table(["Source File", "Imports From", "Direction"], rows, [50, 50, 20])
+
+
+def _print_boundary_candidates(candidates: list[dict], top: int) -> None:
+    if not candidates:
+        print(colorize("No boundary candidates found.", "green"))
+        return
+    print(
+        colorize(
+            f"Boundary candidates (shared files used by 1 tool): {len(candidates)}\n",
+            "bold",
+        )
+    )
+    rows = [
+        [
+            rel(entry["file"]),
+            str(entry["loc"]),
+            entry["sole_tool"],
+            str(entry["importer_count"]),
+        ]
+        for entry in candidates[:top]
+    ]
+    print_table(
+        ["Shared File", "LOC", "Only Used By", "Importers"],
+        rows,
+        [50, 5, 30, 9],
+    )
+
+
 def cmd_coupling(args: argparse.Namespace) -> None:
     graph = build_dep_graph(Path(args.path))
     src_path = get_src_path()
@@ -153,73 +233,19 @@ def cmd_coupling(args: argparse.Namespace) -> None:
         skip_basenames={"index.ts", "index.tsx"},
     )
     if getattr(args, "json", False):
-        print(
-            json.dumps(
-                {
-                    "violations": len(violations),
-                    "boundary_candidates": len(candidates),
-                    "coupling_violations": violations,
-                    "boundary_candidates_detail": [
-                        {**entry, "file": rel(entry["file"])} for entry in candidates
-                    ],
-                },
-                indent=2,
-            )
-        )
+        _print_coupling_json(violations, candidates)
         return
-    if violations:
-        print(colorize(f"\nCoupling violations (shared -> tools): {len(violations)}\n", "bold"))
-        rows = []
-        for entry in violations[: getattr(args, "top", 20)]:
-            rows.append([rel(entry["file"]), entry["target"], entry["tool"]])
-        print_table(["Shared File", "Imports From", "Tool"], rows, [50, 50, 20])
-    else:
-        print(colorize("\nNo coupling violations (shared -> tools).", "green"))
+    top = getattr(args, "top", 20)
+    _print_coupling_violations(violations, top)
 
     cross_tool, _ = coupling_detector_mod.detect_cross_tool_imports(
         Path(args.path), graph, tools_prefix=tools_prefix
     )
     print()
-    if cross_tool:
-        print(colorize(f"Cross-tool imports (tools -> tools): {len(cross_tool)}\n", "bold"))
-        rows = []
-        for entry in cross_tool[: getattr(args, "top", 20)]:
-            rows.append(
-                [
-                    rel(entry["file"]),
-                    entry["target"],
-                    f"{entry['source_tool']}->{entry['target_tool']}",
-                ]
-            )
-        print_table(["Source File", "Imports From", "Direction"], rows, [50, 50, 20])
-    else:
-        print(colorize("No cross-tool imports.", "green"))
+    _print_cross_tool_imports(cross_tool, top)
 
     print()
-    if candidates:
-        print(
-            colorize(
-                f"Boundary candidates (shared files used by 1 tool): {len(candidates)}\n",
-                "bold",
-            )
-        )
-        rows = []
-        for entry in candidates[: getattr(args, "top", 20)]:
-            rows.append(
-                [
-                    rel(entry["file"]),
-                    str(entry["loc"]),
-                    entry["sole_tool"],
-                    str(entry["importer_count"]),
-                ]
-            )
-        print_table(
-            ["Shared File", "LOC", "Only Used By", "Importers"],
-            rows,
-            [50, 5, 30, 9],
-        )
-    else:
-        print(colorize("No boundary candidates found.", "green"))
+    _print_boundary_candidates(candidates, top)
     print()
 
 

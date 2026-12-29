@@ -64,17 +64,22 @@ def _extract_param_names(func_node) -> list[str]:
     return params
 
 
+def _append_param_name(node, params: list[str]) -> None:
+    if not node.parent or node.parent.type in _TYPE_PARENT_TYPES:
+        return
+    text = (
+        node.text.decode("utf-8", errors="replace")
+        if isinstance(node.text, bytes)
+        else str(node.text)
+    )
+    if text and text not in params:
+        params.append(text)
+
+
 def _walk_params(node, params: list[str]) -> None:
     """Recursively walk a parameter list node to find identifier names."""
     if node.type in _IDENT_NODE_TYPES:
-        if node.parent and node.parent.type not in _TYPE_PARENT_TYPES:
-            text = (
-                node.text.decode("utf-8", errors="replace")
-                if isinstance(node.text, bytes)
-                else str(node.text)
-            )
-            if text and text not in params:
-                params.append(text)
+        _append_param_name(node, params)
         return
 
     for child in node.children:

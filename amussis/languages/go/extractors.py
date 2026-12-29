@@ -13,8 +13,9 @@ from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.engine.detectors.base import FunctionInfo
 from amussis.languages._framework.base.parse_helpers import (
-    body_digest,
-    make_function_info,
+    extract_functions_from_directory,
+    extracted_function,
+    read_source_text,
 )
 
 GO_FILE_EXCLUSIONS = ["vendor", "testdata", ".git", "node_modules"]
@@ -120,6 +121,69 @@ def normalize_go_body(body: str) -> str:
     return "\n".join(lines)
 
 
+def _skip_backtick_string(content: str, pos: int) -> int:
+    i = pos + 1
+    length = len(content)
+    while i < length and content[i] != '`':
+        i += 1
+    return i + 1
+
+
+def _skip_quoted_string(content: str, pos: int, quote: str) -> int:
+    i = pos + 1
+    length = len(content)
+    while i < length:
+        if content[i] == '\\':
+            i += 2
+            continue
+        if content[i] == quote:
+            break
+        i += 1
+    return i + 1
+
+
+def _skip_line_comment(content: str, pos: int) -> int:
+    i = pos
+    length = len(content)
+    while i < length and content[i] != '\n':
+        i += 1
+    return i
+
+
+def _skip_block_comment(content: str, pos: int) -> int:
+    i = pos + 2
+    length = len(content)
+    while i + 1 < length:
+        if content[i] == '*' and content[i + 1] == '/':
+            return i + 2
+        i += 1
+    return i + 1
+
+
+def _skip_go_trivia(content: str, pos: int) -> int | None:
+    """Return the index after a string or comment starting at *pos*, if any."""
+    ch = content[pos]
+    length = len(content)
+    if ch == '`':
+        return _skip_backtick_string(content, pos)
+    if ch == '"':
+        return _skip_quoted_string(content, pos, '"')
+    if ch == '/' and pos + 1 < length:
+        following = content[pos + 1]
+        if following == '/':
+            return _skip_line_comment(content, pos)
+        if following == '*':
+            return _skip_block_comment(content, pos)
+    return None
+
+
+def _is_body_opening_brace(content: str, pos: int, paren_depth: int) -> bool:
+    if paren_depth != 0 or content[pos] != '{':
+        return False
+    prev = content[pos - 1] if pos > 0 else ' '
+    return not prev.isalnum() and prev != '_'
+
+
 def _find_body_brace(content: str, pos: int) -> int | None:
     """Find the body-opening '{' after a Go func signature, skipping return types.
 
@@ -132,54 +196,22 @@ def _find_body_brace(content: str, pos: int) -> int | None:
     i = pos
     length = len(content)
     while i < length:
+        skipped_to = _skip_go_trivia(content, i)
+        if skipped_to is not None:
+            i = skipped_to
+            continue
         ch = content[i]
-
-        if ch == '`':
-            i += 1
-            while i < length and content[i] != '`':
-                i += 1
-            i += 1
-            continue
-        if ch == '"':
-            i += 1
-            while i < length:
-                if content[i] == '\\':
-                    i += 2
-                    continue
-                if content[i] == '"':
-                    break
-                i += 1
-            i += 1
-            continue
-        if ch == '/' and i + 1 < length and content[i + 1] == '/':
-            while i < length and content[i] != '\n':
-                i += 1
-            continue
-        if ch == '/' and i + 1 < length and content[i + 1] == '*':
-            i += 2
-            while i + 1 < length:
-                if content[i] == '*' and content[i + 1] == '/':
-                    i += 2
-                    break
-                i += 1
-            else:
-                i += 1
-            continue
-
         if ch == '(':
             paren_depth += 1
         elif ch == ')':
             paren_depth -= 1
-        elif ch == '{' and paren_depth == 0:
-            prev = content[i - 1] if i > 0 else ' '
-            if not prev.isalnum() and prev != '_':
-                return i
+        elif _is_body_opening_brace(content, i, paren_depth):
+            return i
         i += 1
     return None
 
 
-def _extract_params(content: str, open_paren: int) -> list[str]:
-    """Extract parameter names from the first balanced (...) starting at open_paren."""
+def _balanced_paren_end(content: str, open_paren: int) -> int | None:
     depth = 0
     i = open_paren
     length = len(content)
@@ -190,37 +222,46 @@ def _extract_params(content: str, open_paren: int) -> list[str]:
         elif ch == ')':
             depth -= 1
             if depth == 0:
-                break
+                return i
         i += 1
-    else:
-        return []
+    return None
 
-    raw_params = content[open_paren + 1 : i]
+
+def _param_name(chunk: str) -> str | None:
+    token = chunk.strip()
+    if not token:
+        return None
+    param_name = token.split(maxsplit=1)[0]
+    if not re.fullmatch(r"[A-Za-z_]\w*", param_name):
+        return None
+    return param_name
+
+
+def _extract_params(content: str, open_paren: int) -> list[str]:
+    """Extract parameter names from the first balanced (...) starting at open_paren."""
+    close_paren = _balanced_paren_end(content, open_paren)
+    if close_paren is None:
+        return []
+    raw_params = content[open_paren + 1 : close_paren]
     params: list[str] = []
     for chunk in raw_params.split(","):
-        token = chunk.strip()
-        if not token:
-            continue
-        parts = token.split()
-        if parts:
-            param_name = parts[0]
-            if re.fullmatch(r"[A-Za-z_]\w*", param_name):
-                params.append(param_name)
+        name = _param_name(chunk)
+        if name is not None:
+            params.append(name)
     return params
 
 
 def extract_go_functions(filepath: str) -> list[FunctionInfo]:
     """Extract Go functions/methods from one file."""
-    try:
-        content = Path(resolve_path(filepath)).read_text(errors="replace")
-    except OSError:
+    source = read_source_text(filepath, resolve_path)
+    if source is None:
         return []
+    resolved, content = source
 
     functions: list[FunctionInfo] = []
     for match in _FUNC_DECL_RE.finditer(content):
         name = match.group(1)
         start = match.start()
-        start_line = content.count("\n", 0, start) + 1
 
         brace_pos = _find_body_brace(content, match.end())
         if brace_pos is None:
@@ -230,22 +271,16 @@ def extract_go_functions(filepath: str) -> list[FunctionInfo]:
         if end is None:
             continue
 
-        end_line = content.count("\n", 0, end) + 1
-        body = content[start : end + 1]
-
-        params = _extract_params(content, match.end() - 1)
-
-        normalized = normalize_go_body(body)
         functions.append(
-            make_function_info(
+            extracted_function(
+                content,
+                start,
+                end,
                 name=name,
-                file=resolve_path(filepath),
-                start_line=start_line,
-                end_line=end_line,
-                body=body,
-                normalized=normalized,
-                body_hash=body_digest(normalized, size=12),
-                params=params,
+                file=resolved,
+                params=_extract_params(content, match.end() - 1),
+                normalize=normalize_go_body,
+                digest_size=12,
             )
         )
 
@@ -254,7 +289,4 @@ def extract_go_functions(filepath: str) -> list[FunctionInfo]:
 
 def extract_functions(path: Path) -> list[FunctionInfo]:
     """Extract all Go functions below a directory path."""
-    functions: list[FunctionInfo] = []
-    for filepath in find_go_files(path):
-        functions.extend(extract_go_functions(filepath))
-    return functions
+    return extract_functions_from_directory(path, find_go_files, extract_go_functions)

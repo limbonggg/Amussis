@@ -6,6 +6,7 @@ import re
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path
+from typing import NamedTuple
 
 from amussis.base.discovery.file_paths import rel, resolve_path
 from amussis.languages.rust._source_cache import (
@@ -47,11 +48,13 @@ def detect_feature_hygiene(path: Path) -> tuple[list[dict], int]:
 
 def _manifest_feature_entries(manifest_dir: Path, files: list[str]) -> list[dict]:
     manifest_path = manifest_dir / "Cargo.toml"
-    if manifest_ownership_skip_reason(manifest_path) is not None:
+    absolute = Path(resolve_path(str(manifest_path)))
+    data, failure = _load_owned_manifest(absolute)
+    if failure is not None or data is None:
         return []
-    declared = _declared_features(manifest_path)
-    if declared is None:
-        return []
+    declared = _declared_features_from_data(
+        data, find_workspace_root(manifest_path.parent)
+    )
     seen: set[str] = set()
     entries: list[dict] = []
     for filepath in files:
@@ -82,19 +85,29 @@ def _file_feature_entries(
         seen.add(feature)
         entries.append(
             _feature_hygiene_entry(
-                manifest_path, absolute, stripped, match.start(), feature
+                manifest_path,
+                absolute,
+                stripped,
+                _FeatureRef(feature, match.start()),
             )
         )
     return entries
+
+
+class _FeatureRef(NamedTuple):
+    """One feature reference located in a Rust source file."""
+
+    name: str
+    offset: int
 
 
 def _feature_hygiene_entry(
     manifest_path: Path,
     absolute: Path,
     stripped: str,
-    offset: int,
-    feature: str,
+    ref: _FeatureRef,
 ) -> dict:
+    feature = ref.name
     return _entry(
         manifest_path,
         line=1,
@@ -108,7 +121,7 @@ def _feature_hygiene_entry(
             feature=feature,
             manifest=rel(manifest_path),
             source_file=rel(absolute),
-            source_line=_line_number(stripped, offset),
+            source_line=_line_number(stripped, ref.offset),
         ),
     )
 
@@ -165,6 +178,17 @@ def missing_readme_doctest_harnesses(path: Path) -> list[str]:
     return [entry["file"] for entry in entries]
 
 
+def _load_owned_manifest(manifest_path: Path) -> tuple[dict | None, str | None]:
+    if not manifest_path.is_file():
+        return None, "manifest_missing"
+    data = _parse_manifest(manifest_path)
+    if data is None:
+        return None, "manifest_unparseable"
+    if not isinstance(data.get("package"), dict):
+        return None, "manifest_not_package"
+    return data, None
+
+
 def manifest_ownership_skip_reason(
     manifest_path: str | Path, source_file: str | Path | None = None
 ) -> str | None:
@@ -177,13 +201,9 @@ def manifest_ownership_skip_reason(
     reason, even if the manifest has no ``[features]`` table yet.
     """
     absolute = Path(resolve_path(str(manifest_path)))
-    if not absolute.is_file():
-        return "manifest_missing"
-    data = _parse_manifest(absolute)
-    if data is None:
-        return "manifest_unparseable"
-    if not isinstance(data.get("package"), dict):
-        return "manifest_not_package"
+    _data, failure = _load_owned_manifest(absolute)
+    if failure is not None:
+        return failure
     if source_file is None:
         return None
     manifest_dir = absolute.parent.resolve()

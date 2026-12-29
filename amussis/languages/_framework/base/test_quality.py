@@ -38,11 +38,7 @@ def _normalize_tautology_token(token: str) -> str | None:
     return None
 
 
-def is_placeholder_test(content: str, *, assertions: int, test_functions: int) -> bool:
-    """Heuristic for synthetic coverage-smoke tests with tautological assertions."""
-    if assertions <= 0 or test_functions <= 0:
-        return False
-
+def _count_test_patterns(content: str) -> tuple[int, int]:
     tautological = 0
     weak_to_be_defined = 0
     for line in content.splitlines():
@@ -55,23 +51,58 @@ def is_placeholder_test(content: str, *, assertions: int, test_functions: int) -
         right = _normalize_tautology_token(match.group("right"))
         if left is not None and left == right:
             tautological += 1
+    return tautological, weak_to_be_defined
 
+
+def _has_placeholder_label(content: str) -> bool:
+    return any(pattern.search(content) for pattern in PLACEHOLDER_LABEL_PATTERNS)
+
+
+def _is_tautological_placeholder(
+    tautological: int,
+    assertions: int,
+    test_functions: int,
+    has_placeholder_label: bool,
+) -> bool:
+    if tautological <= 0:
+        return False
+    if tautological >= assertions and (
+        has_placeholder_label or assertions <= test_functions
+    ):
+        return True
+    return has_placeholder_label and (tautological / max(assertions, 1)) >= 0.5
+
+
+def _is_weak_placeholder(
+    content: str,
+    weak_to_be_defined: int,
+    assertions: int,
+    has_placeholder_label: bool,
+) -> bool:
+    if weak_to_be_defined < assertions:
+        return False
+    if has_placeholder_label:
+        return True
+    return len(re.findall(r"\bimport\s*\(", content)) >= 3
+
+
+def is_placeholder_test(content: str, *, assertions: int, test_functions: int) -> bool:
+    """Heuristic for synthetic coverage-smoke tests with tautological assertions."""
+    if assertions <= 0 or test_functions <= 0:
+        return False
+
+    tautological, weak_to_be_defined = _count_test_patterns(content)
     if tautological == 0 and weak_to_be_defined == 0:
         return False
 
-    has_placeholder_label = any(p.search(content) for p in PLACEHOLDER_LABEL_PATTERNS)
-    if tautological > 0:
-        if tautological >= assertions and (
-            has_placeholder_label or assertions <= test_functions
-        ):
-            return True
-        if has_placeholder_label and (tautological / max(assertions, 1)) >= 0.5:
-            return True
-    if weak_to_be_defined >= assertions:
-        dynamic_import_calls = len(re.findall(r"\bimport\s*\(", content))
-        if has_placeholder_label or dynamic_import_calls >= 3:
-            return True
-    return False
+    has_placeholder_label = _has_placeholder_label(content)
+    if _is_tautological_placeholder(
+        tautological, assertions, test_functions, has_placeholder_label
+    ):
+        return True
+    return _is_weak_placeholder(
+        content, weak_to_be_defined, assertions, has_placeholder_label
+    )
 
 
 __all__ = ["is_placeholder_test"]

@@ -52,14 +52,7 @@ def _identifier_text(node: Any) -> str | None:
     return text or None
 
 
-def luau_import_binding(import_node: Any) -> ImportBinding | None:
-    """Return the local name a Luau/Lua ``require`` call is bound to.
-
-    Returns None when the call is not assigned to a plain identifier — an
-    inline element of a table, an argument to another call, a field
-    assignment. Such a require has no name that could go unreferenced, so the
-    caller skips it rather than inventing one from the module path.
-    """
+def _locate_luau_assignment(import_node: Any) -> tuple[Any, Any, Any] | None:
     expression_list = import_node.parent
     if expression_list is None or expression_list.type != "expression_list":
         return None
@@ -74,7 +67,14 @@ def luau_import_binding(import_node: Any) -> ImportBinding | None:
     )
     if targets is None:
         return None
+    return expression_list, assignment, targets
 
+
+def _luau_bound_identifier(
+    expression_list: Any,
+    targets: Any,
+    import_node: Any,
+) -> str | None:
     values = _named_children(expression_list)
     index = next(
         (i for i, value in enumerate(values) if value.id == import_node.id), None
@@ -87,10 +87,26 @@ def luau_import_binding(import_node: Any) -> ImportBinding | None:
         return None
 
     name = _identifier_text(names[index])
-    if name is None:
+    if name is None or name.startswith("_"):
         return None
+    return name
 
-    if name.startswith("_"):
+
+def luau_import_binding(import_node: Any) -> ImportBinding | None:
+    """Return the local name a Luau/Lua ``require`` call is bound to.
+
+    Returns None when the call is not assigned to a plain identifier — an
+    inline element of a table, an argument to another call, a field
+    assignment. Such a require has no name that could go unreferenced, so the
+    caller skips it rather than inventing one from the module path.
+    """
+    located = _locate_luau_assignment(import_node)
+    if located is None:
+        return None
+    expression_list, assignment, targets = located
+
+    name = _luau_bound_identifier(expression_list, targets, import_node)
+    if name is None:
         return None
 
     statement = assignment
@@ -145,6 +161,24 @@ def _contains_node_type(node: Any, type_name: str) -> bool:
     return False
 
 
+def _ruby_assignment_binding(import_node: Any) -> tuple[str, Any] | None:
+    parent = import_node.parent
+    if parent is None or parent.type != "assignment":
+        return None
+    target = next((child for child in parent.children if child.is_named), None)
+    if target is None or target.type not in _RUBY_BINDING_TARGET_TYPES:
+        return None
+    raw = target.text
+    name = (
+        raw.decode("utf-8", errors="replace")
+        if isinstance(raw, bytes)
+        else str(raw)
+    )
+    if not name:
+        return None
+    return name, parent
+
+
 def ruby_import_binding(import_node: Any) -> ImportBinding | None:
     """Return the binding a Ruby ``require`` call introduces.
 
@@ -170,18 +204,10 @@ def ruby_import_binding(import_node: Any) -> ImportBinding | None:
     "unused". A *bound* dynamic require still answers with its binding, because
     the bound name is a real identifier whatever the path resolved to.
     """
-    parent = import_node.parent
-    if parent is not None and parent.type == "assignment":
-        target = next((child for child in parent.children if child.is_named), None)
-        if target is not None and target.type in _RUBY_BINDING_TARGET_TYPES:
-            raw = target.text
-            name = (
-                raw.decode("utf-8", errors="replace")
-                if isinstance(raw, bytes)
-                else str(raw)
-            )
-            if name:
-                return ImportBinding(name, parent)
+    assigned = _ruby_assignment_binding(import_node)
+    if assigned is not None:
+        name, statement = assigned
+        return ImportBinding(name, statement)
     if _contains_node_type(import_node, "interpolation"):
         return None
     return ImportBinding(None, import_node)

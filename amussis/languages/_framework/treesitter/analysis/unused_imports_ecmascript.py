@@ -82,27 +82,36 @@ def _detect_unused_imports_ecmascript(
             continue
 
         referenced = _collect_ecmascript_references(tree.root_node)
-
-        for _pattern_idx, captures in matches:
-            import_node = _unwrap_node(captures.get("import"))
-            if not import_node:
-                continue
-
-            bindings = _extract_ecmascript_import_bindings(import_node)
-            if not bindings:
-                continue
-
-            line = import_node.start_point[0] + 1
-            for symbol in bindings:
-                if symbol not in referenced:
-                    entries.append({
-                        "file": filepath,
-                        "line": line,
-                        "name": symbol,
-                        "symbol": symbol,
-                    })
+        entries.extend(_ecmascript_unused_entries(filepath, matches, referenced))
 
     return entries, checked
+
+
+def _ecmascript_unused_entries(
+    filepath: str,
+    matches,
+    referenced: set[str],
+) -> list[dict]:
+    entries: list[dict] = []
+    for _pattern_idx, captures in matches:
+        import_node = _unwrap_node(captures.get("import"))
+        if not import_node:
+            continue
+
+        bindings = _extract_ecmascript_import_bindings(import_node)
+        if not bindings:
+            continue
+
+        line = import_node.start_point[0] + 1
+        for symbol in bindings:
+            if symbol not in referenced:
+                entries.append({
+                    "file": filepath,
+                    "line": line,
+                    "name": symbol,
+                    "symbol": symbol,
+                })
+    return entries
 
 
 def _extract_ecmascript_import_bindings(import_node) -> list[str]:
@@ -148,6 +157,14 @@ def _extract_ecmascript_import_bindings(import_node) -> list[str]:
     return bindings
 
 
+def _is_ecmascript_reference(node) -> bool:
+    if node.type not in _ECMASCRIPT_REFERENCE_NODE_TYPES:
+        return False
+    if _has_ancestor_type(node, {_ECMASCRIPT_IMPORT_NODE_TYPE}):
+        return False
+    return not _is_ecmascript_declaration_occurrence(node)
+
+
 def _collect_ecmascript_references(root_node) -> set[str]:
     """Collect identifier-like references outside ECMAScript import statements."""
     referenced: set[str] = set()
@@ -155,13 +172,10 @@ def _collect_ecmascript_references(root_node) -> set[str]:
 
     while stack:
         node = stack.pop()
-        if node.type in _ECMASCRIPT_REFERENCE_NODE_TYPES and not _has_ancestor_type(
-            node, {_ECMASCRIPT_IMPORT_NODE_TYPE}
-        ):
-            if not _is_ecmascript_declaration_occurrence(node):
-                text = _node_text(node)
-                if text:
-                    referenced.add(text)
+        if _is_ecmascript_reference(node):
+            text = _node_text(node)
+            if text:
+                referenced.add(text)
 
         for child in reversed(node.named_children):
             stack.append(child)

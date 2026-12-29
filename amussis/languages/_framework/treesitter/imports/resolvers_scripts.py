@@ -5,6 +5,13 @@ from __future__ import annotations
 import json
 import os
 from .resolver_cache import reset_import_cache
+from .resolvers_scripts_helpers import (
+    _jsonc_line_comment_end,
+    _jsonc_string_end,
+    _load_composer_mappings,
+    _php_src_root_candidate,
+    _resolve_php_psr4,
+)
 from .script_caches import (
     _LUAU_ALIAS_CACHE,
     _LUAU_MODULE_INDEX_CACHE,
@@ -84,32 +91,23 @@ def _find_php_file(filename: str, scan_path: str) -> str | None:
     return None
 
 
-def _read_composer_psr4(scan_path: str) -> dict[str, str]:
+def _read_composer_psr4(scan_path: str) -> dict[str, str | list[str]]:
     """Read PSR-4 autoload mappings from composer.json, cached per scan_path.
 
-    Returns ``{namespace_prefix: directory}`` e.g. ``{"App\\\\": "app/"}``.
+    Returns ``{namespace_prefix: directory_or_directories}`` e.g.
+    ``{"App\\\\": "app/"}``.
     """
     normalized_scan_path = os.path.normpath(scan_path)
     if normalized_scan_path in _PHP_COMPOSER_CACHE:
         _touch(_PHP_COMPOSER_CACHE, normalized_scan_path)
         return _PHP_COMPOSER_CACHE[normalized_scan_path]
 
-    mappings: dict[str, str] = {}
     composer_path = os.path.join(normalized_scan_path, "composer.json")
     if not os.path.isfile(composer_path):
-        _bounded_put(_PHP_COMPOSER_CACHE, normalized_scan_path, mappings, _MAX_PHP_COMPOSER_CACHE_ENTRIES)
-        return mappings
-    try:
-        with open(composer_path) as f:
-            data = json.load(f)
-        for section in ("autoload", "autoload-dev"):
-            psr4 = data.get(section, {}).get("psr-4", {})
-            for prefix, dirs in psr4.items():
-                if isinstance(dirs, str):
-                    mappings[prefix] = dirs
-                elif isinstance(dirs, list) and dirs:
-                    mappings[prefix] = dirs[0]
-    except (OSError, ValueError, TypeError, AttributeError):
+        _bounded_put(_PHP_COMPOSER_CACHE, normalized_scan_path, {}, _MAX_PHP_COMPOSER_CACHE_ENTRIES)
+        return {}
+    mappings, complete = _load_composer_mappings(composer_path)
+    if not complete:
         return mappings
     _bounded_put(_PHP_COMPOSER_CACHE, normalized_scan_path, mappings, _MAX_PHP_COMPOSER_CACHE_ENTRIES)
     return mappings
@@ -126,39 +124,18 @@ def resolve_php_import(import_text: str, source_file: str, scan_path: str) -> st
     """
     del source_file
     import_text = import_text.lstrip("\\")
-
     parts = import_text.replace("\\", "/").split("/")
-
     if len(parts) < 2:
         name = parts[0] if parts else ""
         if not name or not name[0].isupper():
             return None
         return _find_php_file(name + ".php", scan_path)
-
     psr4 = _read_composer_psr4(scan_path)
     if psr4:
-        ns = import_text.replace("/", "\\")
-        ns_lookup = ns
-
-        for prefix, directory in sorted(psr4.items(), key=lambda x: -len(x[0])):
-            norm_prefix = prefix.rstrip("\\") + "\\"
-            if ns_lookup.startswith(norm_prefix) or ns_lookup + "\\" == norm_prefix:
-                remainder = ns_lookup[len(norm_prefix):]
-                if not remainder:
-                    continue
-                rel_path = remainder.replace("\\", os.sep) + ".php"
-                candidate = os.path.join(scan_path, directory, rel_path)
-                candidate = os.path.normpath(candidate)
-                if os.path.isfile(candidate):
-                    return candidate
-
-    for prefix_len in range(1, min(3, len(parts))):
-        rel_path = os.path.join(*parts[prefix_len:]) + ".php"
-        for src_root in ["src", "app", "lib", "."]:
-            candidate = os.path.join(scan_path, src_root, rel_path)
-            if os.path.isfile(candidate):
-                return candidate
-    return None
+        resolved = _resolve_php_psr4(import_text, scan_path, psr4)
+        if resolved is not None:
+            return resolved
+    return _php_src_root_candidate(parts, scan_path)
 
 
 def resolve_lua_import(import_text: str, source_file: str, scan_path: str) -> str | None:
@@ -301,29 +278,16 @@ def _strip_jsonc_comments(text: str) -> str:
     URL, for example), so strings are tracked while scanning.
     """
     out: list[str] = []
-    in_string = False
-    escaped = False
     index = 0
     while index < len(text):
         char = text[index]
-        if in_string:
-            out.append(char)
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            index += 1
-            continue
         if char == '"':
-            in_string = True
-            out.append(char)
-            index += 1
+            end = _jsonc_string_end(text, index)
+            out.append(text[index:end])
+            index = end
             continue
         if text[index : index + 2] == "//":
-            while index < len(text) and text[index] != "\n":
-                index += 1
+            index = _jsonc_line_comment_end(text, index)
             continue
         out.append(char)
         index += 1
@@ -357,6 +321,34 @@ def _read_luaurc_aliases(scan_path: str) -> dict[str, str]:
     return aliases
 
 
+def _index_luau_file(
+    index: dict[str, list[str]],
+    dirpath: str,
+    filename: str,
+    normalized: str,
+) -> None:
+    abs_path = os.path.join(dirpath, filename)
+    rel = os.path.relpath(abs_path, normalized).replace(os.sep, "/")
+    module_path = _strip_luau_extension(rel)
+    if module_path.rsplit("/", 1)[-1] == "init":
+        module_path = module_path.rpartition("/")[0]
+    if not module_path:
+        return
+    segments = module_path.lower().split("/")
+    for start in range(len(segments)):
+        index.setdefault("/".join(segments[start:]), []).append(abs_path)
+
+
+def _walk_luau_modules(normalized: str) -> dict[str, list[str]]:
+    index: dict[str, list[str]] = {}
+    for dirpath, dirnames, filenames in os.walk(normalized):
+        dirnames[:] = [name for name in dirnames if not name.startswith(".")]
+        for filename in filenames:
+            if filename.endswith(_LUAU_EXTENSIONS):
+                _index_luau_file(index, dirpath, filename, normalized)
+    return index
+
+
 def _luau_module_index(scan_path: str) -> dict[str, list[str]]:
     """Index every module-path suffix under *scan_path* to its source files.
 
@@ -371,24 +363,7 @@ def _luau_module_index(scan_path: str) -> dict[str, list[str]]:
     if cached is not None:
         _touch(_LUAU_MODULE_INDEX_CACHE, normalized)
         return cached
-
-    index: dict[str, list[str]] = {}
-    for dirpath, dirnames, filenames in os.walk(normalized):
-        dirnames[:] = [name for name in dirnames if not name.startswith(".")]
-        for filename in filenames:
-            if not filename.endswith(_LUAU_EXTENSIONS):
-                continue
-            abs_path = os.path.join(dirpath, filename)
-            rel = os.path.relpath(abs_path, normalized).replace(os.sep, "/")
-            module_path = _strip_luau_extension(rel)
-            if module_path.rsplit("/", 1)[-1] == "init":
-                module_path = module_path.rpartition("/")[0]
-            if not module_path:
-                continue
-            segments = module_path.lower().split("/")
-            for start in range(len(segments)):
-                index.setdefault("/".join(segments[start:]), []).append(abs_path)
-
+    index = _walk_luau_modules(normalized)
     _bounded_put(_LUAU_MODULE_INDEX_CACHE, normalized, index, _MAX_LUAU_CACHE_ENTRIES)
     return index
 
@@ -443,52 +418,72 @@ def _luau_relative_bases(source_file: str, source_dir: str) -> list[str]:
     return [source_dir, os.path.dirname(source_dir)]
 
 
+def _resolve_luau_relative(
+    text: str, source_file: str, source_dir: str
+) -> str | None:
+    for base in _luau_relative_bases(source_file, source_dir):
+        resolved = _luau_module_file(os.path.normpath(os.path.join(base, text)))
+        if resolved:
+            return resolved
+    return None
+
+
+def _luau_segments(path_text: str) -> list[str]:
+    return [seg for seg in path_text.split("/") if seg]
+
+
+def _find_luau_alias_target(
+    alias: str, tail: list[str], scan_path: str
+) -> str | None:
+    alias_target = _read_luaurc_aliases(scan_path).get(alias)
+    if alias_target is None:
+        return None
+    base = (
+        alias_target
+        if os.path.isabs(alias_target)
+        else os.path.normpath(os.path.join(scan_path, alias_target))
+    )
+    return _luau_module_file(os.path.join(base, *tail) if tail else base)
+
+
+def _resolve_luau_at_import(
+    text: str, source_dir: str, scan_path: str, source_file: str
+) -> str | None:
+    alias, _, remainder = text[1:].partition("/")
+    if not alias:
+        return None
+    tail = _luau_segments(remainder)
+    resolved = _find_luau_alias_target(alias, tail, scan_path)
+    if resolved:
+        return resolved
+    if alias == "self":
+        return _luau_module_file(os.path.join(source_dir, *tail)) if tail else None
+    return _resolve_luau_alias_tail(tail, scan_path, source_file)
+
+
+def _resolve_luau_path(
+    text: str, source_dir: str, scan_path: str, source_file: str
+) -> str | None:
+    segments = _luau_segments(text)
+    if not segments:
+        return None
+    if len(segments) > 1:
+        base_path = os.path.join(scan_path, *segments)
+    else:
+        base_path = os.path.join(source_dir, segments[0])
+    return _luau_module_file(base_path) or _resolve_luau_alias_tail(
+        segments, scan_path, source_file
+    )
+
+
 def resolve_luau_import(import_text: str, source_file: str, scan_path: str) -> str | None:
     """Resolve a Luau require path string to a local file."""
     if not import_text:
         return None
-
     text = import_text.strip()
     source_dir = os.path.dirname(source_file)
-
     if text.startswith(("./", "../")):
-        for base in _luau_relative_bases(source_file, source_dir):
-            resolved = _luau_module_file(os.path.normpath(os.path.join(base, text)))
-            if resolved:
-                return resolved
-        return None
-
+        return _resolve_luau_relative(text, source_file, source_dir)
     if text.startswith("@"):
-        alias, _, remainder = text[1:].partition("/")
-        if not alias:
-            return None
-        tail = [seg for seg in remainder.split("/") if seg]
-
-        alias_target = _read_luaurc_aliases(scan_path).get(alias)
-        if alias_target is not None:
-            base = (
-                alias_target
-                if os.path.isabs(alias_target)
-                else os.path.normpath(os.path.join(scan_path, alias_target))
-            )
-            resolved = _luau_module_file(os.path.join(base, *tail) if tail else base)
-            if resolved:
-                return resolved
-
-        if alias == "self":
-            return _luau_module_file(os.path.join(source_dir, *tail)) if tail else None
-
-        return _resolve_luau_alias_tail(tail, scan_path, source_file)
-
-    segments = [seg for seg in text.split("/") if seg]
-    if not segments:
-        return None
-
-    if len(segments) > 1:
-        return _luau_module_file(
-            os.path.join(scan_path, *segments)
-        ) or _resolve_luau_alias_tail(segments, scan_path, source_file)
-
-    return _luau_module_file(
-        os.path.join(source_dir, segments[0])
-    ) or _resolve_luau_alias_tail(segments, scan_path, source_file)
+        return _resolve_luau_at_import(text, source_dir, scan_path, source_file)
+    return _resolve_luau_path(text, source_dir, scan_path, source_file)

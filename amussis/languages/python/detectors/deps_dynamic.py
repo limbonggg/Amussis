@@ -14,8 +14,9 @@ from amussis.languages.python._ast_cache import (
     parse_python_ast,
     walk_nodes,
 )
+from amussis.languages.python._ast_literals import string_constant
 
-from .deps_resolution import resolve_python_import, try_resolve_path
+from .deps_resolution import ResolutionCacheScope, resolve_python_import, try_resolve_path
 
 logger = logging.getLogger(__name__)
 
@@ -24,10 +25,7 @@ _TUPLE_OR_LIST_NODES: tuple[type[ast.Tuple], type[ast.List]] = (ast.Tuple, ast.L
 
 def _string_literal(node: ast.AST) -> str | None:
     """Return a string constant without evaluating arbitrary source expressions."""
-
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    return None
+    return string_constant(node)
 
 
 def _import_module_aliases(node: ast.AST) -> set[str]:
@@ -380,31 +378,32 @@ def find_python_dynamic_imports(path: Path, extensions: list[str]) -> set[str]:
     del extensions
     targets: set[str] = set()
     project_root = get_project_root()
-    for filename in find_py_files(path):
-        py_file = project_root / filename
-        tree = _read_dynamic_import_tree(py_file)
-        if tree is None:
-            continue
-        module_bindings, function_bindings = _import_module_bindings(tree)
-        if _has_explicit_legacy_module_alias(tree):
-            targets.add(str(py_file.resolve()))
-        targets.update(
-            _dynamic_import_call_targets(
-                tree,
-                py_file,
-                path,
-                module_bindings=module_bindings,
-                function_bindings=function_bindings,
+    with ResolutionCacheScope():
+        for filename in find_py_files(path):
+            py_file = project_root / filename
+            tree = _read_dynamic_import_tree(py_file)
+            if tree is None:
+                continue
+            module_bindings, function_bindings = _import_module_bindings(tree)
+            if _has_explicit_legacy_module_alias(tree):
+                targets.add(str(py_file.resolve()))
+            targets.update(
+                _dynamic_import_call_targets(
+                    tree,
+                    py_file,
+                    path,
+                    module_bindings=module_bindings,
+                    function_bindings=function_bindings,
+                )
             )
-        )
-        targets.update(
-            _lazy_export_targets(
-                tree,
-                py_file,
-                module_bindings=module_bindings,
-                function_bindings=function_bindings,
+            targets.update(
+                _lazy_export_targets(
+                    tree,
+                    py_file,
+                    module_bindings=module_bindings,
+                    function_bindings=function_bindings,
+                )
             )
-        )
     return targets
 
 

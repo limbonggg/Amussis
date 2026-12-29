@@ -2,6 +2,11 @@
 
 import re
 
+from amussis.languages.rust.support_text import (
+    _find_matching_brace as _matching_brace,
+    _split_top_level as _split_top_level_rust,
+)
+
 _STRUCT_DECL_RE = re.compile(
     r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)*struct[ \t]+([A-Za-z_]\w*)"
 )
@@ -9,18 +14,6 @@ _FIELD_RE = re.compile(r"(?:pub(?:\([^)]*\))?[ \t]+)?([A-Za-z_]\w*)[ \t]*:")
 _IDENT_RE = re.compile(r"[A-Za-z_]\w*")
 _SELF_CHAIN_RE = re.compile(r"self(?:\.(?:[A-Za-z_]\w*|\d+))+")
 
-
-def _matching_brace(text: str, open_pos: int) -> int | None:
-    depth = 0
-    for index in range(open_pos, len(text)):
-        char = text[index]
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                return index
-    return None
 
 
 def _matching_angle_close(text: str, open_pos: int) -> int | None:
@@ -104,18 +97,30 @@ def _self_chain_target(text: str) -> tuple[str, int] | None:
     return self_match.group(0), pos
 
 
-def _parse_call_tail(text: str, pos: int) -> bool:
+def _skip_call_whitespace(text: str, pos: int) -> int:
     while pos < len(text) and text[pos].isspace():
         pos += 1
+    return pos
+
+
+def _strip_call_tail_suffixes(tail: str) -> str:
+    while tail.endswith(".await") or tail.endswith("?"):
+        if tail.endswith(".await"):
+            tail = tail[: -len(".await")]
+        else:
+            tail = tail[:-1]
+        tail = tail.rstrip()
+    return tail
+
+
+def _parse_call_tail(text: str, pos: int) -> bool:
+    pos = _skip_call_whitespace(text, pos)
     if pos >= len(text) or text[pos] != "(":
         return False
     close_pos = _matching_paren_close(text, pos)
     if close_pos is None:
         return False
-    tail = text[close_pos + 1 :].strip()
-    while tail.endswith(".await") or tail.endswith("?"):
-        tail = tail[: -len(".await")] if tail.endswith(".await") else tail[:-1]
-        tail = tail.rstrip()
+    tail = _strip_call_tail_suffixes(text[close_pos + 1 :].strip())
     return not tail
 
 
@@ -189,25 +194,7 @@ def _is_trait_impl_header(header: str) -> bool:
 
 
 def _split_top_level(body: str) -> list[str]:
-    parts: list[str] = []
-    depth = 0
-    current: list[str] = []
-    for char in body:
-        if char in "<([{":
-            depth += 1
-        elif char in ">)]}":
-            depth = max(0, depth - 1)
-        if char == "," and depth == 0:
-            segment = "".join(current).strip()
-            if segment:
-                parts.append(segment)
-            current = []
-            continue
-        current.append(char)
-    tail = "".join(current).strip()
-    if tail:
-        parts.append(tail)
-    return parts
+    return _split_top_level_rust(body)
 
 
 def _struct_body_boundary(text: str, match: re.Match[str]) -> int:

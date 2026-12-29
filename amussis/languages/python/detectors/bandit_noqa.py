@@ -6,10 +6,14 @@ the adapter under the module-size ratchet.
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.output.fallbacks import log_best_effort_failure
+
+logger = logging.getLogger(__name__)
 
 _NOQA_RE = re.compile(
     r"#\s*noqa(?::\s*(?P<codes>[A-Z]+[0-9]+(?:[,\s]+[A-Z]+[0-9]+)*))?",
@@ -75,8 +79,8 @@ class NoqaIndex:
                             if token
                         )
                     )
-        except OSError:
-            pass
+        except OSError as exc:
+            log_best_effort_failure(logger, f"read noqa source file {path}", exc)
         return lines
 
 

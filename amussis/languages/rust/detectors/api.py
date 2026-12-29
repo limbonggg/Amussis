@@ -15,6 +15,7 @@ from amussis.languages.rust.support import (
     package_has_version,
 )
 
+from ._file_scan import iter_matching_rust_files
 from ._shared import (
     _entry,
     _find_matching_delimiter,
@@ -25,21 +26,25 @@ from ._shared import (
     PublicFnBlock,
     PublicTypeBlock,
 )
+from .api_helpers import (
+    _attrs_have_repr_c,
+    _has_doc_comments,
+    _has_non_exhaustive_attr,
+    _has_unstable_preamble,
+    _looks_like_public_error_type,
+    _looks_like_small_scalar_record,
+)
 
 
 def detect_import_hygiene(path: Path) -> tuple[list[dict], int]:
     """Flag same-crate imports that should use `crate::...`."""
     entries: list[dict] = []
     files = find_rust_files(path)
-    for filepath in files:
-        absolute = Path(resolve_path(filepath))
-        content = read_rust_text(absolute)
-        if content is None:
-            continue
-
-        context = describe_rust_file(absolute)
+    for absolute, content, context in iter_matching_rust_files(
+        files, _is_internal_module
+    ):
         crate_name = context.crate_name
-        if not crate_name or not _is_internal_module(context):
+        if not crate_name:
             continue
 
         stripped, confirmed = _confirmed_same_crate_imports(content, crate_name)
@@ -63,65 +68,62 @@ def detect_public_api_conventions(path: Path) -> tuple[list[dict], int]:
     """Flag high-confidence public API naming mismatches."""
     entries: list[dict] = []
     files = find_rust_files(path)
-    for filepath in files:
-        absolute = Path(resolve_path(filepath))
-        content = read_rust_text(absolute)
-        if content is None:
-            continue
-        context = describe_rust_file(absolute)
-        if not _is_library_api_file(context) or not has_public_api_markers(content):
+    for absolute, content, _context in iter_matching_rust_files(
+        files, _is_library_api_file
+    ):
+        if not has_public_api_markers(content):
             continue
 
         for block in _iter_public_functions(content):
-            if _has_python_binding_attrs(block.attrs):
-                continue
-            if block.name in _WRAPPER_GETTER_NAMES:
-                continue
-            if _GETTER_RE.match(block.name) and _looks_like_plain_getter(block):
-                entries.append(
-                    _entry(
-                        absolute,
-                        line=block.line,
-                        name=f"getter::{block.name}",
-                        summary=(
-                            f"Public getter `{block.name}` uses a `get_` prefix; idiomatic Rust getters are usually bare names"
-                        ),
-                        tier=3,
-                        confidence="medium",
-                    )
-                )
-            elif (
-                _INTO_RE.match(block.name)
-                and block.receiver in {"&self", "&mut self"}
-                and _argument_count(block.signature) == 1
-            ):
-                entries.append(
-                    _entry(
-                        absolute,
-                        line=block.line,
-                        name=f"into_ref::{block.name}",
-                        summary=(
-                            f"Public method `{block.name}` is named `into_*` but borrows `self`; `into_*` is usually by-value in Rust"
-                        ),
-                        tier=3,
-                        confidence="medium",
-                    )
-                )
+            entries.extend(_public_api_block_entries(absolute, block))
     return entries, len(files)
+
+
+def _public_api_block_entries(absolute: Path, block: PublicFnBlock) -> list[dict]:
+    if _has_python_binding_attrs(block.attrs):
+        return []
+    if block.name in _WRAPPER_GETTER_NAMES:
+        return []
+    if _GETTER_RE.match(block.name) and _looks_like_plain_getter(block):
+        return [
+            _entry(
+                absolute,
+                line=block.line,
+                name=f"getter::{block.name}",
+                summary=(
+                    f"Public getter `{block.name}` uses a `get_` prefix; idiomatic Rust getters are usually bare names"
+                ),
+                tier=3,
+                confidence="medium",
+            )
+        ]
+    if (
+        _INTO_RE.match(block.name)
+        and block.receiver in {"&self", "&mut self"}
+        and _argument_count(block.signature) == 1
+    ):
+        return [
+            _entry(
+                absolute,
+                line=block.line,
+                name=f"into_ref::{block.name}",
+                summary=(
+                    f"Public method `{block.name}` is named `into_*` but borrows `self`; `into_*` is usually by-value in Rust"
+                ),
+                tier=3,
+                confidence="medium",
+            )
+        ]
+    return []
 
 
 def detect_error_boundaries(path: Path) -> tuple[list[dict], int]:
     """Flag public API error boundaries that lean on app-style error handling."""
     entries: list[dict] = []
     files = find_rust_files(path)
-    for filepath in files:
-        absolute = Path(resolve_path(filepath))
-        content = read_rust_text(absolute)
-        if content is None:
-            continue
-        context = describe_rust_file(absolute)
-        if not _is_library_api_file(context):
-            continue
+    for absolute, content, _context in iter_matching_rust_files(
+        files, _is_library_api_file
+    ):
         for block in _iter_public_functions(content):
             if _PUBLIC_ERROR_RE.search(block.signature):
                 entries.append(
@@ -169,55 +171,62 @@ def detect_future_proofing(path: Path) -> tuple[list[dict], int]:
     """
     entries: list[dict] = []
     files = find_rust_files(path)
-    for filepath in files:
-        absolute = Path(resolve_path(filepath))
-        content = read_rust_text(absolute)
-        if content is None:
-            continue
-        context = describe_rust_file(absolute)
-        if not _is_library_api_file(context):
-            continue
+    for absolute, content, context in iter_matching_rust_files(
+        files, _is_library_api_file
+    ):
         if not is_publishable_package(context.manifest_dir):
             continue
         if not package_has_version(context.manifest_dir):
             continue
 
-        for block in _iter_public_types(content):
-            if _NON_EXHAUSTIVE_RE.search(block.attrs):
-                continue
-            if _should_skip_future_proofing(content, block):
-                continue
-            if block.kind == "struct":
-                public_fields = len(_PUBLIC_FIELD_RE.findall(block.body))
-                if public_fields >= 2:
-                    entries.append(
-                        _entry(
-                            absolute,
-                            line=block.line,
-                            name=f"struct::{block.name}",
-                            summary=(
-                                f"Public struct `{block.name}` exposes {public_fields} public fields without `#[non_exhaustive]`; this hardens its API shape early"
-                            ),
-                            tier=4,
-                            confidence="medium",
-                        )
-                    )
-            elif block.kind == "enum":
-                variant_count = len(_ENUM_VARIANT_RE.findall(block.body))
-                if variant_count >= 5:
-                    entries.append(
-                        _entry(
-                            absolute,
-                            line=block.line,
-                            name=f"enum::{block.name}",
-                            summary=(
-                                f"Public enum `{block.name}` has {variant_count} variants without `#[non_exhaustive]`; adding variants later may become a breaking change"
-                            ),
-                            tier=4,
-                            confidence="low",
-                        )
-                    )
+        entries.extend(_future_proofing_entries(absolute, content))
     return entries, len(files)
+
+
+def _future_proofing_block_entry(
+    absolute: Path, content: str, block: PublicTypeBlock
+) -> dict | None:
+    if _NON_EXHAUSTIVE_RE.search(block.attrs):
+        return None
+    if _should_skip_future_proofing(content, block):
+        return None
+    if block.kind == "struct":
+        public_fields = len(_PUBLIC_FIELD_RE.findall(block.body))
+        if public_fields >= 2:
+            return _entry(
+                absolute,
+                line=block.line,
+                name=f"struct::{block.name}",
+                summary=(
+                    f"Public struct `{block.name}` exposes {public_fields} public fields without `#[non_exhaustive]`; this hardens its API shape early"
+                ),
+                tier=4,
+                confidence="medium",
+            )
+        return None
+    if block.kind == "enum":
+        variant_count = len(_ENUM_VARIANT_RE.findall(block.body))
+        if variant_count >= 5:
+            return _entry(
+                absolute,
+                line=block.line,
+                name=f"enum::{block.name}",
+                summary=(
+                    f"Public enum `{block.name}` has {variant_count} variants without `#[non_exhaustive]`; adding variants later may become a breaking change"
+                ),
+                tier=4,
+                confidence="low",
+            )
+    return None
+
+
+def _future_proofing_entries(absolute: Path, content: str) -> list[dict]:
+    entries: list[dict] = []
+    for block in _iter_public_types(content):
+        entry = _future_proofing_block_entry(absolute, content, block)
+        if entry is not None:
+            entries.append(entry)
+    return entries
 
 
 def detect_thread_safety_contracts(path: Path) -> tuple[list[dict], int]:
@@ -225,45 +234,57 @@ def detect_thread_safety_contracts(path: Path) -> tuple[list[dict], int]:
     entries: list[dict] = []
     by_manifest = _group_files_by_manifest(path)
     for _manifest_dir, files in by_manifest.items():
-        corpus_parts: list[str] = []
+        corpus = "\n".join(_test_corpus_parts(files))
         for filepath in files:
             absolute = Path(resolve_path(filepath))
             content = read_rust_text(absolute)
             if content is None:
                 continue
-            if _is_test_content(absolute, content):
-                corpus_parts.append(content)
-        corpus = "\n".join(corpus_parts)
-        for filepath in files:
-            absolute = Path(resolve_path(filepath))
-            content = read_rust_text(absolute)
-            if content is None:
-                continue
-            context = describe_rust_file(absolute)
-            if not _is_library_api_file(context):
-                continue
-            for block in _iter_public_types(content):
-                if block.kind != "struct":
-                    continue
-                if _looks_like_ffi_surface(block):
-                    continue
-                if not _has_manual_thread_contract(content, block.name):
-                    continue
-                if _has_thread_assertion(corpus, block.name):
-                    continue
-                entries.append(
-                    _entry(
-                        absolute,
-                        line=block.line,
-                        name=f"thread_contract::{block.name}",
-                        summary=(
-                            f"Public struct `{block.name}` has a manual Send/Sync contract but no visible assertion tests"
-                        ),
-                        tier=3,
-                        confidence="low",
-                    )
-                )
+            entries.extend(_thread_safety_file_entries(absolute, content, corpus))
     return entries, len(find_rust_files(path))
+
+
+def _test_corpus_parts(files: list[str]) -> list[str]:
+    parts: list[str] = []
+    for filepath in files:
+        absolute = Path(resolve_path(filepath))
+        content = read_rust_text(absolute)
+        if content is None:
+            continue
+        if _is_test_content(absolute, content):
+            parts.append(content)
+    return parts
+
+
+def _thread_safety_file_entries(
+    absolute: Path, content: str, corpus: str
+) -> list[dict]:
+    context = describe_rust_file(absolute)
+    if not _is_library_api_file(context):
+        return []
+    entries: list[dict] = []
+    for block in _iter_public_types(content):
+        if block.kind != "struct":
+            continue
+        if _looks_like_ffi_surface(block):
+            continue
+        if not _has_manual_thread_contract(content, block.name):
+            continue
+        if _has_thread_assertion(corpus, block.name):
+            continue
+        entries.append(
+            _entry(
+                absolute,
+                line=block.line,
+                name=f"thread_contract::{block.name}",
+                summary=(
+                    f"Public struct `{block.name}` has a manual Send/Sync contract but no visible assertion tests"
+                ),
+                tier=3,
+                confidence="low",
+            )
+        )
+    return entries
 
 
 def replace_same_crate_imports(filepath: str) -> tuple[str, int]:
@@ -345,9 +366,6 @@ _NON_EXHAUSTIVE_RE = re.compile(r"#\s*\[\s*non_exhaustive\s*\]")
 
 
 _PUBLIC_FIELD_RE = re.compile(r"(?m)^\s*pub\s+[A-Za-z_]\w*\s*:")
-
-
-_PUBLIC_FIELD_DECL_RE = re.compile(r"(?m)^\s*pub\s+([A-Za-z_]\w*)\s*:\s*([^,\n]+)")
 
 
 _ENUM_VARIANT_RE = re.compile(r"(?m)^\s*[A-Z][A-Za-z0-9_]*\s*(?:\(|\{|,)")
@@ -437,38 +455,17 @@ def _has_public_panic_path(body: str) -> bool:
     return bool(re.search(r"\.\s*(?:unwrap|expect)\s*\(", stripped))
 
 
-_REPR_C_RE = re.compile(r"#\s*\[\s*repr\s*\(([^)]*)\)")
-
-
-def _attrs_have_repr_c(attrs: str) -> bool:
-    """True when any #[repr(...)] attribute lists the C token.
-
-    Handles `#[repr(C, packed)]` and spaced `#[repr( C )]` — substring
-    `repr(c)` missed both, minting FFI false positives.
-    """
-    lowered = attrs.lower()
-    for match in _REPR_C_RE.finditer(lowered):
-        if any(t.strip() == "c" for t in match.group(1).split(",")):
-            return True
-    return False
-
-
 def _should_skip_future_proofing(content: str, block: PublicTypeBlock) -> bool:
-    preamble = block.preamble.lower()
     attrs = block.attrs.lower()
-    if _attrs_have_repr_c(attrs) or any(
-        token in attrs for token in ("non_exhaustive", "pyclass", "doc(hidden)")
-    ):
+    if _has_non_exhaustive_attr(attrs):
         return True
-    if any(token in preamble for token in ("unstable", "internal", "not part of the stable api")):
+    if _has_unstable_preamble(block.preamble.lower()):
         return True
     if _looks_like_public_error_type(content, block.name):
         return True
     if block.kind == "struct" and _looks_like_small_scalar_record(block.body):
         return True
-    if block.kind == "enum" and _has_doc_comments(block.preamble):
-        return True
-    return False
+    return block.kind == "enum" and _has_doc_comments(block.preamble)
 
 
 def _looks_like_ffi_surface(block: PublicTypeBlock) -> bool:
@@ -494,53 +491,6 @@ def _has_thread_assertion(corpus: str, type_name: str) -> bool:
         re.search(rf"\b{re.escape(type_name)}\b.*\b(?:Send|Sync)\b", corpus, re.DOTALL)
         or re.search(rf"\b(?:Send|Sync)\b.*\b{re.escape(type_name)}\b", corpus, re.DOTALL)
     )
-
-
-def _looks_like_public_error_type(content: str, type_name: str) -> bool:
-    if not type_name.endswith("Error"):
-        return False
-    display_impl = re.search(
-        rf"impl(?:\s*<[^>]+>)?\s+(?:core::fmt::Display|std::fmt::Display)\s+for\s+{re.escape(type_name)}\b",
-        content,
-    )
-    error_impl = re.search(
-        rf"impl(?:\s*<[^>]+>)?\s+(?:std::error::Error|core::error::Error)\s+for\s+{re.escape(type_name)}\b",
-        content,
-    )
-    return bool(display_impl or error_impl)
-
-
-def _looks_like_small_scalar_record(body: str) -> bool:
-    fields = list(_PUBLIC_FIELD_DECL_RE.findall(body))
-    if not 2 <= len(fields) <= 3:
-        return False
-    return all(_is_scalar_public_field_type(field_type) for _, field_type in fields)
-
-
-def _is_scalar_public_field_type(field_type: str) -> bool:
-    normalized = re.sub(r"\s+", "", field_type)
-    return normalized in {
-        "bool",
-        "char",
-        "usize",
-        "isize",
-        "u8",
-        "u16",
-        "u32",
-        "u64",
-        "u128",
-        "i8",
-        "i16",
-        "i32",
-        "i64",
-        "i128",
-        "f32",
-        "f64",
-    }
-
-
-def _has_doc_comments(metadata: str) -> bool:
-    return "///" in metadata or "//!" in metadata
 
 
 __all__ = [

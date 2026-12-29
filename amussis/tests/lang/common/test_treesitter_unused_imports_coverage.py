@@ -14,6 +14,7 @@ import pytest
 from amussis.languages._framework.treesitter import JS_SPEC, is_available
 from amussis.languages._framework.treesitter.phases import make_unused_imports_phase
 from amussis.languages._framework.treesitter.specs.compiled import DART_SPEC
+from amussis.tests._treesitter_coverage_helpers import assert_reduced_coverage_record
 
 pytestmark = pytest.mark.usefixtures("set_project_root")
 
@@ -40,11 +41,9 @@ def test_dart_unused_imports_records_unsupported_coverage(tmp_path):
 
     assert issues == []
     assert potentials == {}
-    record = lang.detector_coverage["unused"]
-    assert record["status"] == "reduced"
-    assert record["reason"] == "lang_not_supported"
-    assert record["confidence"] == 0.0
-    assert "dart" in record["summary"]
+    assert_reduced_coverage_record(
+        lang, "unused", reason="lang_not_supported", language="dart"
+    )
     assert any(
         warning.get("detector") == "unused" and warning.get("status") == "reduced"
         for warning in lang.coverage_warnings

@@ -2,20 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from amussis.languages.rust.extractors import (
     extract_functions,
     extract_rust_functions,
     normalize_rust_body,
 )
-
-
-def _write(path: Path, rel_path: str, content: str) -> str:
-    target = path / rel_path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content)
-    return str(target)
+from amussis.tests.lang.common._source_writer import write_source as _write
 
 
 def test_extract_rust_functions_fallback_handles_methods_and_free_functions(tmp_path):
@@ -151,3 +143,18 @@ def test_extract_rust_functions_accepts_non_newline_vertical_whitespace(tmp_path
 
     assert [function.name for function in functions] == ["indented"]
     assert functions[0].line == 1
+
+
+def test_extract_rust_functions_handles_block_comment_adjacent_to_brace(tmp_path):
+    filepath = _write(
+        tmp_path,
+        "src/lib.rs",
+        "pub fn adjacent() {\n"
+        "    let value = 1;\n"
+        "    /* note */}\n",
+    )
+
+    functions = extract_rust_functions(filepath)
+
+    assert [function.name for function in functions] == ["adjacent"]
+    assert "let value = 1;" in functions[0].body

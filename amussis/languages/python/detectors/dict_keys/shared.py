@@ -6,6 +6,8 @@ import ast
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from amussis.languages.python._ast_literals import string_constant
+
 
 @dataclass
 class TrackedDict:
@@ -85,6 +87,4 @@ def _get_name(node: ast.expr) -> str | None:
 
 def _get_str_key(node: ast.expr) -> str | None:
     """Extract a string literal from a subscript slice."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    return None
+    return string_constant(node)

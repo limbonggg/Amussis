@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from amussis.base.discovery.source import find_js_ts_and_tsx_files
 from amussis.languages._framework.node.js_text import (
     code_text as _code_text,
     strip_js_ts_comments as _strip_ts_comments,
@@ -13,12 +12,16 @@ from amussis.languages._framework.node.js_text import (
 
 from .info import NextjsFrameworkInfo
 from .scanners_common import (
-    _read_candidate,
-    _CLIENT_HOOK_CALL_RE, _REACT_NAMESPACE_HOOK_CALL_RE,
-    _find_misplaced_module_use_server_directive, _find_use_client_directive_anywhere,
-    _has_use_client_directive, _has_use_server_directive_at_top,
-    _is_test_or_story_file, _is_under_any_root
+    _CLIENT_HOOK_CALL_RE,
+    _REACT_NAMESPACE_HOOK_CALL_RE,
+    _find_misplaced_module_use_server_directive,
+    _find_use_client_directive_anywhere,
+    _has_use_client_directive,
+    _has_use_server_directive_at_top,
+    _is_test_or_story_file,
+    _is_under_any_root,
 )
+from .scanners_runner import line_for, scan_candidate_files
 
 
 _NEXT_NAV_HOOK_CALL_RE = re.compile(
@@ -65,51 +68,38 @@ def scan_nextjs_error_files_missing_use_client(
         "global-error.jsx",
         "global-error.js",
     }
-    entries: list[dict] = []
-    scanned = 0
-    for filepath in find_js_ts_and_tsx_files(path):
-        if not _is_under_any_root(filepath, info.app_roots):
-            continue
-        if Path(filepath).name not in targets:
-            continue
 
-        scanned += 1
-        content = _read_candidate(filepath)
-        if content is None:
-            continue
+    def accept(filepath: str) -> bool:
+        return (
+            _is_under_any_root(filepath, info.app_roots)
+            and Path(filepath).name in targets
+        )
 
+    def probe(filepath: str, content: str) -> dict | None:
         if _has_use_client_directive(content):
-            continue
+            return None
         if _find_use_client_directive_anywhere(content) is not None:
-            continue
+            return None
+        return {"file": filepath, "line": 1, "name": Path(filepath).name}
 
-        entries.append({"file": filepath, "line": 1, "name": Path(filepath).name})
-
-    return entries, scanned
+    return scan_candidate_files(path, accept=accept, probe=probe)
 
 
 def scan_nextjs_use_server_not_first(
     path: Path, info: NextjsFrameworkInfo
 ) -> tuple[list[dict], int]:
     """Find modules where 'use server' exists but is not the first meaningful line."""
-    entries: list[dict] = []
-    scanned = 0
-    for filepath in find_js_ts_and_tsx_files(path):
-        scanned += 1
-        content = _read_candidate(filepath)
-        if content is None:
-            continue
+    del info
 
+    def probe(filepath: str, content: str) -> dict | None:
         if _has_use_server_directive_at_top(content):
-            continue
-
+            return None
         line_no = _find_misplaced_module_use_server_directive(content)
         if line_no is None:
-            continue
+            return None
+        return {"file": filepath, "line": line_no}
 
-        entries.append({"file": filepath, "line": line_no})
-
-    return entries, scanned
+    return scan_candidate_files(path, probe=probe)
 
 
 def scan_nextjs_use_client_not_first(
@@ -119,27 +109,40 @@ def scan_nextjs_use_client_not_first(
     if not info.uses_app_router:
         return [], 0
 
-    entries: list[dict] = []
-    scanned = 0
-    for filepath in find_js_ts_and_tsx_files(path):
-        if not _is_under_any_root(filepath, info.app_roots):
-            continue
+    def accept(filepath: str) -> bool:
+        return _is_under_any_root(filepath, info.app_roots)
 
-        scanned += 1
-        content = _read_candidate(filepath)
-        if content is None:
-            continue
-
+    def probe(filepath: str, content: str) -> dict | None:
         if _has_use_client_directive(content):
-            continue
-
+            return None
         line_no = _find_use_client_directive_anywhere(content)
         if line_no is None:
-            continue
+            return None
+        return {"file": filepath, "line": line_no}
 
-        entries.append({"file": filepath, "line": line_no})
+    return scan_candidate_files(path, accept=accept, probe=probe)
 
-    return entries, scanned
+
+def _is_browser_global_candidate(filepath: str, info: NextjsFrameworkInfo) -> bool:
+    if not _is_under_any_root(filepath, info.app_roots):
+        return False
+    if filepath.endswith(("/route.ts", "/route.tsx")):
+        return False
+    return not _is_test_or_story_file(filepath)
+
+
+def _browser_global_entry(filepath: str, content: str) -> dict | None:
+    if _has_use_client_directive(content):
+        return None
+    code = _code_text(_strip_ts_comments(content))
+    match = _BROWSER_GLOBAL_ACCESS_RE.search(code)
+    if not match:
+        return None
+    return {
+        "file": filepath,
+        "line": line_for(code, match.start()),
+        "global": match.group("global"),
+    }
 
 
 def scan_nextjs_browser_globals_missing_use_client(
@@ -149,33 +152,12 @@ def scan_nextjs_browser_globals_missing_use_client(
     if not info.uses_app_router:
         return [], 0
 
-    entries: list[dict] = []
-    scanned = 0
-    for filepath in find_js_ts_and_tsx_files(path):
-        if not _is_under_any_root(filepath, info.app_roots):
-            continue
-        if filepath.endswith("/route.ts") or filepath.endswith("/route.tsx"):
-            continue
-        if _is_test_or_story_file(filepath):
-            continue
+    def accept(filepath: str) -> bool:
+        return _is_browser_global_candidate(filepath, info)
 
-        scanned += 1
-        content = _read_candidate(filepath)
-        if content is None:
-            continue
-
-        if _has_use_client_directive(content):
-            continue
-
-        code = _code_text(_strip_ts_comments(content))
-        match = _BROWSER_GLOBAL_ACCESS_RE.search(code)
-        if not match:
-            continue
-
-        line_no = code[: match.start()].count("\n") + 1
-        entries.append({"file": filepath, "line": line_no, "global": match.group("global")})
-
-    return entries, scanned
+    return scan_candidate_files(
+        path, accept=accept, probe=_browser_global_entry
+    )
 
 
 def scan_nextjs_client_layouts(
@@ -185,23 +167,17 @@ def scan_nextjs_client_layouts(
     if not info.uses_app_router:
         return [], 0
 
-    entries: list[dict] = []
-    scanned = 0
-    for filepath in find_js_ts_and_tsx_files(path):
-        if not _is_under_any_root(filepath, info.app_roots):
-            continue
-        if not _is_layout_module(filepath):
-            continue
+    def accept(filepath: str) -> bool:
+        return _is_under_any_root(filepath, info.app_roots) and _is_layout_module(
+            filepath
+        )
 
-        scanned += 1
-        content = _read_candidate(filepath)
-        if content is None:
-            continue
+    def probe(filepath: str, content: str) -> dict | None:
+        if not _has_use_client_directive(content):
+            return None
+        return {"file": filepath, "line": 1}
 
-        if _has_use_client_directive(content):
-            entries.append({"file": filepath, "line": 1})
-
-    return entries, scanned
+    return scan_candidate_files(path, accept=accept, probe=probe)
 
 
 def scan_nextjs_async_client_components(
@@ -211,26 +187,16 @@ def scan_nextjs_async_client_components(
     if not info.uses_app_router:
         return [], 0
 
-    entries: list[dict] = []
-    scanned = 0
-    for filepath in find_js_ts_and_tsx_files(path):
-        scanned += 1
-        content = _read_candidate(filepath)
-        if content is None:
-            continue
-
+    def probe(filepath: str, content: str) -> dict | None:
         if not _has_use_client_directive(content):
-            continue
-
+            return None
         code = _code_text(_strip_ts_comments(content))
         match = _ASYNC_EXPORT_DEFAULT_RE.search(code)
         if not match:
-            continue
+            return None
+        return {"file": filepath, "line": line_for(code, match.start())}
 
-        line_no = code[: match.start()].count("\n") + 1
-        entries.append({"file": filepath, "line": line_no})
-
-    return entries, scanned
+    return scan_candidate_files(path, probe=probe)
 
 
 def scan_nextjs_use_server_in_client(
@@ -240,24 +206,26 @@ def scan_nextjs_use_server_in_client(
     if not info.uses_app_router:
         return [], 0
 
-    entries: list[dict] = []
-    scanned = 0
-    for filepath in find_js_ts_and_tsx_files(path):
-        scanned += 1
-        content = _read_candidate(filepath)
-        if content is None:
-            continue
-
+    def probe(filepath: str, content: str) -> dict | None:
         if not _has_use_client_directive(content):
-            continue
-
+            return None
         line_no = _find_misplaced_module_use_server_directive(content)
         if line_no is None:
-            continue
+            return None
+        return {"file": filepath, "line": line_no}
 
-        entries.append({"file": filepath, "line": line_no})
+    return scan_candidate_files(path, probe=probe)
 
-    return entries, scanned
+
+def _hook_call_entry(filepath: str, content: str) -> dict | None:
+    code = _code_text(content)
+    match = _CLIENT_HOOK_CALL_RE.search(code) or _REACT_NAMESPACE_HOOK_CALL_RE.search(
+        code
+    )
+    if not match:
+        return None
+    hook = match.group(0).split("(")[0].strip()
+    return {"file": filepath, "line": line_for(code, match.start()), "hook": hook}
 
 
 def scan_rsc_missing_use_client(path: Path, info: NextjsFrameworkInfo) -> tuple[list[dict], int]:
@@ -265,40 +233,19 @@ def scan_rsc_missing_use_client(path: Path, info: NextjsFrameworkInfo) -> tuple[
     if not info.uses_app_router:
         return [], 0
 
-    entries: list[dict] = []
-    scanned = 0
-    for filepath in find_js_ts_and_tsx_files(path):
-        if not _is_under_any_root(filepath, info.app_roots):
-            continue
-        if _is_test_or_story_file(filepath):
-            continue
+    def accept(filepath: str) -> bool:
+        return _is_under_any_root(
+            filepath, info.app_roots
+        ) and not _is_test_or_story_file(filepath)
 
-        scanned += 1
-        content = _read_candidate(filepath)
-        if content is None:
-            continue
-
+    def probe(filepath: str, content: str) -> dict | None:
         if _has_use_client_directive(content):
-            continue
+            return None
         if _find_use_client_directive_anywhere(content) is not None:
-            continue
+            return None
+        return _hook_call_entry(filepath, content)
 
-        code = _code_text(content)
-        match = _CLIENT_HOOK_CALL_RE.search(code) or _REACT_NAMESPACE_HOOK_CALL_RE.search(code)
-        if not match:
-            continue
-
-        line_no = code[: match.start()].count("\n") + 1
-        hook = match.group(0).split("(")[0].strip()
-        entries.append(
-            {
-                "file": filepath,
-                "line": line_no,
-                "hook": hook,
-            }
-        )
-
-    return entries, scanned
+    return scan_candidate_files(path, accept=accept, probe=probe)
 
 
 def scan_nextjs_navigation_hooks_missing_use_client(
@@ -308,34 +255,59 @@ def scan_nextjs_navigation_hooks_missing_use_client(
     if not info.uses_app_router:
         return [], 0
 
-    entries: list[dict] = []
-    scanned = 0
-    for filepath in find_js_ts_and_tsx_files(path):
-        if not _is_under_any_root(filepath, info.app_roots):
-            continue
-        if _is_test_or_story_file(filepath):
-            continue
+    def accept(filepath: str) -> bool:
+        return _is_under_any_root(
+            filepath, info.app_roots
+        ) and not _is_test_or_story_file(filepath)
 
-        scanned += 1
-        content = _read_candidate(filepath)
-        if content is None:
-            continue
-
+    def probe(filepath: str, content: str) -> dict | None:
         if _has_use_client_directive(content):
-            continue
+            return None
         if _find_use_client_directive_anywhere(content) is not None:
-            continue
-
+            return None
         code = _code_text(_strip_ts_comments(content))
         match = _NEXT_NAV_HOOK_CALL_RE.search(code)
         if not match:
-            continue
-
-        line_no = code[: match.start()].count("\n") + 1
+            return None
         hook = match.group(0).split("(")[0].strip()
-        entries.append({"file": filepath, "line": line_no, "hook": hook})
+        return {"file": filepath, "line": line_for(code, match.start()), "hook": hook}
 
-    return entries, scanned
+    return scan_candidate_files(path, accept=accept, probe=probe)
+
+
+def _process_env_occurrences(
+    code: str, pattern: re.Pattern[str]
+) -> list[tuple[str, int]]:
+    return [
+        (match.group(1), line_for(code, match.start()))
+        for match in pattern.finditer(code)
+    ]
+
+
+def _process_env_references(code: str) -> list[tuple[str, int]]:
+    return _process_env_occurrences(
+        code, _PROCESS_ENV_DOT_RE
+    ) + _process_env_occurrences(code, _PROCESS_ENV_BRACKET_RE)
+
+
+def _is_client_env_leak_name(name: str) -> bool:
+    return not name.startswith("NEXT_PUBLIC_") and name not in _CLIENT_ENV_ALLOWLIST
+
+
+def _env_leak_entry(filepath: str, content: str) -> dict | None:
+    if not _has_use_client_directive(content):
+        return None
+    code = _code_text(_strip_ts_comments(content))
+    bad_occurrences = [
+        (name, line_no)
+        for name, line_no in _process_env_references(code)
+        if _is_client_env_leak_name(name)
+    ]
+    if not bad_occurrences:
+        return None
+    bad_vars = sorted({name for name, _ in bad_occurrences})
+    first_line = min(line_no for _, line_no in bad_occurrences)
+    return {"file": filepath, "line": first_line, "vars": bad_vars}
 
 
 def scan_nextjs_env_leaks_in_client(
@@ -344,39 +316,4 @@ def scan_nextjs_env_leaks_in_client(
     """Find 'use client' modules that reference non-NEXT_PUBLIC_* env vars via process.env."""
     if not info.uses_app_router:
         return [], 0
-
-    entries: list[dict] = []
-    scanned = 0
-    for filepath in find_js_ts_and_tsx_files(path):
-        scanned += 1
-        content = _read_candidate(filepath)
-        if content is None:
-            continue
-
-        if not _has_use_client_directive(content):
-            continue
-
-        code = _code_text(_strip_ts_comments(content))
-        occurrences: list[tuple[str, int]] = []
-        for m in _PROCESS_ENV_DOT_RE.finditer(code):
-            name = m.group(1)
-            line_no = code[: m.start()].count("\n") + 1
-            occurrences.append((name, line_no))
-        for m in _PROCESS_ENV_BRACKET_RE.finditer(code):
-            name = m.group(1)
-            line_no = code[: m.start()].count("\n") + 1
-            occurrences.append((name, line_no))
-
-        bad_occurrences = [
-            (name, line_no)
-            for (name, line_no) in occurrences
-            if not name.startswith("NEXT_PUBLIC_") and name not in _CLIENT_ENV_ALLOWLIST
-        ]
-        if not bad_occurrences:
-            continue
-
-        bad_vars = sorted({name for (name, _) in bad_occurrences})
-        first_line = min(line_no for (_, line_no) in bad_occurrences)
-        entries.append({"file": filepath, "line": first_line, "vars": bad_vars})
-
-    return entries, scanned
+    return scan_candidate_files(path, probe=_env_leak_entry)

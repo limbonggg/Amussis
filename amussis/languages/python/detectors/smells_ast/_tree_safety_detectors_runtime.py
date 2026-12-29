@@ -122,6 +122,19 @@ def _detect_import_time_boundary_mutations(
     return results
 
 
+def _sys_exit_content(func: ast.expr) -> str | None:
+    if (
+        isinstance(func, ast.Attribute)
+        and func.attr == "exit"
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "sys"
+    ):
+        return "sys.exit() in library code — raise an exception instead"
+    if isinstance(func, ast.Name) and func.id in ("exit", "quit"):
+        return f"{func.id}() in library code — raise an exception instead"
+    return None
+
+
 def _detect_sys_exit_in_library(
     filepath: str,
     tree: ast.Module,
@@ -136,29 +149,31 @@ def _detect_sys_exit_in_library(
 
     results: list[dict] = []
     for node in _iter_nodes(tree, all_nodes, ast.Call):
-        func = node.func
-        if (
-            isinstance(func, ast.Attribute)
-            and func.attr == "exit"
-            and isinstance(func.value, ast.Name)
-            and func.value.id == "sys"
-        ):
-            results.append(
-                {
-                    "file": filepath,
-                    "line": node.lineno,
-                    "content": "sys.exit() in library code — raise an exception instead",
-                }
-            )
-        elif isinstance(func, ast.Name) and func.id in ("exit", "quit"):
-            results.append(
-                {
-                    "file": filepath,
-                    "line": node.lineno,
-                    "content": f"{func.id}() in library code — raise an exception instead",
-                }
-            )
+        content = _sys_exit_content(node.func)
+        if content is None:
+            continue
+        results.append({"file": filepath, "line": node.lineno, "content": content})
     return results
+
+
+def _is_silent_except_body(body: list[ast.stmt]) -> bool:
+    if not body:
+        return False
+    return all(isinstance(stmt, _PASS_OR_CONTINUE_NODES) for stmt in body)
+
+
+def _except_clause_label(node: ast.ExceptHandler) -> str:
+    if node.type is None:
+        return "except:"
+    if isinstance(node.type, ast.Name):
+        return f"except {node.type.id}:"
+    if isinstance(node.type, ast.Tuple):
+        names = [
+            elt.id if isinstance(elt, ast.Name) else "..."
+            for elt in node.type.elts
+        ]
+        return f"except ({', '.join(names)}):"
+    return "except ...:"
 
 
 def _detect_silent_except(
@@ -170,27 +185,9 @@ def _detect_silent_except(
     results: list[dict] = []
     for node in _iter_nodes(tree, all_nodes, ast.ExceptHandler):
         body = node.body
-        if not body:
+        if not _is_silent_except_body(body):
             continue
-        all_silent = True
-        for stmt in body:
-            if isinstance(stmt, _PASS_OR_CONTINUE_NODES):
-                continue
-            all_silent = False
-            break
-        if not all_silent:
-            continue
-
-        if node.type is None:
-            clause = "except:"
-        elif isinstance(node.type, ast.Name):
-            clause = f"except {node.type.id}:"
-        elif isinstance(node.type, ast.Tuple):
-            names = [elt.id for elt in node.type.elts if isinstance(elt, ast.Name)]
-            clause = f"except ({', '.join(names)}):"
-        else:
-            clause = "except ...:"
-
+        clause = _except_clause_label(node)
         body_text = "pass" if isinstance(body[0], ast.Pass) else "continue"
         results.append(
             {

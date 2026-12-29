@@ -10,6 +10,7 @@ reports. The wrapper construction and the ``extends``-chain proof live in
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from collections.abc import Callable, Sequence
@@ -18,6 +19,7 @@ from typing import Any
 
 from amussis.base.discovery.paths import is_within
 from amussis.base.exception_sets import CommandError
+from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.languages.typescript.detectors.unused_wrapper import (
     CONFIG_CHAIN_SAFE,
     CONFIG_CHAIN_UNRESOLVED,
@@ -25,6 +27,8 @@ from amussis.languages.typescript.detectors.unused_wrapper import (
     build_wrapper_payload,
     inspect_config_chain,
 )
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "CONFIG_CHAIN_SAFE",
@@ -74,6 +78,69 @@ def declares_root_files(effective: dict[str, Any]) -> bool:
     return "files" in effective or "include" in effective
 
 
+def _resolve_scan_root(allowed_root: Path | None) -> Path | None:
+    if allowed_root is None:
+        return None
+    try:
+        return Path(allowed_root).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise CommandError(
+            f"Cannot resolve TypeScript scan root {allowed_root}: {exc}"
+        ) from exc
+
+
+def _resolve_reference_path(
+    path: Path, unresolved: Path, root: Path | None
+) -> Path:
+    try:
+        # Strict resolution is the containment proof: a dangling link or
+        # a symlink loop must fail here on every Python version instead of
+        # yielding a lexical path that later becomes a project root.
+        return path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        if root is None:
+            raise
+        raise CommandError(
+            "Cannot resolve TypeScript project reference "
+            f"{unresolved} to prove it stays inside {root}: {exc}"
+        ) from exc
+
+
+def _check_reference_within_root(
+    path: Path, root: Path | None, config: Path
+) -> None:
+    if root is not None and not is_within(path, root):
+        raise CommandError(
+            "Refusing to follow TypeScript project reference outside "
+            f"the scanned tree: {path} (referenced from {config}) "
+            f"is outside {root}"
+        )
+
+
+def _resolve_reference_entry(
+    reference: object, config: Path, root: Path | None
+) -> Path | None:
+    if not isinstance(reference, dict):
+        return None
+    path = reference.get("path")
+    if not isinstance(path, str) or not path:
+        return None
+    unresolved = config.parent / path
+    target = _resolve_reference_path(unresolved, unresolved, root)
+    _check_reference_within_root(target, root, config)
+    candidate = target / "tsconfig.json" if target.is_dir() else target
+    resolved_config = _resolve_reference_path(candidate, unresolved, root)
+    _check_reference_within_root(resolved_config, root, config)
+    if not resolved_config.is_file():
+        if root is None:
+            return resolved_config
+        raise CommandError(
+            "Cannot resolve TypeScript project reference "
+            f"{unresolved}: no config file at {resolved_config}"
+        )
+    return resolved_config
+
+
 def extract_references(
     config: Path,
     effective: dict[str, Any] | None,
@@ -93,65 +160,12 @@ def extract_references(
     raw = effective.get("references")
     if not isinstance(raw, list):
         return []
-    root: Path | None = None
-    if allowed_root is not None:
-        try:
-            root = Path(allowed_root).resolve(strict=True)
-        except (OSError, RuntimeError) as exc:
-            raise CommandError(
-                f"Cannot resolve TypeScript scan root {allowed_root}: {exc}"
-            ) from exc
+    root = _resolve_scan_root(allowed_root)
     references: list[Path] = []
     for reference in raw:
-        if not isinstance(reference, dict):
-            continue
-        path = reference.get("path")
-        if not isinstance(path, str) or not path:
-            continue
-        unresolved = config.parent / path
-        try:
-            # Strict resolution is the containment proof: a dangling link or
-            # a symlink loop must fail here on every Python version instead of
-            # yielding a lexical path that later becomes a project root.
-            target = unresolved.resolve(strict=True)
-        except (OSError, RuntimeError) as exc:
-            if root is None:
-                raise
-            raise CommandError(
-                "Cannot resolve TypeScript project reference "
-                f"{unresolved} to prove it stays inside {root}: {exc}"
-            ) from exc
-        if root is not None and not is_within(target, root):
-            raise CommandError(
-                "Refusing to follow TypeScript project reference outside "
-                f"the scanned tree: {target} (referenced from {config}) "
-                f"is outside {root}"
-            )
-        candidate = target / "tsconfig.json" if target.is_dir() else target
-        try:
-            resolved_config = candidate.resolve(strict=True)
-        except (OSError, RuntimeError) as exc:
-            if root is None:
-                raise
-            raise CommandError(
-                "Cannot resolve TypeScript project reference "
-                f"{unresolved} to prove it stays inside {root}: {exc}"
-            ) from exc
-        if root is not None and not is_within(resolved_config, root):
-            raise CommandError(
-                "Refusing to follow TypeScript project reference outside "
-                f"the scanned tree: {resolved_config} (referenced from "
-                f"{config}) is outside {root}"
-            )
-        if not resolved_config.is_file():
-            if root is None:
-                references.append(resolved_config)
-                continue
-            raise CommandError(
-                "Cannot resolve TypeScript project reference "
-                f"{unresolved}: no config file at {resolved_config}"
-            )
-        references.append(resolved_config)
+        resolved = _resolve_reference_entry(reference, config, root)
+        if resolved is not None:
+            references.append(resolved)
     return references
 
 
@@ -211,12 +225,16 @@ def _fallback_temp_dirs() -> list[tuple[str, Path]]:
         )
     try:
         raw.append(("current directory", os.getcwd()))
-    except OSError:
-        pass
+    except OSError as exc:
+        log_best_effort_failure(
+            logger, "resolve the current directory as a temp fallback", exc
+        )
     try:
         raw.append(("home directory", os.path.expanduser("~")))
-    except (OSError, RuntimeError):
-        pass
+    except (OSError, RuntimeError) as exc:
+        log_best_effort_failure(
+            logger, "resolve the home directory as a temp fallback", exc
+        )
     candidates: list[tuple[str, Path]] = []
     seen: set[Path] = set()
     for source, value in raw:
@@ -230,9 +248,9 @@ def _fallback_temp_dirs() -> list[tuple[str, Path]]:
     return candidates
 
 
-def ensure_external_temp_base(roots: Sequence[Path]) -> Path:
-    """Return a temporary base outside *roots*, refusing fail-closed."""
-    resolved_roots = _resolve_roots(roots)
+def _env_temp_candidates(
+    resolved_roots: Sequence[Path],
+) -> list[tuple[str, Path]]:
     env_candidates: list[tuple[str, Path]] = []
     for variable in ("TMPDIR", "TEMP", "TMP"):
         value = os.environ.get(variable)
@@ -244,38 +262,78 @@ def ensure_external_temp_base(roots: Sequence[Path]) -> Path:
             continue
         _reject_inside(candidate, resolved_roots, variable)
         env_candidates.append((variable, candidate))
-    configured = tempfile.tempdir
-    if configured is not None:
-        resolved = Path(configured).resolve()
-        _reject_inside(resolved, resolved_roots, "tempfile.tempdir")
-        return resolved
-    for _, candidate in env_candidates:
+    return env_candidates
+
+
+def _configured_temp_base(
+    configured: str | None, resolved_roots: Sequence[Path]
+) -> Path | None:
+    if configured is None:
+        return None
+    resolved = Path(configured).resolve()
+    _reject_inside(resolved, resolved_roots, "tempfile.tempdir")
+    return resolved
+
+
+def _first_usable_temp_dir(
+    candidates: Sequence[tuple[str, Path]],
+) -> Path | None:
+    for _, candidate in candidates:
         if candidate.is_dir() and os.access(candidate, os.W_OK | os.X_OK):
             return candidate
-    fallbacks = _fallback_temp_dirs()
-    # ``tempfile.gettempdir()`` may probe candidate directories by creating
-    # and unlinking a file. Never invoke it while any candidate it could
-    # probe lies inside a protected root.
-    probe_candidates = [candidate for _, candidate in fallbacks]
-    probe_safe = all(
-        not any(
-            is_within(candidate, root) for root in resolved_roots
-        )
-        for candidate in probe_candidates
+    return None
+
+
+def _tempdir_probe_is_safe(
+    fallbacks: Sequence[tuple[str, Path]], resolved_roots: Sequence[Path]
+) -> bool:
+    return all(
+        not any(is_within(candidate, root) for root in resolved_roots)
+        for _, candidate in fallbacks
     )
-    if probe_safe:
-        try:
-            base = Path(tempfile.gettempdir()).resolve()
-        except (OSError, RuntimeError, ValueError):
-            base = None
-        if base is not None:
-            _reject_inside(base, resolved_roots, "temporary directory")
-            return base
+
+
+def _probed_temp_base(resolved_roots: Sequence[Path]) -> Path | None:
+    try:
+        base = Path(tempfile.gettempdir()).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    _reject_inside(base, resolved_roots, "temporary directory")
+    return base
+
+
+def _first_safe_temp_dir(
+    fallbacks: Sequence[tuple[str, Path]], resolved_roots: Sequence[Path]
+) -> Path | None:
     for _, candidate in fallbacks:
         if any(is_within(candidate, root) for root in resolved_roots):
             continue
         if candidate.is_dir() and os.access(candidate, os.W_OK | os.X_OK):
             return candidate
+    return None
+
+
+def ensure_external_temp_base(roots: Sequence[Path]) -> Path:
+    """Return a temporary base outside *roots*, refusing fail-closed."""
+    resolved_roots = _resolve_roots(roots)
+    env_candidates = _env_temp_candidates(resolved_roots)
+    configured = _configured_temp_base(tempfile.tempdir, resolved_roots)
+    if configured is not None:
+        return configured
+    usable = _first_usable_temp_dir(env_candidates)
+    if usable is not None:
+        return usable
+    fallbacks = _fallback_temp_dirs()
+    # ``tempfile.gettempdir()`` may probe candidate directories by creating
+    # and unlinking a file. Never invoke it while any candidate it could
+    # probe lies inside a protected root.
+    if _tempdir_probe_is_safe(fallbacks, resolved_roots):
+        base = _probed_temp_base(resolved_roots)
+        if base is not None:
+            return base
+    safe = _first_safe_temp_dir(fallbacks, resolved_roots)
+    if safe is not None:
+        return safe
     raise CommandError(
         "Cannot resolve a temporary directory outside the scanned project tree "
         "for TypeScript checks"

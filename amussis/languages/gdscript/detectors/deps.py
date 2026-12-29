@@ -29,6 +29,34 @@ _SCENE_SCAN_SKIP_DIRS = {".godot", ".git", ".import", ".mono", "node_modules"}
 _PROJECT_SCAN_SKIP_DIRS = _SCENE_SCAN_SKIP_DIRS | {".claude", "node_modules"}
 
 
+def _find_upward_project_root(cursor: Path) -> Path | None:
+    for candidate in (cursor, *cursor.parents):
+        if (candidate / "project.godot").is_file():
+            return candidate
+    return None
+
+
+def _dirnames_without_projects(dirnames: list[str]) -> list[str]:
+    return [d for d in dirnames if d not in _PROJECT_SCAN_SKIP_DIRS]
+
+
+def _find_shallowest_project_root(cursor: Path) -> Path | None:
+    shallowest: Path | None = None
+    shallowest_depth = -1
+    for current_root, dirnames, filenames in os.walk(
+        cursor, onerror=lambda _e: None
+    ):
+        dirnames[:] = _dirnames_without_projects(dirnames)
+        if "project.godot" not in filenames:
+            continue
+        found = Path(current_root)
+        depth = len(found.relative_to(cursor).parts)
+        if shallowest is None or depth < shallowest_depth:
+            shallowest, shallowest_depth = found, depth
+        dirnames[:] = []
+    return shallowest
+
+
 def _find_project_root(path: Path) -> Path:
     """Locate the directory holding ``project.godot``.
 
@@ -38,22 +66,10 @@ def _find_project_root(path: Path) -> Path:
     every ``res://`` path fails to resolve and the graph comes out empty.
     """
     cursor = path if path.is_dir() else path.parent
-    for candidate in (cursor, *cursor.parents):
-        if (candidate / "project.godot").is_file():
-            return candidate
-
-    shallowest: Path | None = None
-    shallowest_depth = -1
-    for current_root, dirnames, filenames in os.walk(cursor, onerror=lambda _e: None):
-        dirnames[:] = [d for d in dirnames if d not in _PROJECT_SCAN_SKIP_DIRS]
-        if "project.godot" not in filenames:
-            continue
-        found = Path(current_root)
-        depth = len(found.relative_to(cursor).parts)
-        if shallowest is None or depth < shallowest_depth:
-            shallowest, shallowest_depth = found, depth
-        dirnames[:] = []
-    return shallowest or cursor
+    upward = _find_upward_project_root(cursor)
+    if upward is not None:
+        return upward
+    return _find_shallowest_project_root(cursor) or cursor
 
 
 def _resolve_res_path(
@@ -155,6 +171,87 @@ def find_gdscript_dynamic_imports(path: Path, extensions: list[str]) -> set[str]
     return {target[len("res://") : -len(".gd")] for target in targets}
 
 
+def _add_gd_edge(
+    graph: dict[str, dict[str, Any]],
+    importer: str,
+    imported: str | None,
+    *,
+    deferred: bool = False,
+) -> None:
+    if not imported or imported == importer:
+        return
+    graph[importer]["imports"].add(imported)
+    graph[imported]["importers"].add(importer)
+    if deferred:
+        graph[importer]["deferred_imports"].add(imported)
+
+
+def _scan_contents(
+    abs_files: list[str],
+) -> tuple[dict[str, str], dict[str, str]]:
+    contents: dict[str, str] = {}
+    declared_classes: dict[str, str] = {}
+    for filepath in abs_files:
+        content = _read_text(filepath)
+        if content is None:
+            continue
+        contents[filepath] = content
+        class_match = CLASS_NAME_RE.search(content)
+        if class_match:
+            declared_classes.setdefault(class_match.group("name"), filepath)
+    return contents, declared_classes
+
+
+def _add_direct_script_edges(
+    filepath: str,
+    content: str,
+    *,
+    graph: dict[str, dict[str, Any]],
+    project_root: Path,
+    production_files: set[str],
+) -> None:
+    for match in LOAD_PATH_RE.finditer(content):
+        resolved = _resolve_res_path(
+            match.group("path"),
+            project_root=project_root,
+            production_files=production_files,
+        )
+        if resolved:
+            _add_gd_edge(graph, filepath, resolved)
+
+    extends_match = EXTENDS_RE.search(content)
+    if not extends_match:
+        return
+    resolved = _resolve_res_path(
+        extends_match.group("path"),
+        project_root=project_root,
+        production_files=production_files,
+    )
+    if resolved:
+        _add_gd_edge(graph, filepath, resolved)
+
+
+def _declared_class_usage_pattern(declared_classes: dict[str, str]) -> re.Pattern[str]:
+    return re.compile(
+        r"\b(?:" + "|".join(map(re.escape, sorted(declared_classes))) + r")\b"
+    )
+
+
+def _add_class_usage_edges(
+    contents: dict[str, str],
+    declared_classes: dict[str, str],
+    graph: dict[str, dict[str, Any]],
+) -> None:
+    if not declared_classes:
+        return
+    class_usage_re = _declared_class_usage_pattern(declared_classes)
+    for filepath, content in contents.items():
+        for name in set(class_usage_re.findall(_strip_noise(content))):
+            declaring_file = declared_classes.get(name)
+            if declaring_file:
+                _add_gd_edge(graph, filepath, declaring_file, deferred=True)
+
+
 def build_dep_graph(
     path: Path,
 ) -> dict[str, dict[str, Any]]:
@@ -171,53 +268,15 @@ def build_dep_graph(
     project_root = _find_project_root(Path(path).resolve())
     production_files = set(graph.keys())
 
-    contents: dict[str, str] = {}
-    declared_classes: dict[str, str] = {}
-    for filepath in abs_files:
-        content = _read_text(filepath)
-        if content is None:
-            continue
-        contents[filepath] = content
-        class_match = CLASS_NAME_RE.search(content)
-        if class_match:
-            declared_classes.setdefault(class_match.group("name"), filepath)
-
-    def _add_edge(importer: str, imported: str, *, deferred: bool = False) -> None:
-        if imported == importer:
-            return
-        graph[importer]["imports"].add(imported)
-        graph[imported]["importers"].add(importer)
-        if deferred:
-            graph[importer]["deferred_imports"].add(imported)
-
+    contents, declared_classes = _scan_contents(abs_files)
     for filepath, content in contents.items():
-        for match in LOAD_PATH_RE.finditer(content):
-            resolved = _resolve_res_path(
-                match.group("path"),
-                project_root=project_root,
-                production_files=production_files,
-            )
-            if resolved:
-                _add_edge(filepath, resolved)
-
-        extends_match = EXTENDS_RE.search(content)
-        if extends_match:
-            resolved = _resolve_res_path(
-                extends_match.group("path"),
-                project_root=project_root,
-                production_files=production_files,
-            )
-            if resolved:
-                _add_edge(filepath, resolved)
-
-    if declared_classes:
-        class_usage_re = re.compile(
-            r"\b(?:" + "|".join(map(re.escape, sorted(declared_classes))) + r")\b"
+        _add_direct_script_edges(
+            filepath,
+            content,
+            graph=graph,
+            project_root=project_root,
+            production_files=production_files,
         )
-        for filepath, content in contents.items():
-            for name in set(class_usage_re.findall(_strip_noise(content))):
-                declaring_file = declared_classes.get(name)
-                if declaring_file:
-                    _add_edge(filepath, declaring_file, deferred=True)
+    _add_class_usage_edges(contents, declared_classes, graph)
 
     return finalize_graph(graph)

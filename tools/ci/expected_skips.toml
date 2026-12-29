@@ -354,7 +354,46 @@ module = "amussis.languages.python.tests.test_py_ruff_exclusions"
 tool = "ruff"
 missing = "ruff"
 reason = "neither a `ruff` binary on PATH nor the `ruff` distribution is available; the detector falls back to `python -m ruff`, so the package alone would let these tests run."
-
+[[skip]]
+nodeid = "amussis.languages.python.tests.test_py_ruff_isolation.test_repo_ruff_config_cannot_silence_unused[extend-exclude]"
+tool = "ruff"
+missing = "ruff"
+reason = "neither a `ruff` binary on PATH nor the `ruff` distribution is available; the detector falls back to `python -m ruff`."
+[[skip]]
+nodeid = "amussis.languages.python.tests.test_py_ruff_isolation.test_repo_ruff_config_cannot_silence_unused[per-file-ignores]"
+tool = "ruff"
+missing = "ruff"
+reason = "neither a `ruff` binary on PATH nor the `ruff` distribution is available; the detector falls back to `python -m ruff`."
+[[skip]]
+nodeid = "amussis.languages.python.tests.test_py_ruff_isolation.test_repo_ruff_config_cannot_silence_ruff_smells"
+tool = "ruff"
+missing = "ruff"
+reason = "neither a `ruff` binary on PATH nor the `ruff` distribution is available; the detector falls back to `python -m ruff`."
+[[skip]]
+nodeid = "amussis.languages.python.tests.test_py_ruff_isolation.test_gitignored_source_is_still_linted"
+tool = "ruff"
+missing = "ruff"
+reason = "neither a `ruff` binary on PATH nor the `ruff` distribution is available; the detector falls back to `python -m ruff`."
+[[skip]]
+nodeid = "amussis.languages.python.tests.test_py_ruff_isolation.test_repo_shipped_ruff_cache_link_writes_nothing_outside"
+tool = "ruff"
+missing = "ruff"
+reason = "neither a `ruff` binary on PATH nor the `ruff` distribution is available; the detector falls back to `python -m ruff`."
+[[skip]]
+nodeid = "amussis.languages.python.tests.test_py_ruff_isolation.test_repo_shipped_ruff_module_is_not_executed"
+tool = "ruff"
+missing = "ruff"
+reason = "neither a `ruff` binary on PATH nor the `ruff` distribution is available; the detector falls back to `python -m ruff`."
+[[skip]]
+nodeid = "amussis.tests.detectors.test_gitignore_tool_threading.test_ruff_skips_ignored_but_keeps_tracked_matching"
+tool = "ruff"
+missing = "ruff"
+reason = "neither a `ruff` binary on PATH nor the `ruff` distribution is available; the detector falls back to `python -m ruff`."
+[[skip]]
+nodeid = "amussis.tests.detectors.test_gitignore_tool_threading.test_ruff_non_git_tree_unchanged"
+tool = "ruff"
+missing = "ruff"
+reason = "neither a `ruff` binary on PATH nor the `ruff` distribution is available; the detector falls back to `python -m ruff`."
 [[skip]]
 module = "amussis.tests.ci.test_ci_contracts"
 # Module-scope pytest.importorskip("yaml"): when the guard fires, JUnit

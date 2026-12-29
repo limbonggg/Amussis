@@ -29,6 +29,6 @@ def touch(cache: OrderedDict, key) -> None:
 
 
 _PHP_FILE_CACHE: OrderedDict[tuple[str, str], str | None] = OrderedDict()
-_PHP_COMPOSER_CACHE: OrderedDict[str, dict[str, str]] = OrderedDict()
+_PHP_COMPOSER_CACHE: OrderedDict[str, dict[str, str | list[str]]] = OrderedDict()
 _LUAU_ALIAS_CACHE: OrderedDict[str, dict[str, str]] = OrderedDict()
 _LUAU_MODULE_INDEX_CACHE: OrderedDict[str, dict[str, list[str]]] = OrderedDict()

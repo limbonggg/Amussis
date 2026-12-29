@@ -6,15 +6,16 @@ from amussis.base.text_utils import strip_c_style_comments as strip_comments
 
 import os
 import re
-from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
+from amussis.languages._framework.base.test_coverage_support import (
+    ReadTextFn,
+    match_source_candidate,
+)
 from amussis.languages.csharp.detectors.deps_support_metadata import (
     parse_file_metadata,
     parse_file_symbols,
-)
-from amussis.languages._framework.base.test_source_mapping import (
-    match_production_by_basename,
 )
 
 ALLOW_MODULE_NAME_FALLBACK = False
@@ -110,15 +111,75 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
     if os.path.basename(dirname).lower() in ("tests", "test") and parent:
         candidates.append(os.path.join(parent, basename))
 
-    for c in candidates:
-        if c in production_set:
-            return c
+    return match_source_candidate(test_path, production_set, candidates)
 
-    return match_production_by_basename(
-        test_path,
-        production_set,
-        {os.path.basename(c) for c in candidates},
+
+def _read_source_text(
+    source: str,
+    read_text_fn: ReadTextFn | None,
+) -> str | None:
+    if read_text_fn is not None:
+        try:
+            return read_text_fn(source)
+        except OSError:
+            return None
+    try:
+        return Path(source).read_text()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _declares_stem_type_content(content: str, stem: str) -> bool:
+    return bool(
+        re.search(rf"\b(?:class|struct|record|interface)\s+{re.escape(stem)}\b", content)
     )
+
+
+def _references_stem_content(content: str, stem: str) -> bool:
+    return bool(re.search(rf"\b{re.escape(stem)}\b", content))
+
+
+def _extends_owner_stem(candidate_stem: str, owner_stem: str) -> bool:
+    return (
+        candidate_stem.startswith(f"{owner_stem}_")
+        or candidate_stem.startswith(f"{owner_stem}.")
+        or candidate_stem.startswith(f"{owner_stem}Helper")
+    )
+
+
+@dataclass(frozen=True)
+class _PromotionOwner:
+    """Parsed owner file whose stem-matching siblings may be promoted."""
+
+    content: str
+    namespaces: frozenset[str]
+    stem: str
+
+
+def _shares_owner_namespace(
+    owner_namespaces: frozenset[str], candidate_content: str
+) -> bool:
+    return bool(owner_namespaces & set(NAMESPACE_RE.findall(candidate_content)))
+
+
+def _is_promotable_candidate(
+    candidate: str,
+    candidate_path: Path,
+    owner: _PromotionOwner,
+    read_text_fn: ReadTextFn | None,
+) -> bool:
+    if not _extends_owner_stem(candidate_path.stem, owner.stem):
+        return False
+    candidate_content = _read_source_text(candidate, read_text_fn)
+    if candidate_content is None:
+        return False
+    if not _shares_owner_namespace(owner.namespaces, candidate_content):
+        return False
+    if _declares_stem_type_content(candidate_content, owner.stem):
+        return True
+    if not _declares_stem_type_content(candidate_content, candidate_path.stem):
+        return False
+    return _references_stem_content(owner.content, candidate_path.stem)
 
 
 def promote_owner_covered_files(
@@ -126,7 +187,7 @@ def promote_owner_covered_files(
     transitively_tested: set[str],
     production_files: set[str] | None = None,
     *,
-    read_text_fn: Callable[[str], str | None] | None = None,
+    read_text_fn: ReadTextFn | None = None,
 ) -> set[str]:
     """Credit C# helpers exercised through a directly tested owner.
 
@@ -142,26 +203,6 @@ def promote_owner_covered_files(
     reference; an unreferenced stem-matching sibling stays a transitive
     coverage gap.
     """
-
-    def _read(source: str) -> str | None:
-        if read_text_fn is not None:
-            try:
-                return read_text_fn(source)
-            except OSError:
-                return None
-        try:
-            return Path(source).read_text()
-        except (OSError, UnicodeDecodeError):
-            return None
-
-    def _declares_stem_type_content(content: str, stem: str) -> bool:
-        return bool(
-            re.search(rf"\b(?:class|struct|record|interface)\s+{re.escape(stem)}\b", content)
-        )
-
-    def _references_stem_content(content: str, stem: str) -> bool:
-        return bool(re.search(rf"\b{re.escape(stem)}\b", content))
-
     promoted: set[str] = set()
     candidates_by_parent: dict[str, list[tuple[str, Path]]] = {}
     for candidate in transitively_tested:
@@ -169,39 +210,26 @@ def promote_owner_covered_files(
         candidates_by_parent.setdefault(candidate_path.parent.as_posix(), []).append(
             (candidate, candidate_path)
         )
-    for owner in directly_tested:
-        owner_path = Path(owner.replace(os.sep, "/"))
-        owner_content = _read(owner)
+    for owner_file in directly_tested:
+        owner_path = Path(owner_file.replace(os.sep, "/"))
+        owner_content = _read_source_text(owner_file, read_text_fn)
         if owner_content is None:
             continue
-        owner_namespaces = set(NAMESPACE_RE.findall(owner_content))
+        owner_namespaces = frozenset(NAMESPACE_RE.findall(owner_content))
         if not owner_namespaces:
             continue
-        owner_stem = owner_path.stem
+        owner = _PromotionOwner(
+            content=owner_content,
+            namespaces=owner_namespaces,
+            stem=owner_path.stem,
+        )
         for candidate, candidate_path in candidates_by_parent.get(
             owner_path.parent.as_posix(), []
         ):
             if candidate in promoted:
                 continue
-            candidate_stem = candidate_path.stem
-            extends_owner_stem = candidate_stem.startswith(f"{owner_stem}_") or candidate_stem.startswith(
-                f"{owner_stem}."
-            ) or candidate_stem.startswith(f"{owner_stem}Helper")
-            if not extends_owner_stem:
-                continue
-            candidate_content = _read(candidate)
-            if candidate_content is None:
-                continue
-            if not owner_namespaces & set(NAMESPACE_RE.findall(candidate_content)):
-                continue
-            if _declares_stem_type_content(candidate_content, owner_stem):
+            if _is_promotable_candidate(candidate, candidate_path, owner, read_text_fn):
                 promoted.add(candidate)
-                continue
-            if not _declares_stem_type_content(candidate_content, candidate_stem):
-                continue
-            if not _references_stem_content(owner_content, candidate_stem):
-                continue
-            promoted.add(candidate)
     return promoted
 
 

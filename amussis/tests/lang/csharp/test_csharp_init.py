@@ -1,23 +1,9 @@
 """Tests for amussis.languages.csharp — CSharpConfig and discovery behavior."""
 
-import pytest
-
-import amussis.base.discovery.source as discovery_source_mod
 from amussis.languages.csharp import CSharpConfig
-
-
-@pytest.fixture
-def patch_project_root(monkeypatch):
-    """Patch project root via RuntimeContext so all consumers see the override."""
-    from amussis.base.runtime_state import current_runtime_context
-
-    ctx = current_runtime_context()
-
-    def _patch(tmp_path):
-        monkeypatch.setattr(ctx, "project_root", tmp_path)
-        discovery_source_mod.clear_source_file_cache_for_tests()
-
-    return _patch
+from amussis.tests.lang.csharp._csharp_test_support import (
+    populate_csharp_build_dirs,
+)
 
 
 def test_config_name():
@@ -58,12 +44,9 @@ def test_config_entry_patterns_include_mobile_bootstrap_files():
 
 def test_file_finder_excludes_build_artifacts(tmp_path, patch_project_root):
     """C# file discovery skips bin/ and obj/ build output."""
-    (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "App.cs").write_text("class App {}")
-    (tmp_path / "obj").mkdir()
-    (tmp_path / "obj" / "Generated.cs").write_text("class Generated {}")
-    (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "Compiled.cs").write_text("class Compiled {}")
+    populate_csharp_build_dirs(
+        tmp_path, main_name="App.cs", main_source="class App {}"
+    )
 
     cfg = CSharpConfig()
     patch_project_root(tmp_path)

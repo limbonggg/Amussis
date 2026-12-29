@@ -1,33 +1,17 @@
 """Tests for cross-file smells, string filtering helpers, and output structure."""
 
 import textwrap
-from pathlib import Path
 
 from amussis.languages.python.detectors import smells as smells_mod
 from amussis.languages.python.detectors.smells import detect_smells
 from amussis.languages.python.detectors.smells_ast._source_detectors import (
     collect_module_constants,
 )
-
-
-def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
-    """Write a Python file and return the directory containing it."""
-    f = tmp_path / filename
-    f.write_text(textwrap.dedent(code))
-    return tmp_path
-
-
-def _smell_ids(entries: list[dict]) -> set[str]:
-    """Extract the set of smell IDs from detect_smells output."""
-    return {e["id"] for e in entries}
-
-
-def _find_smell(entries: list[dict], smell_id: str) -> dict | None:
-    """Find a specific smell entry by ID."""
-    for e in entries:
-        if e["id"] == smell_id:
-            return e
-    return None
+from amussis.languages.python.tests._smell_helpers import (
+    find_smell as _find_smell,
+    smell_ids as _smell_ids,
+    write_smell_source as _write_smell_source,
+)
 
 
 class TestBuildStringLineSet:
@@ -66,7 +50,7 @@ class TestMatchIsInString:
 
 class TestCleanCode:
     def test_clean_file(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             \"\"\"A clean module.\"\"\"
@@ -140,7 +124,7 @@ class TestCallableDefaultProviders:
     def test_local_callable_dataclass_default_allows_return_none_provider(
         self, tmp_path
     ):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             '''\
             from dataclasses import dataclass
@@ -334,7 +318,7 @@ class TestStarImportNoAll:
 
 class TestOutputStructure:
     def test_entry_keys(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def foo(items=[]):
@@ -353,7 +337,7 @@ class TestOutputStructure:
 
     def test_severity_sort_order(self, tmp_path):
         """Entries should be sorted high -> medium -> low."""
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             # TODO: something

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from .types_shared import LangValueSpec
 
@@ -18,60 +18,78 @@ def clone_default(default: object) -> object:
     return copy.deepcopy(default)
 
 
+def _coerce_bool_value(raw: object, fallback: object) -> object:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        lowered = raw.strip().lower()
+        if lowered in {"1", "true", "yes", "on"}:
+            return True
+        if lowered in {"0", "false", "no", "off"}:
+            return False
+        return fallback
+    if _is_numeric(raw):
+        return bool(raw)
+    return fallback
+
+
+def _coerce_int_value(raw: object, fallback: object) -> object:
+    if isinstance(raw, bool):
+        return fallback
+    if isinstance(raw, (int, float)):
+        return int(raw)
+    if isinstance(raw, (str, bytes)):
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return fallback
+    return fallback
+
+
+def _coerce_float_value(raw: object, fallback: object) -> object:
+    if isinstance(raw, bool):
+        return fallback
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    if isinstance(raw, (str, bytes)):
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return fallback
+    return fallback
+
+
+def _coerce_str_value(raw: object, _fallback: object) -> object:
+    return raw if isinstance(raw, str) else str(raw)
+
+
+def _coerce_list_value(raw: object, fallback: object) -> object:
+    return raw if isinstance(raw, list) else fallback
+
+
+def _coerce_dict_value(raw: object, fallback: object) -> object:
+    return raw if isinstance(raw, dict) else fallback
+
+
+_TYPE_COERCERS: dict[type, Callable[[object, object], object]] = {
+    bool: _coerce_bool_value,
+    int: _coerce_int_value,
+    float: _coerce_float_value,
+    str: _coerce_str_value,
+    list: _coerce_list_value,
+    dict: _coerce_dict_value,
+}
+
+
 def coerce_value(raw: object, expected: type, default: object) -> object:
     """Best-effort coercion for config/CLI values."""
     fallback = clone_default(default)
     if raw is None:
         return fallback
-
-    if expected is bool:
-        if isinstance(raw, bool):
-            return raw
-        if isinstance(raw, str):
-            lowered = raw.strip().lower()
-            if lowered in {"1", "true", "yes", "on"}:
-                return True
-            if lowered in {"0", "false", "no", "off"}:
-                return False
-            return fallback
-        if _is_numeric(raw):
-            return bool(raw)
-        return fallback
-
-    if expected is int:
-        if isinstance(raw, bool):
-            return fallback
-        if isinstance(raw, (int, float)):
-            return int(raw)
-        if isinstance(raw, (str, bytes)):
-            try:
-                return int(raw)
-            except (TypeError, ValueError):
-                return fallback
-        return fallback
-
-    if expected is float:
-        if isinstance(raw, bool):
-            return fallback
-        if isinstance(raw, (int, float)):
-            return float(raw)
-        if isinstance(raw, (str, bytes)):
-            try:
-                return float(raw)
-            except (TypeError, ValueError):
-                return fallback
-        return fallback
-
-    if expected is str:
-        return raw if isinstance(raw, str) else str(raw)
-
-    if expected is list:
-        return raw if isinstance(raw, list) else fallback
-
-    if expected is dict:
-        return raw if isinstance(raw, dict) else fallback
-
-    return raw if isinstance(raw, expected) else fallback
+    coercer = _TYPE_COERCERS.get(expected)
+    if coercer is None:
+        return raw if isinstance(raw, expected) else fallback
+    return coercer(raw, fallback)
 
 
 def normalize_spec_values(

@@ -6,6 +6,7 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from amussis.base.text_utils import strip_c_style_comments
+from amussis.languages._framework.node.js_text import blank_non_code
 from amussis.languages.typescript.syntax.scanner import scan_code
 
 
@@ -23,38 +24,54 @@ def _strip_ts_comments(text: str) -> str:
     return strip_c_style_comments(text)
 
 
+def _ts_is_line_comment_start(line: str, index: int) -> bool:
+    return (
+        line[index] == "/"
+        and index + 1 < len(line)
+        and line[index + 1] == "/"
+    )
+
+
+def _ts_string_step(line: str, index: int, in_str: str) -> tuple[int, str | None]:
+    ch = line[index]
+    if ch == "\\" and index + 1 < len(line):
+        return index + 2, in_str
+    if ch == in_str:
+        return index + 1, None
+    return index + 1, in_str
+
+
 def _ts_match_is_in_string(line: str, match_start: int) -> bool:
     """Check if a match position falls inside a string literal/comment on one line."""
     i = 0
-    in_str = None
+    in_str: str | None = None
 
     while i < len(line):
         if i == match_start:
             return in_str is not None
+        if in_str is not None:
+            i, in_str = _ts_string_step(line, i, in_str)
+            continue
 
         ch = line[i]
-
-        if in_str and ch == "\\" and i + 1 < len(line):
-            i += 2
-            continue
-
-        if in_str:
-            if ch == in_str:
-                in_str = None
-            i += 1
-            continue
-
-        if ch == "/" and i + 1 < len(line) and line[i + 1] == "/":
+        if _ts_is_line_comment_start(line, i):
             return match_start > i
-
         if ch in ("'", '"', "`"):
             in_str = ch
-            i += 1
-            continue
-
         i += 1
 
     return False
+
+
+def _update_brace_depth(
+    ch: str, depth: int, found_open: bool
+) -> tuple[int, bool, bool]:
+    if ch == "{":
+        return depth + 1, True, False
+    if ch == "}":
+        depth -= 1
+        return depth, found_open, found_open and depth == 0
+    return depth, found_open, False
 
 
 def _track_brace_body(
@@ -67,13 +84,9 @@ def _track_brace_body(
         for _, ch, in_string in scan_code(lines[line_idx]):
             if in_string:
                 continue
-            if ch == "{":
-                depth += 1
-                found_open = True
-            elif ch == "}":
-                depth -= 1
-                if found_open and depth == 0:
-                    return line_idx
+            depth, found_open, closed = _update_brace_depth(ch, depth, found_open)
+            if closed:
+                return line_idx
     return None
 
 
@@ -116,31 +129,8 @@ def _content_line_info(content: str, pos: int) -> tuple[int, str]:
 
 @lru_cache(maxsize=4096)
 def _code_text(text: str) -> str:
-    """Blank string literals and ``//`` comments to spaces, preserving positions."""
-    out = list(text)
-    in_line_comment = False
-    prev_code_idx = -2
-    prev_code_ch = ""
-    for i, ch, in_s in scan_code(text):
-        if ch == "\n":
-            in_line_comment = False
-            prev_code_ch = ""
-            continue
-        if in_line_comment:
-            out[i] = " "
-            continue
-        if in_s:
-            out[i] = " "
-            continue
-        if ch == "/" and prev_code_ch == "/" and prev_code_idx == i - 1:
-            out[prev_code_idx] = " "
-            out[i] = " "
-            in_line_comment = True
-            prev_code_ch = ""
-            continue
-        prev_code_idx = i
-        prev_code_ch = ch
-    return "".join(out)
+    """Blank string literals and comments to spaces, preserving positions."""
+    return blank_non_code(text, scan_code)
 
 
 def _scan_template_content(

@@ -17,16 +17,14 @@ degrading silently at the consumer.
 from __future__ import annotations
 
 from dataclasses import fields
-from pathlib import Path
 
 import pytest
 
-import amussis.languages._framework.base.shared_phases_review as review_mod
-from amussis.engine.detectors.jscpd_adapter import JscpdResult
 from amussis.languages._framework.base.types import LangConfig, LangValueSpec
 from amussis.languages._framework.runtime_support.runtime import make_lang_run
 from amussis.languages.python import PythonConfig
 from amussis.languages.rust import RustConfig
+from amussis.tests.lang.common._boilerplate_entries import run_rust_boilerplate_phase
 
 _MISSING = object()
 
@@ -112,29 +110,10 @@ def test_rust_boilerplate_min_lines_reaches_the_consumer_expression() -> None:
 
 def test_boilerplate_phase_honors_the_plugin_floor(monkeypatch) -> None:
     """The phase must filter on the plugin's floor, not on the hardcoded default."""
-    entries = [
-        {
-            "id": f"cluster-{window}",
-            "distinct_files": 2,
-            "window_size": window,
-            "sample": ["x = 1"],
-            "locations": [
-                {"file": "src/a.rs", "line": 1},
-                {"file": "src/b.rs", "line": 2},
-            ],
-        }
-        for window in (7, 8)
-    ]
     config = RustConfig()
     config.file_finder = lambda _path: []
     run = make_lang_run(config)
 
-    monkeypatch.setattr(
-        review_mod,
-        "detect_with_jscpd_result",
-        lambda _path: JscpdResult(entries=entries),
-    )
-
-    issues, _potentials = review_mod.phase_boilerplate_duplication(Path("."), run)
+    issues = run_rust_boilerplate_phase(monkeypatch, run)
 
     assert [issue["id"].rsplit("::", 1)[-1] for issue in issues] == ["cluster-8"]

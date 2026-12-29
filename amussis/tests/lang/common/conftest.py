@@ -8,7 +8,50 @@ order-dependent failure somewhere else.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from typing import Any
+
 import pytest
+
+
+def _remove_added_registry_entries(
+    current: set[str],
+    before: Mapping[str, Any],
+    remove: Callable[[str], Any],
+) -> None:
+    for name in current - set(before):
+        remove(name)
+
+
+def _restore_single_arg_registry(
+    before: Mapping[str, Any],
+    get: Callable[[str], Any],
+    register: Callable[[Any], Any],
+) -> None:
+    for name, value in before.items():
+        if get(name) is not value:
+            register(value)
+
+
+def _restore_named_registry(
+    before: Mapping[str, Any],
+    get: Callable[[str], Any],
+    register: Callable[[str, Any], Any],
+) -> None:
+    for name, value in before.items():
+        if get(name) is not value:
+            register(name, value)
+
+
+def _restore_language_hooks(
+    before_hooks: Mapping[str, Mapping[str, Any]],
+    clear_hooks: Callable[[], Any],
+    register_hook: Callable[[str, str, Any], Any],
+) -> None:
+    clear_hooks()
+    for name, hooks in before_hooks.items():
+        for hook_name, hook in hooks.items():
+            register_hook(name, hook_name, hook)
 
 
 @pytest.fixture
@@ -63,26 +106,28 @@ def clean_generic_registry():
     }
     yield
 
-    for name in set(lang_state.all_keys()) - set(before_langs):
-        lang_state.remove(name)
-    for name in set(DETECTORS) - set(before_detectors):
-        unregister_detector(name)
-    for name in set(DETECTOR_SCORING_POLICIES) - set(before_policies):
-        unregister_scoring_policy(name)
+    _remove_added_registry_entries(
+        set(lang_state.all_keys()), before_langs, lang_state.remove
+    )
+    _remove_added_registry_entries(
+        set(DETECTORS), before_detectors, unregister_detector
+    )
+    _remove_added_registry_entries(
+        set(DETECTOR_SCORING_POLICIES),
+        before_policies,
+        unregister_scoring_policy,
+    )
 
-    for name, meta in before_detectors.items():
-        if DETECTORS.get(name) is not meta:
-            register_detector(meta)
-    for name, policy in before_policies.items():
-        if DETECTOR_SCORING_POLICIES.get(name) is not policy:
-            register_scoring_policy(policy)
-    for name, cfg in before_langs.items():
-        if lang_state.get(name) is not cfg:
-            lang_state.register(name, cfg)
+    _restore_single_arg_registry(before_detectors, DETECTORS.get, register_detector)
+    _restore_single_arg_registry(
+        before_policies,
+        DETECTOR_SCORING_POLICIES.get,
+        register_scoring_policy,
+    )
+    _restore_named_registry(before_langs, lang_state.get, lang_state.register)
 
-    lang_state.clear_hooks()
-    for name, hooks in before_hooks.items():
-        for hook_name, hook in hooks.items():
-            lang_state.register_hook(name, hook_name, hook)
+    _restore_language_hooks(
+        before_hooks, lang_state.clear_hooks, lang_state.register_hook
+    )
 
     _rebuild_derived()

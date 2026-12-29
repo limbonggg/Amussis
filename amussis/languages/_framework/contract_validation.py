@@ -16,12 +16,7 @@ from amussis.languages._framework.generic_support.capabilities import (
 from amussis.languages._framework.policy import ALLOWED_SCAN_PROFILES
 
 
-def _validate_core_identity(name: str, cfg: LangConfig) -> list[str]:
-    errors: list[str] = []
-    if cfg.name != name:
-        errors.append(f"config name mismatch: expected '{name}', got '{cfg.name}'")
-    if not cfg.extensions:
-        errors.append("extensions must be non-empty")
+def _append_core_callable_errors(errors: list[str], cfg: LangConfig) -> None:
     if not callable(cast(object, cfg.build_dep_graph)):
         errors.append("build_dep_graph must be callable")
     if not callable(cast(object, cfg.file_finder)):
@@ -31,6 +26,15 @@ def _validate_core_identity(name: str, cfg: LangConfig) -> list[str]:
     signature_extractor = cast(object, cfg.extract_signature_functions)
     if signature_extractor is not None and not callable(signature_extractor):
         errors.append("extract_signature_functions must be callable when provided")
+
+
+def _validate_core_identity(name: str, cfg: LangConfig) -> list[str]:
+    errors: list[str] = []
+    if cfg.name != name:
+        errors.append(f"config name mismatch: expected '{name}', got '{cfg.name}'")
+    if not cfg.extensions:
+        errors.append("extensions must be non-empty")
+    _append_core_callable_errors(errors, cfg)
     if cfg.default_scan_profile not in ALLOWED_SCAN_PROFILES:
         allowed = ", ".join(sorted(ALLOWED_SCAN_PROFILES))
         errors.append(f"default_scan_profile must be one of: {allowed}")
@@ -55,6 +59,21 @@ def _validate_phases(cfg: LangConfig) -> list[str]:
     return errors
 
 
+def _is_lowercase_snake_case(key: str) -> bool:
+    if key != key.lower() or "-" in key:
+        return False
+    return all(ch.isalnum() or ch == "_" for ch in key)
+
+
+def _append_detect_command_key_errors(errors: list[str], key: object) -> None:
+    if not isinstance(key, str) or not key.strip():
+        errors.append("detect_commands has empty/non-string key")
+        return
+    if _is_lowercase_snake_case(key):
+        return
+    errors.append(f"detect command '{key}' must use lowercase snake_case")
+
+
 def _validate_detect_commands(cfg: LangConfig) -> list[str]:
     errors: list[str] = []
     raw_commands = cast(object, cfg.detect_commands)
@@ -70,14 +89,7 @@ def _validate_detect_commands(cfg: LangConfig) -> list[str]:
         )
 
     for key, fn in raw_commands.items():
-        if not isinstance(key, str) or not key.strip():
-            errors.append("detect_commands has empty/non-string key")
-        elif (
-            key != key.lower()
-            or "-" in key
-            or not all(ch.isalnum() or ch == "_" for ch in key)
-        ):
-            errors.append(f"detect command '{key}' must use lowercase snake_case")
+        _append_detect_command_key_errors(errors, key)
         if not callable(fn):
             errors.append(f"detect command '{key}' is not callable")
     return errors

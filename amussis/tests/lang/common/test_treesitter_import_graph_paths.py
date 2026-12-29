@@ -14,6 +14,9 @@ from amussis.languages._framework.treesitter.imports.graph import (
 )
 from amussis.languages._framework.treesitter.specs.compiled import KOTLIN_SPEC
 from amussis.languages._framework.treesitter.specs.scripting import JS_SPEC
+from amussis.tests.lang.common._dep_graph_assertions import (
+    assert_single_edge_between_first_two,
+)
 
 pytestmark = pytest.mark.skipif(
     not is_available(), reason="tree-sitter-language-pack not installed"
@@ -42,11 +45,9 @@ def test_javascript_edges_preserve_file_keys(tmp_path, monkeypatch, path_style):
 
     graph = ts_build_dep_graph(Path("public"), JS_SPEC, files)
 
+    assert_single_edge_between_first_two(graph, files)
     assert set(graph) == set(files)
     assert graph[files[0]]["imports"] == {files[1]}
-    assert graph[files[1]]["importers"] == {files[0]}
-    assert graph[files[0]]["import_count"] == 1
-    assert graph[files[1]]["importer_count"] == 1
 
 
 def test_generic_javascript_builder_connects_discovered_paths(

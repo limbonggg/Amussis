@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..imports.cache import get_or_parse_tree
 from .complexity_callbacks import make_callback_depth_compute
+from .complexity_compute import make_file_compute, max_nested_node_depth, parsed_tree
 from .complexity_shared import ComputeFn, _ensure_parser
 
 if TYPE_CHECKING:
@@ -49,45 +50,29 @@ def compute_nesting_depth_ts(
 ) -> int | None:
     """Compute max control-flow nesting depth via iterative AST walk."""
     del language
-    cached = get_or_parse_tree(filepath, parser, spec.grammar)
-    if cached is None:
+    tree = parsed_tree(filepath, get_or_parse_tree, parser, spec.grammar)
+    if tree is None:
         return None
-    _source, tree = cached
-
-    max_depth = 0
-    stack: list[tuple[Any, int]] = [(tree.root_node, 0)]
-    while stack:
-        node, depth = stack.pop()
-        if node.type in _NESTING_NODE_TYPES:
-            depth += 1
-            if depth > max_depth:
-                max_depth = depth
-        for index in range(node.child_count - 1, -1, -1):
-            stack.append((node.children[index], depth))
-    return max_depth
+    return max_nested_node_depth(tree, _NESTING_NODE_TYPES)
 
 
 def make_nesting_depth_compute(spec: TreeSitterLangSpec) -> ComputeFn:
     """Build a complexity compute callback for max nesting depth."""
-    _cached_parser: dict[str, Any] = {}
 
-    def compute(content: str, lines: list[str], *, _filepath: str = "") -> tuple[int, str] | None:
-        del content, lines
-        if not _filepath:
-            return None
-        _ensure_parser(_cached_parser, spec)
-
+    def measure(
+        filepath: str, cached_parser: dict[str, Any]
+    ) -> tuple[int, str] | None:
         depth = compute_nesting_depth_ts(
-            _filepath,
+            filepath,
             spec,
-            _cached_parser["parser"],
-            _cached_parser["language"],
+            cached_parser["parser"],
+            cached_parser["language"],
         )
         if depth is None or depth <= 0:
             return None
         return depth, f"nesting depth {depth}"
 
-    return compute
+    return make_file_compute(spec, measure, ensure_parser=_ensure_parser)
 
 
 __all__ = ["compute_nesting_depth_ts", "make_callback_depth_compute", "make_nesting_depth_compute"]

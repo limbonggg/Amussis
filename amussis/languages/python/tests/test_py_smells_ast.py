@@ -1,34 +1,24 @@
 """Tests for AST-based Python code smell detectors."""
 
-import textwrap
 from pathlib import Path
 
 from amussis.languages.python.detectors.smells import detect_smells
-
-
-def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
-    """Write a Python file and return the directory containing it."""
-    f = tmp_path / filename
-    f.write_text(textwrap.dedent(code))
-    return tmp_path
-
-
-def _smell_ids(entries: list[dict]) -> set[str]:
-    """Extract the set of smell IDs from detect_smells output."""
-    return {e["id"] for e in entries}
+from amussis.languages.python.tests._smell_helpers import (
+    find_smell,
+    smell_ids as _smell_ids,
+    write_smell_source as _write_smell_source,
+)
 
 
 def _smell_matches(entries: list[dict], smell_id: str) -> list[dict]:
     """Extract match rows for one smell ID from detect_smells output."""
-    for entry in entries:
-        if entry["id"] == smell_id:
-            return entry["matches"]
-    return []
+    smell = find_smell(entries, smell_id)
+    return smell["matches"] if smell is not None else []
 
 
 class TestEmptyExcept:
     def test_except_pass(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             try:
@@ -43,7 +33,7 @@ class TestEmptyExcept:
         assert "silent_except" not in ids
 
     def test_broad_exception_pass_only_emits_empty_except(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             try:
@@ -62,7 +52,7 @@ class TestEmptyExcept:
         assert "silent_except" not in ids
 
     def test_narrow_except_pass_only_emits_silent_except(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             try:
@@ -77,7 +67,7 @@ class TestEmptyExcept:
         assert "empty_except" not in ids
 
     def test_broad_except_continue_only_emits_silent_except(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             for item in items:
@@ -93,7 +83,7 @@ class TestEmptyExcept:
         assert "empty_except" not in ids
 
     def test_narrow_except_continue_only_emits_silent_except(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             for item in items:
@@ -111,7 +101,7 @@ class TestEmptyExcept:
         assert [match["line"] for match in matches] == [4]
 
     def test_inline_exception_pass_emits_silent_except(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             try:
@@ -129,7 +119,7 @@ class TestEmptyExcept:
         assert "except Exception: pass" in matches[0]["content"]
 
     def test_inline_base_exception_pass_emits_silent_except(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             try:
@@ -147,7 +137,7 @@ class TestEmptyExcept:
         assert "except BaseException: pass" in matches[0]["content"]
 
     def test_pass_with_noqa_comment_emits_silent_except(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             try:
@@ -164,7 +154,7 @@ class TestEmptyExcept:
         assert [match["line"] for match in matches] == [3]
 
     def test_multiline_commented_pass_emits_silent_except(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             try:
@@ -182,7 +172,7 @@ class TestEmptyExcept:
         assert [match["line"] for match in matches] == [3]
 
     def test_silent_except_deduped_only_on_empty_except_lines(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             try:
@@ -204,7 +194,7 @@ class TestEmptyExcept:
         }
 
     def test_except_with_handling_ok(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             try:
@@ -221,7 +211,7 @@ class TestEmptyExcept:
 
 class TestSwallowedError:
     def test_only_logging(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             try:
@@ -234,7 +224,7 @@ class TestSwallowedError:
         assert "swallowed_error" in _smell_ids(entries)
 
     def test_reraise_not_flagged(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             try:
@@ -250,7 +240,7 @@ class TestSwallowedError:
 
 class TestOptionalParamSprawl:
     def test_optional_param_sprawl_detected(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def build_payload(required, a=1, b=2, c=3, d=4):
@@ -261,7 +251,7 @@ class TestOptionalParamSprawl:
         assert "optional_param_sprawl" in _smell_ids(entries)
 
     def test_dataclass_init_is_excluded(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             from dataclasses import dataclass
@@ -290,12 +280,12 @@ class TestMonsterFunction:
     def test_monster_detected(self, tmp_path):
         body = "\n".join(f"    x_{i} = {i}" for i in range(160))
         code = f"def monster():\n{body}\n"
-        path = _write_py(tmp_path, code)
+        path = _write_smell_source(tmp_path, code)
         entries, _ = detect_smells(path)
         assert "monster_function" in _smell_ids(entries)
 
     def test_small_function_ok(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def small():
@@ -308,7 +298,7 @@ class TestMonsterFunction:
 
 class TestDeadFunction:
     def test_pass_only(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def noop():
@@ -328,7 +318,7 @@ class TestDeadFunction:
         assert "noop()" in matches[0]["content"]
 
     def test_return_none(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def noop2():
@@ -339,7 +329,7 @@ class TestDeadFunction:
         assert "dead_function" in _smell_ids(entries)
 
     def test_real_function_not_flagged(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def real():
@@ -350,7 +340,7 @@ class TestDeadFunction:
         assert "dead_function" not in _smell_ids(entries)
 
     def test_decorated_function_not_flagged(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             @abstractmethod
@@ -364,7 +354,7 @@ class TestDeadFunction:
 
 class TestDeferredImport:
     def test_import_inside_function(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def lazy():
@@ -376,7 +366,7 @@ class TestDeferredImport:
         assert "deferred_import" in _smell_ids(entries)
 
     def test_typing_import_not_flagged(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def typed():
@@ -390,7 +380,7 @@ class TestDeferredImport:
 
 class TestInlineClass:
     def test_class_inside_function(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def outer():
@@ -405,7 +395,7 @@ class TestInlineClass:
 
 class TestSubprocessNoTimeout:
     def test_subprocess_run_no_timeout(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             import subprocess
@@ -417,7 +407,7 @@ class TestSubprocessNoTimeout:
         assert "subprocess_no_timeout" in _smell_ids(entries)
 
     def test_subprocess_with_timeout_ok(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             import subprocess
@@ -429,7 +419,7 @@ class TestSubprocessNoTimeout:
         assert "subprocess_no_timeout" not in _smell_ids(entries)
 
     def test_popen_with_bounded_wait_ok(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             import subprocess
@@ -444,7 +434,7 @@ class TestSubprocessNoTimeout:
 
 class TestUnreachableCode:
     def test_code_after_return(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def early():
@@ -456,7 +446,7 @@ class TestUnreachableCode:
         assert "unreachable_code" in _smell_ids(entries)
 
     def test_code_after_raise(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def raiser():
@@ -467,7 +457,7 @@ class TestUnreachableCode:
         entries, _ = detect_smells(path)
         assert "unreachable_code" in _smell_ids(entries)
     def test_code_after_raise_in_except_block(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def guarded():
@@ -482,7 +472,7 @@ class TestUnreachableCode:
         assert "unreachable_code" in _smell_ids(entries)
 
     def test_code_after_raise_in_except_star_block(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def guarded():
@@ -497,7 +487,7 @@ class TestUnreachableCode:
         assert "unreachable_code" in _smell_ids(entries)
 
     def test_code_after_return_in_match_case(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def pick(x):
@@ -514,7 +504,7 @@ class TestUnreachableCode:
 
 class TestConstantReturn:
     def test_always_returns_true(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def always_true(x):
@@ -530,7 +520,7 @@ class TestConstantReturn:
         assert "constant_return" in _smell_ids(entries)
 
     def test_varying_returns_ok(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def varying(x):
@@ -544,7 +534,7 @@ class TestConstantReturn:
         assert "constant_return" not in _smell_ids(entries)
 
     def test_cli_main_guarded_by_module_entrypoint_is_not_flagged(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             '''\
             def main(argv=None):
@@ -563,7 +553,7 @@ class TestConstantReturn:
         assert "constant_return" not in _smell_ids(entries)
 
     def test_unguarded_main_with_constant_returns_is_flagged(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             '''\
             def main(argv=None):
@@ -583,7 +573,7 @@ class TestConstantReturn:
         assert any("main()" in match["content"] for match in constant_return["matches"])
 
     def test_module_main_guard_does_not_exempt_other_constant_function(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             '''\
             def render(argv=None):
@@ -607,7 +597,7 @@ class TestConstantReturn:
         assert any("render()" in match["content"] for match in constant_return["matches"])
 
     def test_module_main_guard_does_not_exempt_nested_main(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             '''\
             def main(argv=None):
@@ -642,7 +632,7 @@ class TestConstantReturn:
         assert len(main_matches) == 1
 
     def test_nested_function_returns_are_ignored(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def wrapper(flag):
@@ -663,7 +653,7 @@ class TestConstantReturn:
 
 class TestUnsafeFileWrite:
     def test_write_text_no_atomic(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             from pathlib import Path
@@ -675,7 +665,7 @@ class TestUnsafeFileWrite:
         assert "unsafe_file_write" in _smell_ids(entries)
 
     def test_write_with_os_replace_ok(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             import os
@@ -689,7 +679,7 @@ class TestUnsafeFileWrite:
         assert "unsafe_file_write" not in _smell_ids(entries)
 
     def test_module_atomic_writer_not_mistaken_for_path_method(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             import atomic_io
@@ -701,7 +691,7 @@ class TestUnsafeFileWrite:
         assert "unsafe_file_write" not in _smell_ids(entries)
 
     def test_open_write_no_atomic(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def save(data):
@@ -713,7 +703,7 @@ class TestUnsafeFileWrite:
         assert "unsafe_file_write" in _smell_ids(entries)
 
     def test_open_read_mode_not_flagged(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def load():
@@ -725,7 +715,7 @@ class TestUnsafeFileWrite:
         assert "unsafe_file_write" not in _smell_ids(entries)
 
     def test_open_write_with_os_replace_ok(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             import os
@@ -742,7 +732,7 @@ class TestUnsafeFileWrite:
 
 class TestVestigialParameter:
     def test_unused_comment_detected(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def process(
@@ -756,7 +746,7 @@ class TestVestigialParameter:
         assert "vestigial_parameter" in _smell_ids(entries)
 
     def test_deprecated_comment_detected(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def fetch(url, timeout=30):  # deprecated, no longer used
@@ -767,7 +757,7 @@ class TestVestigialParameter:
         assert "vestigial_parameter" in _smell_ids(entries)
 
     def test_normal_comment_ok(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def fetch(url, timeout=30):  # seconds
@@ -780,7 +770,7 @@ class TestVestigialParameter:
 
 class TestNoopFunction:
     def test_noop_detected(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def process(data):
@@ -795,7 +785,7 @@ class TestNoopFunction:
         assert "noop_function" in _smell_ids(entries)
 
     def test_real_function_ok(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def process(data):
@@ -809,7 +799,7 @@ class TestNoopFunction:
 
     def test_short_function_not_flagged(self, tmp_path):
         """Functions with < 3 statements (after docstring) are too short to flag."""
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             def stub():
@@ -821,7 +811,7 @@ class TestNoopFunction:
         assert "noop_function" not in _smell_ids(entries)
 
     def test_init_not_flagged(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             class Foo:
@@ -835,7 +825,7 @@ class TestNoopFunction:
         assert "noop_function" not in _smell_ids(entries)
 
     def test_decorated_not_flagged(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             @abstractmethod
@@ -851,7 +841,7 @@ class TestNoopFunction:
 
 class TestStderrTraceback:
     def test_print_exc_detected(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             import traceback
@@ -865,7 +855,7 @@ class TestStderrTraceback:
         assert "stderr_traceback" in _smell_ids(entries)
 
     def test_no_traceback_ok(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             import logging
@@ -881,7 +871,7 @@ class TestStderrTraceback:
 
 class TestBoundaryPurity:
     def test_import_time_boundary_mutations_detected(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             import sys
@@ -900,7 +890,7 @@ class TestBoundaryPurity:
         assert "import_runtime_init" in ids
 
     def test_main_guard_suppresses_boundary_mutation_smells(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             import sys
@@ -917,7 +907,7 @@ class TestBoundaryPurity:
         assert "import_env_mutation" not in ids
 
     def test_function_scope_does_not_trigger_import_time_smell(self, tmp_path):
-        path = _write_py(
+        path = _write_smell_source(
             tmp_path,
             """\
             import sys
@@ -928,3 +918,20 @@ class TestBoundaryPurity:
         )
         entries, _ = detect_smells(path)
         assert "import_path_mutation" not in _smell_ids(entries)
+
+
+class TestSilentExceptTupleLabels:
+    def test_tuple_except_keeps_placeholder_for_attribute_error(self, tmp_path):
+        path = _write_smell_source(
+            tmp_path,
+            """\
+            try:
+                risky()
+            except (ValueError, pkg.Error):
+                pass
+        """,
+        )
+        entries, _ = detect_smells(path)
+        matches = _smell_matches(entries, "silent_except")
+        assert len(matches) == 1
+        assert "except (ValueError, ...): pass" in matches[0]["content"]

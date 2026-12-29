@@ -7,16 +7,20 @@ the adapter's run flow readable and the module under the size ratchet.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.engine.contracts.zones import FileZoneMap
 from amussis.languages._framework.generic_parts.tool_runner import python_module_launcher
 from amussis.languages.python.detectors.bandit_identity import assign_occurrence_suffixes
 from amussis.languages.python.detectors.bandit_noqa import NoqaIndex
+
+logger = logging.getLogger(__name__)
 
 BanditRunState = Literal["ok", "missing_tool", "timeout", "error", "parse_error", "refused"]
 
@@ -155,11 +159,11 @@ def output_was_truncated(result: object) -> bool:
 
 
 def discard_owned_ini(path: Path) -> None:
-    """Remove the per-run ini stub, suppressing only unlink OSErrors."""
+    """Remove the per-run ini stub, logging only unlink OSErrors."""
     try:
         path.unlink()
-    except OSError:
-        pass
+    except OSError as exc:
+        log_best_effort_failure(logger, "remove the bandit ini stub", exc)
 
 
 def empty_output_status(
@@ -177,6 +181,35 @@ def empty_output_status(
     return "ok", ""
 
 
+def _bandit_error_count(errors: object) -> int:
+    return len(errors) if isinstance(errors, list) else 1
+
+
+def _bandit_metric_paths(
+    metrics: dict[str, object],
+    project_root: Path,
+) -> set[Path]:
+    metric_paths: set[Path] = set()
+    for path in metrics:
+        if path == "_totals" or path.endswith("_totals"):
+            continue
+        metric_path = Path(path)
+        if not metric_path.is_absolute():
+            metric_path = project_root / path
+        metric_paths.add(metric_path.resolve())
+    return metric_paths
+
+
+def _missing_bandit_targets(
+    metrics: dict[str, object],
+    targets: list[Path],
+    get_root: Callable[[], Path],
+) -> list[Path]:
+    project_root = get_root()
+    metric_paths = _bandit_metric_paths(metrics, project_root)
+    return [target for target in targets if target.resolve() not in metric_paths]
+
+
 def resolve_bandit_status(
     *,
     returncode: object,
@@ -191,16 +224,10 @@ def resolve_bandit_status(
     if fatal_returncode:
         return "error", f"bandit exited with status {returncode}", True
     if errors:
-        error_count = len(errors) if isinstance(errors, list) else 1
+        error_count = _bandit_error_count(errors)
         return "error", f"bandit reported {error_count} file error(s)", True
     if require_target_metrics:
-        project_root = get_root()
-        metric_paths = {
-            (Path(path) if Path(path).is_absolute() else project_root / path).resolve()
-            for path in metrics
-            if path != "_totals" and not path.endswith("_totals")
-        }
-        missing_targets = [target for target in targets if target.resolve() not in metric_paths]
+        missing_targets = _missing_bandit_targets(metrics, targets, get_root)
         if missing_targets:
             return (
                 "error",
