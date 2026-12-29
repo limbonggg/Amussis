@@ -8,18 +8,18 @@ import math
 import os
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
     from amussis.languages.framework import LangRun
 
 from amussis.app.commands.helpers.command_runtime import (
+    CommandRuntime,
     apply_tool_consent,
     command_runtime,
 )
 from amussis.app.commands.helpers.lang import resolve_lang, resolve_lang_settings
 from amussis.app.commands.helpers.runtime_options import resolve_lang_runtime_options
-from amussis.app.commands.helpers.state import refuse_target_outside_state_root
 from amussis.app.commands.scan.coverage import (
     coerce_int as _coerce_int,
     seed_runtime_coverage_warnings as _seed_runtime_coverage_warnings,
@@ -27,8 +27,6 @@ from amussis.app.commands.scan.coverage import (
 from amussis.app.commands.scan.helpers import (
     audit_excluded_dirs,
     collect_codebase_metrics,
-    effective_include_slow,
-    resolve_scan_profile,
     warn_explicit_lang_with_no_files,
 )
 from amussis.app.commands.scan.state_carry import _ISSUE_STATE_KEYS
@@ -53,7 +51,6 @@ from amussis.app.commands.scan.workflow_reporting import (
     ScanStateContractError,
     ScanTargetUnscannableError,
     _ensure_state_lang_capabilities,
-    _reset_subjective_assessments_for_scan_reset,
     _scan_review_cache,
     _state_subjective_assessments,
     merge_scan_results,
@@ -62,28 +59,17 @@ from amussis.app.commands.scan.workflow_reporting import (
     resolve_noise_snapshot,
 )
 from amussis.base.config import ConfigView
-from amussis.base.exception_sets import CommandError
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import disable_file_cache, enable_file_cache, get_exclusions
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.app.commands.scan.changed_since import (
-    ChangedSinceDiscoveryError,
-    NoChangedFilesError,
-    deleted_files_match_available_language,
     filter_issues_to_scoped_files,
-    filter_supported_changed_files,
     is_deleted_only_scope,
-    resolve_changed_since_files,
 )
 from amussis.base.runtime_state import current_runtime_context
-from amussis.engine.detectors.coverage_reports import (
-    CoverageReportError,
-    load_coverage_report,
-)
 from amussis.engine.scan import PlanScanOptions, generate_issues as generate_plan_issues
 from amussis.languages.framework import (
     LangRunOverrides,
-    available_langs,
     disable_parse_cache,
     enable_parse_cache,
     make_lang_run,
@@ -233,9 +219,17 @@ def _refuse_when_target_has_no_source_files(
         f"Refusing rather than reporting a score for code that was not read."
     )
 
+class _ScanRuntimeInputs(NamedTuple):
+    runtime: CommandRuntime
+    state_file: Path | None
+    state: StateModel
+    config: dict[str, Any]
+    state_baseline: dict[str, Any]
+
+
 def _load_scan_runtime(
     args: argparse.Namespace, path: Path
-) -> tuple[Any, Any, dict[str, Any], dict[str, Any], Any]:
+) -> _ScanRuntimeInputs:
     runtime = command_runtime(args)
     state_file = runtime.state_path
     state = runtime.state if isinstance(runtime.state, dict) else {}
@@ -243,16 +237,16 @@ def _load_scan_runtime(
     ensure_state_defaults(state)
     reset_script_import_caches(str(path))
     config = runtime.config if isinstance(runtime.config, dict) else {}
-    return runtime, state_file, state, config, state_baseline
+    return _ScanRuntimeInputs(runtime, state_file, state, config, state_baseline)
 
 
 def _resolve_scan_change_context(
     args: argparse.Namespace,
-) -> tuple[Path, Path, str | None, Any]:
-    path = _resolve_scan_path(args, env=globals())
+) -> tuple[Path, Path, str | None, frozenset[str] | None]:
+    path = _resolve_scan_path(args)
     project_root = get_project_root()
     changed_since_ref, changed_files = _resolve_changed_inputs(
-        args, project_root, path, env=globals()
+        args, project_root, path
     )
     return path, project_root, changed_since_ref, changed_files
 
@@ -264,9 +258,12 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
     )
     _apply_scan_timeout_deadline(args)
     _apply_untrusted_project_consent(args)
-    runtime, state_file, state, config, state_baseline = _load_scan_runtime(
-        args, path
-    )
+    inputs = _load_scan_runtime(args, path)
+    runtime = inputs.runtime
+    state_file = inputs.state_file
+    state = inputs.state
+    config = inputs.config
+    state_baseline = inputs.state_baseline
     lang_config = resolve_lang(args)
     scoped_files, deleted_since_ref = _resolve_changed_scope(
         changed_since_ref=changed_since_ref,
@@ -274,21 +271,18 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
         lang_config=lang_config,
         path=path,
         project_root=project_root,
-        env=globals(),
     )
     if lang_config is None:
-        raise _missing_language_error(path, deleted_since_ref, env=globals())
+        raise _missing_language_error(path, deleted_since_ref)
     _refuse_when_target_has_no_source_files(
         lang_config, path, deleted_since_ref=deleted_since_ref
     )
-    reset_subjective_count = _reset_subjective_count(
-        args, state, lang_config, env=globals()
-    )
+    reset_subjective_count = _reset_subjective_count(args, state, lang_config)
     profile, include_slow_effective = _resolve_scan_profile_settings(
-        args, lang_config, env=globals()
+        args, lang_config
     )
     scan_review_cache, detector_cache_fingerprint = _scan_review_cache(state, state_file)
-    coverage_metrics = _load_coverage_metrics(args, env=globals())
+    coverage_metrics = _load_coverage_metrics(args)
     lang = _configure_lang_runtime(
         args,
         runtime.settings,

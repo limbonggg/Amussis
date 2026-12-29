@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 from amussis.app.commands.helpers.queue_progress import (
@@ -10,33 +9,6 @@ from amussis.app.commands.helpers.queue_progress import (
 )
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.emit import emit_document
-from amussis.engine.scorecard.projection import scorecard_dimensions_payload
-from amussis.state_scoring import measured_score_snapshot
-
-
-def apply_score_payload(
-    payload: dict[str, Any],
-    state: dict[str, Any],
-    score_snapshot_fn: Callable[[dict[str, Any]], Any] = measured_score_snapshot,
-    dimensions_fn: Callable[..., list[dict[str, Any]]] = scorecard_dimensions_payload,
-) -> None:
-    scores = score_snapshot_fn(state)
-    payload["overall_score"] = getattr(
-        scores, "overall", state.get("overall_score")
-    )
-    payload["objective_score"] = getattr(
-        scores, "objective", state.get("objective_score")
-    )
-    payload["strict_score"] = getattr(
-        scores, "strict", state.get("strict_score")
-    )
-    payload["scorecard_dimensions"] = dimensions_fn(
-        state,
-        dim_scores=coerce_mapping(state.get("dimension_scores")),
-    )
-    payload["subjective_measures"] = [
-        row for row in payload["scorecard_dimensions"] if row.get("subjective")
-    ]
 
 
 def queue_counts(

@@ -231,7 +231,7 @@ def _append_triage_complete_event(
     organized: int,
     total: int,
     clusters: dict[str, Cluster],
-    phase_before: object,
+    phase_before: str | None,
 ) -> None:
     try:
         append_progression_event(

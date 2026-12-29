@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from amussis.app.commands.scan.workflow_reporting import ScanRuntime
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView
@@ -108,7 +111,7 @@ def _provisional_stamp_is_future(
 
 
 def _previous_merge_snapshot(
-    runtime: Any, path_changed: bool
+    runtime: ScanRuntime, path_changed: bool
 ) -> tuple[ScoreSnapshot, dict[str, Any]]:
     if not path_changed:
         prev = measured_score_snapshot(runtime.state)
@@ -119,12 +122,12 @@ def _previous_merge_snapshot(
     return prev, prev_dim_scores
 
 
-def _update_zone_distribution(runtime: Any, deleted_only: bool) -> None:
+def _update_zone_distribution(runtime: ScanRuntime, deleted_only: bool) -> None:
     if runtime.lang and runtime.lang.zone_map is not None and not deleted_only:
         runtime.state["zone_distribution"] = runtime.lang.zone_map.counts()
 
 
-def _semantic_corrections(runtime: Any, scan_path_rel: str) -> Any:
+def _semantic_corrections(runtime: ScanRuntime, scan_path_rel: str) -> Any:
     if (
         runtime.lang is not None
         and scan_path_rel == "."
@@ -134,7 +137,7 @@ def _semantic_corrections(runtime: Any, scan_path_rel: str) -> Any:
     return None
 
 
-def _partial_scope_label(runtime: Any) -> str | None:
+def _partial_scope_label(runtime: ScanRuntime) -> str | None:
     return (
         f"changed-since:{runtime.changed_since_ref}"
         if runtime.changed_since_ref

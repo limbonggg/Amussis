@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from amussis.state_io import StateModel, work_items_of
+from amussis.state_io import StateModel
 from amussis.base.coercions import (
     coerce_confidence,
     coerce_count,
@@ -48,6 +48,7 @@ from .by_language_helpers import (
     _record_languages,
     _row_scan_coverage,
     _score_fields,
+    _state_items,
 )
 
 logger = logging.getLogger(__name__)
@@ -131,9 +132,6 @@ def detect_present_languages(path: Path) -> list[str]:
     return present
 
 
-def _state_items(state: Mapping[str, Any]) -> Mapping[str, Any]:
-    """The doc's record inventory: canonical work items, legacy issues aside."""
-    return work_items_of(state) or coerce_mapping(state.get("issues"))
 
 
 def languages_in_state(state: Mapping[str, Any]) -> list[str]:

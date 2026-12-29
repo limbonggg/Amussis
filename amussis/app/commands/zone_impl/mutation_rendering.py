@@ -6,6 +6,7 @@ from pathlib import Path
 
 from amussis.base import config as config_mod
 from amussis.base.config import ConfigView
+from amussis.base.config.zone_scope import ZoneOverrideRemoval, ZoneOverrideView
 from amussis.base.config.zone_scope import canonical_project_key
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
@@ -86,7 +87,9 @@ def _print_zone_set_summary(
     _print_rezoned_issues(affected, config)
 
 
-def _print_global_guidance(global_key: str, filepath: str, view) -> None:
+def _print_global_guidance(
+    global_key: str, filepath: str, view: ZoneOverrideView
+) -> None:
     global_zone = _global_zone_value(view, global_key)
     if global_zone is None:
         return
@@ -117,8 +120,8 @@ def _print_global_guidance(global_key: str, filepath: str, view) -> None:
 
 def _report_missing_project_override(
     filepath: str,
-    candidates,
-    view,
+    candidates: list[tuple[Path, str]],
+    view: ZoneOverrideView,
 ) -> None:
     existing = next((c for c, _ in candidates if c.exists()), None)
     if existing is None:
@@ -179,7 +182,7 @@ def _print_zone_clear_result(
     override_key: str,
     filepath: str,
     root: Path,
-    removal,
+    removal: ZoneOverrideRemoval,
     config: dict,
 ) -> None:
     print(f"  Cleared override for {override_key} in this project")

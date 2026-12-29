@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .render import _FocusContext
 
 from amussis.base.coercions import coerce_count, coerce_mapping
 from amussis.base.output.terminal import colorize, safe_display
@@ -54,14 +57,14 @@ def _print_subjective_focus(lowest_name: str, focus_score: float) -> None:
     print()
 
 
-def _focus_view_suffix(context: Any) -> str:
+def _focus_view_suffix(context: _FocusContext) -> str:
     if not context.mixed_counts:
         return ""
     return " (strict view)" if context.mode == "strict" else " (health view)"
 
 
 def _narrower_impact(
-    context: Any,
+    context: _FocusContext,
     impact_detector: str | None,
     impact_count: int | None,
 ) -> tuple[str, int] | None:
@@ -73,7 +76,7 @@ def _narrower_impact(
 
 
 def _focus_detail_text(
-    context: Any,
+    context: _FocusContext,
     *,
     impact_detector: str | None,
     impact_count: int | None,

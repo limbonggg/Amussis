@@ -28,7 +28,7 @@ from amussis.app.commands.scan.reporting.unscored_callout import (  # noqa: F401
     _unscored_subjective_message,
 )
 from amussis.app.commands.helpers.subjective import BLIND_PACKET_POINTER
-from amussis.app.commands.helpers.rendering import format_strict_target_progress
+from amussis.app.commands.helpers.rendering import print_strict_target_progress
 from amussis.intelligence.narrative.signals import (
     count_blocking_open,
     scoped_issues,
@@ -491,10 +491,7 @@ def show_strict_target_progress(
     strict_target: dict[str, Any] | None,
 ) -> tuple[float | None, float | None]:
     """Print strict target progress lines and return (target, gap)."""
-    lines, target, gap = format_strict_target_progress(strict_target)
-    for message, style in lines:
-        print(colorize(message, style))
-    return target, gap
+    return print_strict_target_progress(strict_target)
 
 
 __all__ = ["show_concern_count", "show_diff_summary", "show_score_delta", "show_strict_target_progress"]

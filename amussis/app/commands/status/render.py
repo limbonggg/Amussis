@@ -316,12 +316,12 @@ def _mechanical_focus_impact(
     label the estimate's scope instead of pairing a single detector's delta with
     the dimension's total item count.
 
-    Returns ``None`` when the dimension is unknown; ``(0.0, None, None)`` is the
-    documented no-estimate answer.
+    Returns ``(0.0, None, None)`` when the dimension is unknown or has no
+    positive estimate.
     """
     target_dim = next((d for d in DIMENSIONS if d.name == lowest_name), None)
     if target_dim is None:
-        return None
+        return 0.0, None, None
     potentials = merge_potentials(coerce_mapping(state.get("potentials")))
     scoring_view = channel_scoring_view(dim_scores, score_key=score_key)
     dim_payload = coerce_mapping(coerce_mapping(scoring_view.get(lowest_name)).get("detectors"))
@@ -352,7 +352,7 @@ def _focus_impact_for_context(
     dim_scores: dict[str, Any],
     state: StateModel,
     context: _FocusContext,
-) -> tuple[float | None, str | None, int | None] | None:
+) -> tuple[float | None, str | None, int | None]:
     if not context.can_estimate_impact or context.failing is None:
         return None, None, None
     return _mechanical_focus_impact(
@@ -389,8 +389,6 @@ def show_focus_suggestion(
     resolved = _focus_impact_for_context(
         lowest_name=lowest_name, dim_scores=dim_scores, state=state, context=context
     )
-    if resolved is None:
-        return
     impact, impact_detector, impact_count = resolved
     detail_str = _focus_detail_text(
         context,

@@ -20,8 +20,8 @@ from amussis.app.commands.helpers.queue_progress import (
     format_queue_headline,
     plan_ordered_in_queue,
 )
+from amussis.app.commands.helpers.queue_payload import apply_score_payload
 from amussis.app.commands.plan.queue_render_helpers import (
-    apply_score_payload,
     emit_queue_json,
     empty_queue_lines,
     plan_for_narrative,
@@ -39,6 +39,8 @@ from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize, print_table, safe_display
 from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.plan_ops import compute_new_issue_ids
+from amussis.engine.scorecard.projection import scorecard_dimensions_payload
+from amussis.state_scoring import measured_score_snapshot
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
 from amussis.engine.plan_state import load_plan
 from amussis.engine.work_queue import (
@@ -317,7 +319,12 @@ def _build_queue_payload(
         plan=plan_data,
     )
     payload["queue"]["mode"] = "execution"
-    apply_score_payload(payload, state)
+    apply_score_payload(
+        payload,
+        state,
+        measured_score_snapshot,
+        scorecard_dimensions_payload,
+    )
     filters = queue_filter_map(
         effective_cluster, include_skipped, sort_by
     )

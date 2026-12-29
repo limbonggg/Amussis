@@ -22,11 +22,15 @@ from amussis.state_scoring import (
 )
 
 
+def _state_items(state: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The document's record inventory: canonical work items, legacy issues aside."""
+    return work_items_of(state) or coerce_mapping(state.get("issues"))
+
+
 def _record_languages(state: Mapping[str, Any]) -> set[str]:
-    items = work_items_of(state) or coerce_mapping(state.get("issues"))
     return {
         str(record["lang"])
-        for record in items.values()
+        for record in _state_items(state).values()
         if isinstance(record, Mapping) and record.get("lang")
     }
 

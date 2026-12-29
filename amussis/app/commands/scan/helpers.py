@@ -148,7 +148,9 @@ def collect_codebase_metrics(
     }
 
 
-def _resolve_scan_files(lang: _ScanLang, path: Path, *, files: list[str] | None = None) -> list[str]:
+def _resolve_scan_files(
+    lang: _ScanLang, path: Path, *, files: list[str] | None = None
+) -> list[str]:
     """Return discovered source files, preferring an explicit precomputed list."""
     if files is not None:
         return files
@@ -178,6 +180,30 @@ def _format_hidden_by_detector(hidden_by_detector: dict[str, int]) -> str:
     return ", ".join(f"{det}: +{count}" for det, count in hidden_by_detector.items())
 
 
+def _print_coverage_warning(entry: object) -> None:
+    if not isinstance(entry, dict):
+        return
+    summary = str(entry.get("summary", "")).strip()
+    impact = str(entry.get("impact", "")).strip()
+    remediation = str(entry.get("remediation", "")).strip()
+    detector = str(entry.get("detector", "")).strip() or "detector"
+    headline = summary or f"Coverage reduced for `{detector}`."
+    print(colorize(f"  * Coverage preflight: {headline}", "yellow"))
+    if impact:
+        print(colorize(f"    Repercussion: {impact}", "dim"))
+    if remediation:
+        print(colorize(f"    Fix: {remediation}", "dim"))
+
+
+def _show_coverage_preflight(runtime) -> None:
+    """Print preflight warnings when scan coverage confidence is reduced."""
+    warnings = getattr(runtime, "coverage_warnings", []) or []
+    if not isinstance(warnings, list) or not warnings:
+        return
+    for entry in warnings:
+        _print_coverage_warning(entry)
+
+
 def _missing_lang_suggestion(root: Path, lang_name: str) -> str:
     suggestion = " Omit `--lang` to auto-detect."
     try:
@@ -196,7 +222,10 @@ def _missing_lang_suggestion(root: Path, lang_name: str) -> str:
 
 
 def warn_explicit_lang_with_no_files(
-    args: argparse.Namespace, lang: _ScanLang | None, path: Path, metrics: dict[str, int] | None
+    args: argparse.Namespace,
+    lang: _ScanLang | None,
+    path: Path,
+    metrics: dict[str, int] | None,
 ) -> None:
     """Warn when user explicitly selected a language but scan found zero files."""
     explicit_lang = getattr(args, "lang", None)

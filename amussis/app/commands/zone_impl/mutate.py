@@ -11,10 +11,11 @@ from amussis.app.commands.helpers.attestation import (
     record_attested_lever,
     show_attestation_requirement,
 )
-from amussis.app.commands.helpers.command_runtime import command_runtime
+from amussis.app.commands.helpers.command_runtime import CommandRuntime, command_runtime
 from amussis.app.commands.helpers.state_persistence import save_config_or_exit
 from amussis.base.config.zone_scope import (
     ZoneOverrideConflictError,
+    ZoneOverrideView,
     ZoneOverrideNotFoundError,
     adopt_zone_override,
     canonical_project_key,
@@ -59,7 +60,9 @@ class _ZoneAttestationEntry:
     affected: int
 
 
-def _record_zone_attestation(runtime, entry: _ZoneAttestationEntry) -> None:
+def _record_zone_attestation(
+    runtime: CommandRuntime, entry: _ZoneAttestationEntry
+) -> None:
     if entry.attestation is None:
         return
     record_attested_lever(
@@ -71,11 +74,15 @@ def _record_zone_attestation(runtime, entry: _ZoneAttestationEntry) -> None:
     )
 
 
-def _project_override_key(candidates, view):
+def _project_override_key(
+    candidates: list[tuple[Path, str]], view: ZoneOverrideView
+) -> str | None:
     return next((key for _, key in candidates if key in view.project), None)
 
 
-def _adoptable_global_zone(filepath: str, key: str, view) -> str:
+def _adoptable_global_zone(
+    filepath: str, key: str, view: ZoneOverrideView
+) -> str:
     zone_value = _global_zone_value(view, key)
     if zone_value is None:
         raise UsageError(

@@ -346,6 +346,11 @@ def _preview_change(
     patterns: list[str],
     action: str,
 ) -> tuple[_ProtectionChange, bool]:
+    """Return preview and whether a write transaction is required.
+
+    The flag includes repair-only rewrites for corrupt or stale records; a
+    preview containing only unchanged or ignored matches returns ``False``.
+    """
     record = _read_record(plan)
     preview = _planned_change(state, plan, patterns, record.ids, action=action)
     repair_due = bool(record.corrupt or record.needs_write)

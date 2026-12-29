@@ -14,7 +14,7 @@ from amussis.app.commands.helpers.by_language import (
     whole_document_aggregate,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
-from amussis.app.commands.helpers.rendering import format_strict_target_progress
+from amussis.app.commands.helpers.rendering import print_strict_target_progress
 from amussis.app.commands.helpers.lang import (
     LangResolutionError,
     load_lang_config_read_only,
@@ -191,9 +191,7 @@ def _emit_status_json(
 def _print_status_strict_progress(strict_target: dict) -> None:
     if not strict_target.get("blocking_open"):
         return
-    lines, _target, _gap = format_strict_target_progress(strict_target)
-    for message, style in lines:
-        print(colorize(message, style))
+    print_strict_target_progress(strict_target)
 
 
 def _cmd_status(args: argparse.Namespace) -> None:

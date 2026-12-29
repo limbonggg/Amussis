@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from amussis.app.commands.helpers.by_language import reduced_coverage_message
-from amussis.app.commands.scan.reporting.summary import show_strict_target_progress
+from amussis.app.commands.helpers.rendering import print_strict_target_progress
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_percent
 from amussis.base.config import ConfigView
 from amussis.base.output.terminal import colorize, safe_display
@@ -102,7 +102,7 @@ def by_language_strict_target(
 def _print_blocking_open_lines(strict_target: StrictTarget) -> None:
     if not strict_target.get("blocking_open"):
         return
-    show_strict_target_progress(strict_target)
+    print_strict_target_progress(strict_target)
 
 
 def render_by_language_status(

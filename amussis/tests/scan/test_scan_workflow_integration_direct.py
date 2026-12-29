@@ -15,6 +15,7 @@ from amussis.app.commands.review.importing.flags import (
 )
 from amussis.app.commands.scan.cmd import _print_expired_provisional_overrides
 from amussis.app.commands.scan import workflow as scan_workflow_mod
+from amussis.app.commands.scan import workflow_helpers as scan_workflow_helpers_mod
 from amussis.app.commands.scan.changed_since import ChangedSinceDiscoveryError
 from amussis.app.commands.scan.workflow import (
     merge_scan_results,
@@ -61,7 +62,7 @@ def test_prepare_scan_runtime_surfaces_changed_since_finder_failure(
         changed_since="HEAD",
     )
     monkeypatch.setattr(
-        scan_workflow_mod,
+        scan_workflow_helpers_mod,
         "resolve_changed_since_files",
         lambda *_args, **_kwargs: ("HEAD", frozenset({"foo.py"})),
     )
@@ -77,7 +78,7 @@ def test_prepare_scan_runtime_surfaces_changed_since_finder_failure(
         )
 
     monkeypatch.setattr(
-        scan_workflow_mod, "filter_supported_changed_files", _boom
+        scan_workflow_helpers_mod, "filter_supported_changed_files", _boom
     )
     with runtime_scope(RuntimeContext(project_root=tmp_path)):
         with pytest.raises(CommandError, match="File discovery failed"):
