@@ -104,9 +104,7 @@ def test_assessment_phase_serves_only_owed_dimension_items() -> None:
     """Owed dimensions serve regardless of queue_order; completed ones do not."""
     queued_dimension = "subjective_review::.::design_coherence"
     other_dimension = "subjective_review::.::error_consistency"
-    state = stale_subjective_state(
-        "design_coherence", "error_consistency", work_items=True
-    )
+    state = stale_subjective_state("design_coherence", "error_consistency")
 
     plan = empty_plan()
     plan["queue_order"] = [queued_dimension]
