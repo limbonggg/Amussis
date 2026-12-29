@@ -64,7 +64,7 @@ def _log_migration_refusals(report: dict[str, Any], p: Path) -> None:
     )
 
 
-def _apply_migrated_operator_values(report: dict[str, Any]) -> dict[str, Any] | None:
+def _apply_migrated_operator_values(report: dict[str, Any]) -> bool:
     def _apply_migrated(current: dict[str, Any]) -> None:
         for key, value in report["migrated"].items():
             current[key] = value
@@ -74,8 +74,8 @@ def _apply_migrated_operator_values(report: dict[str, Any]) -> dict[str, Any] | 
     except OperatorConfigInTreeError as exc:
         report["error"] = str(exc)
         report["stage"] = "write"
-        return report
-    return None
+        return False
+    return True
 
 
 def _write_pruned_project_config(p: Path, payload: dict[str, Any]) -> None:
@@ -93,9 +93,8 @@ def _finalize_migration_report(
     prune: bool,
 ) -> dict[str, Any]:
     if prune and report["migrated"]:
-        error_report = _apply_migrated_operator_values(report)
-        if error_report is not None:
-            return error_report
+        if not _apply_migrated_operator_values(report):
+            return report
     if prune:
         _write_pruned_project_config(p, payload)
         report["pruned"] = True

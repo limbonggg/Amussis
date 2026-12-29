@@ -33,10 +33,12 @@ _TOKEN_STRIP_PUNCT = _STRIP_PUNCT + ","
 
 
 def _is_enclosed_without_inner(trimmed: str, start: str, end: str) -> bool:
+    if len(trimmed) < len(start) + len(end):
+        return False
     return (
         trimmed.startswith(start)
         and trimmed.endswith(end)
-        and end not in trimmed[1:-1]
+        and end not in trimmed[len(start) : -len(end)]
     )
 
 
