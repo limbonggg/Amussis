@@ -7,6 +7,7 @@ import json
 import logging
 import re
 from pathlib import Path
+from typing import Literal, overload
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,50 @@ def _require_json_object(data: object, *, parser_name: str) -> dict:
     if not isinstance(data, dict):
         raise ToolParserError(f"{parser_name} output must be a JSON object")
     return data
+
+
+@overload
+def _require_json_field(
+    data: dict,
+    key: str,
+    *,
+    parser_name: str,
+    expected: type[list],
+    allow_none: Literal[False] = False,
+) -> list: ...
+
+
+@overload
+def _require_json_field(
+    data: dict,
+    key: str,
+    *,
+    parser_name: str,
+    expected: type[list],
+    allow_none: Literal[True],
+) -> list | None: ...
+
+
+@overload
+def _require_json_field(
+    data: dict,
+    key: str,
+    *,
+    parser_name: str,
+    expected: type[dict],
+    allow_none: Literal[False] = False,
+) -> dict: ...
+
+
+@overload
+def _require_json_field(
+    data: dict,
+    key: str,
+    *,
+    parser_name: str,
+    expected: type,
+    allow_none: bool = False,
+) -> object: ...
 
 
 def _require_json_field(
