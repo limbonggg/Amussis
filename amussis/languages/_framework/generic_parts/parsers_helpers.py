@@ -25,6 +25,42 @@ def _load_json_output(output: str, *, parser_name: str) -> object:
         ) from exc
 
 
+def _require_json_array(data: object, *, parser_name: str) -> list:
+    """Require a tool's top-level JSON payload to be an array."""
+    if not isinstance(data, list):
+        raise ToolParserError(f"{parser_name} output must be a JSON array")
+    return data
+
+
+def _require_json_object(data: object, *, parser_name: str) -> dict:
+    """Require a tool's top-level JSON payload to be an object."""
+    if not isinstance(data, dict):
+        raise ToolParserError(f"{parser_name} output must be a JSON object")
+    return data
+
+
+def _require_json_field(
+    data: dict,
+    key: str,
+    *,
+    parser_name: str,
+    expected: type,
+    allow_none: bool = False,
+) -> object:
+    """Require an object payload to carry *key* with the expected JSON type."""
+    if key not in data:
+        raise ToolParserError(f"{parser_name} output is missing its {key!r} field")
+    value = data[key]
+    if value is None and allow_none:
+        return None
+    if not isinstance(value, expected):
+        kind = "array" if expected is list else "object"
+        raise ToolParserError(
+            f"{parser_name} output field {key!r} must be a JSON {kind}"
+        )
+    return value
+
+
 def _coerce_line(value: object) -> int | None:
     if isinstance(value, bool):
         return None
@@ -131,9 +167,12 @@ def _rubocop_offense_entry(filepath: object, offense: dict) -> dict | None:
 
 
 def _rubocop_entries(data: object) -> list[dict]:
-    files = data.get("files") if isinstance(data, dict) else []
+    root = _require_json_object(data, parser_name="rubocop")
+    files = _require_json_field(
+        root, "files", parser_name="rubocop", expected=list
+    )
     entries: list[dict] = []
-    for fobj in files or []:
+    for fobj in files:
         filepath = fobj.get("path", "")
         for offense in fobj.get("offenses") or []:
             entry = _rubocop_offense_entry(filepath, offense)

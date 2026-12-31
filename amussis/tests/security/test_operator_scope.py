@@ -41,6 +41,7 @@ from amussis.base.config.trust import (
     untrust_plugin_path,
 )
 from amussis.languages._framework.registry import discovery as discovery_mod
+from amussis.tests._git_test_support import git_env
 
 
 @pytest.fixture()
@@ -978,7 +979,10 @@ class TestOperatorConfigContainment:
         if shutil.which("git") is None:
             pytest.skip("git not available")
         proc = subprocess.run(
-            ["git", "init", "-q", str(root)], capture_output=True, text=True
+            ["git", "init", "-q", str(root)],
+            capture_output=True,
+            text=True,
+            env=git_env(),
         )
         assert proc.returncode == 0, proc.stderr
         assert op_mod._repository_root() == root.resolve()
@@ -1025,7 +1029,10 @@ class TestOperatorConfigContainment:
             assert op_mod._repository_root() is None
             assert probes["n"] == 1, "unchanged tree must hit the memo"
             proc = subprocess.run(
-                ["git", "init", "-q", str(parent)], capture_output=True, text=True
+                ["git", "init", "-q", str(parent)],
+                capture_output=True,
+                text=True,
+                env=git_env(),
             )
             assert proc.returncode == 0, proc.stderr
             assert op_mod._repository_root() == parent.resolve()

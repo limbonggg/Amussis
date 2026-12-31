@@ -1,8 +1,11 @@
 # CI toolchain.
 #
-# Used two ways by .github/workflows/ci.yml:
-#   python -m pip install -r requirements/ci.txt          # install the tools
-#   python -m pip install -e ".[full]" -c requirements/ci.txt   # constrain extras
+# Used by every CI lane as the toolchain install:
+#   python -m pip install -r requirements/ci.txt
+# Core-profile lanes constrain the base install with this same file:
+#   python -m pip install -e . -c requirements/ci.txt
+# Full-profile lanes constrain `.[full]` with requirements/full.txt, which
+# adds the optional extras' exact pins on top of this core toolchain.
 #
 # Every line is an exact `==` pin of the full resolved closure, so a CI run
 # installs precisely what was frozen and a red build is bisectable against

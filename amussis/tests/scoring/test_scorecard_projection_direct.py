@@ -88,6 +88,38 @@ def test_scorecard_payload_includes_subjective_rows():
     assert naming["cli_keys"] == ["naming_quality"]
 
 
+def test_nonzero_assessment_stays_measured_when_placeholder_flag_is_persisted():
+    """A non-zero score is a real measurement, never hidden by a stale flag."""
+    for metadata in (
+        {"placeholder": True},
+        {
+            "dimension_key": "naming_quality",
+            "components": ["Naming", "API"],
+            "placeholder": True,
+        },
+    ):
+        data = {
+            "Naming quality": {
+                "score": 80.0,
+                "strict": 80.0,
+                "checks": 10,
+                "failing": 0,
+                "detectors": {"subjective_assessment": metadata},
+            }
+        }
+        state = {"dimension_scores": data}
+
+        for entries in (
+            all_subjective_entries(state, dim_scores=data),
+            scorecard_subjective_entries(state, dim_scores=data),
+        ):
+            assert [entry["placeholder"] for entry in entries] == [False]
+
+        payload = scorecard_dimensions_payload(state, dim_scores=data)
+        naming = next(row for row in payload if row["name"] == "Naming quality")
+        assert naming["placeholder"] is False
+
+
 def test_corrupt_strict_never_borrows_the_lenient_channel():
     """A present-but-corrupt ``strict`` is unknown, not the lenient score.
 

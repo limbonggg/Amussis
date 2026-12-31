@@ -121,7 +121,8 @@ class TestParseJson:
             parse_json("not json", Path("."))
 
     def test_non_array(self):
-        assert parse_json(json.dumps({"key": "value"}), Path(".")) == []
+        with pytest.raises(ToolParserError):
+            parse_json(json.dumps({"key": "value"}), Path("."))
 
     def test_skips_rows_with_non_numeric_line(self):
         data = [{"file": "a.swift", "line": "NaN", "message": "warning"}]
@@ -353,7 +354,8 @@ class TestParsePhpstan:
             parse_phpstan("not json", Path("."))
 
     def test_non_dict_root(self):
-        assert parse_phpstan(json.dumps([1, 2, 3]), Path(".")) == []
+        with pytest.raises(ToolParserError):
+            parse_phpstan(json.dumps([1, 2, 3]), Path("."))
 
 
 class TestMakeToolPhase:

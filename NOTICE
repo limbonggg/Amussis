@@ -1,0 +1,13 @@
+Amussis third-party and asset notices
+
+The source code in this repository is licensed under the MIT License; see
+LICENSE.
+
+Brand assets in assets/ (logo mark, wordmark, avatar, social preview, loop
+diagram, favicons, and their raster exports) were authored for the Amussis
+project by the project contributors. The SVG sources are the canonical artwork;
+the PNG files are raster exports of those sources.
+
+Third-party dependencies are not vendored in this repository. When installed,
+their licenses remain with the respective projects and are recorded by the
+Python packaging metadata for the selected optional extras.

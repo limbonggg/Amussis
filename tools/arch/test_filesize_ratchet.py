@@ -36,7 +36,7 @@ import filesize_lint  # noqa: E402
 # and may only shrink as modules are split and leave the baseline.
 # Raising it is a policy decision: it admits a brand-new oversized
 # module to the grandfathered set instead of forcing the split.
-MAX_BASELINE_FILES = 41
+MAX_BASELINE_FILES = 40
 
 # Per-file size ceilings for the grandfathered census (the analogue of
 # the facade ratchet's ``MAX_BASELINE_PAIRS``).  ``--write-baseline``
@@ -49,7 +49,6 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/app/commands/helpers/subjective.py": 615,
     "amussis/app/commands/next/queue_flow.py": 581,
     "amussis/app/commands/plan/cluster/update_flow.py": 622,
-    "amussis/app/commands/plan/override/resolve_workflow.py": 503,
     "amussis/app/commands/plan/override/skip.py": 565,
     "amussis/app/commands/plan/triage/prompts/stage_prompts_instruction_blocks.py": 589,
     "amussis/app/commands/plan/triage/stages/completion.py": 525,
@@ -64,7 +63,7 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/base/config/zone_scope.py": 575,
     "amussis/base/discovery/source.py": 586,
     "amussis/base/registry/catalog_entries.py": 507,
-    "amussis/cli.py": 525,
+    "amussis/cli.py": 521,
     "amussis/engine/_plan/schema/normalize.py": 717,
     "amussis/engine/_plan/sync/pipeline.py": 502,
     "amussis/engine/_plan/sync/workflow.py": 508,

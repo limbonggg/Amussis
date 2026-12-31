@@ -142,7 +142,7 @@ def _select_commit_issue_ids(
 
     An empty selection raises :class:`PlanGateBlockedError` (exit 3)
     before HEAD detection ever runs — "nothing to record" is knowable
-    without git, and reporting it as exit 0 was the F9 trap.
+    without git, and silently reporting it as exit 0 would hide that state.
     """
     uncommitted = get_uncommitted_issues(plan)
     if not uncommitted:

@@ -159,8 +159,18 @@ def test_cli_state_verify_and_stats_fail_closed_on_corrupt_sqlite(
     _write_json(state_json, _state())
     json_bytes = state_json.read_bytes()
     db_path = state_db_path(state_json)
-    corrupt_bytes = b"corrupt sqlite database bytes"
-    db_path.write_bytes(corrupt_bytes)
+    # A provably owned database whose pages are corrupt (header intact).
+    save_state_sqlite(db_path, _state())
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = Path(f"{db_path}{suffix}")
+        if sidecar.exists():
+            sidecar.unlink()
+    raw = bytearray(db_path.read_bytes())
+    raw[4096:] = b"\xAB" * (len(raw) - 4096)
+    db_path.write_bytes(bytes(raw))
+    corrupt_bytes = db_path.read_bytes()
 
     verify = _run_cli(tmp_path, root, "state", "verify")
     assert verify.returncode != 0, verify.stdout + verify.stderr
@@ -189,6 +199,71 @@ def test_cli_state_verify_and_stats_fail_closed_on_corrupt_sqlite(
     assert state_json.read_bytes() == json_bytes
     assert not list(state_dir.glob("state.db.corrupt.*"))
     assert "state_db_exists" not in stats.stdout
+
+
+def test_cli_state_ignores_headerless_state_db_and_leaves_it_untouched(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "project"
+    state_dir = root / ".amussis"
+    state_dir.mkdir(parents=True)
+    state_json = state_dir / "state.json"
+    _write_json(state_json, _state())
+    json_bytes = state_json.read_bytes()
+    db_path = state_db_path(state_json)
+    foreign_bytes = b"not a sqlite database at all"
+    db_path.write_bytes(foreign_bytes)
+
+    # Auto-detection treats the headerless file as inactive: verify passes on
+    # the JSON state, stats reports JSON, and the file is never touched.
+    verify = _run_cli(tmp_path, root, "state", "verify")
+    assert verify.returncode == 0, verify.stdout + verify.stderr
+    assert "OK:" in verify.stdout
+
+    stats = _run_cli(tmp_path, root, "state", "stats", "--json")
+    assert stats.returncode == 0, stats.stdout + stats.stderr
+    payload = json.loads(stats.stdout)
+    assert payload["backend"] == "json"
+    assert payload["state_db_exists"] is True
+
+    assert db_path.read_bytes() == foreign_bytes
+    assert state_json.read_bytes() == json_bytes
+    assert not list(state_dir.glob("state.db.corrupt.*"))
+
+
+def test_cli_status_and_stats_ignore_foreign_sqlite(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    state_dir = root / ".amussis"
+    state_dir.mkdir(parents=True)
+    state_json = state_dir / "state.json"
+    state = _state()
+    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {"scan_count": 3, "last_scan": "2026-01-01T00:00:00+00:00"},
+    }
+    state["stats"] = {"open": 1}
+    _write_json(state_json, state)
+    db_path = state_db_path(state_json)
+    with contextlib.closing(sqlite3.connect(str(db_path))) as connection:
+        connection.execute("CREATE TABLE other_app (value TEXT)")
+        connection.execute("INSERT INTO other_app VALUES ('foreign')")
+        connection.commit()
+    before_db = db_path.read_bytes()
+    before_state = state_json.read_bytes()
+
+    stats = _run_cli(tmp_path, root, "state", "stats", "--json")
+    status = _run_cli(tmp_path, root, "status", "--json")
+
+    assert stats.returncode == 0, stats.stdout + stats.stderr
+    assert json.loads(stats.stdout)["backend"] == "json"
+    assert status.returncode == 0, status.stdout + status.stderr
+    assert json.loads(status.stdout)["stats"]["open"] == 1
+    assert db_path.read_bytes() == before_db
+    assert state_json.read_bytes() == before_state
+    assert not db_path.with_name("state.db-wal").exists()
+    assert not db_path.with_name("state.db-shm").exists()
+    assert not list(state_dir.glob("state.db.corrupt.*"))
 
 
 def test_cli_state_verify_and_stats_fail_closed_on_future_schema(

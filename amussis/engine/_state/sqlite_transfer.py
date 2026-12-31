@@ -49,19 +49,31 @@ def _same_state(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
 
 
 def _park_sidecars(target: Path) -> list[tuple[Path, Path]]:
+    """Move a target's sidecars aside under one hidden stamp, all or nothing.
+
+    The target is about to be replaced, and its ``-wal`` may hold the only
+    copy of committed frames. If any rename fails half-way, the artifacts
+    already moved are restored before the error propagates: leaving them
+    parked would strand a committed WAL away from its database and make the
+    target unreadable.
+    """
     parked: list[tuple[Path, Path]] = []
     stamp = os.urandom(4).hex()
-    for suffix in ("-wal", "-shm", "-journal"):
-        source = Path(f"{target}{suffix}")
-        if source.is_symlink():
-            raise UntrustedStateDirectoryError(
-                f"Refusing symlinked SQLite state sidecar: {source}"
-            )
-        if not source.exists():
-            continue
-        destination = target.with_name(f".{target.name}.old.{stamp}{suffix}")
-        os.replace(source, destination)
-        parked.append((source, destination))
+    try:
+        for suffix in ("-wal", "-shm", "-journal"):
+            source = Path(f"{target}{suffix}")
+            if source.is_symlink():
+                raise UntrustedStateDirectoryError(
+                    f"Refusing symlinked SQLite state sidecar: {source}"
+                )
+            if not source.exists():
+                continue
+            destination = target.with_name(f".{target.name}.old.{stamp}{suffix}")
+            os.replace(source, destination)
+            parked.append((source, destination))
+    except BaseException:
+        _restore_parked(parked)
+        raise
     return parked
 
 
@@ -117,23 +129,33 @@ def _backup_json(target: Path) -> Path:
 
 
 def _handle_empty_target(target_db: Path) -> None:
-    if not support.is_in_state_dir(target_db):
-        raise StateStorageOwnershipError(
-            f"Refusing to replace unowned empty file at {target_db}"
-        )
-    support.quarantine_owned_sqlite(target_db)
+    """Allow replacing a zero-byte file at the state slot only.
+
+    A zero-byte file holds no data, so replacing it loses nothing; it is what
+    an interrupted save leaves behind. Outside the state slot the file belongs
+    to the caller and is never replaced implicitly.
+    """
+    if support.is_in_state_dir(target_db):
+        return
+    raise StateStorageOwnershipError(
+        f"Refusing to replace unowned empty file at {target_db}"
+    )
 
 
 def _validate_sqlite_header(target_db: Path) -> bool:
+    """Validate an existing migration target, quarantining only owned corruption.
+
+    A non-SQLite file is not an Amussis database even inside ``.amussis``: it
+    is somebody else's file, so the migration refuses instead of displacing
+    it. Only a database whose header proves Amussis ownership is moved aside
+    (as corrupt) and rebuilt.
+    """
     header = support.read_sqlite_header(target_db)
     if header is None:
-        if not support.is_in_state_dir(target_db):
-            raise StateStorageOwnershipError(
-                f"Refusing to replace unowned file at {target_db}: "
-                "it is not an Amussis SQLite state database"
-            )
-        support.quarantine_owned_sqlite(target_db)
-        return False
+        raise StateStorageOwnershipError(
+            f"Refusing to replace unowned file at {target_db}: "
+            "it is not an Amussis SQLite state database"
+        )
     if header.application_id != support.SQLITE_APPLICATION_ID:
         raise StateStorageOwnershipError(
             f"Refusing to replace foreign SQLite database at {target_db}: "

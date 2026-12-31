@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -15,10 +16,34 @@ from .types import (
     DetectionConfig,
     EcosystemFrameworkDetection,
     FrameworkEvidence,
+    FrameworkPackageDetection,
     FrameworkSpec,
 )
 
 _CACHE_PREFIX = "frameworks.ecosystem.present"
+_NESTED_PACKAGE_DISCOVERY_MAX_DEPTH = 4
+_NESTED_PACKAGE_DISCOVERY_MAX_PACKAGES = 128
+_NESTED_PACKAGE_EXCLUDED_DIRS = frozenset(
+    {
+        "node_modules",
+        ".git",
+        "dist",
+        "build",
+        "vendor",
+        "__pycache__",
+        ".venv",
+        ".env",
+        ".next",
+        ".nuxt",
+        ".output",
+        ".tox",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".svn",
+        ".hg",
+    }
+)
 
 
 def _framework_runtime_cache(lang: LangRuntimeContract | None) -> dict[str, Any] | None:
@@ -64,6 +89,107 @@ def _find_nearest_package_json(scan_path: Path, project_root: Path) -> Path | No
         return found
     candidate = project_root / "package.json"
     return candidate if candidate.is_file() else None
+
+
+def _safe_resolved_package_json(candidate: Path, boundary: Path) -> Path | None:
+    """Return a real package.json inside *boundary*, rejecting symlink escapes."""
+    if candidate.is_symlink() or not candidate.is_file():
+        return None
+    try:
+        resolved = candidate.resolve()
+        resolved.relative_to(boundary.resolve())
+    except (OSError, ValueError):
+        return None
+    return resolved
+
+
+def _nested_package_json_paths(scan_root: Path) -> tuple[Path, ...]:
+    """Find bounded nested package manifests under *scan_root*, deterministically."""
+    boundary = scan_root.resolve()
+    found: list[Path] = []
+    visited = 0
+    for dirpath, dirnames, filenames in os.walk(boundary, topdown=True):
+        current = Path(dirpath)
+        try:
+            depth = len(current.relative_to(boundary).parts)
+        except ValueError:
+            dirnames[:] = []
+            continue
+        if depth > _NESTED_PACKAGE_DISCOVERY_MAX_DEPTH:
+            dirnames[:] = []
+            continue
+
+        kept_dirs: list[str] = []
+        for name in sorted(dirnames):
+            if name in _NESTED_PACKAGE_EXCLUDED_DIRS or name.startswith(".venv"):
+                continue
+            child = current / name
+            if child.is_symlink():
+                continue
+            try:
+                child_resolved = child.resolve()
+                child_resolved.relative_to(boundary)
+            except (OSError, ValueError):
+                continue
+            kept_dirs.append(name)
+        dirnames[:] = kept_dirs
+
+        if current == boundary:
+            continue
+        if "package.json" not in filenames:
+            continue
+        manifest = _safe_resolved_package_json(
+            current / "package.json", boundary
+        )
+        if manifest is None:
+            continue
+        found.append(manifest)
+        visited += 1
+        if visited >= _NESTED_PACKAGE_DISCOVERY_MAX_PACKAGES:
+            break
+    return tuple(found)
+
+
+def _node_package_detection(
+    *,
+    package_json: Path | None,
+    package_root: Path,
+    project_root: Path,
+    specs: dict[str, FrameworkSpec],
+) -> FrameworkPackageDetection:
+    payload = _read_package_json(package_json) if package_json else {}
+    deps, dev_deps, scripts = _node_dependency_sets(payload)
+    present = _collect_present_frameworks(
+        specs, package_root, project_root, deps, dev_deps, scripts
+    )
+    _apply_framework_exclusions(specs, present)
+    return FrameworkPackageDetection(
+        package_root=package_root,
+        package_json_relpath=_package_json_relpath(package_json, project_root),
+        present=present,
+    )
+
+
+def _merge_framework_evidence(
+    packages: tuple[FrameworkPackageDetection, ...],
+) -> dict[str, FrameworkEvidence]:
+    if len(packages) == 1:
+        return {
+            framework_id: dict(evidence)
+            for framework_id, evidence in packages[0].present.items()
+        }
+    merged: dict[str, FrameworkEvidence] = {}
+    for package in packages:
+        for framework_id, evidence in package.present.items():
+            target = merged.setdefault(framework_id, {})
+            for key, values in evidence.items():
+                if not isinstance(values, list):
+                    continue
+                target_values = target.setdefault(key, [])
+                for value in values:
+                    if value not in target_values:
+                        target_values.append(value)
+    return merged
 
 
 def _read_package_json(package_json: Path) -> dict[str, Any]:
@@ -217,6 +343,7 @@ def _empty_ecosystem_detection(
         package_root=project_root,
         package_json_relpath=None,
         present={},
+        packages=(),
     )
 
 
@@ -301,18 +428,41 @@ def detect_ecosystem_frameworks(
 
     package_json = _find_nearest_package_json(resolved_scan_path, project_root)
     package_root = (package_json.parent if package_json else project_root).resolve()
-    payload = _read_package_json(package_json) if package_json else {}
-    deps, dev_deps, scripts = _node_dependency_sets(payload)
     specs = list_framework_specs(ecosystem=eco)
-    present = _collect_present_frameworks(
-        specs, package_root, project_root, deps, dev_deps, scripts
-    )
-    _apply_framework_exclusions(specs, present)
+    package_detections = [
+        _node_package_detection(
+            package_json=package_json,
+            package_root=package_root,
+            project_root=project_root,
+            specs=specs,
+        )
+    ]
+
+    if _within_project_root(resolved_scan_path, project_root):
+        scan_root = resolved_scan_path if resolved_scan_path.is_dir() else resolved_scan_path.parent
+        seen_roots = {package_root}
+        for nested_json in _nested_package_json_paths(scan_root):
+            nested_root = nested_json.parent.resolve()
+            if nested_root in seen_roots:
+                continue
+            seen_roots.add(nested_root)
+            package_detections.append(
+                _node_package_detection(
+                    package_json=nested_json,
+                    package_root=nested_root,
+                    project_root=project_root,
+                    specs=specs,
+                )
+            )
+
+    packages = tuple(package_detections)
+    present = _merge_framework_evidence(packages)
     result = EcosystemFrameworkDetection(
         ecosystem=eco,
         package_root=package_root,
         package_json_relpath=_package_json_relpath(package_json, project_root),
         present=present,
+        packages=packages,
     )
     return _store_detection(cache, cache_key, result)
 

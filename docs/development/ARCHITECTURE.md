@@ -248,7 +248,7 @@ recorded size fails, and a baseline entry whose file dropped to ≤500
 (or disappeared) is stale and fails until the baseline is regenerated
 — the two-way discipline of the expected-skip manifest. Regenerate
 with `python tools/arch/filesize_lint.py --write-baseline` and review
-the diff; the entry count is pinned at 41 (`MAX_BASELINE_FILES` in
+the diff; the entry count is pinned at 40 (`MAX_BASELINE_FILES` in
 `test_filesize_ratchet.py`) and may only shrink as modules are split,
 and each file's recorded size is pinned by a per-file ceiling
 (`MAX_BASELINE_LINES`, the analogue of the facade `MAX_BASELINE_PAIRS`)

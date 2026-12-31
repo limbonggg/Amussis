@@ -836,7 +836,9 @@ class TestScorecardRendering:
     ):
         dimensions = {
             "File health": _mk_dim(91.0, strict=88.0, subjective=False),
-            "AI generated debt": _mk_dim(0.0, strict=0.0, subjective=True),
+            "AI generated debt": _mk_dim(
+                0.0, strict=0.0, checks=0, subjective=True
+            ),
         }
         _output, recorder = _render_with_recorder(
             _measured_state(dimensions), tmp_path, monkeypatch
@@ -851,7 +853,11 @@ class TestScorecardRendering:
     def test_all_unassessed_state_still_states_the_count(
         self, tmp_path, monkeypatch
     ):
-        dimensions = {"AI generated debt": _mk_dim(0.0, strict=0.0, subjective=True)}
+        dimensions = {
+            "AI generated debt": _mk_dim(
+                0.0, strict=0.0, checks=0, subjective=True
+            )
+        }
         _output, recorder = _render_with_recorder(
             _measured_state(dimensions), tmp_path, monkeypatch
         )

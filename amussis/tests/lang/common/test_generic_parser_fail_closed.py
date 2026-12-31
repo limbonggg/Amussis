@@ -5,14 +5,23 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from amussis.languages._framework.generic_parts import tool_runner as tool_runner_mod
 from amussis.languages._framework.generic_parts.parsers import (
     ToolParserError,
     parse_air,
+    parse_credo,
+    parse_eslint,
+    parse_golangci,
     parse_gnu,
+    parse_json,
+    parse_phpstan,
+    parse_rubocop,
 )
+from amussis.languages._framework.generic_parts.tool_factories import make_tool_phase
 from amussis.languages._framework.generic_parts.tool_runner import run_tool_result
 
 
@@ -175,3 +184,57 @@ def test_fail_closed_output_is_parser_error_on_exit_zero(parser, output, tmp_pat
     )
     assert result.status == "error"
     assert result.error_kind == "parser_error"
+
+
+@pytest.mark.parametrize(
+    ("parser", "output"),
+    [
+        (parse_eslint, '{"wrong":"shape"}'),
+        (parse_golangci, "[]"),
+        (parse_golangci, "{}"),
+        (parse_json, '{"wrong":"shape"}'),
+        (parse_phpstan, "[]"),
+        (parse_phpstan, "{}"),
+        (parse_credo, "[]"),
+        (parse_credo, "{}"),
+        (parse_rubocop, "[]"),
+        (parse_rubocop, "{}"),
+    ],
+)
+def test_wrong_json_root_shape_fails_closed(parser, output):
+    with pytest.raises(ToolParserError):
+        parser(output, Path("."))
+
+
+@pytest.mark.parametrize(
+    ("parser", "output"),
+    [
+        (parse_eslint, "[]"),
+        (parse_golangci, '{"Issues": []}'),
+        (parse_golangci, '{"Issues": null}'),
+        (parse_json, "[]"),
+        (parse_phpstan, '{"files": {}}'),
+        (parse_credo, '{"issues": []}'),
+        (parse_credo, '{"issues": null}'),
+        (parse_rubocop, '{"files": []}'),
+    ],
+)
+def test_valid_empty_json_roots_stay_clean(parser, output):
+    assert parser(output, Path(".")) == []
+
+
+def test_eslint_wrong_root_shape_records_parser_error_not_clean(tmp_path, monkeypatch):
+    phase = make_tool_phase("ESLint", "/bin/true", "eslint", "eslint_warning", 2)
+    lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
+    fake_run = subprocess.CompletedProcess(
+        "eslint", 0, stdout='{"not":"eslint"}', stderr=""
+    )
+    monkeypatch.setattr(tool_runner_mod, "run_bounded", lambda *_a, **_k: fake_run)
+
+    issues, signals = phase.run(tmp_path, lang)
+
+    assert issues == []
+    assert signals == {}
+    record = lang.detector_coverage["eslint_warning"]
+    assert record["status"] == "reduced"
+    assert record["reason"] == "parser_error"

@@ -7,7 +7,12 @@ scoring far fewer pairs, so the pre-optimization scan is kept here as oracle.
 
 from __future__ import annotations
 
+import os
+import platform
 import random
+import statistics
+import sys
+import time
 
 import pytest
 
@@ -225,6 +230,55 @@ def test_clustering_scores_far_fewer_pairs_than_the_all_pairs_scan(
     assert clusters == expected
     # The all-pairs scan would score at least one pair per literal pair.
     assert calls < len(literals) * (len(literals) - 1) // 20
+
+
+def test_common_key_clustering_performance_regression(
+    monkeypatch, record_property
+) -> None:
+    """Keep the common-key workload correct and report its cost.
+
+    Every literal shares two keys and has one unique key, so every pair has
+    Jaccard 0.5 and the default threshold produces singletons. The candidate
+    size and suffix-overlap bounds prune every candidate before a Jaccard
+    comparison runs. The exhaustive reference remains the correctness oracle;
+    timing is reported rather than asserted against a machine-dependent
+    threshold.
+    """
+    n = 200
+    literals = [_literal(index, {"a", "b", f"key{index}"}) for index in range(n)]
+    expected = _exhaustive_clusters(literals)
+    calls = 0
+    real_jaccard = schema_mod._jaccard
+
+    def counting_jaccard(a: frozenset, b: frozenset) -> float:
+        nonlocal calls
+        calls += 1
+        return real_jaccard(a, b)
+
+    monkeypatch.setattr(schema_mod, "_jaccard", counting_jaccard)
+    samples: list[float] = []
+    for _ in range(3):
+        calls = 0
+        started = time.perf_counter()
+        clusters = schema_mod._cluster_by_jaccard(literals)
+        samples.append(time.perf_counter() - started)
+        assert clusters == expected
+        assert len(clusters) == n
+        assert all(len(cluster) == 1 for cluster in clusters)
+
+    reference_started = time.perf_counter()
+    reference = _exhaustive_clusters(literals)
+    reference_elapsed = time.perf_counter() - reference_started
+    assert reference == expected
+    assert calls == 0
+
+    record_property("input_literals", n)
+    record_property("jaccard_calls", calls)
+    record_property("median_seconds", f"{statistics.median(samples):.6f}")
+    record_property("reference_seconds", f"{reference_elapsed:.6f}")
+    record_property("python", sys.version.split()[0])
+    record_property("platform", platform.platform())
+    record_property("cpu_count", os.cpu_count() or 0)
 
 
 @pytest.mark.parametrize("threshold", [0.0, -0.5])

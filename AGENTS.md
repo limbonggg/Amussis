@@ -57,7 +57,7 @@ Seven layers, assigned mechanically by `layer_of()` in
 
 ```
 L0  amussis/base/          paths, config, enums, detector registry, output — no product knowledge
-L1  engine/contracts/      zone classification contract
+L1  engine/contracts/      public contracts (zones, issues, plan types, state reads, coverage types, snapshots)
     engine/detectors/      generic algorithms, data-in/data-out, ZERO language imports
 L2  languages/_framework/  shared plugin framework, registry, tree-sitter, generic factories
 L3  languages/<name>/      31 plugins: LangConfig, phases, extractors, detectors, fixers
@@ -234,7 +234,7 @@ Practical notes:
   skip-manifest check). To run one test file: `pytest -q <path>`, or
   `-k <pattern>`.
 - Windows CI runs **without make**: `pip install -r requirements/ci.txt &&
-  pip install -e ".[full]" -c requirements/ci.txt && python -m pytest -q`.
+  pip install -e ".[full]" -c requirements/full.txt && python -m pytest -q`.
 
 ## Code Conventions & Common Patterns
 

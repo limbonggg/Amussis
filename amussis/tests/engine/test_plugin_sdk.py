@@ -117,6 +117,28 @@ class _BrokenPropertyDetector:
         return []
 
 
+class _NonCallableRunDetector:
+    manifest = PluginManifest(
+        name="non-callable-detector",
+        version="0.1.0",
+        sdk_version="0.1.2",
+        kind="detector",
+    )
+    run = 42
+
+
+class _InvalidLanguageAdapter:
+    manifest = PluginManifest(
+        name="invalid-language",
+        version="0.1.0",
+        sdk_version="0.1.2",
+        kind="language",
+        languages=("sample",),
+    )
+    extensions = "py"
+    detect_files = "not-callable"
+
+
 class _MismatchedKindDetector:
     manifest = PluginManifest(
         name="wrong-kind-detector",
@@ -182,6 +204,27 @@ class TestPluginSDK(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             finding.line = 99  # type: ignore[misc]
 
+    def test_plugin_finding_detail_is_a_deep_snapshot(self) -> None:
+        original: dict[str, object] = {"nested": {"rule": "before"}}
+        finding = PluginFinding(
+            detector="example",
+            file="a.py",
+            line=1,
+            summary="example",
+            detail=original,
+        )
+        original["nested"] = {"rule": "replaced"}
+        original["new"] = 1
+        self.assertEqual(finding.detail, {"nested": {"rule": "before"}})
+
+        payload = finding.to_work_item_dict()
+        detail = payload["detail"]
+        assert isinstance(detail, dict)
+        nested = detail["nested"]
+        assert isinstance(nested, dict)
+        nested["rule"] = "changed"
+        self.assertEqual(finding.detail, {"nested": {"rule": "before"}})
+
     def test_validate_plugin_manifest_valid_cases(self) -> None:
         for manifest in (
             PluginManifest(
@@ -215,7 +258,10 @@ class TestPluginSDK(unittest.TestCase):
         self.assertTrue(any("manifest.kind" in e for e in errors))
 
     def test_validate_plugin_manifest_handles_unhashable_kind(self) -> None:
-        for bad_kind in ([], {}, None):
+        class UnhashableText(str):
+            __hash__ = None
+
+        for bad_kind in ([], {}, None, UnhashableText("bogus")):
             with self.subTest(kind=bad_kind):
                 manifest = PluginManifest(
                     name="valid-name",
@@ -226,6 +272,50 @@ class TestPluginSDK(unittest.TestCase):
                 errors = validate_plugin_manifest(manifest)
                 self.assertEqual(len(errors), 1)
                 self.assertIn("manifest.kind", errors[0])
+        valid_subclass = PluginManifest(
+            name="valid-name",
+            version="0.1.0",
+            sdk_version="0.1.2",
+            kind=UnhashableText("detector"),  # type: ignore[arg-type]
+        )
+        self.assertEqual(validate_plugin_manifest(valid_subclass), [])
+
+    def test_validate_plugin_manifest_validates_languages_and_description(self) -> None:
+        for languages in ("python", ["python"], (12,), ("",)):
+            with self.subTest(languages=languages):
+                manifest = PluginManifest(
+                    name="valid-name",
+                    version="0.1.0",
+                    sdk_version="0.1.2",
+                    kind="detector",
+                    languages=languages,  # type: ignore[arg-type]
+                )
+                errors = validate_plugin_manifest(manifest)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("manifest.languages", errors[0])
+
+        for description in (None, 42):
+            with self.subTest(description=description):
+                manifest = PluginManifest(
+                    name="valid-name",
+                    version="0.1.0",
+                    sdk_version="0.1.2",
+                    kind="detector",
+                    description=description,  # type: ignore[arg-type]
+                )
+                errors = validate_plugin_manifest(manifest)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("manifest.description", errors[0])
+
+        valid = PluginManifest(
+            name="valid-name",
+            version="0.1.0",
+            sdk_version="0.1.2",
+            kind="language",
+            languages=("python",),
+            description="",
+        )
+        self.assertEqual(validate_plugin_manifest(valid), [])
 
     def test_runtime_checkable_protocols(self) -> None:
         detector = _SampleDetector()
@@ -525,6 +615,64 @@ class TestPluginSDK(unittest.TestCase):
         )
         self.assertIs(by_name["good_det"]["loaded"], good_ep._payload)
         self.assertIsNone(by_name["good_det"]["error"])
+
+    def test_discover_rejects_non_callable_protocol_members(self) -> None:
+        bad_detector = _FakeEntryPoint(
+            name="non_callable_run",
+            value="pkg:NonCallableRun",
+            group=DETECTOR_ENTRYPOINT_GROUP,
+            payload=_NonCallableRunDetector(),
+        )
+        with mock.patch(
+            "importlib.metadata.entry_points", return_value=[bad_detector]
+        ):
+            detector_results = discover_entrypoint_plugins(
+                group=DETECTOR_ENTRYPOINT_GROUP,
+                trusted_names={"non_callable_run"},
+            )
+        self.assertTrue(detector_results[0]["trusted"])
+        self.assertIsNone(detector_results[0]["loaded"])
+        self.assertIn("run must be callable", str(detector_results[0]["error"]))
+
+        bad_language = _FakeEntryPoint(
+            name="bad_language_members",
+            value="pkg:InvalidLanguage",
+            group=LANGUAGE_ENTRYPOINT_GROUP,
+            payload=_InvalidLanguageAdapter(),
+        )
+        with mock.patch(
+            "importlib.metadata.entry_points", return_value=[bad_language]
+        ):
+            language_results = discover_entrypoint_plugins(
+                group=LANGUAGE_ENTRYPOINT_GROUP,
+                trusted_names={"bad_language_members"},
+            )
+        self.assertTrue(language_results[0]["trusted"])
+        self.assertIsNone(language_results[0]["loaded"])
+        self.assertIn(
+            "detect_files must be callable", str(language_results[0]["error"])
+        )
+
+    def test_discover_rejects_wrong_language_extensions_shape(self) -> None:
+        class _WrongExtensions(_SampleLanguageAdapter):
+            extensions = "py"
+
+        bad_language = _FakeEntryPoint(
+            name="wrong_extensions",
+            value="pkg:WrongExtensions",
+            group=LANGUAGE_ENTRYPOINT_GROUP,
+            payload=_WrongExtensions(),
+        )
+        with mock.patch(
+            "importlib.metadata.entry_points", return_value=[bad_language]
+        ):
+            results = discover_entrypoint_plugins(
+                group=LANGUAGE_ENTRYPOINT_GROUP,
+                trusted_names={"wrong_extensions"},
+            )
+        self.assertTrue(results[0]["trusted"])
+        self.assertIsNone(results[0]["loaded"])
+        self.assertIn("extensions", str(results[0]["error"]))
 
     def test_discover_rejects_manifest_kind_group_mismatch(self) -> None:
         bad_det = _FakeEntryPoint(

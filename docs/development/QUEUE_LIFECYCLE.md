@@ -115,21 +115,31 @@ cannot hide the correct next step after out-of-band changes.
 ## Completion Authority
 
 Queue-tracked work is completed by explicit user actions such as
-`amussis plan resolve`, `plan skip --permanent`, or `plan reopen`.
+`amussis plan resolve`, `plan skip --permanent`, or `plan reopen`. This is the
+completion authority for arbitrary open queue work: a detector merely stopping
+reporting an item never silently closes it. Separately, the scan merge may
+auto-resolve a finding only when it checks a concrete fact (`file_deleted`,
+`zone_policy`, `excluded`, `scan_absent`, or `lang_absent`), and scan
+reconciliation may then mark a manual cluster done when every member is
+resolved; these are evidence-backed state transitions, not a silent
+completion path for arbitrary queue-tracked work.
 
 Scans and review imports may:
 - add new work
 - reopen previously completed work when it reappears
 - corroborate an existing manual resolution
+- apply the evidence-backed auto-resolution cases above
 
-They do not silently complete open queue-tracked issues just because a detector
-stopped reporting them in the latest scan.
-
-Attestations on these actions are audit records: a non-empty operator
-statement is recorded verbatim (triage confirms additionally check it
-names the relevant dimension/cluster); the tool does not verify the
-prose's truth, and no keyword or length quota applies. Genuine
-completion still requires the real fix plus a rescan — attestation
+Attestations are per-door audit records, recorded verbatim:
+- Shared operator attestation doors (for example resolve, skip, exclude,
+  suppress, config writes, and review imports) validate through
+  `amussis.base.attestation.validate_substantive_attestation`: at least 10
+  characters, not an unedited placeholder, and not repeated padding.
+- Triage `--confirm` and `--complete --attestation` require a non-empty
+  statement and validate that it names the relevant dimension/cluster; they do
+  not impose the shared 10-character gate. The recorded prose is not verified
+  as true.
+Genuine completion still requires the real fix plus a rescan — attestation
 text alone completes nothing.
 
 A bare observe verdict is pending, not a completion: a

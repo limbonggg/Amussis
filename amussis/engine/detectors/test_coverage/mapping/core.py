@@ -234,7 +234,13 @@ def naming_based_mapping(
     production_files: set[str],
     lang_name: str,
 ) -> set[str]:
-    """Map test files to production files by naming conventions."""
+    """Map test files to production files by naming conventions.
+
+    Languages that ship a ``test_coverage`` hook use its mapper; every other
+    adapter falls back to generic marker stripping (``test_``/``spec_``
+    prefixes, ``_test``/``_spec`` suffixes) so a conventionally named test
+    file still credits its production file.
+    """
     tested = set()
 
     prod_by_basename: dict[str, list[str]] = {}
@@ -282,13 +288,39 @@ def promote_owner_coverage(
     return set(promoter(directly_tested, transitively_tested, production_files))
 
 
+_GENERIC_TEST_PREFIXES = ("test_", "spec_")
+_GENERIC_TEST_SUFFIXES = ("_test", "_spec")
+
+
+def _generic_strip_test_markers(basename: str) -> str | None:
+    """Strip common test markers for languages without a coverage hook.
+
+    The four markers are the cross-language lowest common denominator; a
+    language whose conventions differ ships its own ``strip_test_markers``
+    hook, which takes precedence.
+    """
+    stem, ext = os.path.splitext(basename)
+    if not stem or not ext:
+        return None
+    for prefix in _GENERIC_TEST_PREFIXES:
+        if stem.startswith(prefix) and len(stem) > len(prefix):
+            return f"{stem[len(prefix):]}{ext}"
+    for suffix in _GENERIC_TEST_SUFFIXES:
+        if stem.endswith(suffix) and len(stem) > len(suffix):
+            return f"{stem[: -len(suffix)]}{ext}"
+    return None
+
+
 def _strip_test_markers(basename: str, lang_name: str) -> str | None:
-    """Strip test naming markers from a basename to derive source basename."""
+    """Strip test naming markers from a basename to derive source basename.
+
+    A language hook wins; hook-less adapters get the generic fallback.
+    """
     mod = _load_lang_test_coverage_module(lang_name)
     strip_markers = getattr(mod, "strip_test_markers", None)
     if callable(strip_markers):
         return strip_markers(basename)
-    return None
+    return _generic_strip_test_markers(basename)
 
 
 def analyze_test_quality(

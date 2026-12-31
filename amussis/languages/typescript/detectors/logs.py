@@ -125,18 +125,25 @@ def _fix_logs(by_file: dict[str, list]):
     for filepath, file_entries in by_file.items():
         lines_to_remove = {e["line"] for e in file_entries}
         p = Path(filepath) if Path(filepath).is_absolute() else Path(resolve_path(filepath))
+        tmp = p.with_suffix(p.suffix + ".tmp")
         try:
-            original = p.read_text()
+            # Tagged console.log lines are source text: read and rewrite them as
+            # UTF-8 regardless of the process locale, so a C/POSIX environment
+            # neither fails to decode accented content nor rewrites the file in
+            # the wrong codec. A file whose bytes are not UTF-8 is reported and
+            # skipped on its own, leaving every other file's edits intact.
+            original = p.read_text(encoding="utf-8")
             new_lines = []
+            file_removed = 0
             for i, line in enumerate(original.splitlines(keepends=True), start=1):
                 if i not in lines_to_remove:
                     new_lines.append(line)
                 else:
-                    removed += 1
-            tmp = p.with_suffix(p.suffix + ".tmp")
-            tmp.write_text("".join(new_lines))
+                    file_removed += 1
+            tmp.write_text("".join(new_lines), encoding="utf-8")
             os.replace(str(tmp), str(p))
-        except OSError as e:
+            removed += file_removed
+        except (OSError, UnicodeError) as e:
             failed += 1
             print(colorize(f"  Failed to fix {filepath}: {e}", "red"), file=sys.stderr)
             try:

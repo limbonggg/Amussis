@@ -321,8 +321,54 @@ def test_exit_2_argparse_usage_error(tmp_path: Path) -> None:
     result = _run_cli(tmp_path, root, "status", "--definitely-not-a-flag")
 
     assert result.returncode == 2, result.stdout + result.stderr
+    assert result.stdout == ""
     assert "usage: amussis" in result.stderr
     assert "unrecognized arguments: --definitely-not-a-flag" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("argv", "command", "stderr_fragments"),
+    [
+        pytest.param(
+            ("langs", "--json", "--not-a-flag"),
+            "langs",
+            ("usage: amussis", "unrecognized arguments: --not-a-flag"),
+            id="langs-unknown-flag",
+        ),
+        pytest.param(
+            ("gate", "--json", "--min-strict", "not-a-number"),
+            "gate",
+            (
+                "usage: amussis gate",
+                "argument --min-strict: invalid float value: 'not-a-number'",
+            ),
+            id="gate-invalid-float",
+        ),
+    ],
+)
+def test_exit_2_json_mode_argparse_usage_error_emits_one_error_document(
+    tmp_path: Path,
+    argv: tuple[str, ...],
+    command: str,
+    stderr_fragments: tuple[str, ...],
+) -> None:
+    """A parser failure in JSON mode still answers with one JSON object."""
+    root = _fixture_project(tmp_path)
+
+    result = _run_cli(tmp_path, root, *argv)
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert json.loads(result.stdout) == {
+        "error": {
+            "code": "usage",
+            "exit_code": 2,
+            "message": "Invalid invocation; see the usage message on stderr.",
+            "details": {"command": command},
+        }
+    }
+    for fragment in stderr_fragments:
+        assert fragment in result.stderr
+
 
 def test_exit_2_command_usage_error(tmp_path: Path) -> None:
     """A command-detected bad input also exits 2 through the CLI funnel.
@@ -1233,3 +1279,79 @@ def test_exit_3_skip_protected_refusal(tmp_path: Path) -> None:
     assert result.returncode == 3, result.stdout + result.stderr
     assert "Cannot skip protected review item(s)" in result.stderr
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize("json_output", [False, True])
+def test_plan_resolve_unscanned_leaves_no_state(
+    tmp_path: Path, json_output: bool
+) -> None:
+    root = _fixture_project(tmp_path)
+    args = [
+        "plan", "resolve", "unused::src/sample.py::missing",
+        "--note", _NOTE, "--attest", _ATTEST,
+    ]
+    if json_output:
+        args.append("--json")
+
+    result = _run_cli(tmp_path, root, *args)
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "No scans yet" in result.stderr
+    assert not (root / ".amussis").exists()
+    if json_output:
+        assert json.loads(result.stdout)["error"]["exit_code"] == 3
+    else:
+        assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("args", "code", "message"),
+    [
+        (["plan", "reset"], 3, "No scans yet"),
+        (["plan", "resolve", "workflow::bogus"], 2, "workflow::bogus"),
+        (["plan", "resolve", "unused::x", "--note", "short"], 2, "--attest is required"),
+        (["plan", "--output", "result.txt", "reset"], 2, "--output"),
+        (["plan", "resolve", "workflow::bogus", "unused::x", "--note", _NOTE,
+          "--attest", _ATTEST], 2, "workflow::bogus"),
+    ],
+)
+def test_plan_refusal_does_not_create_unscanned_state(
+    tmp_path: Path, args: list[str], code: int, message: str
+) -> None:
+    root = _fixture_project(tmp_path)
+
+    result = _run_cli(tmp_path, root, *args)
+
+    assert result.returncode == code, result.stdout + result.stderr
+    assert message in result.stderr
+    assert not (root / ".amussis").exists()
+    assert not (root / "result.txt").exists()
+
+
+def test_plan_resolve_no_match_preserves_scanned_state_bytes(tmp_path: Path) -> None:
+    root = _scanned_project(tmp_path)
+    state_file = root / ".amussis" / "state.json"
+    before = state_file.read_bytes()
+
+    result = _run_cli(
+        tmp_path, root, "plan", "resolve", "unused::src/sample.py::missing",
+        "--note", _NOTE, "--attest", _ATTEST,
+    )
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "No open issues matching" in result.stderr
+    assert state_file.read_bytes() == before
+
+
+def test_plan_resolve_matching_issue_still_completes(tmp_path: Path) -> None:
+    root = _plan_project(tmp_path)
+    issue_id = "unused::src/sample.py::unused-import"
+
+    result = _run_cli(
+        tmp_path, root, "plan", "resolve", issue_id, "--force-resolve",
+        "--note", _NOTE, "--attest", _ATTEST,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    state = json.loads((root / ".amussis" / "state.json").read_text(encoding="utf-8"))
+    assert state["work_items"][issue_id]["status"] == "fixed"

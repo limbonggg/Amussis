@@ -17,6 +17,9 @@ from amussis.languages._framework.generic_parts.parsers_helpers import (
     _next_lint_entries,
     _parse_json_item,
     _phpstan_file_entries,
+    _require_json_array,
+    _require_json_field,
+    _require_json_object,
     _rubocop_entries,
 )
 
@@ -71,8 +74,17 @@ def parse_golangci(output: str, scan_path: Path) -> list[dict]:
     """Parse golangci-lint JSON output: `{"Issues": [...]}`."""
     del scan_path
     entries: list[dict] = []
-    data = _load_json_output(output, parser_name="golangci")
-    issues = data.get("Issues") if isinstance(data, dict) else []
+    data = _require_json_object(
+        _load_json_output(output, parser_name="golangci"),
+        parser_name="golangci",
+    )
+    issues = _require_json_field(
+        data,
+        "Issues",
+        parser_name="golangci",
+        expected=list,
+        allow_none=True,
+    )
     for issue in issues or []:
         pos = issue.get("Pos") or {}
         filename = pos.get("Filename", "")
@@ -87,9 +99,11 @@ def parse_json(output: str, scan_path: Path) -> list[dict]:
     """Parse flat JSON array with field aliases."""
     del scan_path
     entries: list[dict] = []
-    data = _load_json_output(output, parser_name="json")
-    items = data if isinstance(data, list) else []
-    for item in items:
+    data = _require_json_array(
+        _load_json_output(output, parser_name="json"),
+        parser_name="json",
+    )
+    for item in data:
         entry = _parse_json_item(item)
         if entry is not None:
             entries.append(entry)
@@ -202,8 +216,17 @@ def parse_credo(output: str, scan_path: Path) -> list[dict]:
     """Parse Credo JSON: ``{"issues": [{"filename", "line_no", "message", ...}]}``."""
     del scan_path
     entries: list[dict] = []
-    data = _load_json_output(output, parser_name="credo")
-    issues = data.get("issues") if isinstance(data, dict) else []
+    data = _require_json_object(
+        _load_json_output(output, parser_name="credo"),
+        parser_name="credo",
+    )
+    issues = _require_json_field(
+        data,
+        "issues",
+        parser_name="credo",
+        expected=list,
+        allow_none=True,
+    )
     for issue in issues or []:
         filename = issue.get("filename", "")
         line = _coerce_line(issue.get("line_no", 0))
@@ -223,8 +246,11 @@ def parse_eslint(output: str, scan_path: Path) -> list[dict]:
     """Parse ESLint JSON: `[{"filePath": ..., "messages": [...]}]`."""
     del scan_path
     entries: list[dict] = []
-    data = _load_json_output(output, parser_name="eslint")
-    for fobj in data if isinstance(data, list) else []:
+    data = _require_json_array(
+        _load_json_output(output, parser_name="eslint"),
+        parser_name="eslint",
+    )
+    for fobj in data:
         if not isinstance(fobj, dict):
             continue
         entries.extend(_eslint_file_entries(fobj))
@@ -235,9 +261,17 @@ def parse_phpstan(output: str, scan_path: Path) -> list[dict]:
     """Parse PHPStan JSON: ``{"files": {"<path>": {"messages": [{"message": "...", "line": 42}]}}}``."""
     del scan_path
     entries: list[dict] = []
-    data = _load_json_output(output, parser_name="phpstan")
-    files = data.get("files") if isinstance(data, dict) else {}
-    for filepath, fdata in (files or {}).items():
+    data = _require_json_object(
+        _load_json_output(output, parser_name="phpstan"),
+        parser_name="phpstan",
+    )
+    files = _require_json_field(
+        data,
+        "files",
+        parser_name="phpstan",
+        expected=dict,
+    )
+    for filepath, fdata in files.items():
         if not isinstance(fdata, dict):
             continue
         entries.extend(_phpstan_file_entries(filepath, fdata))

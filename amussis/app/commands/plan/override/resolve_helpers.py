@@ -92,7 +92,7 @@ def preflight_real_patterns(
 ) -> None:
     """Refuse the real half of a mixed batch before the synthetic finalize.
 
-    Runs inside the plan lock against the pre-purge document. The three
+    Runs before and inside the plan lock against the pre-purge document. The
     refusals are the real half's own: the empty-cluster guard, a protected
     review id, and a batch that matches nothing. Raising here is what makes a
     mixed batch all-or-nothing — no synthetic id is purged, logged, saved, or

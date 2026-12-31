@@ -18,6 +18,7 @@ import pytest
 import amussis.app.commands.plan.override.plan_verbs as misc_mod
 import amussis.app.commands.plan.override.resolve_cmd as resolve_mod
 import amussis.app.commands.plan.override.resolve_workflow as resolve_workflow_mod
+import amussis.app.commands.plan.override.resolve_workflow_guard as resolve_workflow_guard_mod
 import amussis.app.commands.scan.plan_reconcile as reconcile_mod
 from amussis import state as state_mod
 from amussis.base.exception_sets import (
@@ -119,6 +120,7 @@ def _mock_state(monkeypatch, state):
     monkeypatch.setattr(misc_mod, "state_path", lambda args: None)
     monkeypatch.setattr(state_mod_real, "load_state", lambda path=None: state)
     monkeypatch.setattr(resolve_workflow_mod.state_mod, "load_state", lambda path=None: state)
+    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state", lambda path=None: state)
     monkeypatch.setattr(misc_mod, "load_state", lambda path=None: state)
 
 

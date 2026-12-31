@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sqlite3
 import tempfile
 from collections.abc import Mapping
@@ -16,15 +15,15 @@ from amussis.base.exception_sets import (
     EXIT_FAILURE,
     EXIT_USAGE,
     CommandError,
-    StateStorageOwnershipError,
+    StateStorageReadOnlyError,
     UntrustedStateDirectoryError,
     UsageError,
 )
 from amussis.base.file_lock import exclusive_file_lock
 from amussis.base.output.emit import emit_document
+from amussis.engine.state_api import state_backend_is_sqlite
 from amussis.state_io import (
     export_sqlite_to_json,
-    is_sqlite_backend_enabled,
     json_default,
     load_state_sqlite,
     migrate_json_to_sqlite,
@@ -43,24 +42,22 @@ _STATE_IO_ERRORS = (
 _SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
 
 
-def _active_backend(db_path: Path) -> str:
-    """Return active backend name matching persistence_io without touching files."""
-    env = os.environ.get("AMUSSIS_STATE_BACKEND", "").strip().lower()
-    if env == "json":
-        return "json"
-    if is_sqlite_backend_enabled():
-        return "sqlite"
-    if not (db_path.exists() or db_path.is_symlink()):
-        return "json"
+def _active_backend(json_path: Path) -> str:
+    """Return active backend name matching persistence_io without touching files.
+
+    Delegates to the canonical state facade so backend selection cannot drift
+    from load/save: JSON-forced and explicit-SQLite env decisions, the missing
+    database, and the header-ownership rule (an owned Amussis header activates
+    the database; headerless, foreign, or uninitialized files stay inactive)
+    all come from the same place persistence uses. A read failure keeps the
+    fail-closed behavior: the database is reported active and the caller's
+    read raises instead of silently falling back to JSON.
+    """
     try:
-        load_state_sqlite(db_path)
-    except StateStorageOwnershipError:
-        return "json"
-    except UntrustedStateDirectoryError:
-        raise
-    except CommandError:
+        active = state_backend_is_sqlite(json_path)
+    except StateStorageReadOnlyError:
         return "sqlite"
-    return "sqlite"
+    return "sqlite" if active else "json"
 
 
 def _path_present(path: Path) -> bool:
@@ -147,8 +144,11 @@ def _migrate_to_json(
     print(f"Migrated {db_path} -> {written_json} ({mode} JSON)")
     print(f"  Size: {_format_savings(before_bytes, after_bytes)}")
     print(
-        f"  Note: {db_path} was preserved on disk; set AMUSSIS_STATE_BACKEND=json "
-        f"or remove {db_path} to switch the active backend to JSON."
+        f"  Note: {db_path} was preserved on disk and stays authoritative while "
+        "it exists. To switch to JSON, remove (or rename) it after confirming "
+        f"{written_json} holds the state you want; AMUSSIS_STATE_BACKEND=json "
+        "alone only writes the JSON mirror and loses JSON-only writes when "
+        f"{db_path} is read again."
     )
 
 
@@ -202,7 +202,7 @@ def _wants_json_output(args: argparse.Namespace) -> bool:
 
 
 def _cmd_stats(args: argparse.Namespace, json_path: Path, db_path: Path) -> None:
-    backend = _active_backend(db_path)
+    backend = _active_backend(json_path)
     json_size = _path_size_or_none(json_path)
     db_size = _path_size_or_none(db_path)
     json_exists, db_exists = json_size is not None, db_size is not None
@@ -335,7 +335,7 @@ def _verify_json_state(
 def _cmd_verify(args: argparse.Namespace, json_path: Path, db_path: Path) -> None:
     if not _path_present(json_path) and not _path_present(db_path):
         raise UsageError(f"No state file found at {json_path} or {db_path}")
-    backend = _active_backend(db_path)
+    backend = _active_backend(json_path)
     compare_json = bool(getattr(args, "compare_json", False))
 
     if backend == "sqlite" and _path_present(db_path):

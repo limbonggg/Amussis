@@ -8,9 +8,9 @@ The primary user is an AI coding agent, not a human. The CLI output, the scoring
 
 ## No compatibility promise
 
-Agents don't care about API stability the way human integrations do. We change things when we find a better way to do them. If you need a fixed contract, pin a version or fork.
+Agents don't care about API stability the way human integrations do. We change things when we find a better way to do them. If you need a fixed contract, pin a version or fork. The repository's standing rule is no compatibility promise; [`docs/reference/stability.md`](../reference/stability.md) describes the current preview surface for users, not a commitment that internal or pre-1.0 contracts cannot change.
 
-Compatibility policy in this repo:
+Implementation policy in this repo:
 
 - Data compatibility shims are allowed at input boundaries (for example: accepting old payload keys while normalizing to one internal shape).
 - Functionality compatibility shims are disallowed by default, with one narrow exception: temporary passthrough-only compatibility facades that forward to canonical modules without adding behavior.
@@ -28,7 +28,7 @@ This is the thing we care about most. If an agent can game the score to 100 with
 - Attestation requirements on resolution — agents have to describe what they actually did
 - Wontfix still counts against strict score — you can't dismiss your way to a perfect number
 - Subjective assessments are cross-checked — if scores land suspiciously close to targets, they get flagged or reset
-- Subjective findings are weighted heavily (75% of total) because that's where real quality lives
+- Subjective findings carry a **75% budget** of the overall score because that's where real quality lives; the split is a budget, not a fixed share. With no subjective assessment the score is 100% mechanical, and partial assessment scales the subjective share by the assessed weight (see `docs/scoring.md`).
 
 ## Language-agnostic
 
@@ -45,15 +45,36 @@ We keep a few rules concrete so the codebase stays workable as it grows:
 
 ## Lifecycle phases
 
-The work queue enforces a strict phase order. Items from later phases are hidden until earlier phases complete:
+The default scan is **mechanical-first**: `--profile objective` (the default) does
+not synthesize subjective placeholders, so objective work is executable
+immediately. `--profile full` additionally synthesizes subjective-review
+placeholders; a review can also be requested explicitly with `review --prepare`.
+The queue lifecycle is documented in [`QUEUE_LIFECYCLE.md`](QUEUE_LIFECYCLE.md).
 
-1. **Initial reviews** — Unscored subjective dimensions. The lifecycle filter blocks everything else until all placeholder dimensions are scored.
-2. **Communicate score** — `workflow::communicate-score` is injected once all initial reviews are done, and also after trusted score imports that materially refresh the live score. It must appear before planning and triage so the user sees the updated strict score first.
-3. **Create plan** — `workflow::create-plan` is injected when reviews are complete and objective backlog exists. It stays ahead of triage in the queue.
-4. **Triage** — 7 stages (`triage::strategize` → `observe` → `reflect` → `organize` → `enrich` → `sense-check` → `commit`) injected when the review-issue snapshot hash changes (new `review`/`concerns` detector issues appear).
+1. **Initial reviews** — When a full-profile scan synthesizes review
+   placeholders, or an operator requests review directly, those review items are
+   available before objective work; they are optional rather than a mandatory
+   gate on a default mechanical scan.
+2. **Communicate score** — `workflow::communicate-score` is normally handled as
+   score bookkeeping by sync: `sync_communicate_score_needed` rebaselines
+   `plan_start_scores` and auto-resolves the workflow id instead of appending it
+   to `queue_order`. The synthetic work item is built only when the id is already
+   queued.
+3. **Create plan** — `workflow::create-plan` is queued when reviews are complete
+   and objective backlog exists.
+4. **Triage** — the seven triage stages (`triage::strategize` → `observe` →
+   `reflect` → `organize` → `enrich` → `sense-check` → `commit`) are optional
+   tools. A review-issue snapshot change injects them when the batch is large or
+   policy approves it; small post-completion batches are deferred and escalate
+   after three scans or seven days.
 5. **Objective work** — Mechanical issues ranked by dimension impact.
 
-Key constraint: full reconcile still only runs during `scan`. Review import is a narrower lifecycle entrypoint: it can add new review issues, queue workflow follow-up (`communicate-score`, `import-scores`, `create-plan`), and refresh the scorecard badge for trusted score imports, but it does not run the full post-scan reconcile/cluster regeneration path.
+Key constraint: full reconcile runs during `scan`. Review import is a narrower
+lifecycle entrypoint: it can add review issues, queue workflow follow-up, and
+refresh the scorecard badge for trusted score imports. A boundary-ready import
+that carries a review delta, score change, or trusted coverage can still call
+`reconcile_plan` (including auto-clustering), so the reconcile path is
+conditional rather than absent.
 
 ### Lifecycle integration tests
 

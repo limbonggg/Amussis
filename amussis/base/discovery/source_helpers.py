@@ -274,6 +274,16 @@ def _symlink_escapes_scan_root(full: str, scan_root: Path) -> bool:
     )
 
 
+def _directory_escapes_scan_root(dirpath: str, scan_root: Path) -> bool:
+    """True when a walked directory's real location leaves *scan_root*.
+
+    ``os.walk`` follows its own root, so a root reached through a symlinked
+    parent would otherwise be indistinguishable from a real one: this check
+    resolves each walked directory once and re-bounds the walk there.
+    """
+    return not is_within(Path(os.path.realpath(dirpath)), scan_root)
+
+
 def _include_walked_file(
     full: str,
     rel_file: str,
@@ -305,6 +315,8 @@ def walk_source_files(
     resolved_scan_root = Path(os.path.realpath(str(target.root)))
     files: list[str] = []
     for dirpath, dirnames, filenames in os.walk(target.root):
+        if _directory_escapes_scan_root(dirpath, resolved_scan_root):
+            continue
         rel_dir = _normalize_path_separators(
             _safe_relpath(dirpath, target.project_root)
         )

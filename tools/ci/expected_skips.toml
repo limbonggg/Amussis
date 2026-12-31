@@ -829,6 +829,21 @@ platform = "win32"
 reason = "POSIX process-group SIGINT delivery only; Windows interrupt cleanup is covered by the fake-process tests in the same module."
 
 [[skip]]
+nodeid = "amussis.tests.base.test_process_runner.test_timeout_with_detached_descendant_holding_stdout_is_bounded"
+platform = "win32"
+reason = "The detached-descendant pipe lifetime test uses POSIX process groups; Windows skips it."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_process_runner.test_immediate_exit_with_detached_descendant_holding_stdout_is_bounded"
+platform = "win32"
+reason = "The detached-descendant pipe lifetime test uses POSIX process groups; Windows skips it."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_process_runner.test_deadline_with_detached_descendant_holding_stdout_is_bounded"
+platform = "win32"
+reason = "The detached-descendant pipe lifetime test uses POSIX process groups; Windows skips it."
+
+[[skip]]
 nodeid = "amussis.tests.base.test_process_runner.test_sigterm_handler_restored_after_success_and_interrupt"
 platform = "win32"
 reason = "SIGTERM handler is POSIX-only by design; the test skips on Windows."
@@ -1051,7 +1066,7 @@ format = "{collected} collected / {executed} executed / {skipped} skipped @ {ins
 #   core  python -m pip install -r requirements/ci.txt
 #         python -m pip install -e . -c requirements/ci.txt
 #   full  python -m pip install -r requirements/ci.txt
-#         python -m pip install -e ".[full]" -c requirements/ci.txt
+#         python -m pip install -e ".[full]" -c requirements/full.txt
 #
 # then, per profile, measure exactly what the gate compares against — the
 # testcase count of a real run's JUnit report, read back by the gate itself:

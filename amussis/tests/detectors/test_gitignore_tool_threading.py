@@ -96,7 +96,16 @@ def git_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A hermetic git worktree at tmp_path, also the project root."""
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
+    for name in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+        "GIT_TEMPLATE_DIR",
+    ):
         monkeypatch.delenv(name, raising=False)
     _git(tmp_path, "init", "-q", ".")
     with _scope(tmp_path):

@@ -75,7 +75,7 @@ install-ci-tools: install-hooks
 
 install-full-tools: install-hooks
 	$(PIP) install -r requirements/ci.txt
-	$(PIP) install -e ".[full]" -c requirements/ci.txt
+	$(PIP) install -e ".[full]" -c requirements/full.txt
 
 # A check must not mutate the environment.  Gate targets depend on this;
 # `make setup` is the one target allowed to install.
@@ -136,7 +136,7 @@ package-smoke: check-build-tools
 	python -m venv .pkg-smoke
 	. .pkg-smoke/$(VENV_BIN)/activate && \
 		WHEEL=$$(python -c "import glob,os; print(max(glob.glob('dist/amussis-*.whl'), key=os.path.getmtime))") && \
-		python -m pip install "$$WHEEL[full]" -c requirements/ci.txt && \
+		python -m pip install "$$WHEEL[full]" -c requirements/full.txt && \
 		python -c "from importlib.resources import files; from pathlib import Path; docs=Path('docs'); names=['SKILL.md','scoring.md']; bundled=files('amussis.data.global'); missing=[name for name in names if not bundled.joinpath(name).is_file()]; assert not missing, f'missing bundled docs: {missing}'; mismatched=[name for name in names if bundled.joinpath(name).read_text(encoding='utf-8') != (docs / name).read_text(encoding='utf-8')]; assert not mismatched, f'mismatched bundled docs: {mismatched}'; extra=sorted(p.name for p in bundled.iterdir() if p.name.endswith('.md') and p.name not in names); assert not extra, f'extra bundled docs: {extra}'" && \
 		python -c "import importlib.metadata as m,sys; extras=set(m.metadata('amussis').get_all('Provides-Extra') or []); required={'full','treesitter','python-security','scorecard'}; missing=required-extras; print('missing extras metadata:', sorted(missing)) if missing else None; sys.exit(1 if missing else 0)" && \
 		python -c "import re,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); n=z.namelist(); z.close(); assert 'amussis/py.typed' not in n, 'py.typed must not ship in wheel'; leaked=sorted(p for p in n if p == 'amussis/tests' or p.startswith('amussis/tests/') or re.match(r'amussis/languages/[^/]+/tests/', p)); assert not leaked, f'test packages leaked: {leaked[:5]}'" "$$WHEEL" && \

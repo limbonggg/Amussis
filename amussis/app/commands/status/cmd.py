@@ -60,6 +60,7 @@ from .by_language import (
     render_by_language_status,
 )
 from .flow import render_terminal_status
+from .lang_scope import scope_status_state
 
 
 def _refuse_flags_by_language_ignores(args: argparse.Namespace) -> None:
@@ -207,11 +208,14 @@ def _cmd_status(args: argparse.Namespace) -> None:
     runtime = command_runtime(args, read_only=True)
     state = runtime.state
     settings = runtime.settings
+    explicit_lang = getattr(args, "lang", None)
 
     require_issue_inventory(state)
 
     load_language_plugins_read_only()
     _resolve_persisted_language(args, state)
+    if explicit_lang is not None:
+        state = scope_status_state(state, str(explicit_lang))
     stats = coerce_mapping(state["stats"])
     dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
     scorecard_dims = scorecard_dimensions_payload(state, dim_scores=dim_scores)

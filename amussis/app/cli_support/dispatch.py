@@ -28,6 +28,8 @@ from amussis.base.exception_sets import (
     EXIT_USAGE,
     CommandError,
 )
+from amussis.base.output.emit import emit_document
+from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.pipe_guard import (
     silence_stderr_after_dead_channel,
     silence_stdout_after_broken_pipe,
@@ -219,6 +221,56 @@ def _first_positional_command(
             continue
         return token if token in handlers else None
     return None
+
+
+def _command_error_document(exc: CommandError) -> dict[str, object]:
+    """Return the common machine-readable command refusal."""
+    return {
+        "error": {
+            "code": exc.code,
+            "exit_code": exc.exit_code,
+            "message": exc.message,
+            "details": dict(exc.details),
+        }
+    }
+
+
+def _argv_requests_json(argv: list[str]) -> bool:
+    """Detect a JSON output request before argparse has built a namespace."""
+    for index, token in enumerate(argv):
+        if token in {"--json", "-J"}:
+            return True
+        if token in {"--format", "--output-format"}:
+            following = argv[index + 1] if index + 1 < len(argv) else ""
+            if following == "json":
+                return True
+        if token.startswith("--format=") or token.startswith("--output-format="):
+            if token.split("=", 1)[1] == "json":
+                return True
+    return False
+
+
+def _emit_parse_error_document(argv: list[str]) -> None:
+    """Emit one JSON refusal without replacing argparse's exit code."""
+    if not _argv_requests_json(argv):
+        return
+    try:
+        emit_document(
+            _command_error_document(
+                CommandError(
+                    "Invalid invocation; see the usage message on stderr.",
+                    exit_code=EXIT_USAGE,
+                    details={
+                        "command": _first_positional_command(
+                            argv[1:], get_command_handlers()
+                        )
+                    },
+                )
+            )
+        )
+    except (BrokenPipeError, OSError) as exc:
+        log_best_effort_failure(logger, "write the JSON usage-error document", exc)
+        silence_stdout_after_broken_pipe()
 
 
 def _record_parse_usage_attempt() -> None:

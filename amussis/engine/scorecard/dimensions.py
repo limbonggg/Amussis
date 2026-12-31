@@ -34,16 +34,37 @@ def resolve_scorecard_lang(state: dict) -> str | None:
 def is_unassessed_subjective_placeholder(data: dict) -> bool:
     """Whether *data* is a subjective dimension with no evidence yet.
 
-    A malformed ``detectors`` value reads as absent, so the answer is ``False``:
-    "I cannot tell that this is a placeholder" must not be reported as "it is
-    one", which would hide a real measurement from the scorecard.
+    Only a zero-score row can be a placeholder: a non-zero row is a real
+    measurement, including collapsed elegance aggregates that carry an
+    unassessed component. For zero-score rows, persisted placeholder metadata
+    wins when present: a flagged placeholder is unassessed even though the
+    scorer emits ``checks=10`` for every subjective row, and an explicit
+    ``placeholder: False`` marks a measured zero as real. Without the flag,
+    only a zero score with no failures and no checks (absent or numeric zero)
+    is a placeholder.
+
+    A malformed ``detectors`` or ``subjective_assessment`` value reads as
+    absent, so the answer is ``False``: "I cannot tell that this is a
+    placeholder" must not be reported as "it is one", which would hide a real
+    measurement from the scorecard.
     """
-    detectors = coerce_mapping(data.get("detectors"))
-    return (
-        "subjective_assessment" in detectors
-        and data.get("score", 0) == 0
-        and data.get("failing", 0) == 0
-    )
+    detectors = data.get("detectors")
+    if not isinstance(detectors, dict) or "subjective_assessment" not in detectors:
+        return False
+    meta = detectors.get("subjective_assessment")
+    if not isinstance(meta, dict):
+        return False
+    score = coerce_number(data.get("score", 0))
+    if score != 0:
+        return False
+    if "placeholder" in meta:
+        return meta.get("placeholder") is True
+    failing = coerce_number(data.get("failing", 0))
+    if failing != 0:
+        return False
+    if "checks" not in data:
+        return True
+    return coerce_number(data["checks"]) == 0
 
 
 def _elegance_score_components(

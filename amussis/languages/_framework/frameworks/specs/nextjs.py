@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from amussis.engine.contracts.issues import make_issue
+from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages._framework.node.frameworks.nextjs.info import (
     NextjsFrameworkInfo,
@@ -40,7 +40,6 @@ from amussis.languages._framework.node.frameworks.nextjs.scanners import (
     scan_nextjs_use_server_not_first,
     scan_rsc_missing_use_client,
 )
-from amussis.engine.contracts.issues import Issue
 
 from ..types import DetectionConfig, FrameworkSpec, ScannerRule, ToolIntegration
 
@@ -61,10 +60,16 @@ def _nextjs_info(scan_root: Path, lang: LangRuntimeContract) -> NextjsFrameworkI
 
     detection = detect_ecosystem_frameworks(scan_root, lang, "node")
     evidence = detection.present.get("nextjs", {})
+    package_roots = tuple(
+        package.package_root
+        for package in detection.packages
+        if "nextjs" in package.present
+    )
     info = nextjs_info_from_evidence(
         evidence,
         package_root=detection.package_root,
         package_json_relpath=detection.package_json_relpath,
+        package_roots=package_roots,
     )
 
     if isinstance(cache, dict):
@@ -569,12 +574,7 @@ NEXTJS_SPEC = FrameworkSpec(
     ecosystem="node",
     detection=DetectionConfig(
         dependencies=("next",),
-        config_files=(
-            "next.config.js",
-            "next.config.mjs",
-            "next.config.cjs",
-            "next.config.ts",
-        ),
+        config_files=("next.config.js", "next.config.mjs", "next.config.cjs", "next.config.ts"),
         marker_dirs=("app", "src/app", "pages", "src/pages"),
         script_pattern=r"(?:^|\s)next(?:\s|$)",
         marker_dirs_imply_presence=False,

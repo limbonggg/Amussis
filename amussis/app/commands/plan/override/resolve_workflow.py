@@ -25,7 +25,6 @@ from amussis.engine.plan_ops import (
     missing_triage_stages,
     reconcile_plan,
     required_triage_stages,
-    lifecycle_scan_count, scan_gate_status,
     triage_gate_stage_order,
 )
 from amussis.state_ops import maybe_append_entered_planning, maybe_append_execution_drain
@@ -37,7 +36,7 @@ from amussis.engine.plan_triage import (
 )
 from amussis.engine.work_queue import queue_boundary_ready
 
-from .resolve_workflow_guard import prepare_resolution_targets
+from .resolve_workflow_guard import _scan_gate_status, prepare_resolution_targets
 from ..save_transaction import PlanSaveTransaction
 
 _logger = logging.getLogger(__name__)
@@ -239,15 +238,6 @@ def _handle_missing_triage_stages(
     return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
 
 
-def _scan_gate_status(
-    args: argparse.Namespace, plan: PlanModel
-) -> tuple[bool, int, int] | None:
-    if plan.get("scan_count_at_plan_start") is None:
-        return None
-    state_data = state_mod.load_state(state_path(args))
-    return scan_gate_status(plan, lifecycle_scan_count(state_data))
-
-
 def _print_scan_gate_block(
     gated_ids: list[str],
     *,
@@ -390,6 +380,10 @@ def resolve_workflow_patterns(
             status="fall_through", remaining_patterns=real_patterns
         )
 
+    # A rejected target must not create the state directory just to lock it.
+    prepare_resolution_targets(
+        args, load_plan(read_only=True), synthetic_ids, real_patterns, state=None
+    )
     save_once = PlanSaveTransaction(save_plan)
     with plan_lock():
         outcome = _resolve_workflow_patterns_locked(
@@ -472,7 +466,7 @@ def _resolve_workflow_patterns_locked(
     force = getattr(args, "force_resolve", False)
     save_once = save_transaction or PlanSaveTransaction(save_plan)
     synthetic_ids = prepare_resolution_targets(
-        args, plan, synthetic_ids, real_patterns, state=state
+        args, plan, synthetic_ids, real_patterns, state=None if real_patterns else state
     )
     blocked = _workflow_blocker_outcome(
         args, plan, synthetic_ids, note=note, force=force, save=save_once

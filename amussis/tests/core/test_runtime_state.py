@@ -99,6 +99,41 @@ def test_file_text_cache_read_result_tracks_error_kind(tmp_path):
     assert cache.last_error_kind(str(missing_path)) == "FileNotFoundError"
 
 
+def test_file_text_cache_ignores_process_locale_for_utf8_sources(tmp_path, monkeypatch):
+    file_path = tmp_path / "café.py"
+    file_path.write_text("café = 1\n", encoding="utf-8")
+    monkeypatch.setattr("locale.getpreferredencoding", lambda *_args, **_kwargs: "ascii")
+    cache = runtime_state.FileTextCache()
+
+    result = cache.read_result(str(file_path))
+
+    assert result.ok is True
+    assert result.content == "café = 1\n"
+
+
+def test_file_text_cache_honors_python_encoding_cookie(tmp_path):
+    file_path = tmp_path / "latin.py"
+    file_path.write_bytes(b"# -*- coding: latin-1 -*-\ncaf\xe9 = 1\n")
+    cache = runtime_state.FileTextCache()
+
+    result = cache.read_result(str(file_path))
+
+    assert result.ok is True
+    assert result.content.endswith("café = 1\n")
+
+
+def test_file_text_cache_reports_undecodable_text_as_unread(tmp_path):
+    file_path = tmp_path / "bad.txt"
+    file_path.write_bytes(b"\xff\xfe")
+    cache = runtime_state.FileTextCache()
+
+    result = cache.read_result(str(file_path))
+
+    assert result.ok is False
+    assert result.content is None
+    assert result.error_kind == "UnicodeDecodeError"
+
+
 def test_file_text_cache_read_result_refuses_non_regular_file(tmp_path, monkeypatch):
     """A FIFO/device behind a repo-named path must degrade, not hang the scan."""
     cache = runtime_state.FileTextCache()

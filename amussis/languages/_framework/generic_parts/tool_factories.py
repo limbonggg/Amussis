@@ -97,7 +97,12 @@ def _record_tool_failure_coverage(
 
     error_kind = result.error_kind or "error"
     summary = f"{label} tooling unavailable ({error_kind})"
-    if error_kind == "output_truncated":
+    if error_kind == "tool_not_found":
+        summary = f"{label} tool not found; detector did not run"
+        if result.message:
+            summary = f"{summary}: {result.message}"
+        remediation = "Install the tool on PATH and rerun scan."
+    elif error_kind == "output_truncated":
         summary = f"{summary}: {output_truncated_message()}"
         remediation = TOOL_OUTPUT_CAP_REMEDY
     elif error_kind == TOOL_EXECUTION_REFUSED_KIND and result.message:

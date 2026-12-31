@@ -21,7 +21,7 @@ amussis/
 │   ├── registry/       # Canonical detector registry
 │   └── search/         # Grep, query engine
 ├── engine/             # L1/L4  Scan, score, plan, queue internals
-│   ├── contracts/      # L1  Zone-classification contract (zones.py, zones_data.py)
+│   ├── contracts/      # L1  Public contracts: zones, issues, plan types, state reads, coverage types, snapshot exports
 │   ├── detectors/      # L1  Generic algorithms (zero language knowledge)
 │   ├── _concerns/      # Concern grouping
 │   ├── _plan/          # Plan persistence, schema, sync, lifecycle, triage domain
@@ -62,7 +62,7 @@ definition; the list below is a summary of it.
 ```
 L0  base/                     Foundational infrastructure: paths, config, enums,
                               output, detector registry. No product knowledge.
-L1  engine/contracts/         Zone classification contract (zones.py, zones_data.py).
+L1  engine/contracts/         Public contracts: zones, issues, plan types, state reads, coverage types, snapshot exports.
     engine/detectors/         Generic algorithms. Data-in, data-out. Zero language imports.
 L2  languages/_framework/     Shared contracts/helpers. Normalize raw results → tiered findings.
 L3  languages/<name>/         Language config + phases + extractors + detectors + fixers.
@@ -103,11 +103,11 @@ per-layer root-edge budgets and the facade budgets
 
 ## Domain Glossary
 
-- **Finding** (an *issue* in code): A detected problem. `WorkItem` `TypedDict` in `engine/contracts/issues.py`, re-exported by `state_io.py`. Has detector, tier, category, file, description.
+- **Finding** (an *issue* in code): A detected problem. `WorkItem` `TypedDict` in `engine/contracts/issues.py`, re-exported by `state_io.py`. Its common fields include `id`, `detector`, `file`, `tier`, `status`, `summary`, and `detail` (there is no universal `category` or `description` field).
 - **Detector**: A named analysis algorithm. Registry is the `base/registry/` package — `DETECTORS` / `register_detector(DetectorMeta)` in its `__init__`, seeded from the static catalog and kept in step with the scoring policy via `on_detector_registered` / `on_detector_unregistered`.
 - **Tier**: How the fix lands, not how bad it is — `AUTO_FIX`(1), `QUICK_FIX`(2), `JUDGMENT`(3), `MAJOR_REFACTOR`(4). Enum in `base/enums.py`.
 - **Zone**: File intent classification — production/test/config/generated/script/vendor. Deterministic path-based.
-- **Dimension**: A subjective quality axis (naming, structure, patterns, etc.) scored by LLM review.
+- **Dimension**: A scored quality axis. Mechanical dimensions (File health, Code quality, Duplication, Test health, Security) are scored by automated detectors; subjective dimensions (naming, structure, patterns, etc.) are scored by review.
 - **Phase**: A scan stage — structural, style, security, etc. Each phase runs extractors → detectors → normalization.
 - **Narrative**: Coaching layer that computes phase/headline/actions/reminders from scan state.
 - **Concern**: A logical grouping of related findings (e.g. "unused code in auth module").

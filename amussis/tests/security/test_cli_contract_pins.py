@@ -1035,7 +1035,7 @@ class TestResolveJsonDocument:
         import amussis.engine._plan.operations.workflow_resolution as workflow_resolution_mod
 
         plan = {"queue_order": ["triage::observe"], "clusters": {}}
-        monkeypatch.setattr(workflow_mod, "load_plan", lambda: plan)
+        monkeypatch.setattr(workflow_mod, "load_plan", lambda **_kwargs: plan)
         monkeypatch.setattr(
             workflow_mod, "blocked_triage_stages", lambda _plan: {}
         )
@@ -1088,7 +1088,7 @@ class TestResolveJsonDocument:
 
 
 class TestBareGroupDefaults:
-    """cli.md bare claims, pinned to live truth (final-gate overclaim fix).
+    """cli.md bare claims, pinned to live behavior.
 
     Bare ``config``/``plugins`` print a default view and
     exit 0; bare ``plan``/``zone`` dispatch to scan-gated views and refuse

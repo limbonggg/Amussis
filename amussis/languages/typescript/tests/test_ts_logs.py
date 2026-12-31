@@ -1,6 +1,12 @@
 """Tests for amussis.languages.typescript.detectors.logs — tagged console.log detection."""
 
-from amussis.languages.typescript.detectors.logs import TAG_EXTRACT_RE, detect_logs_result
+import locale
+
+from amussis.languages.typescript.detectors.logs import (
+    TAG_EXTRACT_RE,
+    _fix_logs,
+    detect_logs_result,
+)
 from amussis.languages.typescript.tests._detector_support import (
     _root as _root,
     detect_entries,
@@ -102,6 +108,42 @@ class TestDetectLogs:
         entries, total = _detect(tmp_path)
         assert len(entries) == 1
         assert total >= 1
+
+
+class TestFixLogsLocale:
+    def test_fixes_utf8_under_ascii_default_encoding(self, tmp_path, monkeypatch, capsys):
+        source = tmp_path / "demo.ts"
+        source.write_text(
+            'const greeting = "café";\nconsole.log("[Demo] debug");\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(locale, "getpreferredencoding", lambda *_args, **_kwargs: "ascii")
+
+        _fix_logs({str(source): [{"file": str(source), "line": 2, "tag": "Demo"}]})
+
+        assert source.read_text(encoding="utf-8") == 'const greeting = "café";\n'
+        assert "Removed 1 lines" in capsys.readouterr().out
+
+    def test_undecodable_file_is_reported_without_rolling_back_other_files(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        bad = tmp_path / "bad.ts"
+        bad.write_bytes(b"const x = \xff;\nconsole.log('[Bad] debug');\n")
+        good = tmp_path / "good.ts"
+        good.write_text('console.log("[Good] debug");\n', encoding="utf-8")
+        monkeypatch.setattr(locale, "getpreferredencoding", lambda *_args, **_kwargs: "ascii")
+
+        _fix_logs(
+            {
+                str(bad): [{"file": str(bad), "line": 2, "tag": "Bad"}],
+                str(good): [{"file": str(good), "line": 1, "tag": "Good"}],
+            }
+        )
+
+        captured = capsys.readouterr()
+        assert good.read_text(encoding="utf-8") == ""
+        assert "Failed to fix" in captured.err
+        assert "1 files failed" in captured.out
 
 
 class TestTagExtractRe:

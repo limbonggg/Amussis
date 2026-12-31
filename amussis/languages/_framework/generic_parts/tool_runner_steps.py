@@ -117,6 +117,26 @@ def _spawn_failure_result(
     )
 
 
+def _missing_tool_result(returncode: int | None, stderr: str) -> ToolRunResult | None:
+    """Recognise a wrapper reporting that its inner tool is absent.
+
+    The shellcheck helper exits 127 with a "not found on PATH" diagnostic when
+    the binary is missing, so the generic runner sees a completed process
+    rather than a spawn ``FileNotFoundError``. Keep the POSIX command-not-found
+    convention explicit instead of mislabelling it as an unparsed failure.
+    """
+    if returncode != 127 or "not found on path" not in stderr.lower():
+        return None
+    message = stderr.strip() or "tool not found on PATH"
+    return ToolRunResult(
+        entries=[],
+        status="error",
+        error_kind="tool_not_found",
+        message=message,
+        returncode=returncode,
+    )
+
+
 def interpret_tool_run(
     result: subprocess.CompletedProcess[str],
     parser: ToolParser,
@@ -132,6 +152,9 @@ def interpret_tool_run(
     combined = stdout + stderr
     if not combined.strip():
         return _no_output_result(result.returncode)
+    missing_tool = _missing_tool_result(result.returncode, stderr)
+    if missing_tool is not None:
+        return missing_tool
     parse_input = stdout if stdout.strip() else combined
     try:
         parsed = parser(parse_input, path)

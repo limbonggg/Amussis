@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_scan_file
+from amussis.base.discovery.paths import get_project_root, is_within
 from amussis.base.output.fallbacks import log_best_effort_failure, warn_best_effort
 
 logger = logging.getLogger(__name__)
@@ -131,6 +132,38 @@ class _StoredReadFailure(Exception):
     the original traceback in memory for the whole pass.
     """
 
+def _confinement_failure(
+    filepath: str, path: Path
+) -> CoverageFileReadResult | None:
+    """Refuse a project-relative alias whose real target leaves the project root.
+
+    The coverage population is keyed by project-root-relative paths. A
+    repository that ships ``tests -> /outside`` makes such an alias resolve
+    outside the scanned tree, which would turn this read into an outside-file
+    read primitive and a path/count side channel. Containment is judged on
+    the resolved target, so a symlink cannot widen it.
+
+    Absolute paths are caller-supplied (tests, direct API use) and are not
+    repository-controlled aliases, so they are not re-bounded here; only the
+    relative alias form the repository can influence is confined.
+    """
+    if Path(filepath).is_absolute():
+        return None
+    try:
+        within = is_within(path, get_project_root())
+    except (OSError, RuntimeError, ValueError):
+        within = False
+    if within:
+        return None
+    logger.debug("coverage read refused for path outside the project root")
+    return CoverageFileReadResult(
+        ok=False,
+        content="",
+        error_kind="PathOutsideProject",
+        error_message="resolved path leaves the project root",
+    )
+
+
 def _load_coverage_result(path: Path) -> CoverageFileReadResult:
     try:
         return CoverageFileReadResult(
@@ -206,7 +239,9 @@ def read_coverage_file(
     if loss is not None:
         loss.attempted.add(key)
     store = _ACTIVE_READ_STORE.get()
-    result = _cached_or_read_coverage(path, key, store)
+    result = _confinement_failure(filepath, path) or _cached_or_read_coverage(
+        path, key, store
+    )
     _record_coverage_read_result(
         loss,
         key,

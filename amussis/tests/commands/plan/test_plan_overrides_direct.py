@@ -14,6 +14,7 @@ import amussis.app.commands.plan.override.plan_verbs as override_misc_mod
 import amussis.app.commands.plan.override.resolve_cmd as override_resolve_cmd_mod
 import amussis.app.commands.plan.override.resolve_helpers as resolve_helpers_mod
 import amussis.app.commands.plan.override.resolve_workflow as resolve_workflow_mod
+import amussis.app.commands.plan.override.resolve_workflow_guard as resolve_workflow_guard_mod
 import amussis.engine._plan.operations.workflow_resolution as workflow_resolution_mod
 from amussis.engine.plan_ops import blocked_triage_stages, split_synthetic_patterns
 from amussis.engine.plan_state import WORKFLOW_SCORE_CHECKPOINT_ID
@@ -153,15 +154,18 @@ def test_override_resolve_cmd_confirm_allows_small_cluster(monkeypatch) -> None:
             "i2": {"status": "open", "summary": "Second", "detector": "review"},
         }
     }
+    state["work_items"] = state["issues"]
+    state["last_scan"] = "2026-01-01T00:00:00+00:00"
     plan = {"clusters": {"small": {"issue_ids": ["i1", "i2"]}}}
     delegated: list[argparse.Namespace] = []
 
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_read_only", lambda _path: state)
     monkeypatch.setattr(
         override_resolve_cmd_mod,
         "command_runtime",
-        lambda _args: SimpleNamespace(state=state),
+        lambda _args, **_kwargs: SimpleNamespace(state=state),
     )
-    monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", lambda **_kwargs: plan)
     monkeypatch.setattr(override_resolve_cmd_mod, "cmd_resolve", delegated.append)
 
     override_resolve_cmd_mod.cmd_plan_resolve(
@@ -189,16 +193,23 @@ def test_override_resolve_cmd_confirm_allows_small_cluster(monkeypatch) -> None:
 def test_override_resolve_cmd_plan_load_failure_logs_warning(monkeypatch, caplog) -> None:
     import logging
 
-    state = {"issues": {}}
+    state = state_mod.empty_state()
+    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    issue = state_mod.make_issue(
+        "unused", "src/a.py", "X", tier=1, confidence="high", summary="Unused X"
+    )
+    state["work_items"][issue["id"]] = issue
     delegated: list[argparse.Namespace] = []
 
-    def _bad_load():
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_read_only", lambda _path: state)
+
+    def _bad_load(**_kwargs):
         raise OSError("synthetic plan read failure")
 
     monkeypatch.setattr(
         override_resolve_cmd_mod,
         "command_runtime",
-        lambda _args: SimpleNamespace(state=state),
+        lambda _args, **_kwargs: SimpleNamespace(state=state),
     )
     monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", _bad_load)
     monkeypatch.setattr(override_resolve_cmd_mod, "cmd_resolve", delegated.append)
@@ -225,6 +236,28 @@ def test_override_resolve_cmd_plan_load_failure_logs_warning(monkeypatch, caplog
         and record.exc_info is not None
         for record in caplog.records
     )
+
+
+def test_override_resolve_cmd_unavailable_plan_refuses_unmatched_targets(monkeypatch) -> None:
+    state = state_mod.empty_state()
+    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_read_only", lambda _path: state)
+
+    def _bad_load(**_kwargs):
+        raise OSError("plan read failed")
+
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", _bad_load)
+    monkeypatch.setattr(
+        override_resolve_cmd_mod, "cmd_resolve",
+        lambda _args: pytest.fail("unmatched resolution reached the write path"),
+    )
+    args = resolve_namespace(
+        ["unused::src/a.py::missing"],
+        attest="I have reviewed the finding and am not gaming the score.",
+        note="Reviewed this finding and its associated source file.",
+    )
+    with pytest.raises(PlanGateBlockedError, match="Cannot validate unmatched"):
+        override_resolve_cmd_mod.cmd_plan_resolve(args)
 
 
 def test_override_resolve_cmd_confirm_rejects_placeholder_note() -> None:
@@ -275,16 +308,19 @@ def test_override_resolve_cmd_attest_is_recorded_as_note(monkeypatch) -> None:
             "i1": {"status": "open", "summary": "First", "detector": "review"},
         }
     }
+    state["work_items"] = state["issues"]
+    state["last_scan"] = "2026-01-01T00:00:00+00:00"
     plan = {"clusters": {}}
     attestation = "Checked the call sites and removed the dead branch."
     delegated: list[argparse.Namespace] = []
 
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_read_only", lambda _path: state)
     monkeypatch.setattr(
         override_resolve_cmd_mod,
         "command_runtime",
-        lambda _args: SimpleNamespace(state=state),
+        lambda _args, **_kwargs: SimpleNamespace(state=state),
     )
-    monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", lambda **_kwargs: plan)
     monkeypatch.setattr(override_resolve_cmd_mod, "cmd_resolve", delegated.append)
 
     args = argparse.Namespace(
@@ -398,15 +434,17 @@ def test_override_resolve_cmd_resolves_state_backed_strategy_item(monkeypatch) -
         "confidence": "high",
         "summary": "Migrate the remaining owner-boundary compatibility seams.",
     }
+    state["last_scan"] = "2026-01-01T00:00:00+00:00"
     plan = {"queue_order": [strategy_id], "clusters": {}}
     delegated: list[argparse.Namespace] = []
 
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_read_only", lambda _path: state)
     monkeypatch.setattr(
         override_resolve_cmd_mod,
         "command_runtime",
-        lambda _args: SimpleNamespace(state=state),
+        lambda _args, **_kwargs: SimpleNamespace(state=state),
     )
-    monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", lambda **_kwargs: plan)
     monkeypatch.setattr(
         override_resolve_cmd_mod,
         "resolve_workflow_patterns",
@@ -848,7 +886,7 @@ def test_resolve_workflow_patterns_triage_gate_blocks_and_logs(
     logs: list[tuple[str, dict]] = []
     injected: list[bool] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda **_kwargs: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
         workflow_resolution_mod, "has_triage_in_queue", lambda _plan: False
@@ -891,7 +929,7 @@ def test_resolve_workflow_patterns_force_resolve_requires_a_note(
         "queue_order": [resolve_workflow_mod.WORKFLOW_CREATE_PLAN_ID],
         "epic_triage_meta": {"triage_stages": {}},
     }
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda **_kwargs: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(workflow_resolution_mod, "has_triage_in_queue", lambda _plan: True)
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
@@ -928,7 +966,7 @@ def test_resolve_workflow_patterns_scan_gate_blocks_without_new_scan(
     }
     logs: list[tuple[str, dict]] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda **_kwargs: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(
@@ -936,6 +974,9 @@ def test_resolve_workflow_patterns_scan_gate_blocks_without_new_scan(
     )
     monkeypatch.setattr(
         resolve_workflow_mod.state_mod, "load_state", lambda _path: {"scan_count": 9}
+    )
+    monkeypatch.setattr(
+        resolve_workflow_guard_mod, "load_state", lambda _path: {"scan_count": 9}
     )
     monkeypatch.setattr(
         resolve_workflow_mod,
@@ -1095,7 +1136,7 @@ def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -
     state = {"scan_count": 0}
     resolve_calls: list[argparse.Namespace] = []
 
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: current_plan)
+    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda **_kwargs: current_plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(workflow_resolution_mod, "has_triage_in_queue", lambda _plan: True)
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
@@ -1108,6 +1149,7 @@ def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -
     monkeypatch.setattr(
         resolve_workflow_mod.state_mod, "load_state", lambda _path: state
     )
+    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state", lambda _path: state)
     monkeypatch.setattr(
         override_resolve_cmd_mod,
         "cmd_resolve",
@@ -1210,7 +1252,7 @@ def test_plan_note_records_investigation_on_open_review_items(monkeypatch, capsy
 
     monkeypatch.setattr(
         override_misc_mod, "command_runtime",
-        lambda _args: SimpleNamespace(state=state),
+        lambda _args, **_kwargs: SimpleNamespace(state=state),
     )
     monkeypatch.setattr(override_misc_mod, "require_issue_inventory", lambda _s: None)
     monkeypatch.setattr(override_misc_mod, "state_path", lambda _args: None)
@@ -1627,7 +1669,7 @@ def _stub_reorder_handler(
     monkeypatch.setattr(
         reorder_handlers_mod,
         "command_runtime",
-        lambda _args: SimpleNamespace(state=state),
+        lambda _args, **_kwargs: SimpleNamespace(state=state),
     )
     monkeypatch.setattr(
         reorder_handlers_mod, "require_issue_inventory", lambda _state: True

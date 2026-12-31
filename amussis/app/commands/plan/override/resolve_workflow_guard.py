@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import argparse
 
-from amussis.app.commands.helpers.state import state_path
-from amussis.state_io import load_state
+from amussis.app.commands.helpers.state import require_issue_inventory, state_path
+from amussis.engine.state_api import load_state, load_state_read_only
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.engine.plan_ops import (
     expand_synthetic_patterns,
+    lifecycle_scan_count,
     postflight_scan_pending,
     resolvable_synthetic_ids,
+    scan_gate_status,
 )
 from amussis.engine.plan_state import PlanModel, WORKFLOW_RUN_SCAN_ID
 
@@ -33,6 +35,15 @@ def refuse_active_run_scan(plan: PlanModel, synthetic_ids: list[str]) -> None:
     """
     if WORKFLOW_RUN_SCAN_ID in synthetic_ids and postflight_scan_pending(plan):
         raise PlanGateBlockedError(_run_scan_guard_message())
+
+
+def _scan_gate_status(
+    args: argparse.Namespace, plan: PlanModel
+) -> tuple[bool, int, int] | None:
+    if plan.get("scan_count_at_plan_start") is None:
+        return None
+    state_data = load_state(state_path(args))
+    return scan_gate_status(plan, lifecycle_scan_count(state_data))
 
 
 def prepare_resolution_targets(
@@ -58,7 +69,8 @@ def prepare_resolution_targets(
     expanded = expand_synthetic_patterns(synthetic_ids, resolvable)
     if real_patterns:
         if not isinstance(state, dict):
-            state = load_state(state_path(args))
+            state = load_state_read_only(state_path(args))
+        require_issue_inventory(state)
         preflight_real_patterns(plan, real_patterns, state=state)
     refuse_active_run_scan(plan, expanded)
     return expanded

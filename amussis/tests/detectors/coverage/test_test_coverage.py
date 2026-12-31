@@ -17,6 +17,7 @@ from amussis.engine.detectors.test_coverage.mapping import (
 from amussis.engine.detectors.test_coverage.mapping.core import (
     _map_test_to_source,
     _strip_test_markers,
+    naming_based_mapping,
 )
 from amussis.engine.detectors.test_coverage.mapping.imports import (
     _infer_lang_name,
@@ -1343,6 +1344,21 @@ class TestDetectTestCoverage:
             if e["detail"]["kind"] in ("untested_module", "untested_critical")
         ]
         assert untested == []
+
+    def test_generic_naming_convention_mapping_fallback(self):
+        """A hook-less adapter (Lua) still maps by common test markers."""
+        assert naming_based_mapping(
+            {"tests/calculator_spec.lua"}, {"src/calculator.lua"}, "lua"
+        ) == {"src/calculator.lua"}
+        assert naming_based_mapping(
+            {"test_calculator.lua"}, {"calculator.lua"}, "lua"
+        ) == {"calculator.lua"}
+        assert naming_based_mapping(
+            {"calculator_test.lua"}, {"calculator.lua"}, "lua"
+        ) == {"calculator.lua"}
+        assert naming_based_mapping(
+            {"calculator.lua"}, {"calculator.lua"}, "lua"
+        ) == set()
 
 class TestDynamicImportCrediting:
     """Literal-target dynamic imports credit the loaded module.

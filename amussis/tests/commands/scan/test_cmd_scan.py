@@ -1,7 +1,6 @@
 """Tests for amussis.app.commands.scan — scan helper functions."""
 
 import shutil
-import subprocess  # nosec B404
 from types import SimpleNamespace
 
 from amussis.base.config import ConfigView
@@ -30,6 +29,7 @@ from amussis.app.commands.scan.reporting.summary import (
     show_strict_target_progress,
 )
 from amussis.base.exception_sets import CommandError
+from amussis.tests._git_test_support import run_git
 
 
 class TestCmdScanExecution:
@@ -660,7 +660,7 @@ class TestAuditExcludedDirs:
     @pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
     def test_git_ignored_dir_no_issue(self, tmp_path):
         """Git-ignored dirs (IDE/tool state, local data) are never stale code."""
-        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        run_git(tmp_path, "init", "-q")
         (tmp_path / ".gitignore").write_text("/.idea/\nlocal-data/\n")
         for name in (".idea", "local-data", "old_lib"):
             (tmp_path / name).mkdir()
@@ -669,6 +669,39 @@ class TestAuditExcludedDirs:
 
         result = audit_excluded_dirs((".idea", "local-data", "old_lib"), [str(src)], tmp_path)
         assert [issue["summary"].split("'")[1] for issue in result] == ["old_lib"]
+
+    @pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+    def test_git_ignored_dir_ignores_inherited_placement_env(
+        self, tmp_path, monkeypatch
+    ):
+        """Inherited GIT_* placement must not redirect git init or the probe."""
+        sentinel = tmp_path / "sentinel"
+        sentinel.mkdir()
+        for key in (
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_NAMESPACE",
+        ):
+            monkeypatch.setenv(key, str(sentinel))
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        run_git(repo, "init", "-q")
+        (repo / ".gitignore").write_text("/.idea/\nlocal-data/\n")
+        for name in (".idea", "local-data", "old_lib"):
+            (repo / name).mkdir()
+        src = repo / "main.py"
+        src.write_text("print('hello')\n")
+
+        result = audit_excluded_dirs(
+            (".idea", "local-data", "old_lib"), [str(src)], repo
+        )
+        assert [issue["summary"].split("'")[1] for issue in result] == ["old_lib"]
+        assert not (sentinel / "HEAD").exists()
+        assert not (sentinel / "refs").exists()
 
 
 class TestCollectCodebaseMetrics:

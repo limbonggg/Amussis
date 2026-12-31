@@ -271,19 +271,23 @@ def _execute_resolve_state(
     plan_access,
 ) -> _ResolveOutcome:
     save_transaction = getattr(args, "plan_save_transaction", None)
-    outcome = mutate_state_or_exit(
-        lambda state: _apply_resolve(
+
+    def apply_or_refuse(state: dict) -> _ResolveOutcome:
+        outcome = _apply_resolve(
             state,
             args,
             attestation=attestation,
             plan_access=plan_access,
-        ),
+        )
+        if not outcome.all_resolved:
+            raise UsageError(no_match_message(args))
+        return outcome
+
+    return mutate_state_or_exit(
+        apply_or_refuse,
         state_file,
         rotate_backup=_rotate_resolve_backup(save_transaction, state_file),
     )
-    if not outcome.all_resolved:
-        raise UsageError(no_match_message(args))
-    return outcome
 
 
 def _count_reattributed(

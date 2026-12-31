@@ -7,6 +7,7 @@ the stable plugin boundary, manifest validation, and fail-closed
 
 from __future__ import annotations
 
+import copy
 import importlib.metadata
 from importlib.metadata import EntryPoint
 import re
@@ -18,7 +19,8 @@ SDK_API_VERSION = "0.1.2"
 DETECTOR_ENTRYPOINT_GROUP = "amussis.detectors"
 LANGUAGE_ENTRYPOINT_GROUP = "amussis.languages"
 
-_VALID_KINDS = frozenset({"detector", "language"})
+_VALID_KIND_ORDER = ("detector", "language")
+_VALID_KINDS = frozenset(_VALID_KIND_ORDER)
 _NAME_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _SDK_COMPAT_LINE = ".".join(SDK_API_VERSION.split(".")[:2])
 _SDK_COMPAT_RE = re.compile(rf"^{re.escape(_SDK_COMPAT_LINE)}(?:\.\d+)?$")
@@ -26,7 +28,12 @@ _SDK_COMPAT_RE = re.compile(rf"^{re.escape(_SDK_COMPAT_LINE)}(?:\.\d+)?$")
 
 @dataclass(frozen=True, slots=True)
 class PluginFinding:
-    """Immutable finding emitted by an external detector plugin."""
+    """Immutable finding emitted by an external detector plugin.
+
+    ``detail`` is snapshotted on construction and again on serialization, so
+    neither the constructor argument nor the returned payload aliases the
+    finding's own (deeply nested) values.
+    """
 
     detector: str
     file: str
@@ -35,6 +42,9 @@ class PluginFinding:
     tier: int = 3
     confidence: str = "medium"
     detail: dict[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "detail", copy.deepcopy(self.detail))
 
     def to_work_item_dict(self) -> dict[str, object]:
         """Serialize this finding to a work-item payload dictionary."""
@@ -46,7 +56,7 @@ class PluginFinding:
             "tier": self.tier,
             "confidence": self.confidence,
             "status": "open",
-            "detail": dict(self.detail),
+            "detail": copy.deepcopy(self.detail),
         }
 
 
@@ -64,7 +74,10 @@ class PluginManifest:
 
 @runtime_checkable
 class DetectorPlugin(Protocol):
-    """Runtime-checkable protocol for external Amussis detector plugins."""
+    """Runtime-checkable protocol for external Amussis detector plugins.
+
+    Entry-point discovery additionally requires ``run`` to be callable.
+    """
 
     manifest: PluginManifest
 
@@ -73,7 +86,11 @@ class DetectorPlugin(Protocol):
 
 @runtime_checkable
 class LanguageAdapterPlugin(Protocol):
-    """Runtime-checkable protocol for external Amussis language adapter plugins."""
+    """Runtime-checkable protocol for external Amussis language adapter plugins.
+
+    Entry-point discovery additionally requires ``detect_files`` to be callable
+    and ``extensions`` to be a tuple of non-empty strings.
+    """
 
     manifest: PluginManifest
     extensions: tuple[str, ...]
@@ -109,8 +126,29 @@ def _manifest_sdk_version_error(sdk_version: object) -> str | None:
 
 
 def _manifest_kind_error(kind: object) -> str | None:
-    if not isinstance(kind, str) or kind not in _VALID_KINDS:
+    # Membership against a tuple, not the frozenset: a ``str`` subclass with
+    # ``__hash__ = None`` must produce an error string, not a TypeError.
+    if not isinstance(kind, str) or not any(
+        kind == valid for valid in _VALID_KIND_ORDER
+    ):
         return f"manifest.kind must be one of {sorted(_VALID_KINDS)}, got {kind!r}"
+    return None
+
+
+def _manifest_languages_error(languages: object) -> str | None:
+    if not isinstance(languages, tuple) or not all(
+        isinstance(language, str) and language.strip() for language in languages
+    ):
+        return (
+            "manifest.languages must be a tuple of non-empty language names, "
+            f"got {languages!r}"
+        )
+    return None
+
+
+def _manifest_description_error(description: object) -> str | None:
+    if not isinstance(description, str):
+        return f"manifest.description must be a string, got {description!r}"
     return None
 
 
@@ -126,10 +164,37 @@ def validate_plugin_manifest(manifest: PluginManifest) -> list[str]:
         _manifest_version_error(manifest.version),
         _manifest_sdk_version_error(manifest.sdk_version),
         _manifest_kind_error(manifest.kind),
+        _manifest_languages_error(manifest.languages),
+        _manifest_description_error(manifest.description),
     ):
         if error is not None:
             errors.append(error)
     return errors
+
+
+def _callable_member_error(candidate: object, member: str) -> str | None:
+    value = getattr(candidate, member, None)
+    if callable(value):
+        return None
+    return (
+        f"TypeError: loaded object {type(candidate).__name__}.{member} must be "
+        f"callable, got {type(value).__name__}"
+    )
+
+
+def _language_member_error(candidate: object) -> str | None:
+    member_error = _callable_member_error(candidate, "detect_files")
+    if member_error is not None:
+        return member_error
+    extensions = getattr(candidate, "extensions", None)
+    if isinstance(extensions, tuple) and all(
+        isinstance(extension, str) and extension for extension in extensions
+    ):
+        return None
+    return (
+        f"TypeError: loaded object {type(candidate).__name__}.extensions must be "
+        f"a tuple of non-empty strings, got {extensions!r}"
+    )
 
 
 def _protocol_validation_error(candidate: object, group: str) -> str | None:
@@ -139,20 +204,22 @@ def _protocol_validation_error(candidate: object, group: str) -> str | None:
                 f"TypeError: loaded object {type(candidate).__name__} does not "
                 "implement DetectorPlugin"
             )
-        return None
+        return _callable_member_error(candidate, "run")
     if group == LANGUAGE_ENTRYPOINT_GROUP:
         if not isinstance(candidate, LanguageAdapterPlugin):
             return (
                 f"TypeError: loaded object {type(candidate).__name__} does not "
                 "implement LanguageAdapterPlugin"
             )
-        return None
-    if not isinstance(candidate, (DetectorPlugin, LanguageAdapterPlugin)):
-        return (
-            f"TypeError: loaded object {type(candidate).__name__} does not "
-            "implement DetectorPlugin or LanguageAdapterPlugin"
-        )
-    return None
+        return _language_member_error(candidate)
+    if isinstance(candidate, DetectorPlugin):
+        return _callable_member_error(candidate, "run")
+    if isinstance(candidate, LanguageAdapterPlugin):
+        return _language_member_error(candidate)
+    return (
+        f"TypeError: loaded object {type(candidate).__name__} does not "
+        "implement DetectorPlugin or LanguageAdapterPlugin"
+    )
 
 
 def _manifest_group_kind_error(manifest: PluginManifest, group: str) -> str | None:

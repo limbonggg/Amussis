@@ -12,6 +12,7 @@ from amussis.base.coercions import (
     coerce_sequence,
 )
 from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
+from .dimensions import is_unassessed_subjective_placeholder
 from .rows import (
     scorecard_dimension_rows,
 )
@@ -74,17 +75,18 @@ def scorecard_dimension_cli_keys(name: str, data: dict) -> list[str]:
     return ordered
 
 
-def _numeric_or_zero(value: object) -> float:
-    return coerce_number(value, default=0.0) or 0.0
+def _is_partial_aggregate_placeholder(assessment_meta: dict) -> bool:
+    """Whether collapsed-aggregate metadata carries an unassessed component.
 
-
-def _is_placeholder(score: float, data: dict, assessment_meta: dict) -> bool:
-    if assessment_meta.get("placeholder"):
-        return True
+    ``collapse_elegance_dimensions`` copies the any-component placeholder flag
+    and component names onto the aggregate, but gives it no single-dimension
+    key. A raw row keeps its ``dimension_key`` (and may carry component labels
+    of its own), so a stale flag there cannot hide a real nonzero measurement.
+    """
     return (
-        score == 0
-        and _numeric_or_zero(data.get("failing")) == 0
-        and _numeric_or_zero(data.get("checks")) == 0
+        assessment_meta.get("placeholder") is True
+        and "dimension_key" not in assessment_meta
+        and bool(coerce_sequence(assessment_meta.get("components")))
     )
 
 
@@ -140,7 +142,9 @@ def _subjective_entry(
     score = 0.0 if score_value is None else score_value
     strict = coerce_percent(data["strict"]) if "strict" in data else score
     assessment_meta = _subjective_meta(data)
-    placeholder = _is_placeholder(score, data, assessment_meta)
+    placeholder = is_unassessed_subjective_placeholder(
+        data
+    ) or _is_partial_aggregate_placeholder(assessment_meta)
     dim_key = assessment_meta.get("dimension_key", "") or dimension_cli_key(name)
     stale = _subjective_entry_stale(
         data,

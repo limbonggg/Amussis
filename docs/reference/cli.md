@@ -30,7 +30,7 @@ for what the tool reads from a scanned repository see [trust](trust.md).
 | `export` | Export open findings as SARIF 2.1.0 for code-scanning tools |
 | `gate` | Evaluate a policy-as-code quality gate against current project state (`--min-strict`, `--min-objective`, `--max-t1`, `--max-open`, `--max-coverage-warnings`, `--policy FILE`) |
 | `trend` | Show historical score trends, velocity, and regression analytics (`--window N`) |
-| `state` | Manage state storage backend (`migrate --to {sqlite,json}`, `stats`, `verify`) |
+| `state` | Manage state storage backend (`migrate --to {sqlite,json}`, `stats`, `verify`). `migrate --to json` writes the JSON file and leaves `state.db` in place, still authoritative while it exists; `AMUSSIS_STATE_BACKEND=json` only forces the JSON mirror and does not deactivate the database, so remove or rename `state.db` to switch backends |
 | `skill` | Install the bundled skill document into a harness skills directory (`install`), or print its package path (`path`) |
 
 Run `amussis <command> --help` for that command's flags. `plan`, `config`,
@@ -46,6 +46,14 @@ path exclusion for this run (persisted operator exclusions also apply),
 `reads_project_config`, `executes_project_tool`, `executes_project_build`,
 `network`, `cli`), `--log-level` controls diagnostics, and `--version`/`-V`
 prints the version.
+
+On `status`, an explicit `--lang LANG` narrows a multi-language state view
+to that language's findings, per-language evidence, and recomputed scores;
+the JSON envelope keeps its shape. A language inferred from persisted state
+without an explicit `--lang` never scopes the dashboard. Unscoped status,
+and an explicit `--lang` on legacy or otherwise unattributed state, keep the
+whole-state view. `status --by-language` remains the separate whole-state
+per-language view.
 
 Project root: by default the current directory; set `AMUSSIS_ROOT=<project>`
 to resolve the project root (and its `.amussis/` state) elsewhere — e.g.
@@ -76,11 +84,15 @@ A subjective review can be requested directly with `review --prepare` on any
 profile; it remains genuine imported review work, not a prerequisite for the
 mechanical queue. Mechanical-first presentation does not erase review data.
 Changing the presentation profile therefore does not rewrite detector
-expectations or rescan provenance. Requests already synthesized in `full`
-retain their canonical identity when hidden by `objective`; they are not counted
-as findings resolved by the profile switch. A separately deferred scan, when
-present, is cleared by an actual scan rather than by changing presentation
-alone. Use `--profile full` only to see and work the review placeholders.
+expectations or rescan provenance. A mid-cycle profile change takes effect at
+the next cycle boundary: the boundary profile's queue shape (including `full`
+review placeholders) keeps governing until the queue drains, while a first scan
+with the new profile or a queue-empty scan takes effect immediately. Requests
+already synthesized in `full` retain their canonical identity when hidden by
+`objective`; they are not counted as findings resolved by the profile switch. A
+separately deferred scan, when present, is cleared by an actual scan rather
+than by changing presentation alone. Use `--profile full` only to see and work
+the review placeholders.
 In particular, an operator-requested `plan triage` remains available, while
 automatic mid-cycle triage deferral/escalation is not bypassed by that manual
 request.
@@ -221,7 +233,8 @@ refusal of non-coverage modes), `plan resolve --json` refusals,
 `plan queue --format json` refusals, `dev workflow --format json` refusals,
 and `skill --json` refusals.
 `status --json` answers refusals the same way, including its flag-combination
-refusals (`--lang` with `--by-language`, an unknown `--lang`) and handler-time
+refusals (`--lang` with `--by-language`, an unknown `--lang`, an explicit
+`--lang` absent from a language-attributed state) and handler-time
 refusals such as an invalid `AMUSSIS_UNTRUSTED_PROJECT` value. `export
 --format sarif`, `plan apply`, and `plan schema` keep their refusal prose on
 stderr with empty stdout; `show --output FILE` writes its payload to the file.

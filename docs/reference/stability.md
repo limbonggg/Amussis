@@ -1,11 +1,11 @@
-# Amussis Pre-1.0 / 0.1.2 Stability Contract (Preview)
+# Amussis 0.1.x Stability Preview
 
-This document defines the stability contract preview for the pre-1.0 release line (currently `0.1.2` in `pyproject.toml`), establishing the public surfaces that are intended to carry [Semantic Versioning 2.0.0](https://semver.org/) guarantees into `1.0`:
-
-- **Pre-1.0 (`0.x.y`)**: Public contracts below are stabilized as the `0.1.2` preview baseline; breaking changes before `1.0.0` are called out explicitly in `CHANGELOG.md`.
-- **Patch (`1.0.x`)**: Bug fixes, detector precision improvements, and internal refactors with no breaking changes to public contracts.
-- **Minor (`1.x.0`)**: Backward-compatible additions (new CLI subcommands/flags, additive JSON keys, new SDK helpers, new built-in detectors or language adapters).
-- **Major (`2.0.0`)**: Breaking changes to any public contract documented below.
+This document describes the current `0.1.2` preview surfaces. It is not a promise
+of backward compatibility: the repository's governing rule remains **no
+compatibility promise** (see `AGENTS.md` and
+`docs/development/DEVELOPMENT_PHILOSOPHY.md`). The surfaces below describe what
+is currently intended to be usable by callers; pre-1.0 changes can still happen
+and are called out in `CHANGELOG.md` when they affect users.
 
 Modules under private namespaces (for example `amussis.engine._*` and `amussis.languages._framework`) are internal implementation details and may change without notice.
 
@@ -36,26 +36,26 @@ The following machine-readable CLI commands emit valid, single-object JSON envel
 - `amussis trend --json`
 - `amussis state stats --json`
 
-**Compatibility guarantees**:
-- Existing top-level keys and value types in these envelopes will not be removed or renamed without a deprecation notice and changelog entry.
-- New keys may be added in minor releases; consumers should ignore unknown fields.
+**Current contract**:
+- Existing top-level keys and value types in these envelopes are documented as the current shape; consumers should still tolerate additive changes and unknown fields.
 - Non-JSON diagnostic banners or progress text are never mixed into stdout when `--json` is enabled; errors emit the standard JSON `{"error": {...}}` envelope on stdout while keeping human diagnostics on stderr.
 
 ## 3. Typed Boundary Contracts (`amussis.engine.contracts`)
 
-`amussis.engine.contracts.StateSnapshotView` (along with its immutable record types `WorkItemRecord`, `DimensionScoreRecord`, and `ScanCoverageRecord`) is the stable, read-only Python boundary for inspecting persisted Amussis state snapshots:
+`amussis.engine.contracts.StateSnapshotView` (along with its immutable record types `WorkItemRecord`, `DimensionScoreRecord`, and `ScanCoverageRecord`) is the read-only Python boundary for inspecting persisted Amussis state snapshots:
 
 - Construct via `StateSnapshotView.from_state(state_mapping)`.
-- Exposed fields and helper methods (`open_items()`, `items_by_detector()`, `coverage_warnings()`) remain backward-compatible across the contract line.
+- Exposed fields and helper methods (`open_items()`, `items_by_detector()`, `coverage_warnings()`) are the current preview surface; pre-1.0 changes can still happen without a compatibility guarantee.
 - Malformed or partial raw state dictionaries are coerced deterministically without raising unhandled attribute or type errors.
 
 ## 4. SQLite Companion `state.db` Schema & Lossless JSON Migration
 
 When the opt-in SQLite WAL-mode state backend is enabled for a `.json` state file, the database is a companion file beside it (`foo.json -> foo.db`; the default `.amussis/state.json` uses `.amussis/state.db`):
 
-- A database is treated as active only when it is proven to be owned by Amussis; foreign SQLite files are never modified, and unreadable/corrupt owned databases fail closed instead of falling back to JSON or quarantining during read-only inspection.
+- A database is treated as active only when it is proven to be owned by Amussis **by its content, not its directory**: the SQLite header must carry Amussis's `application_id`. A non-SQLite file, another application's database, or a pre-existing uninitialized database (`application_id = 0`) at `.amussis/state.db` is never claimed, rewritten, or quarantined; writes fail closed with a typed ownership error and auto-detection treats the store as JSON so commands agree. Unreadable/corrupt owned databases fail closed on read instead of falling back to JSON or quarantining during read-only inspection; the write door quarantines a provably owned corrupt database and retries. A zero-byte file at the state slot (an interrupted save) is the only empty slot a write may initialize.
 - Schema revisions are tracked via SQLite `PRAGMA user_version` (starting at `SCHEMA_VERSION = 1`); incompatible future schema versions fail closed with a blocked exit rather than migrating or corrupting state.
-- Read-only loads and `state stats`/`state verify` inspect owned databases without creating sidecars or requiring a writable directory.
+- Read-only loads and `state stats`/`state verify` inspect owned databases without creating sidecars or requiring a writable directory: a quiescent database (no `-wal`/`-shm`/`-journal`) is opened immutably, while a database with sidecars joins SQLite's ordinary WAL read path so committed frames are seen.
+- `state migrate --to json` writes the JSON file and preserves `state.db` on disk, which remains authoritative while it exists. `AMUSSIS_STATE_BACKEND=json` only forces writes to the JSON mirror; it does not deactivate `state.db`, and JSON-only writes are lost when SQLite is read again. Remove or rename `state.db` after confirming the JSON file holds the state you want.
 - **Lossless JSON guarantee**: Full payloads (`state_meta`, `work_items`, `scan_history`, `dimension_scores`) are preserved verbatim alongside indexed columns so round-tripping between JSON state files and the companion database is lossless (including SHA-256 parity and reserved-key rejection).
 
 ## 5. Public Plugin SDK (`amussis.sdk`)
@@ -70,6 +70,7 @@ When the opt-in SQLite WAL-mode state backend is enabled for a `.json` state fil
 - **Discovery error containment**: metadata enumeration, per-distribution entry-point metadata, and sorting failures are contained; malformed metadata yields a fail-closed error descriptor instead of crashing discovery or `plugins list`.
 - **Operator-trust fail-closed guarantee**: `discover_entrypoint_plugins()` enumerates installed metadata via `importlib.metadata.entry_points`, but **never** imports or executes any entry point unless its name is explicitly listed in `trusted_names`. Untrusted plugins remain metadata-only (`trusted=False`, `loaded=None`). Duplicate entry-point names across distributions are ambiguous and never trusted or loaded, even when the name is listed.
 
-## 6. Deprecation Policy
+## 6. Future stability direction
 
-Once `1.0.0` is released, any public CLI flag, JSON key, or SDK symbol scheduled for removal in `2.0.0` will be marked deprecated for at least one minor release with documented migration guidance before removal.
+This preview does not establish a SemVer guarantee or a deprecation schedule.
+Any future commitment would need an explicit repository policy change.

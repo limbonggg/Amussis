@@ -27,20 +27,23 @@ make setup                    # editable install, dev tools, git hooks
 pip install -e ".[full]"      # optional extras, so the full suite can run
 ```
 
-CI installs the same toolchain from `requirements/ci.txt` and constrains the
-extras with `-c requirements/ci.txt`. Only the base toolchain is frozen there:
-the `[full]` extras (tree-sitter and its language pack, bandit, Pillow,
-defusedxml, PyYAML and their transitives) resolve from the ranges in
-`pyproject.toml`. Pinning them in
-`requirements/ci.txt` would install them in every job, and the core-profile
-lanes would then detect as a full install and stop exercising the
-core-profile skips (`tools/ci/expected_skips.toml` declares a floor for both
-profiles). A failure that reproduces only in CI is usually a tool-version or
+CI installs the same toolchain from `requirements/ci.txt`. Core-profile lanes
+constrain the base install with `-c requirements/ci.txt`; full-profile lanes
+constrain `.[full]` with `-c requirements/full.txt`. The `[full]` extras
+(tree-sitter and its language pack, bandit, Pillow, defusedxml, PyYAML and
+their transitives) are frozen in `requirements/full.txt`, so they stay out of
+`requirements/ci.txt` (which would install them in every job, and the
+core-profile lanes would then detect as a full install and stop exercising
+the core-profile skips — `tools/ci/expected_skips.toml` declares a floor for
+both profiles). Regenerate the core file from a deliberate toolchain install
+and the full file with `uv pip compile pyproject.toml --extra full -c
+requirements/ci.txt`; each file's header carries the exact commands. A
+failure that reproduces only in CI is usually a tool-version or
 missing-extras difference, not a test that is wrong.
 
 ## Development environment
 
-- **VS Code Dev Containers / GitHub Codespaces:** `.devcontainer/devcontainer.json` starts from Python 3.11, creates `.venv`, runs `make setup`, installs the `[full]` extras under `requirements/ci.txt`, and points VS Code at the virtualenv.
+- **VS Code Dev Containers / GitHub Codespaces:** `.devcontainer/devcontainer.json` starts from Python 3.11, creates `.venv`, runs `make setup`, installs the `[full]` extras under `requirements/full.txt`, and points VS Code at the virtualenv.
 - **Editor formatting:** `.editorconfig` fixes UTF-8, LF endings, final newlines, 4-space indentation for code, 2-space indentation for YAML/JSON/TOML, and tabs for `Makefile`.
 - **Interpreter pin:** `.python-version` selects Python 3.11, the required CI interpreter; the 3.13 lane is an early-warning check, not the supported floor.
 - **Issue and PR templates:** bugs and feature requests use the structured forms in `.github/ISSUE_TEMPLATE/`; pull requests use `.github/PULL_REQUEST_TEMPLATE.md`. Include the exact commands and results for the gates you ran.
@@ -50,7 +53,7 @@ CI runs the suite on Windows without `make`. The equivalent setup there is:
 ```bash
 python -m pip install --upgrade pip
 python -m pip install -r requirements/ci.txt
-python -m pip install -e ".[full]" -c requirements/ci.txt
+python -m pip install -e ".[full]" -c requirements/full.txt
 python -m pytest -q
 ```
 

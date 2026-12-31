@@ -1,4 +1,4 @@
-# D-18 external honest-cycle evidence
+# External honest-cycle evidence
 
 Status: **full honest cycle recorded — public release remains owner-triggered.**
 
@@ -66,7 +66,7 @@ The 40 before-scan issue records reconcile exactly as:
   `test_coverage::tests.py` (`file_deleted`), and
   `test_coverage::texttable.py` (`scan_absent`, satisfied by recognizing the
   renamed test suite).
-- **1 open record**: `structural::texttable.py` (T3, large cohesive module).
+- **1 open record**: `structural::texttable.py` (tier 3, large cohesive module).
 
 6 + 33 + 1 = 40. The score attribution is dominated by the test-zone
 correction: `test_coverage` contributes +35 points (denominator 49 -> 28) and
@@ -82,7 +82,7 @@ test-recognition effects, not rewrites of those findings.
   records leave production scope. The six queue fixes themselves were real
   changes, not suppression.
 - One structural finding remains open: `structural::texttable.py` (large
-  single cohesive module, T3). It was never in the execution queue during
+  single cohesive module, tier 3). It was never in the execution queue during
   this cycle; splitting the distributed single-module library was judged
   harmful churn and it was not marked wontfix or false-positive.
 - `boilerplate_duplication` coverage was reduced (jscpd/npx unavailable) in
@@ -97,7 +97,7 @@ test-recognition effects, not rewrites of those findings.
 - **Fresh agent following `docs/SKILL.md`:** yes; the cycle was run in a
   fresh-context agent on a scratch clone outside this repository.
 - **Execution queue drained:** yes; `amussis next` reports 0 items and
-  `backlog` reports 0 items. One judged T3 structural finding
+  `backlog` reports 0 items. One judged tier 3 structural finding
   (`structural::texttable.py`) remains open by design; it was never in the
   execution queue and was not marked wontfix or false-positive.
 - **Zero force flags:** yes; no `--force*`, skip, suppress, exclude, zone, or
