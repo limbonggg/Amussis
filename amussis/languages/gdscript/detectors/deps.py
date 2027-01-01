@@ -36,7 +36,7 @@ def _find_upward_project_root(cursor: Path) -> Path | None:
     return None
 
 
-def _dirnames_without_projects(dirnames: list[str]) -> list[str]:
+def _filter_skipped_scan_dirnames(dirnames: list[str]) -> list[str]:
     return [d for d in dirnames if d not in _PROJECT_SCAN_SKIP_DIRS]
 
 
@@ -46,7 +46,7 @@ def _find_shallowest_project_root(cursor: Path) -> Path | None:
     for current_root, dirnames, filenames in os.walk(
         cursor, onerror=lambda _e: None
     ):
-        dirnames[:] = _dirnames_without_projects(dirnames)
+        dirnames[:] = _filter_skipped_scan_dirnames(dirnames)
         if "project.godot" not in filenames:
             continue
         found = Path(current_root)

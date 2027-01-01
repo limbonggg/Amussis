@@ -71,14 +71,14 @@ def tiny_scan_runtime(tmp_path):
 
 @pytest.fixture()
 def count_reads(monkeypatch):
-    original = Path.read_text
+    original = Path.read_bytes
     counts: Counter[str] = Counter()
 
     def _counting(self: Path, *args, **kwargs):
         counts[str(self)] += 1
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", _counting)
+    monkeypatch.setattr(Path, "read_bytes", _counting)
     return counts
 
 

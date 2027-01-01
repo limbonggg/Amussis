@@ -36,9 +36,27 @@ def transitive_fixture(
         "def test_a():\n    assert True\n    assert True\n    assert True\n",
     )
     zone_map = make_zone_map([prod_a, prod_b, test_a])
+    helper_importer_paths = {
+        f"helper_{index}.py" for index in range(helper_importers)
+    }
     graph = {
-        prod_a: {"imports": {prod_b}, "importer_count": 0},
-        prod_b: {"imports": set(), "importer_count": helper_importers},
-        test_a: {"imports": {prod_a}},
+        prod_a: {
+            "imports": {prod_b},
+            "importers": {test_a},
+            "import_count": 1,
+            "importer_count": 1,
+        },
+        prod_b: {
+            "imports": set(),
+            "importers": helper_importer_paths,
+            "import_count": 0,
+            "importer_count": len(helper_importer_paths),
+        },
+        test_a: {
+            "imports": {prod_a},
+            "importers": set(),
+            "import_count": 1,
+            "importer_count": 0,
+        },
     }
     return prod_a, prod_b, test_a, graph, zone_map

@@ -15,7 +15,7 @@ from amussis.base.exception_sets import UsageError
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.runtime_state import current_runtime_context
 from amussis.base.tool_execution_policy import apply_operator_tool_consent
-from amussis.engine.state_api import load_state_read_only
+from amussis.engine.state_api import load_state_preview, load_state_read_only
 from amussis.state_io import StateModel, empty_state, load_state, mutate_state
 
 logger = logging.getLogger(__name__)
@@ -124,17 +124,36 @@ def apply_tool_consent(
         raise error_type(str(exc)) from exc
 
 
+def load_runtime_state(
+    args: argparse.Namespace,
+    state_file: Path | None,
+    *,
+    read_only: bool,
+) -> StateModel:
+    """Load CLI shared state, previewing plan-resolve recovery in memory."""
+    if (
+        read_only
+        and getattr(args, "command", None) == "plan"
+        and getattr(args, "plan_action", None) == "resolve"
+    ):
+        return cast(StateModel, load_state_preview(state_file))
+    loader = load_state_read_only if read_only else load_state
+    return cast(StateModel, loader(state_file))
+
+
 def command_runtime(
     args: argparse.Namespace,
     *,
     read_only: bool = False,
+    preview_recovery: bool = False,
     with_state: bool = True,
 ) -> CommandRuntime:
     """Return runtime context from explicit args.runtime or construct one.
 
     *read_only* loads config and state without writing anything: no
     config.json migration, no embedded-config strip, no sibling consolidation
-    or quarantine. A legacy layout that still needs consolidating is refused.
+    or quarantine. A legacy layout that still needs consolidating is refused
+    unless *preview_recovery* asks for an in-memory recovery preview.
     *with_state=False* skips the state load entirely and hands back an empty
     state, for a mode that never reads it.
     """
@@ -149,7 +168,8 @@ def command_runtime(
         state = empty_state()
     elif read_only:
         config = load_config(read_only=True)
-        state = cast(StateModel, load_state_read_only(state_file))
+        loader = load_state_preview if preview_recovery else load_state_read_only
+        state = cast(StateModel, loader(state_file))
     else:
         config = load_config(strip_config_fn=strip_embedded_state_config)
 
@@ -186,6 +206,7 @@ def read_only_mode(args: argparse.Namespace) -> bool:
 __all__ = [
     "CommandRuntime",
     "command_runtime",
+    "load_runtime_state",
     "read_only_mode",
     "strip_embedded_state_config",
 ]

@@ -154,7 +154,7 @@ def patch_plan_skip_command(
     fresh_state: dict,
     skip_items: Callable[..., int] | None = None,
     invalidate_postflight_scan: bool = False,
-    seen: list[tuple[str, object]] | None = None,
+    seen: list[tuple[str, object, object]] | None = None,
     target_strict: float = 91.0,
 ) -> None:
     monkeypatch.setattr(override_skip_mod, "command_runtime", lambda _args: runtime)
@@ -234,7 +234,7 @@ def patch_unskip_command(
     runtime: object,
     plan: dict,
     fresh_state: dict,
-    seen: list[tuple[str, object]],
+    seen: list[tuple[str, object, object]],
     target_strict: float,
 ) -> None:
     monkeypatch.setattr(override_skip_mod, "command_runtime", lambda _args: runtime)
@@ -279,7 +279,7 @@ def patch_backlog_command(
     runtime: object,
     plan: dict,
     fresh_state: dict,
-    seen: list[tuple[str, object]],
+    seen: list[tuple[str, object, object]],
     target_strict: float,
 ) -> None:
     monkeypatch.setattr(override_skip_mod, "command_runtime", lambda _args: runtime)
@@ -369,7 +369,7 @@ def patch_reopen_command(
     plan: dict,
     resolve_issues: Callable[..., list[str]],
     plan_file: Path | None = None,
-    seen: list[tuple[str, object]] | None = None,
+    seen: list[tuple[str, object, object]] | None = None,
     target_strict: float = 94.0,
     invalidate_postflight_scan: bool | None = None,
 ) -> None:

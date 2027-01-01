@@ -7,7 +7,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from amussis.base.coercions import coerce_mapping, coerce_percent
+from amussis.base.coercions import (
+    coerce_mapping,
+    coerce_percent,
+    coerce_strict_positive_int,
+)
 from amussis.base.enums import Status
 from amussis.base.output.terminal import format_name_list
 from amussis.engine.contracts.issues import utc_now
@@ -133,12 +137,6 @@ def _valid_holistic_issues(
     ]
 
 
-def _positive_int(value: object) -> int | None:
-    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value
-    return None
-
-
 def _resolved_total_files(
     state: StateModel,
     lang_name: str | None,
@@ -149,7 +147,7 @@ def _resolved_total_files(
         if isinstance(review_scope, Mapping)
         else None
     )
-    resolved = _positive_int(total_override)
+    resolved = coerce_strict_positive_int(total_override)
     if resolved is not None:
         return resolved
     return _resolve_total_files(state, lang_name)

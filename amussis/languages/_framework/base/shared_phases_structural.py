@@ -187,7 +187,9 @@ def collect_base_structural_signals(
     complexity_entries, _ = _detect_complexity_with_coverage(
         path, lang, complexity_signals, min_loc
     )
-    _record_complexity_signals(lang, structural, complexity_entries)
+    _record_complexity_signals(
+        lang, structural, complexity_entries, include_measurements=True
+    )
     return file_count
 
 

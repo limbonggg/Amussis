@@ -300,23 +300,23 @@ def treesitter_phase_labels(
     return tuple(p for p in phases if p not in dropped)
 
 
-def _owned_spec_phases(name: str) -> tuple[str, ...] | None:
-    if name not in _SPEC_OWNERS:
-        return None
-    owned = _SPEC_OWNERS[name]
-    if not owned:
-        return ()
-    return ordered_labels(
-        treesitter_phase_labels_for_spec(spec) for spec in owned
-    )
-
-
 def _derived_declaration(
     phases: tuple[str, ...], cfg: Any
 ) -> TreesitterDeclaration:
     return TreesitterDeclaration(
         phases=phases,
         complexity_signals=getattr(cfg, "integration_depth", "full") != "full",
+    )
+
+
+def _owned_spec_declaration(name: str, cfg: Any) -> TreesitterDeclaration | None:
+    owned = _SPEC_OWNERS.get(name)
+    if owned is None:
+        return None
+    if not owned:
+        return TreesitterDeclaration()
+    return _derived_declaration(
+        ordered_labels(treesitter_phase_labels_for_spec(spec) for spec in owned), cfg
     )
 
 
@@ -339,11 +339,9 @@ def _expected_treesitter_capability(cfg: Any) -> TreesitterDeclaration:
     if declared is not None:
         return declared
 
-    owned_phases = _owned_spec_phases(name)
-    if owned_phases is not None:
-        if not _SPEC_OWNERS[name]:
-            return TreesitterDeclaration()
-        return _derived_declaration(owned_phases, cfg)
+    owned_declaration = _owned_spec_declaration(name, cfg)
+    if owned_declaration is not None:
+        return owned_declaration
 
     phases = registered_spec_phase_labels(name)
     if not phases:

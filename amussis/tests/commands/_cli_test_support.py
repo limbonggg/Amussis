@@ -8,15 +8,10 @@ from pathlib import Path
 
 from amussis.base.exception_sets import EXIT_USAGE
 from amussis.engine._state.schema import empty_state
-from amussis.tests._cli_harness import cli_env, run_cli
+from amussis.tests._cli_harness import run_cli
 from amussis.tests.commands._project_state_fixtures import write_state
 
 JSON_STDOUT_ARGVS = (("--json",), ("--format", "json"))
-
-
-def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
-    """Return a child environment rooted entirely inside the fixture."""
-    return cli_env(root, tmp_path)
 
 
 def _run_cli(root: Path, tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:

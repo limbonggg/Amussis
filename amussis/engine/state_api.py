@@ -264,6 +264,22 @@ def load_state_read_only(path: Path | None = None) -> StateModel:
     return fn(path)
 
 
+def load_state_preview(path: Path | None = None) -> StateModel:
+    """Preview recovery and consolidation in memory without writing."""
+    from amussis.engine._state.persistence_read_only import load_state_preview as fn
+
+    return fn(path)
+
+
+def load_state_preview_for_mutation(path: Path) -> StateModel:
+    """Preview exactly what the locked state door loads for a mutation."""
+    from amussis.engine._state.persistence_read_only import (
+        load_state_preview_for_mutation as fn,
+    )
+
+    return fn(path)
+
+
 def state_document_exists(state_path: Path) -> bool:
     """True when *state_path* or its active SQLite companion exists.
 
@@ -357,6 +373,15 @@ def current_state_version() -> int:
     return CURRENT_VERSION
 
 
+def forward_incompatible_refusal(
+    state: dict[str, Any], state_path: Path
+) -> tuple[str, dict[str, Any]]:
+    """Build the refusal message and details for a read-only state document."""
+    from amussis.engine._state.plan_fold import forward_incompatible_refusal as fn
+
+    return fn(state, state_path)
+
+
 def has_sibling_state_files(state_path: Path) -> bool:
     """True when *state_path* has per-language siblings to consolidate."""
     from amussis.engine._state.persistence_paths import sibling_state_files
@@ -382,6 +407,7 @@ __all__ = [
     "compute_score_impact",
     "detector_policy",
     "drain_pending_rotations",
+    "forward_incompatible_refusal",
     "current_state_version",
     "empty_state",
     "executable_blocker_ids",
@@ -390,6 +416,8 @@ __all__ = [
     "legacy_plan_source",
     "load_state",
     "load_state_raw",
+    "load_state_preview",
+    "load_state_preview_for_mutation",
     "load_state_read_only",
     "mutate_state",
     "pending_rotation_mark",

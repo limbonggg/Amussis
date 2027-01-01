@@ -112,6 +112,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `plan resolve` preflight refusals (unknown, protected, out-of-order,
+  triage/scan-gated, newer-version, or rejected mixed-batch real targets) now
+  fail before acquiring the plan lock and leave state, plan, backups,
+  quarantines, siblings, config, and progression untouched. A refusal first
+  detected during post-lock concurrent revalidation may leave the newly created
+  `.lock` sidecar in place; the sidecar is not unlinked so shared lock inodes
+  remain correct. Mixed batches validate and commit both halves in one
+  state+plan transaction, so a rejected real half cannot leave a synthetic
+  completion behind, and recoverable layouts still resolve. A permitted forced
+  workflow resolution records its skip in the same transaction that rotates the
+  backup: skipping triage logs `workflow_force_skip`, and a forced bypass of an
+  otherwise failing scan gate appends a `scan_gate_force_skip` entry carrying
+  the operator note and both scan counts. A gate that passes normally, or was
+  skipped by hand, logs no override.
 - Review import payloads whose provenance names an unresolvable packet path
   receive the normal policy refusal instead of crashing payload validation.
 - Primary state and plan reads honor the shared 64 MiB document cap, a diverging

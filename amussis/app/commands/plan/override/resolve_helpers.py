@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 
 from amussis.base.enums import Status
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
-from amussis.app.commands.resolve.apply import refuse_zero_match_resolution
 from amussis.base.coercions import coerce_mapping
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.base.output.terminal import colorize
@@ -87,16 +87,65 @@ def refuse_protected_resolution(plan: dict, patterns: list[str], state: dict) ->
         )
 
 
-def preflight_real_patterns(
-    plan: dict, patterns: list[str], *, state: dict | None
-) -> None:
-    """Refuse the real half of a mixed batch before the synthetic finalize.
+def _preflight_namespace(
+    real_args: argparse.Namespace | None,
+    fallback_args: argparse.Namespace | None,
+    patterns: list[str],
+    *,
+    note: str | None,
+    attestation: str | None,
+    verdict: str | None,
+    verdict_reason: str | None,
+) -> argparse.Namespace:
+    if real_args is not None:
+        namespace = argparse.Namespace(**vars(real_args))
+        namespace.patterns = list(patterns)
+        return namespace
+    raw_verdict = (
+        verdict if verdict is not None else getattr(fallback_args, "verdict", None)
+    )
+    raw_reason = (
+        verdict_reason
+        if verdict_reason is not None
+        else getattr(fallback_args, "verdict_reason", None)
+    )
+    return argparse.Namespace(
+        patterns=list(patterns),
+        status=raw_verdict or "fixed",
+        verdict=raw_verdict,
+        verdict_reason=raw_reason,
+        note=note if note is not None else getattr(fallback_args, "note", None),
+        attest=(
+            attestation
+            if attestation is not None
+            else getattr(fallback_args, "attest", None)
+        ),
+        force_resolve=bool(getattr(fallback_args, "force_resolve", False)),
+        state=getattr(fallback_args, "state", None),
+        lang=getattr(fallback_args, "lang", None),
+        path=getattr(fallback_args, "path", None),
+        exclude=getattr(fallback_args, "exclude", None),
+    )
 
-    Runs before and inside the plan lock against the pre-purge document. The
-    refusals are the real half's own: the empty-cluster guard, a protected
-    review id, and a batch that matches nothing. Raising here is what makes a
-    mixed batch all-or-nothing — no synthetic id is purged, logged, saved, or
-    printed, and ``plan.json`` stays byte-identical.
+
+def preflight_real_patterns(
+    plan: dict,
+    patterns: list[str],
+    *,
+    state: dict | None,
+    real_args: argparse.Namespace | None = None,
+    fallback_args: argparse.Namespace | None = None,
+    note: str | None = None,
+    attestation: str | None = None,
+    verdict: str | None = None,
+    verdict_reason: str | None = None,
+) -> None:
+    """Refuse the real half of a mixed batch before any synthetic mutation.
+
+    The shared resolve preflight owns the authoritative input, protected,
+    queue, triage and eligible-target guard set.  ``plan resolve`` still
+    owns its empty-cluster refusal, which prints to stderr so a mixed-batch
+    refusal keeps stdout empty.
     """
     if not patterns or not isinstance(state, dict):
         return
@@ -104,8 +153,20 @@ def preflight_real_patterns(
         raise PlanGateBlockedError(
             "Cluster guard refused the request; nothing was resolved."
         )
-    refuse_protected_resolution(plan, patterns, state)
-    refuse_zero_match_resolution(state, patterns, plan=plan)
+    preflight_args = _preflight_namespace(
+        real_args,
+        fallback_args,
+        patterns,
+        note=note,
+        attestation=attestation,
+        verdict=verdict,
+        verdict_reason=verdict_reason,
+    )
+    from amussis.app.commands.resolve.cmd import preflight_real_resolve
+
+    simulated = dict(state)
+    simulated["plan"] = plan
+    preflight_real_resolve(simulated, preflight_args)
 
 
 __all__ = [

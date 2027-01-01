@@ -50,5 +50,8 @@ def stub_merge_scan_workflow(
     )
     for attr, replacement in patches:
         monkeypatch.setattr(workflow_reporting, attr, replacement)
-    if rel is not None:
-        monkeypatch.setattr(workflow_reporting, "rel", lambda p: rel)
+    monkeypatch.setattr(
+        workflow_reporting,
+        "rel",
+        (lambda p: rel) if rel is not None else (lambda p: Path(p).as_posix()),
+    )

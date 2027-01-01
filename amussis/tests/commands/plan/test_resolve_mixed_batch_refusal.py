@@ -34,6 +34,8 @@ _ATTEST = "I have actually reviewed this and I am not gaming the score."
 _NOTE = "Verified the requested item against its recorded evidence."
 _SYNTHETIC = "workflow::run-scan"
 _RESOLVABLE_SYNTHETIC = "workflow::communicate-score"
+_SCORE_CHECKPOINT = "workflow::score-checkpoint"
+_FORCE_NOTE = "Reviewed the scan gate manually and am explicitly skipping it."
 
 
 def _seed_project(
@@ -43,6 +45,8 @@ def _seed_project(
     empty_cluster: bool = False,
     fixed_real: bool = False,
     suppressed_cluster: bool = False,
+    triage_complete: bool = False,
+    scan_count_at_start: int | None = None,
     synthetic_id: str = _SYNTHETIC,
 ) -> tuple[Path, Path, str]:
     state_file = root / ".amussis" / "state.json"
@@ -67,6 +71,15 @@ def _seed_project(
     plan["queue_order"] = [synthetic_id, real_id]
     if protected:
         plan["epic_triage_meta"] = {"protected_review_issue_ids": [real_id]}
+    if triage_complete:
+        plan.setdefault("epic_triage_meta", {}).update(
+            {
+                "triage_stages": {},
+                "last_completed_at": "2026-03-01T00:00:00+00:00",
+            }
+        )
+    if scan_count_at_start is not None:
+        plan["scan_count_at_plan_start"] = scan_count_at_start
     if empty_cluster:
         plan["clusters"] = {"empty-cluster": {"issue_ids": []}}
     if suppressed_cluster:
@@ -266,6 +279,31 @@ def test_valid_mixed_batch_still_resolves_both_halves(
     )
 
 
+def test_valid_mixed_batch_with_typed_fixed_verdict_resolves_both_halves(
+    set_project_root, monkeypatch, capsys
+) -> None:
+    root = set_project_root
+    monkeypatch.chdir(root)
+    state_file, _plan_file, real_id = _seed_project(
+        root, synthetic_id=_RESOLVABLE_SYNTHETIC
+    )
+    state = state_mod.load_state(state_file)
+    args = _args(state_file, root, [_RESOLVABLE_SYNTHETIC, real_id], state)
+    args.verdict = "fixed"
+    args.verdict_reason = "strict-is-corroborated"
+
+    cmd_plan_resolve(args)
+
+    out = capsys.readouterr().out
+    assert f"Resolved: {_RESOLVABLE_SYNTHETIC}" in out
+    assert "Resolved 1 issue(s) as fixed:" in out
+    resolved = state_mod.load_state(state_file)["work_items"][real_id]
+    assert resolved["status"] == "fixed"
+    assert resolved["resolution_attestation"]["verdict_reason"] == (
+        "strict_is_corroborated"
+    )
+
+
 @pytest.mark.parametrize("include_real", [False, True])
 def test_plan_backed_run_scan_refuses_without_scan(
     set_project_root, monkeypatch, capsys, include_real
@@ -351,14 +389,7 @@ def test_synthetic_only_batch_is_unchanged_and_loads_no_runtime(
 def test_valid_mixed_batch_keeps_the_pre_invocation_backup(
     set_project_root, monkeypatch, capsys
 ) -> None:
-    """The real half saves again after the workflow; ``.bak`` must not move.
-
-    ``plan resolve`` writes ``plan.json`` twice in a mixed batch: the workflow
-    transaction save for the synthetic half, then the living-plan save for the
-    real half. The second write used to rotate too, leaving ``.bak`` with the
-    post-workflow intermediate (synthetic purged, real item still queued)
-    instead of the document the invocation started from.
-    """
+    """The atomic mixed transaction rotates ``.bak`` once from the original."""
     root = set_project_root
     monkeypatch.chdir(root)
     state_file, plan_file, real_id = _seed_project(
@@ -371,3 +402,99 @@ def test_valid_mixed_batch_keeps_the_pre_invocation_backup(
     capsys.readouterr()
 
     assert plan_file.with_suffix(".json.bak").read_bytes() == before
+    document = state_mod.load_state(state_file)
+    assert document["work_items"][real_id]["status"] == "fixed"
+    assert document["plan"]["queue_order"] == []
+
+
+def test_mixed_forced_scan_gate_resolves_both_halves_and_audits(
+    set_project_root, monkeypatch, capsys
+) -> None:
+    """A forced scan-gate bypass in a mixed batch audits and commits once."""
+    root = set_project_root
+    monkeypatch.chdir(root)
+    state_file, plan_file, real_id = _seed_project(
+        root,
+        synthetic_id=_SCORE_CHECKPOINT,
+        triage_complete=True,
+        scan_count_at_start=3,
+    )
+    plan = load_plan(plan_file)
+    plan["refresh_state"] = {
+        "lifecycle_phase": "execute",
+        "postflight_scan_completed_at_scan_count": 3,
+    }
+    save_plan(plan, plan_file, rotate_backup=False)
+    state = state_mod.load_state(state_file)
+    before = plan_file.read_bytes()
+    args = _args(state_file, root, [_SCORE_CHECKPOINT, real_id], state)
+    args.force_resolve = True
+    args.note = _FORCE_NOTE
+
+    cmd_plan_resolve(args)
+
+    out = capsys.readouterr().out
+    assert f"Resolved: {_SCORE_CHECKPOINT}" in out
+    assert "Resolved 1 issue(s) as fixed:" in out
+    assert plan_file.with_suffix(".json.bak").read_bytes() == before
+    document = state_mod.load_state(state_file)
+    assert document["work_items"][real_id]["status"] == "fixed"
+    plan = document["plan"]
+    assert plan["queue_order"] == []
+    force_entries = [
+        entry
+        for entry in plan["execution_log"]
+        if entry.get("action") == "scan_gate_force_skip"
+    ]
+    assert len(force_entries) == 1
+    assert force_entries[0]["issue_ids"] == [_SCORE_CHECKPOINT]
+    assert force_entries[0]["note"] == _FORCE_NOTE
+    assert force_entries[0]["detail"] == {
+        "forced": True,
+        "scan_count_at_start": 3,
+        "current_scan_count": 3,
+    }
+    assert any(
+        entry.get("action") == "done"
+        and _SCORE_CHECKPOINT in entry.get("issue_ids", [])
+        for entry in plan["execution_log"]
+    )
+    assert progression_path().exists()
+
+
+def test_mixed_forced_scan_gate_real_refusal_leaves_everything_untouched(
+    set_project_root, monkeypatch, capsys
+) -> None:
+    """A refused real half cannot commit the forced synthetic audit entry."""
+    root = set_project_root
+    monkeypatch.chdir(root)
+    state_file, plan_file, real_id = _seed_project(
+        root,
+        synthetic_id=_SCORE_CHECKPOINT,
+        triage_complete=True,
+        scan_count_at_start=3,
+        protected=True,
+    )
+    state = state_mod.load_state(state_file)
+    before = plan_file.read_bytes()
+    args = _args(state_file, root, [_SCORE_CHECKPOINT, real_id], state)
+    args.force_resolve = True
+    args.note = _FORCE_NOTE
+
+    with pytest.raises(PlanGateBlockedError) as excinfo:
+        cmd_plan_resolve(args)
+
+    assert excinfo.value.exit_code == 3
+    assert real_id in excinfo.value.message
+    assert plan_file.read_bytes() == before
+    assert not plan_file.with_suffix(".json.bak").exists()
+    assert not progression_path().exists()
+    plan_after = load_plan(plan_file)
+    assert _SCORE_CHECKPOINT in plan_after["queue_order"]
+    assert not any(
+        entry.get("action") == "scan_gate_force_skip"
+        for entry in plan_after["execution_log"]
+    )
+    assert state_mod.load_state(state_file)["work_items"][real_id]["status"] == "open"
+    captured = capsys.readouterr()
+    assert "Resolved:" not in captured.out

@@ -6,7 +6,6 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any
 
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_source_files
@@ -63,7 +62,7 @@ def _check_css_file(filepath: str, smell_counts: dict[str, list[dict]]) -> None:
 
 def _read_package_readme(
     readme_path: Path, package_path: Path
-) -> tuple[str, Any] | None:
+) -> tuple[str, object] | None:
     try:
         readme_text = readme_path.read_text()
         package_payload = json.loads(package_path.read_text())

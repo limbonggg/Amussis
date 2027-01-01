@@ -39,6 +39,7 @@ class _RecoveryHooks:
     log: Callable[[int, str], None]
     stderr: Callable[[str], None]
     load_forward_incompatible: Callable[[dict[str, Any], Path], StateModel]
+    read_only: bool = False
 
 
 def _has_unreadable_version(data: dict[str, Any]) -> bool:
@@ -103,11 +104,15 @@ def _load_missing_state(state_path: Path, hooks: _RecoveryHooks) -> StateModel:
             f"  ⚠ State file missing ({state_path.name}); attempting"
             f" recovery from {plan_path.name}."
         )
-        status = resolve_plan_load_status(plan_path)
+        status = resolve_plan_load_status(plan_path, read_only=hooks.read_only)
         if status.plan is not None:
             base = empty_state()
             base["plan"] = status.plan
-            return hooks.reconstruct(state_path, base)
+            reconstructed = hooks.reconstruct(state_path, base)
+            plan = reconstructed.get("plan")
+            if isinstance(plan, dict) and plan.get("_forward_incompatible"):
+                reconstructed["_forward_incompatible"] = True
+            return reconstructed
     return hooks.reconstruct(state_path, empty_state())
 
 

@@ -78,7 +78,7 @@ def test_mixed_queue_execution_is_queue_backed() -> None:
     queued_review = "review::.::holistic::cross_module_architecture::cycle"
     unqueued_review = "review::.::holistic::cross_module_architecture::extra"
     queued_dimension = "subjective_review::.::design_coherence"
-    state = unscored_subjective_state("design_coherence", work_items=True)
+    state = unscored_subjective_state("design_coherence")
     _add_review_issue(state, queued_review, "cross_module_architecture")
     _add_review_issue(state, unqueued_review, "cross_module_architecture")
 

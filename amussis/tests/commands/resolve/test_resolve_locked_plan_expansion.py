@@ -11,12 +11,19 @@ copy.
 from __future__ import annotations
 
 import argparse
+import copy
+from pathlib import Path
 
 import pytest
 
 from amussis.app.commands.resolve import cmd as resolve_cmd_mod
 from amussis.app.commands.resolve.apply import _resolve_all_patterns
-from amussis.app.commands.resolve.cmd import _refuse_protected_targets, _run_guards
+from amussis.app.commands.resolve.cmd import (
+    _refuse_protected_targets,
+    _run_guards,
+    cmd_resolve_atomic,
+    preflight_real_resolve,
+)
 from amussis.engine._plan.schema import empty_plan
 from amussis.app.commands.resolve.plan_load import (
     DegradedPlanWarningState,
@@ -25,6 +32,10 @@ from amussis.app.commands.resolve.plan_load import (
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.engine._state.schema import empty_state
 from amussis.engine.contracts.issues import make_issue
+from amussis.engine.state_api import save_state
+
+_NOTE = "Refactored the module to use proper dependency injection patterns"
+_ATTEST = "I have actually fixed this and I am not gaming the score."
 
 
 def _access(plan: dict | None, *, degraded: bool = False) -> ResolvePlanAccess:
@@ -45,6 +56,40 @@ def _issue(detector: str, path: str, name: str, summary: str) -> dict:
         confidence="high",
         summary=summary,
     )
+
+
+def _resolve_args(pattern: str) -> argparse.Namespace:
+    return argparse.Namespace(
+        patterns=[pattern],
+        status="fixed",
+        verdict=None,
+        verdict_reason=None,
+        note=_NOTE,
+        attest=_ATTEST,
+        force_resolve=False,
+        state=None,
+        lang=None,
+        path=".",
+        exclude=None,
+    )
+
+
+def _degraded_protected_access(protected_id: str) -> ResolvePlanAccess:
+    return _access(
+        {
+            "epic_triage_meta": {
+                "protected_review_issue_ids": [protected_id],
+            }
+        },
+        degraded=True,
+    )
+
+
+def _snapshot(root: Path) -> dict[str, bytes | None]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes() if path.is_file() else None
+        for path in sorted(root.rglob("*"))
+    }
 
 
 def test_protected_target_guard_expands_cluster_from_locked_plan() -> None:
@@ -203,3 +248,74 @@ def test_resolve_all_patterns_keeps_degraded_fallback_without_embedded_plan(
     err = capsys.readouterr().err
     assert "Warning: resolve is running in degraded mode" in err
     assert "Cluster-name pattern expansion is disabled" in err
+
+
+def test_preflight_real_resolve_unions_degraded_fallback_protected_hold(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    held = _issue("review", "src/held.py", "held", "held review")
+    state = empty_state()
+    state["work_items"] = {held["id"]: held}
+    state["issues"] = state["work_items"]
+    state["plan"] = empty_plan()
+    state_file = tmp_path / ".amussis" / "state.json"
+    monkeypatch.setattr(resolve_cmd_mod, "state_path", lambda _args: state_file)
+    monkeypatch.setattr(
+        resolve_cmd_mod,
+        "load_resolve_plan_access",
+        lambda: _degraded_protected_access(held["id"]),
+    )
+    before = copy.deepcopy(state)
+
+    with pytest.raises(PlanGateBlockedError) as excinfo:
+        preflight_real_resolve(state, _resolve_args(held["id"]))
+
+    assert held["id"] in excinfo.value.message
+    assert state == before
+    assert state["work_items"][held["id"]]["status"] == "open"
+    assert not state_file.parent.exists()
+    assert "Resolved:" not in capsys.readouterr().out
+
+
+def test_cmd_resolve_atomic_unions_degraded_fallback_protected_hold(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    held = _issue("review", "src/held.py", "held", "held review")
+    state = empty_state()
+    state["work_items"] = {held["id"]: held}
+    state["issues"] = state["work_items"]
+    state["plan"] = empty_plan()
+    state_file = tmp_path / ".amussis" / "state.json"
+    save_state(state, state_file)
+    before = _snapshot(tmp_path)
+    assert state_file.exists()
+    monkeypatch.setattr(resolve_cmd_mod, "state_path", lambda _args: state_file)
+    monkeypatch.setattr(
+        resolve_cmd_mod,
+        "load_resolve_plan_access",
+        lambda: _degraded_protected_access(held["id"]),
+    )
+    preflight_calls: list[tuple[dict, dict]] = []
+    after_commit_calls: list[bool] = []
+
+    def before_real(simulated_state: dict, simulated_plan: dict):
+        preflight_calls.append((simulated_state, simulated_plan))
+
+        def after_commit() -> None:
+            after_commit_calls.append(True)
+
+        return after_commit
+
+    with pytest.raises(PlanGateBlockedError) as excinfo:
+        cmd_resolve_atomic(
+            _resolve_args(held["id"]), before_real=before_real
+        )
+
+    assert held["id"] in excinfo.value.message
+    assert len(preflight_calls) == 1
+    assert after_commit_calls == []
+    assert _snapshot(tmp_path) == before
+    assert not state_file.with_suffix(".json.bak").exists()
+    assert not state_file.with_suffix(".json.lock").exists()
+    assert not (state_file.parent / "progression.jsonl").exists()
+    assert "Resolved:" not in capsys.readouterr().out

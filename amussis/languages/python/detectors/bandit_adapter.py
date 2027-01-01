@@ -34,7 +34,7 @@ from typing import Any
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.log_fallbacks import log_best_effort_failure
+from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, UnsafeToolInvocationError, run_bounded
 from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.engine.contracts.zones import FileZoneMap

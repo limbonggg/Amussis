@@ -15,7 +15,7 @@ from amussis.app.cli_support.lang_manifest import LANG_NAMES
 from amussis.app.cli_support.output_options import normalize_output_options
 from amussis.app.cli_support.parser import cli_version_string
 from amussis.app.cli_support.parser import create_parser as _create_parser
-from amussis.app.commands.helpers.command_runtime import CommandRuntime, read_only_mode, strip_embedded_state_config
+from amussis.app.commands.helpers.command_runtime import CommandRuntime, load_runtime_state, read_only_mode, strip_embedded_state_config
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.state import (
     refuse_empty_output_arg, refuse_empty_target_args, state_path,
@@ -222,7 +222,7 @@ def _load_shared_runtime(args: argparse.Namespace) -> None:
     strip = None if read_only else strip_embedded_state_config
     config = load_config(read_only=read_only, strip_config_fn=strip)
     state_file = state_path(args)
-    state = (load_state_read_only if read_only else load_state)(state_file)
+    state = load_runtime_state(args, state_file, read_only=read_only)
     _apply_persisted_exclusions(args, config)
     _apply_gitignore_preference(config)
     args.runtime = CommandRuntime(config=config, state=state, state_path=state_file)

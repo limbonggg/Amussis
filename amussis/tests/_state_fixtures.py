@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from amussis.engine._state.schema import empty_state
+from amussis.engine.contracts.issues import ensure_work_item_semantics
 
 UNUSED_ITEM_ID = "unused::pkg/a.py::foo"
 SCAN_TIMESTAMP = "2026-01-01T00:00:00+00:00"
@@ -15,7 +16,7 @@ SCAN_TIMESTAMP = "2026-01-01T00:00:00+00:00"
 
 def unused_work_item(item_id: str = UNUSED_ITEM_ID) -> dict:
     """Build the open unused-import work item shared by plan persistence tests."""
-    return {
+    item = {
         "id": item_id,
         "detector": "unused",
         "tier": 1,
@@ -24,11 +25,13 @@ def unused_work_item(item_id: str = UNUSED_ITEM_ID) -> dict:
         "confidence": "high",
         "summary": "unused import",
     }
+    ensure_work_item_semantics(item)
+    return item
 
 
 def review_work_item(issue_id: str, *, file: str, summary: str) -> dict:
     """Build an open design-coherence review work item."""
-    return {
+    item = {
         "id": issue_id,
         "status": "open",
         "detector": "review",
@@ -38,6 +41,8 @@ def review_work_item(issue_id: str, *, file: str, summary: str) -> dict:
         "tier": 3,
         "detail": {"dimension": "design_coherence"},
     }
+    ensure_work_item_semantics(item)
+    return item
 
 
 def state_with_review_item(issue_id: str, *, file: str, summary: str) -> dict:
@@ -88,7 +93,7 @@ def issue_record(
     detail: dict | None = None,
 ) -> dict:
     """Build the minimal issue mapping shared by plan and work-queue tests."""
-    return {
+    issue = {
         "id": fid,
         "detector": detector,
         "file": file,
@@ -96,8 +101,10 @@ def issue_record(
         "confidence": confidence,
         "summary": summary,
         "status": status,
-        "detail": detail or {},
+        "detail": dict(detail) if detail else {},
     }
+    ensure_work_item_semantics(issue)
+    return issue
 
 
 def dimension_score(dim_key: str, *, score: float, placeholder: bool) -> dict:
@@ -167,7 +174,7 @@ def stale_subjective_state(
     return state
 
 
-def unscored_subjective_state(*dim_keys: str, work_items: bool = False) -> dict:
+def unscored_subjective_state(*dim_keys: str) -> dict:
     """Build a state with unscored (placeholder) subjective dimensions."""
     dim_scores: dict = {}
     assessments: dict = {}
@@ -180,13 +187,11 @@ def unscored_subjective_state(*dim_keys: str, work_items: bool = False) -> dict:
             "source": "scan_reset_subjective",
             "placeholder": True,
         }
-    state: dict = {}
-    if work_items:
-        shared_items: dict = {}
-        state["work_items"] = shared_items
-        state["issues"] = shared_items
-    else:
-        state["issues"] = {}
+    shared_items: dict = {}
+    state: dict = {
+        "work_items": shared_items,
+        "issues": shared_items,
+    }
     state["scan_count"] = 1
     state["dimension_scores"] = dim_scores
     state["subjective_assessments"] = assessments

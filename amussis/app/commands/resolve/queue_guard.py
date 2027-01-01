@@ -242,10 +242,11 @@ def _load_guard_plan(
     return plan, queue_order
 
 
-def _queue_guard_items(state: dict, plan: dict) -> list[dict]:
-    ctx = queue_context(
-        state, plan=plan, config=ConfigView.from_mapping(load_config())
-    )
+def _queue_guard_items(
+    state: dict, plan: dict, *, read_only_config: bool = False
+) -> list[dict]:
+    config = load_config(read_only=True) if read_only_config else load_config()
+    ctx = queue_context(state, plan=plan, config=ConfigView.from_mapping(config))
     result = build_work_queue(
         state,
         options=QueueBuildOptions(
@@ -353,6 +354,7 @@ def _check_queue_order_guard(
     status: str,
     *,
     plan_access: ResolvePlanAccess | None = None,
+    read_only_config: bool = False,
 ) -> bool:
     """Warn and block if resolving items not at the front of the plan queue.
 
@@ -366,7 +368,9 @@ def _check_queue_order_guard(
     if loaded is None:
         return False
     plan, queue_order = loaded
-    items = _queue_guard_items(state, plan)
+    items = _queue_guard_items(
+        state, plan, read_only_config=read_only_config
+    )
     if not items:
         return False
     resolved_ids, clusters, issues = _resolved_guard_targets(

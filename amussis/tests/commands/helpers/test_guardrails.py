@@ -23,6 +23,24 @@ from amussis.tests.commands.helpers._triage_fixtures import (
 )
 
 
+def test_triage_guardrail_status_loads_plan_read_only(monkeypatch) -> None:
+    seen: list[bool] = []
+
+    def fake_load_plan(*, read_only: bool = False):
+        seen.append(read_only)
+        return _first_cycle_plan()
+
+    monkeypatch.setattr(
+        "amussis.app.commands.helpers.guardrails.load_plan",
+        fake_load_plan,
+    )
+
+    result = triage_guardrail_status(plan=None, state=_first_cycle_state())
+
+    assert seen == [True]
+    assert result.is_stale is True
+
+
 def test_triage_guardrail_status_marks_pending_behind_objective_backlog() -> None:
     result = triage_guardrail_status(
         plan=_pending_triage_plan(),

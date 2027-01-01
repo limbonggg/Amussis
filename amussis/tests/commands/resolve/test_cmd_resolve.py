@@ -8,6 +8,7 @@ import pytest
 
 import amussis.app.commands.helpers.command_runtime as command_runtime_mod
 import amussis.app.commands.resolve.cmd as resolve_mod
+import amussis.app.commands.resolve.output as resolve_output_mod
 import amussis.app.commands.suppress as suppress_mod
 import amussis.app.commands.helpers.state_persistence as state_persistence_mod
 import amussis.engine.plan_state as plan_mod
@@ -31,6 +32,7 @@ def _patch_locked_state(monkeypatch, state: dict) -> None:
     ``cmd_resolve`` commits through ``mutate_state_or_exit``; the tests drive the
     real mutator against a fixture document instead of a state file.
     """
+    monkeypatch.setattr(resolve_mod, "load_state_preview", lambda _path: state)
     monkeypatch.setattr(
         resolve_mod,
         "mutate_state_or_exit",
@@ -42,8 +44,10 @@ def _patch_locked_state(monkeypatch, state: dict) -> None:
 def resolve_io_stubs(monkeypatch):
     """Point resolve at a fake state path and stub query/narrative output."""
     monkeypatch.setattr(resolve_mod, "state_path", lambda _args: "/tmp/fake.json")
-    monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
-    monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
+    monkeypatch.setattr(
+        resolve_output_mod, "_write_resolve_query_entry", lambda _ctx: None
+    )
+    monkeypatch.setattr(resolve_output_mod, "resolve_lang", lambda _args: None)
     monkeypatch.setattr(
         narrative_mod,
         "compute_narrative",
@@ -55,15 +59,19 @@ def resolve_io_stubs(monkeypatch):
 def resolve_silent_display(monkeypatch):
     """Silence resolve's score, guidance and next-step output side effects."""
     monkeypatch.setattr(
-        resolve_mod, "show_score_with_plan_context", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(resolve_mod, "render_commit_guidance", lambda *_a, **_k: None)
-    monkeypatch.setattr(resolve_mod, "_print_subjective_reset_hint", lambda **_kw: None)
-    monkeypatch.setattr(
-        resolve_mod, "_print_next_command", lambda *_args, **_kwargs: ""
+        resolve_output_mod, "show_score_with_plan_context", lambda *_a, **_k: None
     )
     monkeypatch.setattr(
-        resolve_mod, "print_fixed_next_user_message", lambda **_kwargs: None
+        resolve_output_mod, "render_commit_guidance", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        resolve_output_mod, "_print_subjective_reset_hint", lambda **_kw: None
+    )
+    monkeypatch.setattr(
+        resolve_output_mod, "_print_next_command", lambda *_args, **_kwargs: ""
+    )
+    monkeypatch.setattr(
+        resolve_output_mod, "print_fixed_next_user_message", lambda **_kwargs: None
     )
 
 
@@ -124,6 +132,91 @@ class TestCmdResolve:
         assert exc_info.value.exit_code == 2
         err = capsys.readouterr().err
         assert "requires a non-empty --attest" in err
+
+    def test_resolve_absent_state_no_match_refuses_before_locking(
+        self, monkeypatch, tmp_path
+    ):
+        """An absent-state refusal must not create the state dir or lock."""
+        state_file = tmp_path / ".amussis" / "state.json"
+        monkeypatch.setattr(resolve_mod, "state_path", lambda _args: state_file)
+        monkeypatch.setattr(
+            resolve_mod,
+            "mutate_state_or_exit",
+            lambda *_a, **_k: pytest.fail("refusal reached the state write door"),
+        )
+
+        class FakeArgs:
+            status = "fixed"
+            note = "Refactored the module to use proper dependency injection patterns"
+            attest = "I have actually fixed this and I am not gaming the score."
+            patterns = ["nonexistent"]
+            lang = None
+            path = "."
+            _resolve_preflight_done = True
+
+        with pytest.raises(UsageError) as exc_info:
+            cmd_resolve(FakeArgs())
+
+        assert "No open issues matching: nonexistent" in str(exc_info.value)
+        assert not state_file.parent.exists()
+
+    def test_preflight_real_resolve_refuses_protected_target_without_mutation(
+        self, monkeypatch
+    ):
+        from amussis.app.commands.resolve.cmd import preflight_real_resolve
+        from amussis.app.commands.resolve.plan_load import (
+            DegradedPlanWarningState,
+            ResolvePlanAccess,
+        )
+        from amussis.base.exception_sets import PlanGateBlockedError
+        from amussis.engine._state.schema import empty_state
+        from amussis.engine.contracts.issues import make_issue
+
+        state = empty_state()
+        held = make_issue(
+            "review",
+            "src/held.py",
+            "held",
+            tier=2,
+            confidence="high",
+            summary="held review item",
+        )
+        state["work_items"] = {held["id"]: held}
+        state["plan"] = {
+            "queue_order": [held["id"]],
+            "epic_triage_meta": {
+                "protected_review_issue_ids": [held["id"]]
+            },
+        }
+        monkeypatch.setattr(
+            resolve_mod,
+            "load_resolve_plan_access",
+            lambda: ResolvePlanAccess(
+                plan=state["plan"],
+                degraded=False,
+                error_kind=None,
+                warning_state=DegradedPlanWarningState(),
+            ),
+        )
+        args = argparse.Namespace(
+            patterns=[held["id"]],
+            status="fixed",
+            verdict=None,
+            verdict_reason=None,
+            note="Refactored the module to use proper dependency injection patterns",
+            attest="I have actually fixed this and I am not gaming the score.",
+            force_resolve=False,
+            state=None,
+            lang=None,
+            path=None,
+            exclude=None,
+        )
+
+        with pytest.raises(PlanGateBlockedError) as exc_info:
+            preflight_real_resolve(state, args)
+
+        assert held["id"] in str(exc_info.value)
+        assert state["work_items"][held["id"]]["status"] == "open"
 
     def test_resolve_no_matches_exits_usage_error(self, monkeypatch, capsys):
         """A zero-match resolve is a usage error, not a silent success.
@@ -278,13 +371,25 @@ class TestCmdResolve:
                 SimpleNamespace(cluster_name=None, cluster_completed=False),
             ),
         )
-        monkeypatch.setattr(resolve_mod, "show_score_with_plan_context", lambda *_a: None)
-        monkeypatch.setattr(resolve_mod, "render_commit_guidance", lambda *_a: None)
-        monkeypatch.setattr(resolve_mod, "_print_subjective_reset_hint", lambda **_kw: None)
-        monkeypatch.setattr(resolve_mod, "_print_next_command", lambda *_args, **_kwargs: "")
-        monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
-        monkeypatch.setattr(resolve_mod, "print_fixed_next_user_message", lambda **_kw: None)
-        monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
+        monkeypatch.setattr(
+            resolve_output_mod, "show_score_with_plan_context", lambda *_a: None
+        )
+        monkeypatch.setattr(
+            resolve_output_mod, "render_commit_guidance", lambda *_a: None
+        )
+        monkeypatch.setattr(
+            resolve_output_mod, "_print_subjective_reset_hint", lambda **_kw: None
+        )
+        monkeypatch.setattr(
+            resolve_output_mod, "_print_next_command", lambda *_args, **_kwargs: ""
+        )
+        monkeypatch.setattr(
+            resolve_output_mod, "_write_resolve_query_entry", lambda _ctx: None
+        )
+        monkeypatch.setattr(
+            resolve_output_mod, "print_fixed_next_user_message", lambda **_kw: None
+        )
+        monkeypatch.setattr(resolve_output_mod, "resolve_lang", lambda _args: None)
         monkeypatch.setattr(
             narrative_mod,
             "compute_narrative",
@@ -484,24 +589,24 @@ class TestCmdResolve:
             ),
         )
         monkeypatch.setattr(
-            resolve_mod, "show_score_with_plan_context", lambda *_a, **_kw: None
+            resolve_output_mod, "show_score_with_plan_context", lambda *_a, **_kw: None
         )
         monkeypatch.setattr(
-            resolve_mod, "render_commit_guidance", lambda *_a, **_kw: None
+            resolve_output_mod, "render_commit_guidance", lambda *_a, **_kw: None
         )
         monkeypatch.setattr(
-            resolve_mod, "_print_subjective_reset_hint", lambda **_kw: None
+            resolve_output_mod, "_print_subjective_reset_hint", lambda **_kw: None
         )
         monkeypatch.setattr(
-            resolve_mod, "_print_next_command", lambda *_a, **_kw: ""
+            resolve_output_mod, "_print_next_command", lambda *_a, **_kw: ""
         )
         monkeypatch.setattr(
-            resolve_mod, "_write_resolve_query_entry", lambda _ctx: None
+            resolve_output_mod, "_write_resolve_query_entry", lambda _ctx: None
         )
         monkeypatch.setattr(
-            resolve_mod, "print_fixed_next_user_message", lambda **_kw: None
+            resolve_output_mod, "print_fixed_next_user_message", lambda **_kw: None
         )
-        monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
+        monkeypatch.setattr(resolve_output_mod, "resolve_lang", lambda _args: None)
         monkeypatch.setattr(
             narrative_mod,
             "compute_narrative",

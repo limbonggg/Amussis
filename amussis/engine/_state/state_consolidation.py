@@ -50,6 +50,7 @@ from amussis.base.exception_sets import (
 from amussis.base.output.fallbacks import stderr_best_effort
 from amussis.engine._state.persistence_paths import is_state_artifact_name, sibling_state_files
 from amussis.engine._state.schema import CURRENT_VERSION
+from amussis.engine._state.versioning import coerce_declared_version
 from amussis.engine._state.sibling_merge import MergeOutcome, merge_sibling_documents
 from amussis.engine.contracts.state_types import StateModel
 
@@ -263,8 +264,8 @@ def _read_source(path: Path) -> tuple[dict[str, Any] | None, str]:
     if not isinstance(document, dict):
         logger.warning("Sibling state %s is not a document; leaving it", path)
         return None, digest
-    version = document.get("version")
-    if isinstance(version, int) and not isinstance(version, bool) and version > CURRENT_VERSION:
+    version = coerce_declared_version(document.get("version"))
+    if version is not None and version > CURRENT_VERSION:
         logger.warning(
             "Sibling state %s declares version %s > supported %s; leaving it",
             path, version, CURRENT_VERSION,

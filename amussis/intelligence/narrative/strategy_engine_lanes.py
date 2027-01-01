@@ -38,6 +38,15 @@ def _files_for_detector(
     return files_by_detector.get(detector, set()) if detector else set()
 
 
+def _files_for_action_entries(
+    action_files: Iterable[tuple[ActionItem, set[str]]],
+) -> set[str]:
+    files: set[str] = set()
+    for _, detector_files in action_files:
+        files |= detector_files
+    return files
+
+
 def _group_by_file_overlap(
     action_files: list[tuple[ActionItem, set[str]]],
 ) -> list[list[tuple[ActionItem, set[str]]]]:
@@ -103,6 +112,7 @@ def _refactor_lanes(
             [action for action, _ in group],
             files_by_detector,
             automation="manual",
+            files=_files_for_action_entries(group),
         )
 
     if test_coverage_actions:
@@ -110,6 +120,7 @@ def _refactor_lanes(
             [action for action, _ in test_coverage_actions],
             files_by_detector,
             automation="manual",
+            files=_files_for_action_entries(test_coverage_actions),
         )
 
     return lanes
@@ -120,10 +131,15 @@ def _make_lane(
     files_by_detector: dict[str, set[str]],
     *,
     automation: str,
+    files: set[str] | None = None,
 ) -> LaneInfo:
     return {
         "actions": [action["priority"] for action in lane_actions],
-        "file_count": len(_files_for_actions(lane_actions, files_by_detector)),
+        "file_count": len(
+            files
+            if files is not None
+            else _files_for_actions(lane_actions, files_by_detector)
+        ),
         "total_impact": round(
             sum(action.get("impact", 0) for action in lane_actions), 1
         ),
@@ -187,7 +203,10 @@ def compute_lanes(
     if cleanup_actions:
         cleanup_files = _files_for_actions(cleanup_actions, files_by_detector)
         lanes["cleanup"] = _make_lane(
-            cleanup_actions, files_by_detector, automation="full"
+            cleanup_actions,
+            files_by_detector,
+            automation="full",
+            files=cleanup_files,
         )
 
     if reorganize_actions:

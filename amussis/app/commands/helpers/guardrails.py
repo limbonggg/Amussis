@@ -41,7 +41,7 @@ def _load_guardrail_plan(plan: dict | None) -> dict | None:
     if isinstance(plan, dict):
         return plan
     try:
-        return load_plan()
+        return load_plan(read_only=True)
     except PLAN_LOAD_EXCEPTIONS as exc:
         logger.debug("Triage guardrail status skipped: plan could not be loaded.", exc_info=exc)
         return None

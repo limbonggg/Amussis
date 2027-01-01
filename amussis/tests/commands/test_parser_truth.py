@@ -261,7 +261,8 @@ def test_show_epilog_examples_run_as_printed(tmp_path: Path) -> None:
     (``state-python.json``) so each example runs verbatim -- no test-only
     ``--state`` argument that would hide the same defect in the next example.
     """
-    from amussis.tests.commands._cli_test_support import _cli_env, _scanned_fixture
+    from amussis.tests._cli_harness import cli_env
+    from amussis.tests.commands._cli_test_support import _scanned_fixture
 
     parser = create_parser()
     examples = _epilog_examples(_subparser(parser, "show"), "amussis show")
@@ -277,7 +278,7 @@ def test_show_epilog_examples_run_as_printed(tmp_path: Path) -> None:
         result = subprocess.run(
             [sys.executable, "-B", "-m", "amussis", *argv[1:]],
             cwd=root,
-            env=_cli_env(root, tmp_path),
+            env=cli_env(root, tmp_path),
             text=True,
             encoding="utf-8",
             capture_output=True,

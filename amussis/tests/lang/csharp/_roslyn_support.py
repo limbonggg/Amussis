@@ -10,6 +10,7 @@ import pytest
 
 import amussis.languages.csharp.detectors.deps as deps_mod
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
+from amussis.base.tool_execution_policy import CLI, EXECUTES_PROJECT_BUILD
 from amussis.languages.csharp.detectors.deps import (
     _build_dep_graph_roslyn,
     build_dep_graph,
@@ -17,7 +18,7 @@ from amussis.languages.csharp.detectors.deps import (
 
 UNTRUSTED_CAPABILITY_CASES = [
     frozenset(),
-    frozenset({"executes_project_build"}),
+    frozenset({EXECUTES_PROJECT_BUILD}),
 ]
 
 
@@ -101,6 +102,7 @@ def capture_roslyn_invocation(
 def assert_roslyn_runner_contract(
     captured: dict[str, object], tmp_path: Path
 ) -> None:
+    assert captured.get("args") and "kwargs" in captured
     cmd = captured["args"][0]
     kwargs = captured["kwargs"]
     assert isinstance(cmd, list)
@@ -209,7 +211,7 @@ def exercise_untrusted_roslyn_allowed(
     runtime = RuntimeContext(
         project_root=tmp_path,
         untrusted_project=True,
-        allowed_tool_capabilities=frozenset({"cli"}),
+        allowed_tool_capabilities=frozenset({CLI}),
     )
     with runtime_scope(runtime):
         graph, _reason = _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")

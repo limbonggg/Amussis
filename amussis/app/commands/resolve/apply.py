@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import copy
+import io
 import logging
 import sys
 
@@ -291,6 +294,47 @@ def _resolve_all_patterns(
             file=sys.stderr,
         )
     return all_resolved
+
+
+def preflight_resolve_state(
+    state: dict,
+    args: argparse.Namespace,
+    *,
+    attestation: str | None,
+    run_guards,
+    plan_access: ResolvePlanAccess | None = None,
+) -> None:
+    """Run every refusal guard against a preview before any mutating load."""
+    if plan_access is None:
+        plan_access = ResolvePlanAccess(
+            plan=None, degraded=False, error_kind=None,
+            warning_state=DegradedPlanWarningState(),
+        )
+    warning_state = getattr(plan_access, "warning_state", None)
+    warned_before = getattr(warning_state, "warned", None)
+    preview_state = copy.deepcopy(state)
+    stdout, stderr = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            protected_ids = _locked_protected_ids(
+                preview_state, plan_access=plan_access
+            )
+            run_guards(
+                preview_state, args, plan_access=plan_access,
+                protected_ids=protected_ids, read_only_config=True,
+            )
+            if not _resolve_all_patterns(
+                preview_state, args, attestation=attestation,
+                plan_access=plan_access, protected_ids=protected_ids,
+            ):
+                raise UsageError(no_match_message(args))
+    except BaseException:
+        sys.stdout.write(stdout.getvalue())
+        sys.stderr.write(stderr.getvalue())
+        raise
+    else:
+        if warning_state is not None and warned_before is not None:
+            warning_state.warned = warned_before
 
 
 def _write_resolve_query_entry(context: ResolveQueryContext) -> None:

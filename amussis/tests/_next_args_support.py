@@ -18,6 +18,9 @@ def next_command_args(**overrides: object) -> argparse.Namespace:
         output=None,
         format="terminal",
     )
+    unknown = set(overrides) - set(vars(namespace))
+    if unknown:
+        raise TypeError(f"unknown next-command args: {sorted(unknown)}")
     for name, value in overrides.items():
         setattr(namespace, name, value)
     return namespace

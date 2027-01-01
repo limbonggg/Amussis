@@ -15,6 +15,9 @@ from amussis.intelligence.review.importing.policy import (
     _retrospective_contamination_errors,
 )
 from amussis.intelligence.review.packet.policy import packet_import_mode_message
+from amussis.tests.commands.review._prepare_summary_capture import (
+    capture_prepare_summary,
+)
 
 _ANCHOR_KEY = "k" * 32
 
@@ -210,10 +213,8 @@ def test_session_baseline_survives_anchor_key_absence_at_import(
     assert "review packet content changed" not in reasons
 
 
-def test_retrospective_empty_history_does_not_claim_verdicts_were_injected(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    prepare_mod._print_prepare_summary(
+def test_retrospective_empty_history_does_not_claim_verdicts_were_injected() -> None:
+    output = capture_prepare_summary(
         {
             "total_files": 1,
             "investigation_batches": [],
@@ -221,12 +222,9 @@ def test_retrospective_empty_history_does_not_claim_verdicts_were_injected(
             "historical_review_issues": _EMPTY_HISTORY,
             "review_packet_mode": "blind",
         },
-        next_command="amussis review --import issues.json",
         retrospective=True,
-        blind_path=Path(".amussis/blind.json"),
     )
 
-    output = capsys.readouterr().out
     assert "no prior review verdicts were found" in output
     assert "remains blind for import trust" in output
     assert "historical review issues injected into packet" not in output

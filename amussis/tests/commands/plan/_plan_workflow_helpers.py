@@ -58,7 +58,7 @@ def patch_workflow_resolution(
     monkeypatch.setattr(
         resolve_workflow_mod.state_mod, "load_state", lambda *_a, **_k: {}
     )
-    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state", lambda _path: {})
+    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state_preview", lambda _path: {})
     monkeypatch.setattr(
         resolve_workflow_mod,
         "collect_known_issue_ids",
@@ -211,6 +211,9 @@ def patch_workflow_plan_refusal_string_calls(
             calls, "boundary_ready", True
         ),
         state_path=lambda _args: Path("state.json"),
+        collect_known_issue_ids=lambda *_a, **_k: _append_then(
+            calls, "known_ids", (set(), False)
+        ),
         has_open_review_issues=lambda *_a, **_k: _append_then(
             calls, "open_review", False
         ),
@@ -235,6 +238,7 @@ def patch_workflow_creation_reconcile(
         blocked_triage_stages=lambda _plan: {},
         save_plan=lambda *_a, **_k: seen.append("save"),
         state_path=lambda _args: Path("state.json"),
+        collect_known_issue_ids=lambda *_a, **_k: (set(), False),
         append_log_entry=lambda *_a, **_k: None,
         queue_boundary_ready=lambda *_a, **_k: True,
         has_open_review_issues=lambda *_a, **_k: True,
@@ -259,7 +263,7 @@ def patch_workflow_creation_reconcile(
         resolve_workflow_mod.state_mod,
         load_state=lambda _path: state_data,
     )
-    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state", lambda _path: state_data)
+    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state_preview", lambda _path: state_data)
 
 
 def patch_workflow_closed_queue_reconcile(
@@ -290,7 +294,7 @@ def patch_workflow_closed_queue_reconcile(
         resolve_workflow_mod.state_mod,
         load_state=lambda _path: state_data,
     )
-    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state", lambda _path: state_data)
+    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state_preview", lambda _path: state_data)
 
 
 def patch_workflow_absent_sibling_reconcile(
@@ -316,4 +320,4 @@ def patch_workflow_absent_sibling_reconcile(
         resolve_workflow_mod.state_mod,
         load_state=lambda _path: state_data,
     )
-    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state", lambda _path: state_data)
+    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state_preview", lambda _path: state_data)

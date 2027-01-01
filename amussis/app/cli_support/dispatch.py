@@ -172,12 +172,23 @@ def _record_attempt(
     ``amussis.state_ops`` re-checks existence and symlinks and swallows
     its own failures; this wrapper additionally absorbs import and
     extraction failures so the funnel's exit code and output cannot move.
+
+    A failed or refused ``plan resolve`` is deliberately not recorded: that
+    command's contract is that a refusal leaves the project's state and
+    progression artifacts untouched, and observability must not append a
+    ``command_attempt`` (or create its lock sidecar) on that path.
     """
     try:
         if state_dir is None:
             return
         command = getattr(args, "command", None)
         if not isinstance(command, str) or not command:
+            return
+        if (
+            command == "plan"
+            and getattr(args, "plan_action", None) == "resolve"
+            and (exit_code != 0 or error_code is not None)
+        ):
             return
         from amussis.state_ops import record_command_attempt
 
@@ -197,6 +208,32 @@ _GLOBAL_VALUE_OPTIONS = frozenset(
     {"--lang", "--exclude", "--log-level", "--allow-tool-execution"}
 )
 
+#: Plan-level options that consume a following token. ``_first_plan_action``
+#: uses this to avoid reading an option value (``--state resolve``) as the
+#: plan action.
+_PLAN_VALUE_OPTIONS = _GLOBAL_VALUE_OPTIONS | frozenset({"--state", "--output"})
+
+
+def _first_positional_token(
+    argv: Sequence[str], value_options: frozenset[str]
+) -> tuple[int, str] | None:
+    """Return the first positional token's index and value, or ``None``."""
+    skip_next = False
+    after_separator = False
+    for index, token in enumerate(argv):
+        if skip_next:
+            skip_next = False
+            continue
+        if not after_separator and token == "--":
+            after_separator = True
+            continue
+        if not after_separator and token.startswith("-"):
+            option = token.split("=", 1)[0]
+            skip_next = "=" not in token and option in value_options
+            continue
+        return index, token
+    return None
+
 
 def _first_positional_command(
     argv: Sequence[str], handlers: Mapping[str, object]
@@ -211,16 +248,27 @@ def _first_positional_command(
     something that is not a known command, nothing is recorded: honest
     under-recording beats a fabricated event.
     """
-    skip_next = False
-    for token in argv:
-        if skip_next:
-            skip_next = False
-            continue
-        if token.startswith("-"):
-            skip_next = token in _GLOBAL_VALUE_OPTIONS
-            continue
-        return token if token in handlers else None
-    return None
+    found = _first_positional_token(argv, _GLOBAL_VALUE_OPTIONS)
+    if found is None:
+        return None
+    _, token = found
+    return token if token in handlers else None
+
+
+def _first_plan_action(
+    argv: Sequence[str], handlers: Mapping[str, object]
+) -> str | None:
+    """Return the first plan action token, skipping plan option values."""
+    command_slot = _first_positional_token(argv, _GLOBAL_VALUE_OPTIONS)
+    if command_slot is None:
+        return None
+    command_index, command = command_slot
+    if command != "plan" or command not in handlers:
+        return None
+    action_slot = _first_positional_token(
+        argv[command_index + 1 :], _PLAN_VALUE_OPTIONS
+    )
+    return None if action_slot is None else action_slot[1]
 
 
 def _command_error_document(exc: CommandError) -> dict[str, object]:
@@ -287,11 +335,14 @@ def _record_parse_usage_attempt() -> None:
     ``SystemExit`` so stderr and exit code stay byte-identical.
     """
     try:
-        command = _first_positional_command(sys.argv[1:], get_command_handlers())
+        handlers = get_command_handlers()
+        command = _first_positional_command(sys.argv[1:], handlers)
         if command is None:
             return
         refuse_untrusted_state_top_level()
         refuse_nested_state_entries()
+        if command == "plan" and _first_plan_action(sys.argv[1:], handlers) == "resolve":
+            return
         from amussis.state_ops import record_command_attempt
 
         record_command_attempt(

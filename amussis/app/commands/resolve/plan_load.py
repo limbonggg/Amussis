@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass
 
 from amussis.base.output.terminal import colorize
-from amussis.engine.work_queue import resolve_plan_load_status
+from amussis.engine.plan_state import resolve_plan_load_status
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,7 @@ def load_resolve_plan_access(
 ) -> ResolvePlanAccess:
     """Resolve plan access once so all degraded behavior shares one warning state."""
     resolved_warning_state = warning_state or DegradedPlanWarningState()
-    status = resolve_plan_load_status()
+    status = resolve_plan_load_status(read_only=True)
     return ResolvePlanAccess(
         plan=status.plan,
         degraded=status.degraded,

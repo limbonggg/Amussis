@@ -164,6 +164,17 @@ def coerce_positive_int(value: object, *, default: int, minimum: int = 1) -> int
     return parsed if parsed >= minimum else default
 
 
+def coerce_strict_positive_int(value: object) -> int | None:
+    """Read a persisted positive integer without coercing other value types.
+
+    Only a positive ``int`` is accepted; booleans, floats, strings, zero,
+    negatives, and containers read as absent.
+    """
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
 def coerce_positive_float(value: object, *, default: float, minimum: float = 0.1) -> float:
     """Parse positive float CLI/config inputs with a safe default."""
     if value is None:
@@ -299,6 +310,7 @@ __all__ = [
     "coerce_positive_float",
     "coerce_positive_int",
     "coerce_sequence",
+    "coerce_strict_positive_int",
     "coerce_text",
     "json_default",
     "rename_key",

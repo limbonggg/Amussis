@@ -75,21 +75,6 @@ def scorecard_dimension_cli_keys(name: str, data: dict) -> list[str]:
     return ordered
 
 
-def _is_partial_aggregate_placeholder(assessment_meta: dict) -> bool:
-    """Whether collapsed-aggregate metadata carries an unassessed component.
-
-    ``collapse_elegance_dimensions`` copies the any-component placeholder flag
-    and component names onto the aggregate, but gives it no single-dimension
-    key. A raw row keeps its ``dimension_key`` (and may carry component labels
-    of its own), so a stale flag there cannot hide a real nonzero measurement.
-    """
-    return (
-        assessment_meta.get("placeholder") is True
-        and "dimension_key" not in assessment_meta
-        and bool(coerce_sequence(assessment_meta.get("components")))
-    )
-
-
 def _subjective_entry_stale(
     data: dict,
     *,
@@ -142,9 +127,7 @@ def _subjective_entry(
     score = 0.0 if score_value is None else score_value
     strict = coerce_percent(data["strict"]) if "strict" in data else score
     assessment_meta = _subjective_meta(data)
-    placeholder = is_unassessed_subjective_placeholder(
-        data
-    ) or _is_partial_aggregate_placeholder(assessment_meta)
+    placeholder = is_unassessed_subjective_placeholder(data)
     dim_key = assessment_meta.get("dimension_key", "") or dimension_cli_key(name)
     stale = _subjective_entry_stale(
         data,

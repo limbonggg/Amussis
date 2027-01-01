@@ -61,6 +61,20 @@ def _project(tmp_path: Path, *, state_dir: bool = True) -> Path:
     return project
 
 
+def _project_snapshot(project: Path) -> dict[str, tuple[str, bytes | str | None]]:
+    """Capture every artifact under *project* to prove a refusal wrote nothing."""
+    entries: dict[str, tuple[str, bytes | str | None]] = {}
+    for path in sorted(project.rglob("*")):
+        relative = path.relative_to(project).as_posix()
+        if path.is_symlink():
+            entries[relative] = ("link", str(path.readlink()))
+        elif path.is_dir():
+            entries[relative] = ("dir", None)
+        else:
+            entries[relative] = ("file", path.read_bytes())
+    return entries
+
+
 # --------------------------------------------------------------------------
 # recorder unit pins
 # --------------------------------------------------------------------------
@@ -724,3 +738,314 @@ def test_metrics_unplaceable_boundary_claims_no_entries() -> None:
     assert cycle1["bookkeeping"]["productive"] == 0
     assert cycle2["bookkeeping"]["productive"] == 2
     assert metrics["totals"]["bookkeeping"]["productive"] == 2
+
+
+# --------------------------------------------------------------------------
+# plan resolve refusals leave progression untouched; successful runs and
+# other commands retain their normal command_attempt telemetry.
+# --------------------------------------------------------------------------
+
+
+def _seed_progression_sentinels(project: Path) -> None:
+    state_dir = project / ".amussis"
+    state_dir.mkdir(exist_ok=True)
+    (state_dir / "progression.jsonl").write_bytes(
+        b'{"event_type":"sentinel"}\n'
+    )
+    (state_dir / "progression.jsonl.lock").write_bytes(b"sentinel-lock")
+
+
+def _resolve_argv() -> list[str]:
+    return [
+        "amussis",
+        "plan",
+        "resolve",
+        "unused::src/sample.py::x",
+        "--note",
+        "Verified the requested item against its recorded evidence.",
+        "--attest",
+        "I have actually reviewed this finding and I am not gaming the score.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_exit"),
+    [
+        (UsageError("bad invocation"), EXIT_USAGE),
+        (PlanGateBlockedError("gate refused"), EXIT_BLOCKED),
+        (SystemExit(EXIT_BLOCKED), EXIT_BLOCKED),
+    ],
+)
+def test_refused_plan_resolve_leaves_existing_progression_untouched(
+    tmp_path: Path,
+    monkeypatch,
+    failure: BaseException,
+    expected_exit: int,
+) -> None:
+    project = _project(tmp_path)
+    _seed_progression_sentinels(project)
+    before = _project_snapshot(project)
+
+    def handler(_args):
+        raise failure
+
+    monkeypatch.setattr(cli_mod, "_resolve_handler", lambda _command: handler)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", _resolve_argv())
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+
+    assert excinfo.value.code == expected_exit
+    assert _project_snapshot(project) == before
+
+
+def test_plan_resolve_unexpected_failure_leaves_progression_untouched(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project = _project(tmp_path)
+    _seed_progression_sentinels(project)
+    before = _project_snapshot(project)
+
+    def handler(_args):
+        raise RuntimeError("unexpected resolve failure")
+
+    monkeypatch.setattr(cli_mod, "_resolve_handler", lambda _command: handler)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", _resolve_argv())
+    with pytest.raises(RuntimeError, match="unexpected resolve failure"):
+        cli_mod.main()
+
+    assert _project_snapshot(project) == before
+
+
+def test_refused_plan_resolve_never_creates_state_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project = _project(tmp_path, state_dir=False)
+    before = _project_snapshot(project)
+
+    def handler(_args):
+        raise UsageError("bad invocation")
+
+    monkeypatch.setattr(cli_mod, "_resolve_handler", lambda _command: handler)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", _resolve_argv())
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+
+    assert excinfo.value.code == EXIT_USAGE
+    assert _project_snapshot(project) == before
+    assert not (project / ".amussis").exists()
+
+
+def test_refused_plan_resolve_never_creates_progression(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project = _project(tmp_path)
+    before = _project_snapshot(project)
+
+    def handler(_args):
+        raise UsageError("bad invocation")
+
+    monkeypatch.setattr(cli_mod, "_resolve_handler", lambda _command: handler)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", _resolve_argv())
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+
+    assert excinfo.value.code == EXIT_USAGE
+    assert _project_snapshot(project) == before
+    assert not (project / ".amussis" / "progression.jsonl").exists()
+    assert not (project / ".amussis" / "progression.jsonl.lock").exists()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["amussis", "plan", "resolve", "--bogus"],
+        ["amussis", "plan", "resolve"],
+        ["amussis", "plan", "resolve", "unused::src/sample.py::x", "--bogus"],
+        ["amussis", "--log-level", "debug", "plan", "resolve", "--bogus"],
+        ["amussis", "--exclude", "resolve", "plan", "resolve", "--bogus"],
+        ["amussis", "plan", "--lang", "python", "resolve", "--bogus"],
+        ["amussis", "plan", "--log-level=debug", "resolve", "--bogus"],
+        ["amussis", "plan", "--state", "resolve", "resolve", "--bogus"],
+        ["amussis", "plan", "--state=resolve", "resolve", "--bogus"],
+        ["amussis", "plan", "--output", "resolve", "resolve", "--bogus"],
+    ],
+)
+def test_plan_resolve_parse_usage_errors_leave_progression_untouched(
+    tmp_path: Path, monkeypatch, capsys, argv: list[str]
+) -> None:
+    project = _project(tmp_path)
+    _seed_progression_sentinels(project)
+    before = _project_snapshot(project)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", argv)
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+
+    assert excinfo.value.code == EXIT_USAGE
+    assert capsys.readouterr().err
+    assert _project_snapshot(project) == before
+
+
+def test_plan_resolve_parse_error_never_creates_state_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project = _project(tmp_path, state_dir=False)
+    before = _project_snapshot(project)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", ["amussis", "plan", "resolve", "--bogus"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+
+    assert excinfo.value.code == EXIT_USAGE
+    assert _project_snapshot(project) == before
+    assert not (project / ".amussis").exists()
+
+
+def test_plan_resolve_json_parse_error_emits_document_without_writes(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    project = _project(tmp_path)
+    before = _project_snapshot(project)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(
+        sys, "argv", ["amussis", "plan", "resolve", "--json", "--bogus"]
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+
+    assert excinfo.value.code == EXIT_USAGE
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["error"]["code"] == "usage"
+    assert payload["error"]["exit_code"] == EXIT_USAGE
+    assert _project_snapshot(project) == before
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["amussis", "plan", "--state", "resolve", "--bogus"],
+        ["amussis", "plan", "--output", "resolve", "--bogus"],
+        ["amussis", "plan", "--state=resolve", "--bogus"],
+        ["amussis", "plan", "--output=resolve", "--bogus"],
+    ],
+)
+def test_plan_option_values_named_resolve_are_not_plan_resolve_attempts(
+    tmp_path: Path, monkeypatch, argv: list[str]
+) -> None:
+    project = _project(tmp_path)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", argv)
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+
+    assert excinfo.value.code == EXIT_USAGE
+    attempts = [
+        event
+        for event in _attempts(project)
+        if event.get("event_type") == "command_attempt"
+    ]
+    assert len(attempts) == 1
+    assert attempts[0]["command"] == "plan"
+    assert "subcommand" not in attempts[0]
+    assert attempts[0]["outcome"] == "usage_error"
+
+
+def test_plan_resolve_parse_error_refuses_untrusted_state_tree(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project = _project(tmp_path)
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}", encoding="utf-8")
+    (project / ".amussis" / "state-rust.json").symlink_to(outside)
+    before = _project_snapshot(project)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", ["amussis", "plan", "resolve", "--bogus"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+
+    assert excinfo.value.code == EXIT_USAGE
+    assert _attempts(project) == []
+    assert _project_snapshot(project) == before
+    assert outside.read_text(encoding="utf-8") == "{}"
+
+
+def test_failed_plan_resolve_never_writes_through_untrusted_state(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project = _project(tmp_path)
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text("", encoding="utf-8")
+    (project / ".amussis" / "progression.jsonl").symlink_to(outside)
+    ran: list[bool] = []
+    monkeypatch.setattr(
+        cli_mod,
+        "_resolve_handler",
+        lambda _command: lambda _args: ran.append(True),
+    )
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", _resolve_argv())
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+
+    assert excinfo.value.code == EXIT_BLOCKED
+    assert ran == []
+    assert outside.read_text(encoding="utf-8") == ""
+
+
+def test_successful_plan_resolve_records_success_attempt(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project = _project(tmp_path)
+    ran: list[bool] = []
+    _run_main(
+        monkeypatch,
+        project,
+        _resolve_argv(),
+        lambda _args: ran.append(True),
+    )
+
+    assert ran == [True]
+    attempts = [
+        event
+        for event in _attempts(project)
+        if event.get("event_type") == "command_attempt"
+    ]
+    assert len(attempts) == 1
+    assert attempts[0]["command"] == "plan"
+    assert attempts[0]["subcommand"] == "resolve"
+    assert attempts[0]["outcome"] == "success"
+    assert attempts[0]["exit_code"] == 0
+    assert "error_code" not in attempts[0]
+
+
+def test_successful_plan_non_resolve_still_records_attempt(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project = _project(tmp_path)
+    _run_main(
+        monkeypatch,
+        project,
+        ["amussis", "plan", "queue"],
+        lambda _args: None,
+    )
+
+    attempts = [
+        event
+        for event in _attempts(project)
+        if event.get("event_type") == "command_attempt"
+    ]
+    assert len(attempts) == 1
+    assert attempts[0]["command"] == "plan"
+    assert attempts[0]["subcommand"] == "queue"
+    assert attempts[0]["outcome"] == "success"
+    assert attempts[0]["exit_code"] == 0

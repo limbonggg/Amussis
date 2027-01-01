@@ -137,6 +137,7 @@ def _index_host_files(
     parser,
     spec: TreeSitterLangSpec,
     query,
+    *,
     file_paths_by_key: dict[str, Path],
     graph: dict[str, dict[str, Any]],
     file_keys_by_path: dict[str, str],
@@ -229,11 +230,11 @@ def ts_build_dep_graph(
         parser,
         spec,
         query,
-        file_paths_by_key,
-        graph,
-        file_keys_by_path,
-        scan_path,
-        resolve_import,
+        file_paths_by_key=file_paths_by_key,
+        graph=graph,
+        file_keys_by_path=file_keys_by_path,
+        scan_path=scan_path,
+        resolve_import=resolve_import,
     )
 
     if php_symbols:

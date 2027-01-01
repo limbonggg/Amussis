@@ -97,7 +97,7 @@ def test_cmd_plan_resolve_refuses_on_corrupt_protection_record(
     monkeypatch.setattr(
         override_resolve,
         "load_plan",
-        lambda: load_plan(plan_file),
+        lambda **kwargs: load_plan(plan_file, **kwargs),
     )
     monkeypatch.setattr(
         override_resolve,

@@ -17,10 +17,10 @@ def iter_matching_rust_files(
     """Yield readable Rust files whose context satisfies *matches*."""
     for filepath in files:
         absolute = Path(resolve_path(filepath))
-        content = read_rust_text(absolute)
-        if content is None:
-            continue
         context = describe_rust_file(absolute)
         if not matches(context):
+            continue
+        content = read_rust_text(absolute)
+        if content is None:
             continue
         yield absolute, content, context

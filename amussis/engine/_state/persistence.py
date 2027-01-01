@@ -79,7 +79,7 @@ from amussis.engine._state.schema import (
     normalize_and_repair,
     validate_state_invariants,
 )
-from amussis.engine._state import persistence_io, state_consolidation
+from amussis.engine._state import persistence_io, persistence_mutation, state_consolidation
 from amussis.engine._state.persistence_io import load_state_json
 from amussis.engine._state.detector_cache import load_detector_cache, save_detector_cache
 from amussis.engine._state.plan_fold import _archive_legacy_plan
@@ -536,7 +536,10 @@ def _refuse_forward_incompatible_state(
     state: StateModel, state_path: Path
 ) -> None:
     """Raise the typed refusal for a newer state (library ValueError + CLI exit 3)."""
-    if not state.get("_forward_incompatible"):
+    plan = state.get("plan")
+    if not state.get("_forward_incompatible") and not (
+        isinstance(plan, dict) and plan.get("_forward_incompatible")
+    ):
         return
     message, details = forward_incompatible_refusal(
         cast(dict[str, Any], state), state_path
@@ -638,40 +641,23 @@ def save_state(
     _archive_legacy_plan(state_path)
 
 
-_STATE_DOCUMENT_KEYS = ("work_items", "issues")
-
-
-def _adopt_mutator_result(state: StateModel, result: object) -> StateModel:
-    """Decide which document a ``mutate_state`` call has to persist.
-
-    Two contracts are supported, and both are deliberate:
-
-    * **mutate in place** — ``fn`` edits the document it was handed and returns
-      anything that is not a state-shaped ``dict`` (usually ``None``). The
-      loaded object is persisted, and the return value is passed back to the
-      caller untouched.
-    * **replace** — ``fn`` returns a *rebuilt* document (a ``dict`` carrying
-      ``work_items``/``issues``). That document is persisted instead of the one
-      that was loaded.
-
-    The replace half used to be dropped silently: a mutator that rebuilt the
-    document got its work thrown away and the command still exited 0. A
-    ``dict`` that is *not* state-shaped raises instead of being written, because
-    ``ensure_state_defaults`` would fill in the missing keys and turn a stray
-    return value into an empty state file.
-    """
-    if result is None or result is state:
-        return state
-    if isinstance(result, dict):
-        if not any(key in result for key in _STATE_DOCUMENT_KEYS):
-            raise TypeError(
-                "mutate_state: fn returned a dict that is not a state document "
-                f"(no {' or '.join(_STATE_DOCUMENT_KEYS)} key). Mutate the "
-                "document in place and return None, or return a full state "
-                "document to replace it."
-            )
-        return cast(StateModel, result)
-    return state
+def _commit_locked_state(
+    state_path: Path,
+    content: str,
+    rotation_mark: int,
+    *,
+    rotate_backup: bool,
+) -> None:
+    if not persistence_io._content_is_on_disk(state_path, content):
+        persistence_io._write_state_file(
+            state_path,
+            content,
+            rotate_backup=rotate_backup,
+            take_backup_once=_take_backup_once,
+            safe_write_text=safe_write_text,
+        )
+        _archive_legacy_plan(state_path)
+    state_consolidation.drain_pending_rotations(rotation_mark)
 
 
 def mutate_state(
@@ -682,6 +668,7 @@ def mutate_state(
     subjective_integrity_target: float | None = None,
     rotate_backup: bool = True,
     stats_fresh: bool = False,
+    preview_loader: Callable[[Path], StateModel] | None = None,
 ) -> T:
     """Lock, load, mutate, save, unlock — the only safe read-modify-write door.
 
@@ -690,7 +677,8 @@ def mutate_state(
     between the two calls. The function returns whatever ``fn`` returns.
 
     ``fn`` may mutate the loaded document in place or return a rebuilt one; see
-    :func:`_adopt_mutator_result` for the contract.
+    :func:`~amussis.engine._state.persistence_mutation._adopt_mutator_result`
+    for the contract.
 
     ``stats_fresh=True`` asserts that ``fn`` ran the stats pipeline after its
     last scoring-relevant mutation (for instance because it calls
@@ -703,31 +691,33 @@ def mutate_state(
     A mutation that leaves the document byte-identical to what is already on
     disk does not write at all. The write would be a no-op, and it would rotate
     ``state.json.bak`` off the copy worth keeping.
+
+    ``preview_loader`` supplies the read-only document to mutate under the
+    lock so a refusal can happen before recovery writes; see
+    :func:`persistence_read_only.load_state_preview_for_mutation`.
     """
     state_path = path or _default_state_file()
     rotation_mark = state_consolidation.pending_rotation_mark()
     with _file_lock(state_path.with_suffix(".json.lock"), timeout=timeout):
-        state = load_state(state_path)
-        _refuse_forward_incompatible_state(state, state_path)
-        result = fn(state)
-        document = _adopt_mutator_result(state, result)
-        content = _serialize_state(
-            document,
-            state_path,
-            subjective_integrity_target=subjective_integrity_target,
-            stats_fresh=stats_fresh,
-        )
-        if not persistence_io._content_is_on_disk(state_path, content):
-            persistence_io._write_state_file(
+        return persistence_mutation.run_locked_state_door(
+            state_path=state_path,
+            fn=fn,
+            preview_loader=preview_loader,
+            load_state=load_state,
+            refuse_forward=_refuse_forward_incompatible_state,
+            serialize=lambda document: _serialize_state(
+                document,
+                state_path,
+                subjective_integrity_target=subjective_integrity_target,
+                stats_fresh=stats_fresh,
+            ),
+            commit=lambda content: _commit_locked_state(
                 state_path,
                 content,
+                rotation_mark,
                 rotate_backup=rotate_backup,
-                take_backup_once=_take_backup_once,
-                safe_write_text=safe_write_text,
-            )
-            _archive_legacy_plan(state_path)
-        state_consolidation.drain_pending_rotations(rotation_mark)
-        return result
+            ),
+        )
 
 
 def mutate_state_and_plan(
@@ -738,6 +728,7 @@ def mutate_state_and_plan(
     timeout: float = 30.0,
     subjective_integrity_target: float | None = None,
     rotate_backup: bool = True,
+    preview_loader: Callable[[Path], StateModel] | None = None,
 ) -> T:
     """Lock, load, mutate, and save state+plan as one transaction.
 
@@ -749,30 +740,32 @@ def mutate_state_and_plan(
     door. ``rotate_backup=False`` keeps the pre-transaction backup, like the
     single-file doors. Mutate ``state`` and ``plan`` in place; the return value
     is handed back to the caller untouched.
+
+    ``preview_loader`` supplies the read-only document to mutate under the
+    lock so a refusal can happen before recovery writes; see
+    :func:`persistence_read_only.load_state_preview_for_mutation`.
     """
     effective_state_path = state_path or _default_state_file()
     rotation_mark = state_consolidation.pending_rotation_mark()
     with _file_lock(effective_state_path.with_suffix(".json.lock"), timeout=timeout):
-        state = load_state(effective_state_path)
-        plan = state["plan"]
-        result = fn(state, plan)
-        if not isinstance(state.get("plan"), dict):
-            state["plan"] = plan
-        content = _serialize_state(
-            state,
-            effective_state_path,
-            subjective_integrity_target=subjective_integrity_target,
-            stats_fresh=False,
-        )
-        if not persistence_io._content_is_on_disk(effective_state_path, content):
-            persistence_io._write_state_file(
+        return persistence_mutation.run_locked_state_door(
+            state_path=effective_state_path,
+            fn=fn,
+            preview_loader=preview_loader,
+            load_state=load_state,
+            refuse_forward=_refuse_forward_incompatible_state,
+            serialize=lambda document: _serialize_state(
+                document,
+                effective_state_path,
+                subjective_integrity_target=subjective_integrity_target,
+                stats_fresh=False,
+            ),
+            commit=lambda content: _commit_locked_state(
                 effective_state_path,
                 content,
+                rotation_mark,
                 rotate_backup=rotate_backup,
-                take_backup_once=_take_backup_once,
-                safe_write_text=safe_write_text,
-            )
-            _archive_legacy_plan(effective_state_path)
-        state_consolidation.drain_pending_rotations(rotation_mark)
-        return result
+            ),
+            paired_plan=True,
+        )
 

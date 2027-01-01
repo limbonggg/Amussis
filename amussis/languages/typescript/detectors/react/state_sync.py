@@ -6,8 +6,8 @@ import logging
 import re
 from pathlib import Path
 
-from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_tsx_files
+from amussis.languages.typescript.detectors.io import resolve_typescript_source
 from amussis.languages.typescript.detectors.smells.helpers import (
     _strip_ts_comments,
     scan_code,
@@ -23,7 +23,7 @@ _EFFECT_BODY_RE = re.compile(r"useEffect\s*\(\s*\(\s*\)\s*=>\s*\{")
 
 def _read_tsx_file(filepath: str) -> tuple[str, list[str]] | None:
     try:
-        p = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
+        p = resolve_typescript_source(filepath)
         content = p.read_text()
     except (OSError, UnicodeDecodeError) as exc:
         logger.debug("Skipping unreadable TSX file %s in state-sync pass: %s", filepath, exc)

@@ -159,7 +159,7 @@ def test_override_resolve_cmd_confirm_allows_small_cluster(monkeypatch) -> None:
     plan = {"clusters": {"small": {"issue_ids": ["i1", "i2"]}}}
     delegated: list[argparse.Namespace] = []
 
-    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_read_only", lambda _path: state)
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_preview", lambda _path: state)
     monkeypatch.setattr(
         override_resolve_cmd_mod,
         "command_runtime",
@@ -201,7 +201,7 @@ def test_override_resolve_cmd_plan_load_failure_logs_warning(monkeypatch, caplog
     state["work_items"][issue["id"]] = issue
     delegated: list[argparse.Namespace] = []
 
-    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_read_only", lambda _path: state)
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_preview", lambda _path: state)
 
     def _bad_load(**_kwargs):
         raise OSError("synthetic plan read failure")
@@ -241,7 +241,7 @@ def test_override_resolve_cmd_plan_load_failure_logs_warning(monkeypatch, caplog
 def test_override_resolve_cmd_unavailable_plan_refuses_unmatched_targets(monkeypatch) -> None:
     state = state_mod.empty_state()
     state["last_scan"] = "2026-01-01T00:00:00+00:00"
-    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_read_only", lambda _path: state)
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_preview", lambda _path: state)
 
     def _bad_load(**_kwargs):
         raise OSError("plan read failed")
@@ -314,7 +314,7 @@ def test_override_resolve_cmd_attest_is_recorded_as_note(monkeypatch) -> None:
     attestation = "Checked the call sites and removed the dead branch."
     delegated: list[argparse.Namespace] = []
 
-    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_read_only", lambda _path: state)
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_preview", lambda _path: state)
     monkeypatch.setattr(
         override_resolve_cmd_mod,
         "command_runtime",
@@ -438,7 +438,7 @@ def test_override_resolve_cmd_resolves_state_backed_strategy_item(monkeypatch) -
     plan = {"queue_order": [strategy_id], "clusters": {}}
     delegated: list[argparse.Namespace] = []
 
-    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_read_only", lambda _path: state)
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_state_preview", lambda _path: state)
     monkeypatch.setattr(
         override_resolve_cmd_mod,
         "command_runtime",
@@ -876,15 +876,17 @@ def test_resolve_workflow_patterns_glob_and_literal_dedupe_first_seen(
     assert ("purge", ["workflow::communicate-score", "workflow::import-scores"]) in calls
 
 
-def test_resolve_workflow_patterns_triage_gate_blocks_and_logs(
+def test_resolve_workflow_patterns_triage_gate_blocks_without_writes(
     monkeypatch, capsys
 ) -> None:
     plan = {
         "queue_order": [resolve_workflow_mod.WORKFLOW_CREATE_PLAN_ID],
         "epic_triage_meta": {"triage_stages": {}},
     }
+    before = copy.deepcopy(plan)
     logs: list[tuple[str, dict]] = []
     injected: list[bool] = []
+    saved: list[dict] = []
 
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda **_kwargs: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
@@ -896,7 +898,9 @@ def test_resolve_workflow_patterns_triage_gate_blocks_and_logs(
         "inject_triage_stages",
         lambda _plan: injected.append(True),
     )
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        resolve_workflow_mod, "save_plan", lambda p, *_a, **_k: saved.append(p)
+    )
     monkeypatch.setattr(
         resolve_workflow_mod,
         "append_log_entry",
@@ -918,8 +922,10 @@ def test_resolve_workflow_patterns_triage_gate_blocks_and_logs(
     assert outcome.remaining_patterns == []
     assert "triage not complete" in out
     assert "Remaining stages:" in out
-    assert injected == [True]
-    assert any(action == "workflow_blocked" for action, _ in logs)
+    assert injected == []
+    assert logs == []
+    assert saved == []
+    assert plan == before
 
 
 def test_resolve_workflow_patterns_force_resolve_requires_a_note(
@@ -964,11 +970,15 @@ def test_resolve_workflow_patterns_scan_gate_blocks_without_new_scan(
         "scan_count_at_plan_start": 9,
         "scan_gate_skipped": False,
     }
+    before = copy.deepcopy(plan)
     logs: list[tuple[str, dict]] = []
+    saved: list[dict] = []
 
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda **_kwargs: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        resolve_workflow_mod, "save_plan", lambda p, *_a, **_k: saved.append(p)
+    )
     monkeypatch.setattr(
         resolve_workflow_mod, "state_path", lambda _args: Path("state.json")
     )
@@ -976,7 +986,7 @@ def test_resolve_workflow_patterns_scan_gate_blocks_without_new_scan(
         resolve_workflow_mod.state_mod, "load_state", lambda _path: {"scan_count": 9}
     )
     monkeypatch.setattr(
-        resolve_workflow_guard_mod, "load_state", lambda _path: {"scan_count": 9}
+        resolve_workflow_guard_mod, "load_state_preview", lambda _path: {"scan_count": 9}
     )
     monkeypatch.setattr(
         resolve_workflow_mod,
@@ -995,7 +1005,9 @@ def test_resolve_workflow_patterns_scan_gate_blocks_without_new_scan(
     assert outcome.status == "blocked"
     assert "no scan has run this cycle" in out
     assert "amussis scan" in out
-    assert any(action == "scan_gate_blocked" for action, _ in logs)
+    assert logs == []
+    assert saved == []
+    assert plan == before
 
 
 def test_resolve_workflow_patterns_reconciles_when_create_plan_drains_queue(
@@ -1149,7 +1161,7 @@ def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -
     monkeypatch.setattr(
         resolve_workflow_mod.state_mod, "load_state", lambda _path: state
     )
-    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state", lambda _path: state)
+    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state_preview", lambda _path: state)
     monkeypatch.setattr(
         override_resolve_cmd_mod,
         "cmd_resolve",
@@ -2002,7 +2014,7 @@ def test_cmd_plan_skip_reconciles_with_fresh_state_after_invalidation(
         config={"target_strict_score": 55},
     )
     plan = {"queue_order": ["i1"]}
-    seen: list[tuple[str, object]] = []
+    seen: list[tuple[str, object, object]] = []
 
     patch_plan_skip_command(
         monkeypatch,
@@ -2094,7 +2106,7 @@ def test_cmd_plan_unskip_reconciles_with_reopened_state(monkeypatch) -> None:
         config={"target_strict_score": 55},
     )
     plan = {"queue_order": ["i1"], "skipped": {"i1": {"kind": "temporary"}}}
-    seen: list[tuple[str, object]] = []
+    seen: list[tuple[str, object, object]] = []
 
     patch_unskip_command(
         monkeypatch,
@@ -2123,7 +2135,7 @@ def test_cmd_plan_backlog_reconciles_after_invalidation(monkeypatch) -> None:
         "subjective_integrity": {"target_score": 93.0},
     }
     plan = {"queue_order": ["i1"], "skipped": {"i1": {"kind": "temporary"}}}
-    seen: list[tuple[str, object]] = []
+    seen: list[tuple[str, object, object]] = []
 
     patch_backlog_command(
         monkeypatch,
@@ -2143,7 +2155,7 @@ def test_cmd_plan_backlog_reconciles_after_invalidation(monkeypatch) -> None:
 def test_cmd_plan_reopen_reconciles_after_invalidation(monkeypatch) -> None:
     state_data = {"subjective_integrity": {"target_score": 94.0}}
     plan = {"queue_order": [], "skipped": {}}
-    seen: list[tuple[str, object]] = []
+    seen: list[tuple[str, object, object]] = []
 
     patch_reopen_command(
         monkeypatch,

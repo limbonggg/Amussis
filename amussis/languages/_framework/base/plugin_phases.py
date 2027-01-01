@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from pathlib import Path
-from typing import Any
+from collections.abc import Sequence
 
-from amussis.engine.contracts.issues import Issue
 from amussis.languages._framework.base.phase_builders import (
     detector_phase_security,
     detector_phase_signature,
@@ -14,20 +11,16 @@ from amussis.languages._framework.base.phase_builders import (
     shared_subjective_duplicates_tail,
 )
 from amussis.languages._framework.base.shared_phases_structural import (
+    StructuralPhaseRunner,
     make_coupling_phase,
     make_structural_phase,
 )
-from amussis.languages._framework.base.types import DetectorPhase, LangRuntimeContract
-
-PhaseRunner = Callable[
-    [Path, LangRuntimeContract],
-    tuple[list[Issue], dict[str, int]],
-]
+from amussis.languages._framework.base.types import DetectorPhase
 
 
 def standard_phase_prefix(
-    phase_structural: PhaseRunner,
-    phase_coupling: PhaseRunner,
+    phase_structural: StructuralPhaseRunner,
+    phase_coupling: StructuralPhaseRunner,
 ) -> list[DetectorPhase]:
     """Return the structural and coupling phases every full plugin opens with."""
     return [
@@ -45,8 +38,8 @@ def standard_phase_prefix(
 
 
 def build_full_plugin_phases(
-    phase_structural: PhaseRunner,
-    phase_coupling: PhaseRunner,
+    phase_structural: StructuralPhaseRunner,
+    phase_coupling: StructuralPhaseRunner,
     *,
     middle_phases: Sequence[DetectorPhase] = (),
 ) -> list[DetectorPhase]:
