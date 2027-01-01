@@ -814,6 +814,11 @@ platform = "win32"
 reason = "the test is skipif(os.name == 'nt'): POSIX read-only directory/file mode semantics are not portable to Windows."
 
 [[skip]]
+nodeid = "amussis.tests.state.test_state_preview_read_only.TestSqlitePreview.test_sqlite_read_only_database_preview_creates_no_sidecars"
+platform = "win32"
+reason = "the test is skipif(os.name == 'nt'): POSIX read-only directory/file mode semantics are not portable to Windows."
+
+[[skip]]
 nodeid = "amussis.tests.commands.test_cmd_state_regressions.test_cli_state_migrate_refuses_symlinked_db_exit3_victim_untouched"
 platform = "win32"
 reason = "the test is skipif(os.name == 'nt'): creating symlinks needs a privilege Windows CI does not grant."
