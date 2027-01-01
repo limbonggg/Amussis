@@ -32,7 +32,11 @@ from amussis.base.exception_sets import (
     StateStorageReadOnlyError,
     UntrustedStateDirectoryError,
 )
-from amussis.engine._state import persistence, sqlite_support as support
+from amussis.engine._state import (
+    persistence,
+    sqlite_support as support,
+    sqlite_transfer,
+)
 from amussis.engine._state.persistence import load_state, mutate_state, save_state
 from amussis.engine._state.schema import empty_state
 from amussis.engine._state.sqlite_store import (
@@ -92,6 +96,45 @@ def _checkpoint_and_remove_sidecars(db_path: Path) -> None:
         sidecar = Path(f"{db_path}{suffix}")
         if sidecar.exists():
             sidecar.unlink()
+
+
+def _stage_closed_wal_state(
+    tmp_path: Path, target_db: Path
+) -> tuple[bytes, bytes, bytes]:
+    """Stage a valid database whose committed state lives in WAL frames."""
+    source_db = tmp_path / "wal-source" / "state.db"
+    save_state_sqlite(source_db, _state())
+    reader = sqlite3.connect(str(source_db))
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM state_meta").fetchone()
+        save_state_sqlite(source_db, _state(scan_count=4))
+        db_bytes = source_db.read_bytes()
+        wal_bytes = Path(f"{source_db}-wal").read_bytes()
+        shm_bytes = Path(f"{source_db}-shm").read_bytes()
+    finally:
+        reader.close()
+    target_db.parent.mkdir(parents=True, exist_ok=True)
+    target_db.write_bytes(db_bytes)
+    Path(f"{target_db}-wal").write_bytes(wal_bytes)
+    Path(f"{target_db}-shm").write_bytes(shm_bytes)
+    return db_bytes, wal_bytes, shm_bytes
+
+
+def _install_second_sidecar_rename_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> dict[str, int]:
+    real_replace = os.replace
+    failed = {"count": 0}
+
+    def failing_replace(src, dst, *args, **kwargs):
+        if str(src).endswith("-shm"):
+            failed["count"] += 1
+            raise OSError("simulated ENOSPC parking a sidecar")
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite_transfer.os, "replace", failing_replace)
+    return failed
 
 
 def _set_pragma(db_path: Path, pragma: str, value: int) -> None:
@@ -917,55 +960,92 @@ def test_sidecar_parking_restores_earlier_sidecars_when_a_later_rename_fails(
 ) -> None:
     """A half-parked target is restored before the error propagates.
 
-    Parking the ``-wal`` then failing on the ``-shm`` must not leave the
-    committed WAL stranded under a hidden name: the target has to stay
-    loadable and no hidden ``.state.db.old.*`` artifact may remain.
+    The target has closed files, so the second-rename failure is simulated
+    deterministically on every platform. Parking the ``-wal`` then failing on
+    the ``-shm`` must not leave the committed WAL stranded under a hidden
+    name: the target has to stay loadable and no hidden
+    ``.state.db.old.*`` artifact may remain.
     """
-    from amussis.engine._state import sqlite_transfer
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    db_path = state_dir / "state.db"
+    db_before, wal_before, shm_before = _stage_closed_wal_state(tmp_path, db_path)
+    wal = Path(f"{db_path}-wal")
+    shm = Path(f"{db_path}-shm")
+    assert wal.exists() and shm.exists()
+    assert load_state_sqlite(db_path)["scan_count"] == 4
+    db_path.write_bytes(db_before)
+    wal.write_bytes(wal_before)
+    shm.write_bytes(shm_before)
+    assert wal.stat().st_size > 0
+    assert shm.stat().st_size > 0
 
+    failed = _install_second_sidecar_rename_failure(monkeypatch)
+    with pytest.raises(OSError, match="simulated ENOSPC"):
+        sqlite_transfer._park_sidecars(db_path)
+
+    assert failed["count"] == 1
+    assert db_path.read_bytes() == db_before
+    assert wal.read_bytes() == wal_before
+    assert shm.read_bytes() == shm_before
+    assert not list(state_dir.glob(".state.db.old.*"))
+    loaded = load_state_sqlite(db_path)
+    assert loaded["scan_count"] == 4
+    assert "unused::pkg/a.py::foo" in loaded["work_items"]
+
+
+def test_live_wal_sidecar_parking_fails_closed_by_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live WAL parking fails closed without losing committed state.
+
+    On Windows the open WAL handle makes the first rename fail with the real
+    sharing violation. On POSIX the first rename succeeds and the simulated
+    ``-shm`` failure rolls it back. Both must leave the sidecars, database
+    bytes, and committed WAL state intact.
+    """
     state_dir = tmp_path / ".amussis"
     state_dir.mkdir()
     db_path = state_dir / "state.db"
     save_state_sqlite(db_path, _state())
-    # Hold a reader snapshot open so the writer's WAL frames stay on disk
-    # (the real scenario the probe used).
     reader = sqlite3.connect(str(db_path))
     writer = sqlite3.connect(str(db_path), isolation_level=None)
     try:
         reader.execute("BEGIN")
         reader.execute("SELECT count(*) FROM state_meta").fetchone()
         writer.execute("PRAGMA wal_autocheckpoint = 0")
-        writer.execute("BEGIN IMMEDIATE")
-        writer.execute(
-            "UPDATE state_meta SET value_json = '3' WHERE key = 'scan_count'"
-        )
-        writer.execute("COMMIT")
+        save_state_sqlite(db_path, _state(scan_count=4))
         wal = Path(f"{db_path}-wal")
         shm = Path(f"{db_path}-shm")
         assert wal.exists() and shm.exists()
-        wal_before, shm_before = wal.read_bytes(), shm.read_bytes()
+        assert wal.stat().st_size > 0
+        db_before, wal_before, shm_before = (
+            db_path.read_bytes(),
+            wal.read_bytes(),
+            shm.read_bytes(),
+        )
 
-        real_replace = os.replace
-        failed = {"count": 0}
+        if os.name == "nt":
+            with pytest.raises(PermissionError) as exc_info:
+                sqlite_transfer._park_sidecars(db_path)
+            assert getattr(exc_info.value, "winerror", None) == 32
+        else:
+            failed = _install_second_sidecar_rename_failure(monkeypatch)
+            with pytest.raises(OSError, match="simulated ENOSPC"):
+                sqlite_transfer._park_sidecars(db_path)
+            assert failed["count"] == 1
 
-        def failing_replace(src, dst, *args, **kwargs):
-            if str(src).endswith("-shm"):
-                failed["count"] += 1
-                raise OSError("simulated ENOSPC parking a sidecar")
-            return real_replace(src, dst, *args, **kwargs)
-
-        monkeypatch.setattr(sqlite_transfer.os, "replace", failing_replace)
-        with pytest.raises(OSError, match="simulated ENOSPC"):
-            sqlite_transfer._park_sidecars(db_path)
-
-        assert failed["count"] == 1
+        assert db_path.read_bytes() == db_before
         assert wal.read_bytes() == wal_before
         assert shm.read_bytes() == shm_before
         assert not list(state_dir.glob(".state.db.old.*"))
     finally:
         writer.close()
         reader.close()
-    assert load_state_sqlite(db_path)["scan_count"] == 3
+    loaded = load_state_sqlite(db_path)
+    assert loaded["scan_count"] == 4
+    assert "unused::pkg/a.py::foo" in loaded["work_items"]
+    assert not list(state_dir.glob(".state.db.old.*"))
 
 
 def test_auto_mode_ignores_headerless_state_db_alongside_state_json(

@@ -161,6 +161,30 @@ def test_relative_and_absolute_spellings_share_one_cache_entry(
     assert sum(count_reads.values()) == 1
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (b"x = 1\r\n", "x = 1\n"),
+        (b"x = 1\r", "x = 1\n"),
+    ],
+)
+def test_read_python_source_normalizes_crlf_and_lone_cr(
+    tmp_path, raw, expected, count_reads
+):
+    context = RuntimeContext(project_root=tmp_path)
+    (tmp_path / "solo.py").write_bytes(raw)
+
+    with runtime_scope(context):
+        enable_file_cache(runtime=context)
+        first = source_cache.read_python_source("solo.py")
+        second = source_cache.read_python_source(str(tmp_path / "solo.py"))
+        disable_file_cache(runtime=context)
+
+    assert first == expected
+    assert second == first
+    assert sum(count_reads.values()) == 1
+
+
 def test_source_cache_scope_releases_the_map_on_exit(tmp_path):
     """The phase map is transient: it must not pin the corpus past the phase."""
     assert source_cache._SOURCE_MAP.get() is None

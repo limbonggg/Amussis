@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import errno
-import io
 import itertools
 import os
 import stat
@@ -12,7 +11,7 @@ import time
 import tokenize
 
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -46,6 +45,45 @@ class FileTextReadResult:
         return self.error_kind is None
 
 
+def _normalize_newlines(text: str) -> str:
+    """Apply universal-newline translation without copying LF-only text."""
+    if "\r" not in text:
+        return text
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _universal_byte_readline(raw: bytes) -> Callable[[], bytes]:
+    """Yield one universal-newline-terminated byte line per call.
+
+    ``BytesIO.readline`` only splits on LF, so a lone-CR file reaches
+    ``tokenize.detect_encoding`` as one raw line and fails PEP 263 checks
+    when it contains non-UTF-8 bytes. Slicing leaves ``raw`` untouched and
+    copies only the line, never the whole file.
+    """
+    position = 0
+    length = len(raw)
+
+    def readline() -> bytes:
+        nonlocal position
+        if position >= length:
+            return b""
+        start = position
+        lf = raw.find(b"\n", start)
+        cr = raw.find(b"\r", start, lf if lf != -1 else length)
+        if cr != -1:
+            end = cr + 1
+            if end < length and raw[end] == 0x0A:
+                end += 1
+        elif lf != -1:
+            end = lf + 1
+        else:
+            end = length
+        position = end
+        return raw[start:end]
+
+    return readline
+
+
 def _decode_source_text(raw: bytes, target: str) -> str:
     """Decode one file's bytes under an explicit policy, never the locale.
 
@@ -56,12 +94,14 @@ def _decode_source_text(raw: bytes, target: str) -> str:
     source decodes exactly as the interpreter would (BOM or PEP 263 coding
     cookie, unknown cookie rejected), and every other text file is strict
     UTF-8. Undecodable bytes raise instead of silently degrading, so the
-    caller can report the file as unread rather than as read.
+    caller can report the file as unread rather than as read. Decoded text is
+    then normalized to LF, matching ``Path.read_text()`` universal-newline
+    semantics for files written with CRLF or lone CR line endings.
     """
     if not target.endswith(".py"):
-        return raw.decode("utf-8")
-    encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
-    return raw.decode(encoding)
+        return _normalize_newlines(raw.decode("utf-8"))
+    encoding, _ = tokenize.detect_encoding(_universal_byte_readline(raw))
+    return _normalize_newlines(raw.decode(encoding))
 
 
 def _read_text_outcome(target: str) -> tuple[FileTextReadResult, int]:

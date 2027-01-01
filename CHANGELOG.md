@@ -112,6 +112,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Source-text reads preserve universal newline handling across platforms while
+  keeping explicit UTF-8 and Python encoding-cookie decoding.
 - `plan resolve` preflight refusals (unknown, protected, out-of-order,
   triage/scan-gated, newer-version, or rejected mixed-batch real targets) now
   fail before acquiring the plan lock and leave state, plan, backups,
