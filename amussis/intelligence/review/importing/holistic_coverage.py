@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from amussis.base.coercions import coerce_strict_positive_int
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 
 
@@ -23,12 +24,6 @@ def _string_set(value: object, *, allow_tuple: bool = False) -> set[str]:
     if not isinstance(value, accepted):
         return set()
     return {item for item in value if isinstance(item, str)}
-
-
-def _positive_int(value: object) -> int | None:
-    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value
-    return None
 
 
 def _valid_extra(extra: object) -> bool:
@@ -57,16 +52,14 @@ def _ratio_from_joined(entry: dict, joined: object) -> float | None:
     read_set = _string_set(entry.get("files_read"))
     expected_set = _string_set(files, allow_tuple=True)
     denominator = max(total, len(expected_set))
-    if denominator:
-        return len(read_set & expected_set) / denominator
-    return 0.0
+    return len(read_set & expected_set) / denominator
 
 
 def _direct_ratio(entry: dict, total: int) -> float:
     listed = _string_set(entry.get("expected_evidence_files"))
     read_set = _string_set(entry.get("files_read"))
     denominator = max(total, len(listed))
-    return len(read_set & listed) / denominator if denominator else 0.0
+    return len(read_set & listed) / denominator
 
 
 def _dimension_coverage_ratios(
@@ -88,7 +81,7 @@ def _dimension_coverage_ratios(
         if not isinstance(entry, dict):
             continue
         normalized_dimension = normalize_dimension_name(str(dimension))
-        total = _positive_int(entry.get("files_expected"))
+        total = coerce_strict_positive_int(entry.get("files_expected"))
         if total is not None:
             ratios[normalized_dimension] = _direct_ratio(entry, total)
             continue

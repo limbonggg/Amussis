@@ -69,6 +69,15 @@ class FrameworkSpec:
 
 
 @dataclass(frozen=True)
+class FrameworkPackageDetection:
+    """Framework evidence detected for one package manifest."""
+
+    package_root: Path
+    package_json_relpath: str | None
+    present: dict[str, FrameworkEvidence]
+
+
+@dataclass(frozen=True)
 class EcosystemFrameworkDetection:
     """Framework presence detection result for a scan path within an ecosystem."""
 
@@ -76,12 +85,14 @@ class EcosystemFrameworkDetection:
     package_root: Path
     package_json_relpath: str | None
     present: dict[str, FrameworkEvidence]
+    packages: tuple[FrameworkPackageDetection, ...] = ()
 
 
 __all__ = [
     "DetectionConfig",
     "EcosystemFrameworkDetection",
     "FrameworkEvidence",
+    "FrameworkPackageDetection",
     "FrameworkSpec",
     "ScannerRule",
     "ToolIntegration",

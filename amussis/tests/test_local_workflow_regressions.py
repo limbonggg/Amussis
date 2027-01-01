@@ -46,7 +46,7 @@ class DynamicDiscoveryTests(SyntheticProject):
         self.write("source/.venv-local/loader.py", "import importlib\nimportlib.import_module('venv_plugin')\n")
         self.write("source/ignored.py", "import importlib\nimportlib.import_module('ignored_plugin')\n")
         set_exclusions(["source/vendor", "source/ignored.py"])
-        original_read = Path.read_text
+        original_read = Path.read_bytes
         reads = []
 
         def read_selected(path, *args, **kwargs):
@@ -54,7 +54,7 @@ class DynamicDiscoveryTests(SyntheticProject):
             reads.append(path)
             return original_read(path, *args, **kwargs)
 
-        with patch.object(Path, "read_text", read_selected):
+        with patch.object(Path, "read_bytes", read_selected):
             targets = dynamic.find_python_dynamic_imports(self.root / "source", [".py"])
         self.assertEqual(targets, {"active_plugin"})
         self.assertEqual(reads, [active])

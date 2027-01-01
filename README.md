@@ -59,7 +59,7 @@ amussis --version   # prints the version and exits 0 — install proof
 amussis scan --path .
 ```
 
-The installer pulls from Git. For a reproducible install, pass a tag or commit with `sh -s -- --ref <tag-or-commit>`, or use the direct commands in the details below.
+The installer pulls from Git. For a reproducible install, pass a tag or commit with `sh -s -- --ref <tag-or-commit>`, or use the direct commands in the details below. Release tags are owner-created only after the checklist in `docs/development/release/PUBLISHING.md` is met; until one exists, pin a full commit SHA with `--ref`.
 
 `scan` prints the score, the dimension table, and the instructions your agent should follow. The full instructions print by default after every scan; suppress them with `AMUSSIS_AGENT=0` (or any of `false`, `no`, `off`). Then:
 
@@ -123,7 +123,7 @@ repository. `…` marks omitted lines.
 
 ```console
 $ amussis scan --path .
-  Scores: strict 91/100 (+91.6)  overall 91/100 (+91.6)  objective 91/100 (+91.6)  verified 91/100 (+91.6)
+  Scores: strict 91.6/100 (+91.6)  overall 91.6/100 (+91.6)  objective 91.6/100 (+91.6)  verified 91.6/100 (+91.6)
   ⚠ 20 subjective dimensions are unassessed and excluded from the subjective pool. The score reflects mechanical detectors only. Run `amussis review --prepare` to assess.
 ```
 

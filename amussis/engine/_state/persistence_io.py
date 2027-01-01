@@ -53,13 +53,28 @@ def _path_present(path: Path) -> bool:
 
 
 def _existing_sqlite_db_path(db_path: Path) -> Path | None:
-    if is_in_state_dir(db_path):
-        return db_path
+    """Return the db path only when its content proves it is Amussis state.
+
+    Directory membership is not proof: a foreign SQLite file (another
+    application's id, a table-bearing uninitialized file), or a headerless
+    non-SQLite file parked inside ``.amussis`` must not become the active
+    store, or a read would fail closed on a file the command never claimed
+    while ``state stats`` reported JSON. The header decides, so every command
+    agrees the database is foreign and leaves it untouched.
+
+    A positive decision is required -- an owned Amussis header -- before an
+    in-state-dir path is accepted. Merely living in the state directory is
+    never sufficient: an uninitialized file (``application_id = 0``) or a
+    headerless non-SQLite file is inactive and untouched, so auto-detection
+    agrees with ``state stats`` that the store is JSON.
+    """
     try:
         header = support.read_sqlite_header(db_path)
     except FileNotFoundError:
         return None
-    if header is not None and header.application_id == support.SQLITE_APPLICATION_ID:
+    if header is None:
+        return None
+    if header.application_id == support.SQLITE_APPLICATION_ID:
         return db_path
     return None
 
@@ -178,6 +193,9 @@ def _save_sqlite_state(
     try:
         sqlite_store.save_state_sqlite(db_path, parsed_state, content_sha256=digest)
     except StateStorageCorruptError:
+        # Only a database whose own header identifies it as Amussis state is
+        # moved aside; a foreign or headerless file at the slot is left alone
+        # and the corruption error stands.
         if not support.is_owned_sqlite_file(db_path):
             raise
         quarantined = support.quarantine_owned_sqlite(db_path)

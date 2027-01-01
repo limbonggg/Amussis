@@ -14,6 +14,7 @@ import pytest
 
 from amussis.base import process_runner as runner_mod
 from amussis.base.process_runner import run_bounded
+from amussis.base.runtime_state import RuntimeContext, runtime_scope
 
 _FAKE_KILL_RETURN = -9
 
@@ -357,6 +358,138 @@ def test_pid_dead_treats_missing_procfs_as_unknown(monkeypatch) -> None:
 
     assert _pid_dead(123456) is True
     assert len(calls) == 3
+
+
+_DETACHED_DESCENDANT_SCRIPT = (
+    "import subprocess, sys, time\n"
+    "descendant = subprocess.Popen(\n"
+    "    [sys.executable, '-P', '-c', 'import time; time.sleep(3.5)'],\n"
+    "    start_new_session=True,\n"
+    "    stderr=subprocess.DEVNULL,\n"
+    ")\n"
+    "with open(sys.argv[1], 'w') as fh:\n"
+    "    fh.write(str(descendant.pid))\n"
+    "print('started', flush=True)\n"
+    "if sys.argv[2] == 'wait':\n"
+    "    time.sleep(10)\n"
+)
+
+
+def _kill_detached_descendant(pid_file: Path) -> None:
+    try:
+        pid = int(pid_file.read_text())
+    except (OSError, ValueError):
+        return
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="POSIX process-group kill for detached descendant"
+)
+def test_timeout_with_detached_descendant_holding_stdout_is_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner_mod, "_DRAIN_GRACE_SECONDS", 0.05)
+    pid_file = tmp_path / "descendant.pid"
+    started = time.monotonic()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired) as excinfo:
+            run_bounded(
+                [
+                    sys.executable,
+                    "-P",
+                    "-c",
+                    _DETACHED_DESCENDANT_SCRIPT,
+                    str(pid_file),
+                    "wait",
+                ],
+                timeout=0.2,
+                scan_root=tmp_path,
+            )
+    finally:
+        _kill_detached_descendant(pid_file)
+
+    assert time.monotonic() - started < 1.0
+    assert excinfo.value.timeout == 0.2
+    assert excinfo.value.output == "started\n"
+    assert excinfo.value.output_truncated is True
+    assert excinfo.value.stderr_truncated is False
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="POSIX process-group kill for detached descendant"
+)
+def test_immediate_exit_with_detached_descendant_holding_stdout_is_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner_mod, "_DRAIN_GRACE_SECONDS", 0.05)
+    pid_file = tmp_path / "descendant.pid"
+    started = time.monotonic()
+    try:
+        result = run_bounded(
+            [
+                sys.executable,
+                "-P",
+                "-c",
+                _DETACHED_DESCENDANT_SCRIPT,
+                str(pid_file),
+                "exit",
+            ],
+            timeout=0.2,
+            scan_root=tmp_path,
+        )
+    finally:
+        _kill_detached_descendant(pid_file)
+
+    assert time.monotonic() - started < 1.0
+    assert result.returncode == 0
+    assert result.stdout == "started\n"
+    assert result.output_truncated is True
+    assert result.truncated is True
+    assert result.stderr_truncated is False
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="POSIX process-group kill for detached descendant"
+)
+def test_deadline_with_detached_descendant_holding_stdout_is_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner_mod, "_DRAIN_GRACE_SECONDS", 0.05)
+    pid_file = tmp_path / "descendant.pid"
+    runtime = RuntimeContext(
+        project_root=tmp_path,
+        child_process_deadline=time.monotonic() + 0.3,
+    )
+    started = time.monotonic()
+    try:
+        with runtime_scope(runtime):
+            with pytest.raises(subprocess.TimeoutExpired) as excinfo:
+                run_bounded(
+                    [
+                        sys.executable,
+                        "-P",
+                        "-c",
+                        _DETACHED_DESCENDANT_SCRIPT,
+                        str(pid_file),
+                        "wait",
+                    ],
+                    timeout=30,
+                    scan_root=tmp_path,
+                )
+    finally:
+        _kill_detached_descendant(pid_file)
+
+    assert time.monotonic() - started < 1.0
+    assert excinfo.value.timeout is not None
+    assert excinfo.value.timeout <= 0.3
+    assert excinfo.value.output == "started\n"
+    assert excinfo.value.output_truncated is True
+    assert excinfo.value.stderr_truncated is False
 
 
 def test_sigint_terminates_child_and_grandchild(tmp_path: Path) -> None:

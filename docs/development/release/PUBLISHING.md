@@ -4,11 +4,12 @@ Amussis is distributed from this repository: there is no package-index
 release. A release is an annotated Git tag plus a GitHub Release that carries
 the release notes.
 
-The public release is gated on the D-18 evidence: one full honest external
-cycle with zero force flags and a strict score reflecting only verified work.
-`docs/development/release/D18-EXTERNAL-CYCLE.md` records the full `foutaise/texttable`
-cycle (queue drained, zero force flags, strict 98.2 == verified 98.2), so the
-external-cycle gate is met. The mechanics below are prepared in-repo;
+Tags are not used yet for the current pre-release line; no release tag has
+been created or pushed. The public release is gated on one full honest external cycle with zero force
+flags and a strict score reflecting only verified work.
+`docs/development/release/EXTERNAL-CYCLE-EVIDENCE.md` records the full
+`foutaise/texttable` cycle (queue drained, zero force flags, strict 98.2 ==
+verified 98.2), so the external-cycle gate is met. The mechanics below are prepared in-repo;
 releasing itself is owner-triggered by pushing a version tag and still
 requires the remaining release criteria.
 
@@ -19,7 +20,7 @@ requires the remaining release criteria.
   that belong to the release.
 - `pyproject.toml` version is `X.Y.Z` and the annotated tag is `vX.Y.Z`.
 - A full external honest-cycle evidence entry is recorded in
-  `docs/development/release/D18-EXTERNAL-CYCLE.md` (or a tracked release note linked here)
+  `docs/development/release/EXTERNAL-CYCLE-EVIDENCE.md` (or a tracked release note linked here)
   with zero force flags and a strict score that reflects only verified work.
   The `texttable` entry satisfies this criterion; the earlier `requests` entry
   is kept as partial mechanics evidence only.

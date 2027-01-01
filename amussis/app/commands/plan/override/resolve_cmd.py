@@ -16,6 +16,8 @@ from amussis.app.commands.helpers.attestation import (
     validate_attestation,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
+from amussis.app.commands.helpers.state import require_issue_inventory, state_path
+from amussis.app.commands.resolve.apply import refuse_zero_match_resolution
 from amussis.app.commands.resolve.cmd import cmd_resolve
 from amussis.base.exception_sets import (
     PLAN_LOAD_EXCEPTIONS,
@@ -24,7 +26,7 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.engine.plan_state import STRATEGY_PREFIX
-from amussis.engine.plan_state import load_plan
+from amussis.engine.plan_state import load_plan, plan_has_content
 
 from amussis.engine.plan_ops import (
     _refuse_retired_subjective_ids,
@@ -37,12 +39,14 @@ from .resolve_helpers import (
 )
 
 from .resolve_workflow import WorkflowResolveOutcome, resolve_workflow_patterns
+from .resolve_atomic import make_workflow_before_real, preflight_workflow_resolution
 from amussis.state_io import StateModel
 
 from amussis.engine.state_api import (
     FORBIDDEN_CALLER_EVIDENCE_FIELDS,
     normalize_operator_verdict,
     normalize_verdict_reason,
+    load_state_preview,
 )
 
 logger = logging.getLogger(__name__)
@@ -88,7 +92,7 @@ def _replay_prose_best_effort(text: str) -> None:
 
     Exit 0 plus the stdout document is the contract; the prose replay is a
     courtesy for terminal readers and must never abort before the document
-    lands (final-gate C12 hole on the new surface).
+    lands.
     """
     if not text:
         return
@@ -240,7 +244,9 @@ def _classify_resolve_patterns(
     """Split synthetic workflow ids from real patterns and refuse bad targets."""
     strategy_state: StateModel | None = None
     if any(pattern.startswith(STRATEGY_PREFIX) for pattern in patterns):
-        strategy_state = command_runtime(args).state
+        strategy_state = command_runtime(
+            args, read_only=True, preview_recovery=True
+        ).state
     synthetic_ids, real_patterns = split_synthetic_patterns(
         patterns, state=strategy_state
     )
@@ -281,20 +287,16 @@ def _run_synthetic_workflow(
     args: argparse.Namespace,
     *,
     synthetic_ids: list[str],
-    real_patterns: list[str],
     note: str | None,
     strategy_state: StateModel | None,
 ) -> WorkflowResolveOutcome:
-    """Run the synthetic half of ``plan resolve`` and return its outcome."""
-    workflow_state = strategy_state
-    if real_patterns and workflow_state is None:
-        workflow_state = command_runtime(args).state
+    """Run the synthetic-only half of ``plan resolve`` and return its outcome."""
     workflow_outcome = resolve_workflow_patterns(
         args,
         synthetic_ids=synthetic_ids,
-        real_patterns=real_patterns,
+        real_patterns=[],
         note=note,
-        state=workflow_state,
+        state=strategy_state,
     )
     if workflow_outcome.status == "blocked":
         raise PlanGateBlockedError(
@@ -303,17 +305,27 @@ def _run_synthetic_workflow(
     return workflow_outcome
 
 
-def _check_plan_guards(args: argparse.Namespace, patterns: list[str]) -> None:
-    """Refuse empty-cluster and protected-id resolutions before delegating."""
+def _guard_plan(state: dict) -> dict:
+    """Load the raw plan, falling back to the previewed state's embedded plan."""
+    plan = load_plan(read_only=True)
+    if plan_has_content(plan):
+        return plan
+    embedded = state.get("plan")
+    if isinstance(embedded, dict) and plan_has_content(embedded):
+        return embedded
+    return plan
+
+
+def _check_plan_guards(patterns: list[str], state: dict) -> None:
+    """Refuse guarded or unmatched resolutions before opening a write door."""
     try:
-        runtime = command_runtime(args)
-        state = runtime.state
-        plan = load_plan()
+        plan = _guard_plan(state)
         if check_cluster_guard(patterns, plan, state):
             raise PlanGateBlockedError(
                 "Cluster guard refused the request; nothing was resolved."
             )
         refuse_protected_resolution(plan, patterns, state)
+        refuse_zero_match_resolution(state, patterns, plan=plan)
     except PlanGateBlockedError:
         raise
     except PLAN_LOAD_EXCEPTIONS:
@@ -322,6 +334,13 @@ def _check_plan_guards(args: argparse.Namespace, patterns: list[str]) -> None:
             "continuing without plan guards",
             exc_info=True,
         )
+        try:
+            refuse_zero_match_resolution(state, patterns, plan=None)
+        except UsageError as no_match:
+            raise PlanGateBlockedError(
+                "Cannot validate unmatched resolution targets while the plan is "
+                "unavailable; repair the plan and retry."
+            ) from no_match
 
 
 def _build_resolve_args(
@@ -389,22 +408,55 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
         verdict=verdict,
     )
 
-    save_once = None
+    if synthetic_ids and real_patterns:
+        resolve_args = _build_resolve_args(
+            args,
+            patterns=real_patterns,
+            note=note,
+            verdict=verdict,
+            verdict_reason=verdict_reason,
+            attestation=attestation,
+            save_once=None,
+        )
+        preflight_workflow_resolution(
+            args,
+            synthetic_ids=synthetic_ids,
+            real_patterns=real_patterns,
+            note=note,
+            real_args=resolve_args,
+        )
+        before_real = make_workflow_before_real(
+            args,
+            synthetic_ids=synthetic_ids,
+            real_patterns=real_patterns,
+            note=note,
+            real_args=resolve_args,
+        )
+        from amussis.app.commands.resolve.cmd import cmd_resolve_atomic
+
+        cmd_resolve_atomic(resolve_args, before_real=before_real)
+        return _resolve_outcome_from_query()
+
+    real_state = None
+    if real_patterns and not synthetic_ids:
+        real_state = load_state_preview(state_path(args))
+        require_issue_inventory(real_state)
+
     if synthetic_ids:
         workflow_outcome = _run_synthetic_workflow(
             args,
             synthetic_ids=synthetic_ids,
-            real_patterns=real_patterns,
             note=note,
             strategy_state=strategy_state,
         )
         if workflow_outcome.status == "handled":
             return {"resolved": list(synthetic_ids), "next": "amussis next"}
         patterns = workflow_outcome.remaining_patterns
-        save_once = workflow_outcome.save_transaction
         args.patterns = patterns
 
-    _check_plan_guards(args, patterns)
+    if real_state is None:
+        real_state = load_state_preview(state_path(args))
+    _check_plan_guards(patterns, real_state)
     resolve_args = _build_resolve_args(
         args,
         patterns=patterns,
@@ -412,7 +464,7 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
         verdict=verdict,
         verdict_reason=verdict_reason,
         attestation=attestation,
-        save_once=save_once,
+        save_once=None,
     )
     cmd_resolve(resolve_args)
     return _resolve_outcome_from_query()

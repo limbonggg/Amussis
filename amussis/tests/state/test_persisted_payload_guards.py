@@ -175,12 +175,93 @@ def test_subjective_placeholder_is_not_asserted_from_a_malformed_payload() -> No
     payload = {"score": 0, "failing": 0, "checks": 0, "detectors": None}
 
     assert is_unassessed_subjective_placeholder(payload) is False
+    for malformed in (None, [], "subjective", 42):
+        assert (
+            is_unassessed_subjective_placeholder(
+                {
+                    "score": 0,
+                    "failing": 0,
+                    "checks": 10,
+                    "detectors": {"subjective_assessment": malformed},
+                }
+            )
+            is False
+        ), malformed
     rows = limit_scorecard_dimensions(
         [("Unscored", payload), ("Other", {"checks": 1, "detectors": {}})],
         lang_key="python",
         max_rows=1,
     )
     assert rows == [("Unscored", payload)]
+
+
+def test_measured_zero_subjective_dimension_is_not_a_placeholder() -> None:
+    """An assessed zero with real checks is a measurement, not an absence."""
+    row = {
+        "score": 0,
+        "strict": 0,
+        "failing": 0,
+        "checks": 10,
+        "detectors": {"subjective_assessment": {"placeholder": False}},
+    }
+    assert is_unassessed_subjective_placeholder(row) is False
+
+    unflagged = {
+        "score": 0,
+        "strict": 0,
+        "failing": 0,
+        "checks": 10,
+        "detectors": {"subjective_assessment": {}},
+    }
+    assert is_unassessed_subjective_placeholder(unflagged) is False
+
+    state = {"dimension_scores": {"Naming quality": row}}
+    rows = prepare_scorecard_dimensions(state)
+    assert [name for name, _ in rows] == ["Naming quality"]
+    payload = scorecard_dimensions_payload(state)
+    naming = next(entry for entry in payload if entry["name"] == "Naming quality")
+    assert naming["subjective"] is True
+    assert naming["placeholder"] is False
+    assert naming["checks"] == 10
+
+
+def test_placeholder_metadata_wins_over_synthetic_checks() -> None:
+    """Flagged placeholders stay unassessed even though scoring emits 10 checks."""
+    flagged = {
+        "score": 0,
+        "strict": 0,
+        "failing": 0,
+        "checks": 10,
+        "detectors": {"subjective_assessment": {"placeholder": True}},
+    }
+    assert is_unassessed_subjective_placeholder(flagged) is True
+
+    no_checks = {
+        "score": 0,
+        "failing": 0,
+        "detectors": {"subjective_assessment": {}},
+    }
+    assert is_unassessed_subjective_placeholder(no_checks) is True
+    zero_checks = {**no_checks, "checks": 0}
+    assert is_unassessed_subjective_placeholder(zero_checks) is True
+
+    state = {
+        "dimension_scores": {
+            "File health": {
+                "score": 90.0,
+                "strict": 90.0,
+                "checks": 4,
+                "failing": 0,
+                "detectors": {"structural": {}},
+            },
+            "Naming quality": flagged,
+            "Logic clarity": no_checks,
+        }
+    }
+    rows = prepare_scorecard_dimensions(state)
+    assert [name for name, _ in rows] == ["File health"]
+    payload = scorecard_dimensions_payload(state)
+    assert [entry["name"] for entry in payload] == ["File health"]
 
 def test_cli_keys_fall_back_when_the_component_list_is_malformed() -> None:
     """A missing component list yields the documented default keys."""

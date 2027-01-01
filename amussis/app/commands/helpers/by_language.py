@@ -27,7 +27,7 @@ from amussis.base.rounding import display_score
 from amussis.engine.contracts.state_reads import (
     last_scan_for_lang,
     scan_count_total,
-    scan_metadata_by_lang,
+    scan_metrics_available,
 )
 from amussis.engine.state_api import partial_scope_qualification
 from amussis.languages.framework import available_langs, get_lang
@@ -38,12 +38,19 @@ from amussis.state_scoring import (
 )
 
 from .by_language_helpers import (
+    _derived_scan_evidence,
     _history_languages,
-    _history_scan_evidence,
+    _lang_key,
+    _lang_metadata_entry,
+    _language_potentials,
     _language_subset,
     _legacy_scalar_scan_evidence,
+    _mapping_languages,
+    _matching_key,
     _metadata_languages,
+    _metadata_with_derived_timestamp,
     _open_record_count,
+    _potential_languages,
     _recompute_language_subset,
     _record_languages,
     _row_scan_coverage,
@@ -144,8 +151,9 @@ def languages_in_state(state: Mapping[str, Any]) -> list[str]:
     recorded, not what the tree currently contains.
     """
     langs = _record_languages(state)
-    for key in ("potentials", "codebase_metrics", "scan_completeness"):
-        langs.update(str(name) for name in coerce_mapping(state.get(key)))
+    langs.update(_potential_languages(state))
+    for key in ("codebase_metrics", "scan_completeness"):
+        langs.update(_mapping_languages(state.get(key)))
     langs.update(_metadata_languages(state))
     langs.update(_history_languages(state))
     return sorted(langs)
@@ -158,17 +166,18 @@ def _lang_scan_evidence(
 
     ``scan_metadata[lang]`` (read through the contracts reader, which knows
     the reserved project-level keys) is the primary channel. History rows
-    still prove a language was scanned when no entry survives. The scalar
-    fallback covers only pre-v5 documents: v5 folded the top-level
-    ``scan_count``/``last_scan`` scalars into the per-language entries, so
-    on a v5 doc those keys are absent and must never be resurrected.
+    and real potential-record timestamps still prove a language was scanned
+    when no entry survives. The scalar fallback covers only pre-v5 documents:
+    v5 folded the top-level ``scan_count``/``last_scan`` scalars into the
+    per-language entries, so on a v5 doc those keys are absent and must
+    never be resurrected.
     """
-    entry = scan_metadata_by_lang(state).get(lang_name)
+    entry = _lang_metadata_entry(state, lang_name)
     if entry is not None:
-        return dict(entry), True
-    history_evidence = _history_scan_evidence(state, lang_name)
-    if history_evidence is not None:
-        return history_evidence
+        return _metadata_with_derived_timestamp(state, lang_name, entry), True
+    derived_entry, derived = _derived_scan_evidence(state, lang_name)
+    if derived:
+        return derived_entry, True
     return _legacy_scalar_scan_evidence(state, all_langs)
 
 
@@ -183,8 +192,6 @@ def scan_totals(state: Mapping[str, Any]) -> tuple[int | None, str | None]:
     ``last_scan_for_lang``) — this is the app-facing pair.
     """
     count = scan_count_total(state)
-    if count is None:
-        return None, None
     return count, (last_scan_for_lang(state) or None)
 
 
@@ -192,10 +199,11 @@ def _lang_records(
     state: Mapping[str, Any], lang_name: str
 ) -> dict[str, Any]:
     """Deep-copied records stamped with *lang_name* (lang-less stay out)."""
+    key = _lang_key(lang_name)
     return {
         issue_id: copy.deepcopy(record)
         for issue_id, record in _state_items(state).items()
-        if isinstance(record, Mapping) and record.get("lang") == lang_name
+        if isinstance(record, Mapping) and _lang_key(record.get("lang")) == key
     }
 
 
@@ -215,7 +223,7 @@ def _lang_score_snapshot(
     scores came from.
     """
     potentials = coerce_mapping(state.get("potentials"))
-    if lang_name not in potentials and not records:
+    if _matching_key(potentials, lang_name) is None and not records:
         return None, None
     # Deep copy: recompute normalizes nested maps (scan_metadata above all)
     # in place, and a row derivation must never rewrite the loaded doc --
@@ -252,9 +260,7 @@ def language_score_row(
     # a scanned slice qualifies exactly as the whole-document aggregate
     # would over that slice (never another language's incomplete state);
     # an unscanned row keeps the incomplete-only note for its potentials.
-    lang_potentials = coerce_mapping(
-        coerce_mapping(state.get("potentials")).get(lang_name)
-    )
+    lang_potentials = coerce_mapping(_language_potentials(state, lang_name))
     qualification = (
         scope_qualification(subset)
         if subset is not None
@@ -329,7 +335,7 @@ def whole_document_aggregate(
         for lang in langs
         if _lang_scan_evidence(state, lang, langs)[1]
     )
-    if not scanned:
+    if not scanned or not scan_metrics_available(state):
         return None
     scores = measured_score_snapshot(state)  # type: ignore[arg-type]
     stats = coerce_mapping(state.get("stats"))

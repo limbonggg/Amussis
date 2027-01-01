@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_js_ts_and_tsx_files
 from amussis.languages._framework.node.js_text import (
     code_text as _code_text,
@@ -78,8 +79,28 @@ def _is_route_handler_file(filepath: str, app_roots: tuple[str, ...]) -> bool:
     return filepath.endswith(("/route.ts", "/route.tsx", "/route.js", "/route.jsx")) or filepath in _ROUTE_HANDLER_NAMES
 
 
-def _is_middleware_file(filepath: str) -> bool:
-    return filepath in _MIDDLEWARE_PATHS
+def _is_middleware_file(
+    filepath: str,
+    package_root: Path | tuple[Path, ...],
+) -> bool:
+    root = get_project_root().resolve()
+    candidate = Path(filepath)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    package_roots = (
+        package_root if isinstance(package_root, tuple) else (package_root,)
+    )
+    resolved_candidate = candidate.resolve()
+    for package_root_item in package_roots:
+        try:
+            package_relative = resolved_candidate.relative_to(
+                package_root_item.resolve()
+            ).as_posix()
+        except ValueError:
+            continue
+        if package_relative in _MIDDLEWARE_PATHS:
+            return True
+    return False
 
 
 def _route_handler_base_findings(content: str, search_text: str, code_text: str) -> list[dict]:
@@ -254,10 +275,13 @@ def scan_nextjs_pages_router_apis_in_app_router(
 
 
 def _route_handler_entry(
-    filepath: str, content: str, app_roots: tuple[str, ...]
+    filepath: str,
+    content: str,
+    app_roots: tuple[str, ...],
+    package_root: Path | tuple[Path, ...],
 ) -> dict | None:
     is_route_handler = _is_route_handler_file(filepath, app_roots)
-    is_middleware = _is_middleware_file(filepath)
+    is_middleware = _is_middleware_file(filepath, package_root)
     findings = _scan_route_handler_file(
         filepath,
         content,
@@ -271,6 +295,7 @@ def _route_handler_entry(
         "file": filepath,
         "line": findings[0]["line"],
         "kind": kind,
+        "reason": ", ".join(str(finding.get("kind", "misuse")) for finding in findings),
         "findings": findings,
     }
 
@@ -284,8 +309,8 @@ def scan_nextjs_route_handlers_and_middleware_misuse(
     return scan_candidate_files(
         path,
         accept=lambda filepath: _is_route_handler_file(filepath, info.app_roots)
-        or _is_middleware_file(filepath),
+        or _is_middleware_file(filepath, info.resolved_package_roots),
         probe=lambda filepath, content: _route_handler_entry(
-            filepath, content, info.app_roots
+            filepath, content, info.app_roots, info.resolved_package_roots
         ),
     )

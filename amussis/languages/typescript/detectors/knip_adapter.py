@@ -19,7 +19,7 @@ import logging
 import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.exec_resolution import UnsafeToolInvocationError, resolve_tool_path
@@ -299,8 +299,7 @@ def _run_knip(
     result, execution_status = _execute_knip(npx_path, run_root, timeout)
     if execution_status is not None:
         return None, execution_status, None
-    if result is None:
-        return None, KnipRunStatus("error", "knip returned no process result"), None
+    assert result is not None
     data, status = _interpret_knip_result(result)
     if data is None:
         return None, status, None

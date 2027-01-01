@@ -450,6 +450,7 @@ def test_by_language_fmt_rounds_the_language_row():
 
 
 def test_display_rounding_is_idempotent_and_honest_at_boundaries():
+    assert display_score(99.99999999999999) == 100.0
     assert display_score(99.96) == 99.9
     assert display_score(display_score(99.96)) == 99.9
     assert display_score(99.9) == 99.9

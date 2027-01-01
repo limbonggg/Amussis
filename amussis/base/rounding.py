@@ -16,12 +16,26 @@ renderer unable to reach it -- so they formatted raw floats and a tier at
 
 from __future__ import annotations
 
+import math
+
 IMPERFECT_DISPLAY_FLOOR = 99.9
 
+# A perfect score built from float weights is not exactly 100:
+# ``(100 * 0.05 + 100 * 0.01 + 100 * 0.01) / (0.05 + 0.01 + 0.01)`` is
+# ``99.99999999999999``. That residue *is* the perfect score, so it displays as
+# 100.0; a genuinely lower value keeps the imperfect floor.
+PERFECT_DISPLAY_TOLERANCE = 1e-9
+
 def display_score(value: float) -> float:
-    """Round *value* to one decimal, never rounding an imperfect score to 100.0."""
+    """Round *value* to one decimal, never rounding an imperfect score to 100.0.
+
+    A value within ``PERFECT_DISPLAY_TOLERANCE`` of 100.0 is the float residue
+    of a perfect score and displays 100.0; 99.96 still displays 99.9.
+    """
     rounded = round(value, 1)
-    if value < 100.0 and rounded >= 100.0:
+    if rounded >= 100.0 and value < 100.0:
+        if math.isclose(value, 100.0, abs_tol=PERFECT_DISPLAY_TOLERANCE):
+            return 100.0
         return IMPERFECT_DISPLAY_FLOOR
     return rounded
 
@@ -71,6 +85,7 @@ def display_delta(value: float, previous: float | None) -> float:
 
 __all__ = [
     "IMPERFECT_DISPLAY_FLOOR",
+    "PERFECT_DISPLAY_TOLERANCE",
     "display_delta",
     "display_score",
     "display_score_int",

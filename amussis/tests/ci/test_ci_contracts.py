@@ -24,6 +24,15 @@ PYPROJECT = REPO_ROOT / "pyproject.toml"
 CODEQL_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "codeql.yml"
 DEPENDABOT = REPO_ROOT / ".github" / "dependabot.yml"
 CI_REQUIREMENTS = REPO_ROOT / "requirements" / "ci.txt"
+FULL_REQUIREMENTS = REPO_ROOT / "requirements" / "full.txt"
+FULL_PROFILE_JOBS = ("tests-full", "tests-py313", "tests-windows")
+CORE_PROFILE_JOBS = (
+    "lint",
+    "typecheck",
+    "arch-contracts",
+    "ci-contracts",
+    "tests-core",
+)
 ACTION_YML = REPO_ROOT / "action.yml"
 
 SETUP_PYTHON_PIN = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
@@ -361,6 +370,135 @@ def test_ci_requirements_are_exact_pins() -> None:
         line.strip().startswith("pip==")
         for line in CI_REQUIREMENTS.read_text(encoding="utf-8").splitlines()
     ), "requirements/ci.txt must pin pip itself so bootstrap installs the frozen pip"
+
+
+def _requirement_pins(path: Path) -> dict[str, tuple[str, str | None]]:
+    """Map normalized package name to (original name, version, marker)."""
+    pins: dict[str, tuple[str, str | None]] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        spec = line.strip()
+        if not spec or spec.startswith("#"):
+            continue
+        match = re.fullmatch(
+            r"([A-Za-z0-9_.-]+)==([^;\s]+)(?:\s*;\s*(.+))?", spec
+        )
+        assert match, f"{path.name} line is not an exact pin: {spec!r}"
+        name, version, marker = match.groups()
+        pins[re.sub(r"[-_.]+", "-", name).lower()] = (name, version, marker)
+    return pins
+
+
+def _direct_full_extra_names() -> set[str]:
+    names = set()
+    for requirement in _optional_dependencies().get("full", []):
+        match = re.match(r"([A-Za-z0-9_.-]+)", requirement)
+        assert match, f"unparseable [full] requirement: {requirement!r}"
+        names.add(re.sub(r"[-_.]+", "-", match.group(1)).lower())
+    return names
+
+
+def _install_step(job: dict) -> str:
+    steps = [
+        step.get("run", "")
+        for step in job.get("steps", [])
+        if "Install" in step.get("name", "")
+    ]
+    assert len(steps) == 1, f"expected one install step, found {len(steps)}"
+    return steps[0]
+
+
+def test_full_requirements_freeze_every_full_extra_and_transitive() -> None:
+    """Full-profile constraints pin every direct [full] package and transitive.
+
+    The closure is the deliberate full-profile resolution; the extras and
+    their transitives must not float from PyPI on a CI run.
+    """
+    pins = _requirement_pins(FULL_REQUIREMENTS)
+    missing = sorted(_direct_full_extra_names() - set(pins))
+    assert missing == [], f"requirements/full.txt missing [full] pins: {missing}"
+    expected_transitives = {
+        "stevedore",
+        "rich",
+        "markdown-it-py",
+        "mdurl",
+        "pygments",
+    }
+    assert expected_transitives <= set(pins), (
+        f"requirements/full.txt missing transitives: "
+        f"{sorted(expected_transitives - set(pins))}"
+    )
+
+
+def test_full_requirements_keep_platform_markers_and_core_file_free_of_extras() -> None:
+    """Only Windows-only transitives carry markers; the core file stays core-only."""
+    full_pins = _requirement_pins(FULL_REQUIREMENTS)
+    assert full_pins["colorama"][2] == 'sys_platform == "win32"'
+    core_pins = _requirement_pins(CI_REQUIREMENTS)
+    # PyYAML is also a core CI tool (the contract tests import yaml), so it is
+    # legitimately pinned in both files; every other [full] extra must stay out.
+    leaked = sorted((_direct_full_extra_names() - {"pyyaml"}) & set(core_pins))
+    assert leaked == [], f"core profile must not pin [full] extras: {leaked}"
+
+
+def test_ci_profile_to_constraints_mapping_and_install_commands() -> None:
+    """Core lanes use ci.txt; full lanes constrain .[full] with full.txt."""
+    ci = _load_yaml(CI_WORKFLOW)
+    jobs = ci["jobs"]
+    for job_name in CORE_PROFILE_JOBS:
+        step = _install_step(jobs[job_name])
+        assert "python -m pip install -r requirements/ci.txt" in step, job_name
+        assert "python -m pip install -e . -c requirements/ci.txt" in step, job_name
+        assert "full.txt" not in step, job_name
+    for job_name in FULL_PROFILE_JOBS:
+        step = _install_step(jobs[job_name])
+        assert "python -m pip install -r requirements/ci.txt" in step, job_name
+        assert (
+            'python -m pip install -e ".[full]" -c requirements/full.txt' in step
+        ), job_name
+        cache_step = next(
+            step
+            for step in jobs[job_name]["steps"]
+            if step.get("uses", "").startswith("actions/setup-python@")
+        )
+        cache_paths = cache_step["with"]["cache-dependency-path"]
+        assert "requirements/full.txt" in cache_paths, job_name
+    for job_name in CORE_PROFILE_JOBS:
+        cache_step = next(
+            step
+            for step in jobs[job_name]["steps"]
+            if step.get("uses", "").startswith("actions/setup-python@")
+        )
+        assert "requirements/full.txt" not in cache_step["with"]["cache-dependency-path"], (
+            job_name
+        )
+
+
+def test_package_smoke_uses_full_constraints_and_caches_them() -> None:
+    """package-smoke installs the built wheel with [full] from full.txt.
+
+    Its setup step is the core toolchain (ci.txt), but `make package-smoke`
+    installs `"$$WHEEL[full]" -c requirements/full.txt` into a throwaway
+    venv, so the pip cache must key on full.txt too.
+    """
+    ci = _load_yaml(CI_WORKFLOW)
+    job = ci["jobs"]["package-smoke"]
+    step = _install_step(job)
+    assert "python -m pip install -r requirements/ci.txt" in step
+    assert "python -m pip install -e . -c requirements/ci.txt" in step
+    cache_step = next(
+        s
+        for s in job["steps"]
+        if s.get("uses", "").startswith("actions/setup-python@")
+    )
+    cache_paths = cache_step["with"]["cache-dependency-path"]
+    assert "requirements/ci.txt" in cache_paths
+    assert "requirements/full.txt" in cache_paths
+
+
+def test_makefile_full_installs_use_full_constraints() -> None:
+    text = MAKEFILE.read_text(encoding="utf-8")
+    assert '$(PIP) install -e ".[full]" -c requirements/full.txt' in text
+    assert '"$$WHEEL[full]" -c requirements/full.txt' in text
 
 
 def test_dependabot_covers_actions_and_pip() -> None:

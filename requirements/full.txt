@@ -1,0 +1,34 @@
+# Full-profile CI constraints.
+#
+# Constrains `.[full]` for the full-profile CI lanes, which install with:
+#   python -m pip install -r requirements/ci.txt
+#   python -m pip install -e ".[full]" -c requirements/full.txt
+#
+# The core toolchain stays in requirements/ci.txt. This file adds exact `==`
+# pins for the six direct `[full]` extras and their transitives, so installing
+# `.[full]` with `-c requirements/full.txt` cannot select a new version without
+# a reviewed change here. Core lanes keep using requirements/ci.txt alone.
+#
+# The closure was resolved with `uv pip compile pyproject.toml --extra full`
+# against requirements/ci.txt for Python 3.11/3.13 on Linux and Windows. The
+# `colorama` marker is transcribed from bandit's metadata (Windows only), so
+# the Linux lanes do not install it.
+#
+# Regenerate after a deliberate bump (or after changing a [full] range):
+#   uv pip compile pyproject.toml --extra full -c requirements/ci.txt \
+#     --python-version 3.11 --python-platform linux -o /tmp/full.txt
+# and commit the refreshed pins. Dependabot proposes bumps to this file weekly
+# (.github/dependabot.yml); review them like any code change.
+
+defusedxml==0.7.1
+tree-sitter==0.27.0
+tree-sitter-language-pack==1.29.0
+bandit==1.9.4
+stevedore==5.10.0
+rich==15.0.0
+markdown-it-py==4.4.0
+mdurl==0.1.2
+pygments==2.21.0
+Pillow==13.0.0
+PyYAML==6.0.5
+colorama==0.4.6; sys_platform == "win32"

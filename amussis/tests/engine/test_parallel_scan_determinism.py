@@ -47,9 +47,9 @@ from amussis.base.discovery.source import (
     _ignored_relpaths_for_root,
     file_cache_scope,
 )
+from amussis.base.process_result import _close_stream
 from amussis.base.process_runner import (
     _DRAIN_GRACE_SECONDS,
-    _close_stream,
     run_bounded,
 )
 from amussis.base.runtime_state import (

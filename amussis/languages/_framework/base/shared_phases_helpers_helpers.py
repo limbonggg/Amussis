@@ -70,6 +70,20 @@ def _match_test_root_candidate(
     return str(full), False
 
 
+def _directory_within(directory: Path, project_root: Path) -> bool:
+    """True when *directory*'s resolved target stays inside *project_root*.
+
+    A repository can ship ``tests -> /outside`` and list ``tests`` in
+    ``external_test_dirs``; ``is_dir()`` follows the link, so resolving first
+    is what rejects the escape.  An unresolvable path (symlink loop, denied
+    parent) is not proven inside.
+    """
+    try:
+        return directory.resolve().is_relative_to(project_root.resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
 def _test_dir_extensions(
     directory: Path,
     path_root: Path,
@@ -90,7 +104,7 @@ def _add_directory_test_files(
     lang: LangRuntimeContract,
     path_root: Path,
 ) -> None:
-    if not directory.is_dir():
+    if not _directory_within(directory, project_root) or not directory.is_dir():
         return
     directory_exts = _test_dir_extensions(directory, path_root, exts, lang)
     if not directory_exts:

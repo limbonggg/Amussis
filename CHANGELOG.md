@@ -112,6 +112,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Source-text reads preserve universal newline handling across platforms while
+  keeping explicit UTF-8 and Python encoding-cookie decoding.
+- `plan resolve` preflight refusals (unknown, protected, out-of-order,
+  triage/scan-gated, newer-version, or rejected mixed-batch real targets) now
+  fail before acquiring the plan lock and leave state, plan, backups,
+  quarantines, siblings, config, and progression untouched. A refusal first
+  detected during post-lock concurrent revalidation may leave the newly created
+  `.lock` sidecar in place; the sidecar is not unlinked so shared lock inodes
+  remain correct. Mixed batches validate and commit both halves in one
+  state+plan transaction, so a rejected real half cannot leave a synthetic
+  completion behind, and recoverable layouts still resolve. A permitted forced
+  workflow resolution records its skip in the same transaction that rotates the
+  backup: skipping triage logs `workflow_force_skip`, and a forced bypass of an
+  otherwise failing scan gate appends a `scan_gate_force_skip` entry carrying
+  the operator note and both scan counts. A gate that passes normally, or was
+  skipped by hand, logs no override.
 - Review import payloads whose provenance names an unresolvable packet path
   receive the normal policy refusal instead of crashing payload validation.
 - Primary state and plan reads honor the shared 64 MiB document cap, a diverging
@@ -333,7 +349,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   load/save when owned by Amussis and no environment variables required.
 - Public plugin SDK (`amussis.sdk`, `SDK_API_VERSION = "0.1.2"`) with
   fail-closed `importlib.metadata.entry_points` discovery (`amussis.detectors`,
-  `amussis.languages`) and formal stability contract (`docs/reference/stability.md`).
+  `amussis.languages`) and the current stability preview (`docs/reference/stability.md`).
 - Runtime opt-in direct-mode guardrail bypass (`AMUSSIS_WORKFLOW_MODE=direct`)
   skipping optional triage-stage ceremony gates in `guardrails.py`.
 - Opt-in ACID SQLite WAL state backend (`AMUSSIS_STATE_BACKEND=sqlite`,
@@ -1312,7 +1328,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   summaries name the served initial review first, and initial reviews
   rank ahead of plan-positioned objectives on a fresh boundary.
 
-- Score-channel correctness (S1–S9 audit findings + coverage-scaled pool): verified-only debt now gets
+- Score-channel correctness (verified-only debt and coverage-scaled pool): verified-only debt now gets
   a synthesized denominator (an unverified `fixed`/`false_positive` with no
   published potential previously scored verified 100.0 with no integrity
   warning); the verified ≤ strict ≤ lenient aggregate ordering now holds even
@@ -1367,13 +1383,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
   documents `AMUSSIS_ROOT`, the `--force-rescan` hatch, and the unified
   bypass; `docs/reference/cli.md` gains the `dev workflow --format json` row.
   Note: the `--stage-prompt-output-only` parser flag and the funnel-side
-  blocker-message capture are cross-owner follow-ups.
+  blocker-message capture are not yet implemented.
 
-- Scan trust hardening (SEC-S2/S3/S4): scanning a Rust workspace now
+- Scan trust hardening (tool resolution and symlink containment): scanning a Rust workspace now
   prints a preflight warning listing `build.rs` scripts, proc-macro
   crates and `.cargo/config.toml` — `cargo clippy`/`check`/`doc` execute
   that code exactly like `cargo check` (documented in the trust model and
-  README; consent gate deferred to owner decision). Every bare tool
+  README; the warning is not a consent gate). Every bare tool
   lookup (`cargo`, `git`, `gh`, `npx`, `jscpd`, `tsc`,
   `clang-tidy`, `cppcheck`, generic shell tools) resolves through
   `resolve_tool_path` outside the scanned tree on all platforms — a

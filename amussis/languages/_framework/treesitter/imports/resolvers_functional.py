@@ -14,31 +14,29 @@ def _camel_to_snake(name: str) -> str:
     return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s1).lower()
 
 
-def _find_elixir_lib_candidate(scan_path: str, snake_parts: list[str]) -> str | None:
-    rel_path = os.path.join(*snake_parts) + ".ex"
-    candidates = [os.path.join(scan_path, "lib", rel_path)]
+def _elixir_candidate_rel_paths(snake_parts: list[str]) -> list[str]:
+    rel_paths = [os.path.join(*snake_parts) + ".ex"]
     if len(snake_parts) > 1:
         inner = os.path.join(*snake_parts[1:]) + ".ex"
-        candidates.append(os.path.join(scan_path, "lib", snake_parts[0], inner))
-    return first_existing_file(candidates)
+        rel_paths.append(os.path.join(snake_parts[0], inner))
+    return rel_paths
+
+
+def _find_elixir_lib_candidate(scan_path: str, snake_parts: list[str]) -> str | None:
+    rel_paths = _elixir_candidate_rel_paths(snake_parts)
+    return first_existing_file(
+        os.path.join(scan_path, "lib", rel_path) for rel_path in rel_paths
+    )
 
 
 def _find_elixir_umbrella_candidate(
     apps_dir: str, snake_parts: list[str]
 ) -> str | None:
-    rel_path = os.path.join(*snake_parts) + ".ex"
-    inner_rel = (
-        os.path.join(*snake_parts[1:]) + ".ex" if len(snake_parts) > 1 else None
-    )
+    rel_paths = _elixir_candidate_rel_paths(snake_parts)
     try:
         for app in os.listdir(apps_dir):
-            candidate = os.path.join(apps_dir, app, "lib", rel_path)
-            if os.path.isfile(candidate):
-                return candidate
-            if inner_rel is not None:
-                candidate = os.path.join(
-                    apps_dir, app, "lib", snake_parts[0], inner_rel
-                )
+            for rel_path in rel_paths:
+                candidate = os.path.join(apps_dir, app, "lib", rel_path)
                 if os.path.isfile(candidate):
                     return candidate
     except OSError:

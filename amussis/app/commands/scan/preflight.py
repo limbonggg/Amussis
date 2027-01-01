@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -17,6 +18,10 @@ from pathlib import Path
 from amussis.app.commands.helpers.attestation import validate_attestation
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
+from amussis.base.tool_execution_policy import (
+    resolve_operator_tool_consent,
+    tool_execution_refusal,
+)
 from amussis.engine.plan_ops import current_lifecycle_phase
 from amussis.state_ops import (
     append_progression_event,
@@ -97,15 +102,28 @@ def _collect_cargo_build_findings(
             findings.append(f"cargo config: {config}")
 
 
-def _warn_cargo_build_findings(findings: list[str]) -> None:
-    print(
-        colorize(
-            "  ! Rust scan will compile and execute repository build code "
-            "(cargo check equivalence):",
-            "yellow",
-        ),
-        file=sys.stderr,
-    )
+def _warn_cargo_build_findings(
+    findings: list[str], *, executing: bool
+) -> None:
+    """Print the cargo surfaces and what this run will actually do with them."""
+    if executing:
+        print(
+            colorize(
+                "  ! Rust scan will compile and execute repository build code "
+                "(cargo check equivalence):",
+                "yellow",
+            ),
+            file=sys.stderr,
+        )
+    else:
+        print(
+            colorize(
+                "  ! Rust build code is present but this run will not execute "
+                "it; cargo phases will refuse with tool_execution_refused:",
+                "yellow",
+            ),
+            file=sys.stderr,
+        )
     for finding in findings:
         print(colorize(f"    - {finding}", "yellow"), file=sys.stderr)
     print(
@@ -118,17 +136,58 @@ def _warn_cargo_build_findings(findings: list[str]) -> None:
     )
 
 
-def warn_cargo_build_execution(scan_path: Path) -> None:
-    """Warn (never gate) when a Rust scan will execute repo build code.
+def _cargo_build_is_permitted(args: argparse.Namespace | None = None) -> bool:
+    """Whether this run's operator consent allows cargo build evaluation.
+
+    The preflight can run before the scan workflow applies consent, so it
+    resolves the same operator inputs the workflow will use: an ambient
+    decision (a by-language parent) wins when one exists, since that is the
+    decision the child run inherits; otherwise the CLI flag on *args* is
+    unioned with the operator environment, exactly like the tool gate. A
+    missing ``--untrusted-project``/capability grant means the trusted
+    default. An invalid operator value refuses the run later, so neither
+    outcome is claimed for it here: the warning keeps the trusted wording
+    only because the run itself will fail loudly before tools execute.
+    """
+    from amussis.base.runtime_state import current_runtime_context
+    from amussis.languages.rust.tools import CARGO_BUILD_CAPABILITIES
+
+    ambient = current_runtime_context()
+    if ambient.untrusted_project is not None:
+        if not ambient.untrusted_project:
+            return True
+        allowed = ambient.allowed_tool_capabilities
+        return all(capability in allowed for capability in CARGO_BUILD_CAPABILITIES)
+    untrusted_flag = getattr(args, "untrusted_project", None) if args else None
+    allowed_values = (
+        getattr(args, "allow_tool_execution", None) if args else None
+    )
+    try:
+        untrusted, allowed = resolve_operator_tool_consent(
+            untrusted_flag=untrusted_flag,
+            allowed_values=allowed_values,
+        )
+    except ValueError:
+        return True
+    if not untrusted:
+        return True
+    return all(capability in allowed for capability in CARGO_BUILD_CAPABILITIES)
+
+
+def warn_cargo_build_execution(
+    scan_path: Path, *, args: argparse.Namespace | None = None
+) -> None:
+    """Warn (never gate) about the Rust build code found under *scan_path*.
 
     Scanning a Rust workspace runs ``cargo clippy``/``check``/``doc`` at the
     workspace root, which compiles and executes workspace ``build.rs``
     scripts and proc-macro crates — arbitrary code from the scanned tree,
     exactly like running ``cargo check`` itself. This lists the concrete
-    surfaces found under *scan_path* before any tool runs, so a plain
-    ``amussis scan`` on an untrusted clone is never silent about it. A
-    consent gate is deferred to the owner decision; until then this
-    is a warning, not a gate.
+    surfaces found before any tool runs, and says which of the two things
+    happens next: a trusted run executes them, while an ``--untrusted-project``
+    run without the ``executes_project_build`` grant refuses those cargo
+    phases with ``tool_execution_refused`` and reduced coverage. It is a
+    warning, not a consent gate.
     """
     try:
         root = Path(scan_path)
@@ -143,7 +202,9 @@ def warn_cargo_build_execution(scan_path: Path) -> None:
         return
     if not findings:
         return
-    _warn_cargo_build_findings(findings)
+    _warn_cargo_build_findings(
+        findings, executing=_cargo_build_is_permitted(args)
+    )
 
 
 def scan_queue_preflight(args: argparse.Namespace) -> None:

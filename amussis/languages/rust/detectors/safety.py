@@ -13,6 +13,7 @@ from amussis.languages.rust.support import find_rust_files
 
 from ._file_scan import iter_matching_rust_files
 from ._shared import (
+    FunctionBlock,
     _entry,
     _find_block_start,
     _find_matching_brace,
@@ -27,7 +28,7 @@ from ._shared import (
 
 def _async_locking_entry(
     absolute: Path,
-    block,
+    block: FunctionBlock,
     body: str,
     file_uses_std_sync_locks: bool,
 ) -> dict | None:

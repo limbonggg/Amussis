@@ -15,7 +15,6 @@ _IDENT_RE = re.compile(r"[A-Za-z_]\w*")
 _SELF_CHAIN_RE = re.compile(r"self(?:\.(?:[A-Za-z_]\w*|\d+))+")
 
 
-
 def _matching_angle_close(text: str, open_pos: int) -> int | None:
     """Index of the `>` matching the `<` at *open_pos*, nesting-aware.
 

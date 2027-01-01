@@ -17,6 +17,7 @@ from amussis.base.coercions import (
     coerce_positive_float,
     coerce_positive_int,
     coerce_sequence,
+    coerce_strict_positive_int,
     coerce_text,
 )
 
@@ -107,6 +108,24 @@ def test_coerce_positive_int() -> None:
     assert coerce_positive_int(-1, default=3) == 3
     assert coerce_positive_int(None, default=3) == 3
     assert coerce_positive_int("bad", default=3) == 3
+
+
+def test_coerce_strict_positive_int_accepts_only_positive_ints() -> None:
+    assert coerce_strict_positive_int(7) == 7
+    assert coerce_strict_positive_int(2**53 + 1) == 2**53 + 1
+    for value in (
+        True,
+        False,
+        0,
+        -1,
+        1.0,
+        "1",
+        None,
+        [],
+        {},
+        object(),
+    ):
+        assert coerce_strict_positive_int(value) is None
 
 
 def test_coerce_positive_float() -> None:

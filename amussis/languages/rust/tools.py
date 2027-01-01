@@ -25,11 +25,12 @@ from amussis.languages._framework.generic_parts.tool_runner import (
 from amussis.languages.rust.tools_helpers import (
     _run_cargo_metadata_impl,
     _run_cargo_result_impl,
+)
+from amussis.languages.rust.tools_rustdoc import (
     _run_rustdoc_per_package_impl,
     _run_rustdoc_result_impl,
 )
 from amussis.languages.rust.support_manifest import (
-    _extract_workspace_rustdoc_packages,
     find_manifest_dir,
     find_workspace_root,
 )

@@ -8,29 +8,79 @@ these helpers; external callers should use ``run_bounded``.
 from __future__ import annotations
 
 import logging
-from typing import Any
+import subprocess  # nosec B404
+import threading
+from typing import Any, TypeVar
 
 from amussis.base.log_fallbacks import log_best_effort_failure
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "BoundedCompletedProcess",
     "_capped_stream_value",
     "_close_stream",
+    "_close_stream_nonblocking",
     "_drain_stream",
     "_sigterm_exit",
     "_universal_newlines",
     "_write_stdin",
 ]
 
+_OutputT = TypeVar("_OutputT")
+
+
+class BoundedCompletedProcess(subprocess.CompletedProcess[_OutputT]):
+    """Completed process flagged when a captured stream hit the cap:
+    callers must not parse flagged output as complete (exit code is
+    unaffected); streams are ``str``/``bytes``, or ``None`` uncaptured.
+    """
+
+    output_truncated: bool
+    stderr_truncated: bool
+
+    def __init__(
+        self, args: list[str] | str, returncode: int,
+        stdout: _OutputT | None = None, stderr: _OutputT | None = None, *,
+        output_truncated: bool = False, stderr_truncated: bool = False,
+    ) -> None:
+        super().__init__(args, returncode, stdout, stderr)
+        self.output_truncated = output_truncated
+        self.stderr_truncated = stderr_truncated
+
+    @property
+    def truncated(self) -> bool:
+        return self.output_truncated or self.stderr_truncated
+
 
 def _close_stream(stream: Any) -> None:
+    """Close *stream*; errors are the caller's diagnostic, not a failure."""
     if stream is None:
         return
     try:
         stream.close()
     except (AttributeError, OSError, RuntimeError, ValueError) as exc:
         log_best_effort_failure(logger, "close a child-process stream", exc)
+
+
+def _close_stream_nonblocking(stream: Any, grace: float) -> bool:
+    """Close *stream* within *grace* seconds; ``False`` when close is stuck.
+
+    ``BufferedReader.close`` waits for the same internal lock an in-flight
+    ``read1`` holds, so a pipe a detached survivor keeps open can park the
+    closing thread for as long as that survivor lives. Closing on a helper
+    thread and reporting it abandoned keeps the runner's timeout honest: the
+    helper is a daemon, so it dies with the process instead of stranding it.
+    """
+    if stream is None:
+        return True
+    closer = threading.Thread(
+        target=_close_stream, args=(stream,), daemon=True,
+        name="amussis-stream-close",
+    )
+    closer.start()
+    closer.join(timeout=grace)
+    return not closer.is_alive()
 
 
 def _drain_stream(stream: Any, limit: int, state: dict[str, Any]) -> None:

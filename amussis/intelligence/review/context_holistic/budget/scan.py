@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from amussis.base.coercions import coerce_strict_positive_int
 from amussis.base.discovery.file_paths import rel_to_project
 
 from .analysis import _count_signature_params, _extract_type_names
@@ -258,12 +259,6 @@ def _valid_wrapper_entry(entry: object) -> tuple[dict, int] | None:
     return entry, count
 
 
-def _positive_int(value: object) -> int | None:
-    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value
-    return None
-
-
 def _valid_ratio_entries(entries: Any, ratio_key: str) -> list[dict]:
     valid: list[dict] = []
     for entry in entries or []:
@@ -319,7 +314,7 @@ def _merge_hook_signals(col: _AbstractionsCollector, signals: dict) -> None:
         wrapper_entry, count = validated
         col.wrappers_by_file.append(wrapper_entry)
         col.total_wrappers += count
-    fn_total = _positive_int(signals.get("function_signatures"))
+    fn_total = coerce_strict_positive_int(signals.get("function_signatures"))
     if fn_total is not None:
         col.total_function_signatures += fn_total
     col.delegation_classes.extend(

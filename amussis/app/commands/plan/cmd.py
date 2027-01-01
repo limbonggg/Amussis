@@ -20,6 +20,7 @@ from amussis.app.commands.helpers.state import (
     refuse_empty_output_arg,
     refuse_existing_output,
     require_issue_inventory,
+    state_path,
 )
 from amussis.app.commands.helpers.guardrails import print_triage_state_line
 from amussis.app.commands.plan.apply import cmd_plan_apply, cmd_plan_schema
@@ -71,6 +72,7 @@ from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
 from amussis.engine import planning as planning_mod
+from amussis.engine.state_api import load_state_read_only
 
 logger = logging.getLogger(__name__)
 
@@ -231,7 +233,9 @@ def _cmd_plan_show(args: argparse.Namespace) -> None:
 
 def _cmd_plan_reset(args: argparse.Namespace) -> None:
     """Reset the plan to empty."""
+    require_issue_inventory(load_state_read_only(state_path(args)))
     with plan_lock():
+        require_issue_inventory(load_state_read_only(state_path(args)))
         plan = load_plan()
         queue_len = len(coerce_sequence(plan.get("queue_order")))
         cluster_count = len(coerce_mapping(plan.get("clusters")))

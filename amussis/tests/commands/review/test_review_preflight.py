@@ -19,17 +19,7 @@ from amussis.app.commands.review.preflight import (
 from amussis.base.config import ConfigView
 from amussis.base.exception_sets import CommandError
 from amussis.engine._work_queue.context import queue_context
-
-
-def _make_args(**overrides) -> SimpleNamespace:
-    defaults = {
-        "force_review_rerun": False,
-        "dimensions": None,
-        "run_batches": False,
-        "external_start": False,
-    }
-    defaults.update(overrides)
-    return SimpleNamespace(**defaults)
+from amussis.tests.commands.review._preflight_args import preflight_args
 
 
 def _state_with_prior_review() -> dict:
@@ -152,7 +142,7 @@ def test_configured_target_is_forwarded_instead_of_queue_default():
         return context
 
     with patch(_QUEUE_CONTEXT, side_effect=capture_queue_context):
-        assert review_rerun_preflight(state, _make_args(), config=ConfigView.from_mapping(config)) is None
+        assert review_rerun_preflight(state, preflight_args(), config=ConfigView.from_mapping(config)) is None
 
     assert observed_contexts[0].target_strict == 100.0
     assert queue_context(state, plan=None).target_strict == 85.0
@@ -163,7 +153,7 @@ def test_blocked_when_open_objective_items(capsys):
     state = _state_with_prior_review()
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=3)):
         with pytest.raises(CommandError) as exc:
-            review_rerun_preflight(state, _make_args())
+            review_rerun_preflight(state, preflight_args())
         assert exc.value.exit_code == 3
 
     err = capsys.readouterr().err
@@ -185,7 +175,7 @@ def test_subjective_review_backlog_blocks_preflight(capsys):
         return_value=_mock_queue_context_with_reviews(review_dims=("naming_quality",)),
     ):
         with pytest.raises(CommandError) as exc:
-            review_rerun_preflight(state, _make_args())
+            review_rerun_preflight(state, preflight_args())
         assert exc.value.exit_code == 3
 
     err = capsys.readouterr().err
@@ -206,7 +196,7 @@ def test_subjective_concerns_backlog_blocks_preflight(capsys):
         return_value=_mock_queue_context_with_reviews(review_dims=("naming_quality",)),
     ):
         with pytest.raises(CommandError) as exc:
-            review_rerun_preflight(state, _make_args())
+            review_rerun_preflight(state, preflight_args())
         assert exc.value.exit_code == 3
 
     err = capsys.readouterr().err
@@ -222,7 +212,7 @@ def test_subjective_review_backlog_is_dimension_filtered():
             dimension="logic_clarity",
         )
     }
-    args = _make_args(dimensions="naming_quality")
+    args = preflight_args(dimensions="naming_quality")
     with patch(
         _QUEUE_CONTEXT,
         return_value=_mock_queue_context_with_reviews(review_dims=("logic_clarity",)),
@@ -234,7 +224,7 @@ def test_subjective_assessment_queue_items_do_not_block_targeted_rerun():
     """Visible rerun actions should not fall back to objective backlog counts."""
     state = _state_with_prior_review()
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=0)):
-        assert review_rerun_preflight(state, _make_args(dimensions="naming_quality")) is None
+        assert review_rerun_preflight(state, preflight_args(dimensions="naming_quality")) is None
 
 
 def test_targeted_dimension_does_not_block_own_preparation():
@@ -244,7 +234,7 @@ def test_targeted_dimension_does_not_block_own_preparation():
             "mid_level_elegance": {"score": 50.0},
         }
     }
-    args = _make_args(dimensions="mid_level_elegance")
+    args = preflight_args(dimensions="mid_level_elegance")
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=0)):
         assert review_rerun_preflight(state, args) is None
 
@@ -254,7 +244,7 @@ def test_blocked_message_is_concise(capsys):
     state = _state_with_prior_review()
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=8)):
         with pytest.raises(CommandError):
-            review_rerun_preflight(state, _make_args())
+            review_rerun_preflight(state, preflight_args())
 
     err = capsys.readouterr().err
     assert "Open objective issue(s): 8" in err
@@ -264,7 +254,7 @@ def test_allowed_when_queue_empty():
     """Preflight passes silently when no open objective items remain."""
     state = _state_with_prior_review()
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=0)):
-        assert review_rerun_preflight(state, _make_args()) is None
+        assert review_rerun_preflight(state, preflight_args()) is None
 
 
 def test_phase_parked_objective_items_do_not_block(capsys):
@@ -272,7 +262,7 @@ def test_phase_parked_objective_items_do_not_block(capsys):
     state = _state_with_prior_review()
     ctx = _mock_queue_context(objective_count=12, execution_count=0)
     with patch(_QUEUE_CONTEXT, return_value=ctx):
-        assert review_rerun_preflight(state, _make_args()) is None
+        assert review_rerun_preflight(state, preflight_args()) is None
 
     err = capsys.readouterr().err
     assert "Blocked" not in err
@@ -280,7 +270,7 @@ def test_phase_parked_objective_items_do_not_block(capsys):
 
 def test_force_review_rerun_bypasses_check(capsys):
     """--force-review-rerun skips the queue check entirely."""
-    args = _make_args(force_review_rerun=True)
+    args = preflight_args(force_review_rerun=True)
     review_rerun_preflight({}, args)
 
     captured = capsys.readouterr()
@@ -292,7 +282,7 @@ def test_force_review_rerun_bypasses_check(capsys):
 def test_no_prior_review_skips_gate():
     """First review run (no subjective scores) skips the gate entirely."""
     state = {}
-    assert review_rerun_preflight(state, _make_args()) is None
+    assert review_rerun_preflight(state, preflight_args()) is None
 
 
 def test_all_zero_subjective_scores_skips_gate():
@@ -303,7 +293,7 @@ def test_all_zero_subjective_scores_skips_gate():
             "logic_clarity": {"score": 0},
         }
     }
-    assert review_rerun_preflight(state, _make_args()) is None
+    assert review_rerun_preflight(state, preflight_args()) is None
 
 
 def test_prior_subjective_scores_enforces_gate(capsys):
@@ -311,7 +301,7 @@ def test_prior_subjective_scores_enforces_gate(capsys):
     state = _state_with_prior_review()
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=1)):
         with pytest.raises(CommandError) as exc:
-            review_rerun_preflight(state, _make_args())
+            review_rerun_preflight(state, preflight_args())
         assert exc.value.exit_code == 3
 
     err = capsys.readouterr().err
@@ -336,7 +326,7 @@ def test_clears_stale_on_gate_pass():
     save_fn = MagicMock()
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=0)):
         review_rerun_preflight(
-            state, _make_args(), state_file="/tmp/state.json", save_fn=save_fn
+            state, preflight_args(), state_file="/tmp/state.json", save_fn=save_fn
         )
     save_fn.assert_called_once_with(state, "/tmp/state.json")
     assert "needs_review_refresh" not in state["subjective_assessments"]["naming_quality"]
@@ -357,7 +347,7 @@ def test_force_review_rerun_still_clears_stale():
     save_fn = MagicMock()
     review_rerun_preflight(
         state,
-        _make_args(force_review_rerun=True),
+        preflight_args(force_review_rerun=True),
         state_file="/tmp/state.json",
         save_fn=save_fn,
     )
@@ -375,7 +365,7 @@ def test_no_stale_markers_skips_save():
     save_fn = MagicMock()
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=0)):
         review_rerun_preflight(
-            state, _make_args(), state_file="/tmp/state.json", save_fn=save_fn
+            state, preflight_args(), state_file="/tmp/state.json", save_fn=save_fn
         )
     save_fn.assert_not_called()
 
@@ -385,7 +375,7 @@ def test_blocked_message_no_tip_without_dimensions_flag(capsys):
     state = _state_with_prior_review()
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=1)):
         with pytest.raises(CommandError):
-            review_rerun_preflight(state, _make_args())
+            review_rerun_preflight(state, preflight_args())
 
     err = capsys.readouterr().err
     assert "Tip:" not in err
@@ -394,7 +384,7 @@ def test_blocked_message_no_tip_without_dimensions_flag(capsys):
 def test_blocked_message_no_tip_when_all_targeted_are_scored(capsys):
     """--dimensions targeting only scored dims: no Tip line (no unscored to suggest)."""
     state = _state_with_prior_review()
-    args = _make_args(dimensions="naming_quality,logic_clarity")
+    args = preflight_args(dimensions="naming_quality,logic_clarity")
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=1)):
         with pytest.raises(CommandError):
             review_rerun_preflight(state, args)
@@ -412,7 +402,7 @@ def test_targeting_only_unscored_dims_skips_gate():
             "logic_clarity": {"score": 0},
         }
     }
-    args = _make_args(dimensions="logic_clarity")
+    args = preflight_args(dimensions="logic_clarity")
     assert review_rerun_preflight(state, args) is None
 
 
@@ -424,7 +414,7 @@ def test_targeting_scored_dim_enforces_gate(capsys):
             "logic_clarity": {"score": 0},
         }
     }
-    args = _make_args(dimensions="naming_quality")
+    args = preflight_args(dimensions="naming_quality")
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=1)):
         with pytest.raises(CommandError) as exc:
             review_rerun_preflight(state, args)
@@ -443,7 +433,7 @@ def test_targeting_mix_of_scored_and_unscored_blocks_and_suggests(capsys):
             "design_coherence": {"score": 90.0},
         }
     }
-    args = _make_args(dimensions="naming_quality,logic_clarity,design_coherence")
+    args = preflight_args(dimensions="naming_quality,logic_clarity,design_coherence")
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=1)):
         with pytest.raises(CommandError):
             review_rerun_preflight(state, args)
@@ -457,7 +447,7 @@ def test_targeting_mix_of_scored_and_unscored_blocks_and_suggests(capsys):
 def test_targeted_rerun_blocks_on_any_objective_backlog(capsys):
     """Targeted reruns remain blocked while any in-scope objective backlog exists."""
     state = _state_with_prior_review()
-    args = _make_args(dimensions="naming_quality")
+    args = preflight_args(dimensions="naming_quality")
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=3)):
         with pytest.raises(CommandError) as exc:
             review_rerun_preflight(state, args)
@@ -477,7 +467,7 @@ def test_no_dimensions_flag_blocks_on_any_scored(capsys):
     }
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=1)):
         with pytest.raises(CommandError):
-            review_rerun_preflight(state, _make_args())
+            review_rerun_preflight(state, preflight_args())
 
 
 def test_parse_dimensions_comma_separated():

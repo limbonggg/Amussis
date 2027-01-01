@@ -71,14 +71,14 @@ def tiny_scan_runtime(tmp_path):
 
 @pytest.fixture()
 def count_reads(monkeypatch):
-    original = Path.read_text
+    original = Path.read_bytes
     counts: Counter[str] = Counter()
 
     def _counting(self: Path, *args, **kwargs):
         counts[str(self)] += 1
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", _counting)
+    monkeypatch.setattr(Path, "read_bytes", _counting)
     return counts
 
 
@@ -157,6 +157,30 @@ def test_relative_and_absolute_spellings_share_one_cache_entry(
         disable_file_cache(runtime=context)
 
     assert first == "x = 1\n"
+    assert second == first
+    assert sum(count_reads.values()) == 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (b"x = 1\r\n", "x = 1\n"),
+        (b"x = 1\r", "x = 1\n"),
+    ],
+)
+def test_read_python_source_normalizes_crlf_and_lone_cr(
+    tmp_path, raw, expected, count_reads
+):
+    context = RuntimeContext(project_root=tmp_path)
+    (tmp_path / "solo.py").write_bytes(raw)
+
+    with runtime_scope(context):
+        enable_file_cache(runtime=context)
+        first = source_cache.read_python_source("solo.py")
+        second = source_cache.read_python_source(str(tmp_path / "solo.py"))
+        disable_file_cache(runtime=context)
+
+    assert first == expected
     assert second == first
     assert sum(count_reads.values()) == 1
 

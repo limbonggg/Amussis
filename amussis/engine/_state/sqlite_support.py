@@ -168,17 +168,20 @@ def read_sqlite_header(db_path: Path) -> SqliteHeader | None:
 
 
 def is_owned_sqlite_file(db_path: Path) -> bool:
+    """True when the file's own header proves it is an Amussis state database.
+
+    Ownership is proven by content, never by directory: a foreign SQLite file
+    (uninitialized ``application_id`` or another application's id) placed in a
+    state directory is not ours to move, rewrite or quarantine. A headerless
+    file is not a SQLite database at all and is likewise not owned, so
+    quarantine paths fail closed on it instead of displacing it.
+    """
     path = Path(db_path)
     try:
         if path.is_symlink():
             return False
-    except OSError:
-        return False
-    if is_in_state_dir(path):
-        return True
-    try:
         header = read_sqlite_header(path)
-    except FileNotFoundError:
+    except (OSError, StateStorageReadOnlyError):
         return False
     return header is not None and header.application_id == SQLITE_APPLICATION_ID
 
@@ -360,24 +363,46 @@ def quarantine_presence(db_path: Path) -> bool:
 
 
 def quarantine_owned_sqlite(db_path: Path) -> Path | None:
+    """Park an owned corrupt database and its sidecars under one name.
+
+    A file whose header does not prove Amussis ownership is never moved, so a
+    foreign or headerless file at the state slot stays exactly where it is.
+    Parking is all-or-nothing: if a later rename fails, the artifacts already
+    moved are put back and the destination keeps its single-stamp naming, so
+    a failed quarantine leaves no half-empty slot and no hidden WAL frames.
+    """
     path = Path(db_path)
     if not is_owned_sqlite_file(path):
         return None
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     destination = path.with_name(f"{path.name}.corrupt.{stamp}")
-    moved_primary = False
-    for suffix in ("",) + SIDECAR_SUFFIXES:
-        source = Path(f"{path}{suffix}")
-        if source.is_symlink():
-            raise UntrustedStateDirectoryError(
-                f"Refusing symlinked SQLite state artifact: {source}"
-            )
-        if not source.exists():
-            continue
-        os.replace(source, Path(f"{destination}{suffix}"))
-        if suffix == "":
-            moved_primary = True
-    return destination if moved_primary else None
+    moved: list[tuple[Path, Path]] = []
+    try:
+        for suffix in ("",) + SIDECAR_SUFFIXES:
+            source = Path(f"{path}{suffix}")
+            if source.is_symlink():
+                raise UntrustedStateDirectoryError(
+                    f"Refusing symlinked SQLite state artifact: {source}"
+                )
+            if not source.exists():
+                continue
+            parked = Path(f"{destination}{suffix}")
+            os.replace(source, parked)
+            moved.append((parked, source))
+    except BaseException:
+        _restore_parked(moved)
+        raise
+    return destination if moved else None
+
+
+def _restore_parked(moved: list[tuple[Path, Path]]) -> None:
+    """Put parked artifacts back in reverse order, best effort."""
+    for parked, source in reversed(moved):
+        try:
+            if parked.exists() and not source.exists():
+                os.replace(parked, source)
+        except OSError as exc:
+            log_best_effort_failure(logger, "restore a parked SQLite artifact", exc)
 
 
 def preserve_mode_after_replace(target: Path, staged: Path) -> None:

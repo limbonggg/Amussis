@@ -66,6 +66,84 @@ def test_preflight_warns_on_build_rs_and_proc_macro_and_cargo_config(
     assert ".cargo/config.toml" in text.replace("\\", "/")
 
 
+def _cargo_fixture(root: Path) -> None:
+    (root / "Cargo.toml").write_text(
+        '[package]\nname = "crate-a"\nversion = "0.1.0"\nedition = "2021"\n',
+        encoding="utf-8",
+    )
+    (root / "build.rs").write_text("fn main() {}\n", encoding="utf-8")
+
+
+def test_preflight_untrusted_without_grant_says_build_code_will_not_execute(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An --untrusted-project run warns that Cargo phases will refuse."""
+    import argparse
+
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+    _cargo_fixture(tmp_path)
+    for name in (
+        "AMUSSIS_UNTRUSTED_PROJECT",
+        "AMUSSIS_ALLOW_TOOL_EXECUTION",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    args = argparse.Namespace(untrusted_project=True, allow_tool_execution=None)
+    with runtime_scope(RuntimeContext()):
+        scan_preflight_mod.warn_cargo_build_execution(tmp_path, args=args)
+    err = capsys.readouterr().err.lower()
+    assert "will not execute" in err
+    assert "tool_execution_refused" in err
+    assert "will compile and execute repository build code" not in err
+
+
+def test_preflight_untrusted_with_full_grant_says_will_compile(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Explicit reads_project_config + executes_project_build restores execution."""
+    import argparse
+
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+    _cargo_fixture(tmp_path)
+    for name in (
+        "AMUSSIS_UNTRUSTED_PROJECT",
+        "AMUSSIS_ALLOW_TOOL_EXECUTION",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    args = argparse.Namespace(
+        untrusted_project=True,
+        allow_tool_execution=["reads_project_config", "executes_project_build"],
+    )
+    with runtime_scope(RuntimeContext()):
+        scan_preflight_mod.warn_cargo_build_execution(tmp_path, args=args)
+    err = capsys.readouterr().err.lower()
+    assert "will compile and execute repository build code" in err
+
+
+def test_preflight_partial_grant_still_refuses(tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A partial grant is not enough: both Cargo capabilities are required."""
+    import argparse
+
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+    _cargo_fixture(tmp_path)
+    for name in (
+        "AMUSSIS_UNTRUSTED_PROJECT",
+        "AMUSSIS_ALLOW_TOOL_EXECUTION",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    args = argparse.Namespace(
+        untrusted_project=True,
+        allow_tool_execution=["executes_project_build"],
+    )
+    with runtime_scope(RuntimeContext()):
+        scan_preflight_mod.warn_cargo_build_execution(tmp_path, args=args)
+    err = capsys.readouterr().err.lower()
+    assert "will not execute" in err
+    assert "will compile and execute repository build code" not in err
+
+
 def test_preflight_silent_without_rust_build_surface(tmp_path: Path, capsys) -> None:
     (tmp_path / "main.py").write_text("x = 1\n", encoding="utf-8")
     scan_preflight_mod.warn_cargo_build_execution(tmp_path)
@@ -470,6 +548,74 @@ def test_discovery_keeps_explicitly_symlinked_root(tmp_path: Path) -> None:
         # The explicitly symlinked root itself is scannable; the file
         # link inside it that escapes the resolved root is not.
         assert find_py_files(link_root) == ["linkroot/a.py"]
+
+
+def test_external_test_dir_symlink_outside_project_is_not_walked(
+    tmp_path: Path,
+) -> None:
+    """A repository-shipped ``tests -> /outside`` must not be walked.
+
+    ``external_test_dirs`` joins repository-controlled names to the project
+    root; resolving before walking refuses a symlinked directory whose target
+    leaves the project, so coverage never sees ``tests/secret.py``.
+    """
+    from amussis.languages._framework.base.shared_phases_helpers import (
+        _find_external_test_files,
+    )
+
+    project = tmp_path / "project"
+    project.mkdir()
+    _write(project / "a.py", "a = 1\n")
+    outside = tmp_path / "outside"
+    _write(outside / "secret.py", 'SECRET_DATA = "topsecret"\n')
+    _link(outside, project / "tests")
+
+    class _Lang:
+        external_test_dirs = ["tests"]
+        test_file_extensions = (".py",)
+        extensions = (".py",)
+
+    extra = _find_external_test_files(
+        project, _Lang(), get_project_root_fn=lambda: project
+    )
+    assert extra == set()
+
+
+def test_coverage_reader_refuses_project_relative_alias_escaping_root(
+    tmp_path: Path,
+) -> None:
+    """A project-relative coverage alias may not resolve outside the project."""
+    from amussis.engine.detectors.test_coverage.io import read_coverage_file
+
+    project = tmp_path / "project"
+    project.mkdir()
+    _write(project / "a.py", "a = 1\n")
+    outside = tmp_path / "outside"
+    _write(outside / "secret.py", 'SECRET_DATA = "topsecret"\n')
+    _link(outside, project / "tests")
+
+    with runtime_scope(RuntimeContext(project_root=project)):
+        escaped = read_coverage_file("tests/secret.py", context="probe")
+        inside = read_coverage_file("a.py", context="probe")
+    assert not escaped.ok
+    assert escaped.error_kind == "PathOutsideProject"
+    assert "topsecret" not in escaped.content
+    assert inside.ok
+
+
+def test_discovery_excludes_symlinked_directory_outside_project_root(
+    tmp_path: Path,
+) -> None:
+    """A walked tree never yields files under a symlinked dir leaving the root."""
+    project = tmp_path / "project"
+    project.mkdir()
+    _write(project / "a.py", "a = 1\n")
+    outside = tmp_path / "outside"
+    _write(outside / "secret.py", 'SECRET_DATA = "topsecret"\n')
+    _link(outside, project / "tests")
+
+    with runtime_scope(RuntimeContext(project_root=project)):
+        assert find_py_files(project) == ["a.py"]
 
 
 def test_ts_fixer_refuses_dotdot_escape(tmp_path: Path) -> None:

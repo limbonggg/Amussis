@@ -10,10 +10,10 @@ documents are [SKILL.md](../SKILL.md) and [scoring.md](../scoring.md).
 - [`DEVELOPMENT_PHILOSOPHY.md`](DEVELOPMENT_PHILOSOPHY.md) — agent-first design stance; read before proposing abstractions.
 - [`QUEUE_LIFECYCLE.md`](QUEUE_LIFECYCLE.md) — work-queue phase model.
 - [`ci_plan.md`](ci_plan.md) — CI operating model and required checks.
-- [`typecheck-ratchet.md`](typecheck-ratchet.md) — mypy allowlist ratchet: coverage floor, per-round error budgets, expansion procedure.
+- [`typecheck-ratchet.md`](typecheck-ratchet.md) — mypy allowlist ratchet: coverage floor, incremental error budgets, expansion procedure.
 - [`release/RELEASE_NOTES_TEMPLATE.md`](release/RELEASE_NOTES_TEMPLATE.md) — release-notes template.
 - [`release/PUBLISHING.md`](release/PUBLISHING.md) — tag and GitHub release process.
-- [`release/D18-EXTERNAL-CYCLE.md`](release/D18-EXTERNAL-CYCLE.md) — external-cycle release criteria and evidence.
+- [`release/EXTERNAL-CYCLE-EVIDENCE.md`](release/EXTERNAL-CYCLE-EVIDENCE.md) — external-cycle release criteria and evidence.
 
 CI fixtures live with the rest of the repository tooling, not in the
 documentation tree: [`tools/ci/expected_skips.toml`](../../tools/ci/expected_skips.toml)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import heapq
 import math
 from collections import Counter, defaultdict
@@ -50,6 +51,8 @@ class _PrefixIndex:
 
     def __init__(self, literals: list[dict], threshold: float) -> None:
         alpha_numerator, alpha_denominator = _jaccard_alpha_parts(threshold)
+        self.alpha_numerator = alpha_numerator
+        self.alpha_denominator = alpha_denominator
         frequency: Counter[str] = Counter()
         for literal in literals:
             frequency.update(literal["keys"])
@@ -85,27 +88,40 @@ def _index_member(
     index: _PrefixIndex,
     member_idx: int,
     member_tokens: dict[str | None, list[int]],
+    member_positions: dict[str | None, list[int]],
     pointers: dict[str | None, int],
     queued: set[int],
     heap: list[int],
     assigned: list[bool],
 ) -> None:
-    """Register a cluster member and queue the candidates its tokens enable."""
-    for token in index.prefixes[member_idx]:
+    """Register a cluster member and queue the candidates its tokens enable.
+
+    ``postings[token]`` is ascending (literals are indexed in order), so the
+    first posting past *member_idx* is a binary search rather than the linear
+    walk this used to do: on a common-prefix workload the same long tail was
+    rescanned once per cluster root, which is the quadratic term the detector
+    hit. The pointer cache is unchanged — every posting past the position is
+    queued once, and a later member with the same token must not walk the tail
+    again.
+    """
+    for position, token in enumerate(index.prefixes[member_idx]):
         member_tokens[token].append(member_idx)
+        member_positions[token].append(position)
         postings = index.postings[token]
         position = pointers.get(token, 0)
-        while position < len(postings) and postings[position] <= member_idx:
-            position += 1
-        for offset in range(position, len(postings)):
-            candidate_idx = postings[offset]
-            if assigned[candidate_idx] or candidate_idx in queued:
-                continue
-            queued.add(candidate_idx)
-            heapq.heappush(heap, candidate_idx)
-        # Every posting past ``position`` is now queued; a later member with
-        # the same token must not walk the tail again.
+        if position < len(postings) and postings[position] <= member_idx:
+            position = bisect.bisect_right(postings, member_idx)
         pointers[token] = len(postings)
+        fresh = [
+            candidate_idx
+            for candidate_idx in postings[position:]
+            if not assigned[candidate_idx] and candidate_idx not in queued
+        ]
+        if not fresh:
+            continue
+        queued.update(fresh)
+        heap.extend(fresh)
+        heapq.heapify(heap)
 
 
 def _shares_similar_member(
@@ -114,28 +130,48 @@ def _shares_similar_member(
     sizes: list[int],
     index: _PrefixIndex,
     member_tokens: dict[str | None, list[int]],
+    member_positions: dict[str | None, list[int]],
+    seen: list[int],
     threshold: float,
     *,
     jaccard: _JaccardFn,
 ) -> bool:
-    """Whether the candidate clears the threshold against any cluster member."""
+    """Whether the candidate clears the threshold against any cluster member.
+
+    A candidate only reaches a member through its first shared prefix token.
+    Any shared key before that token would have been found earlier, so all
+    remaining shared keys live at or after the token in both sorted key sets.
+    Their count is therefore bounded by the shorter suffix, which can reject
+    a common-key pair before the Jaccard calculation. The size bound remains
+    the cheaper first filter; ``seen`` is a marker array rather than a set.
+    """
     candidate_keys = literals[candidate_idx]["keys"]
     candidate_size = sizes[candidate_idx]
-    seen: set[int] = set()
-    seen_add = seen.add
-    for token in index.prefixes[candidate_idx]:
+    for candidate_pos, token in enumerate(index.prefixes[candidate_idx]):
         members = member_tokens.get(token)
         if not members:
             continue
-        for member_idx in reversed(members):
-            if member_idx in seen:
+        positions = member_positions[token]
+        for offset in range(len(members) - 1, -1, -1):
+            member_idx = members[offset]
+            if seen[member_idx] == candidate_idx:
                 continue
-            seen_add(member_idx)
+            seen[member_idx] = candidate_idx
             member_size = sizes[member_idx]
             # Jaccard >= t requires max(|a|, |b|) <= min(|a|, |b|) / t.
             larger = member_size if member_size > candidate_size else candidate_size
             smaller = candidate_size if member_size > candidate_size else member_size
             if larger * threshold > smaller + 1e-9:
+                continue
+            member_pos = positions[offset]
+            suffix_overlap = min(
+                member_size - member_pos, candidate_size - candidate_pos
+            )
+            required_overlap = -(
+                -index.alpha_numerator * (member_size + candidate_size)
+                // index.alpha_denominator
+            )
+            if suffix_overlap < required_overlap:
                 continue
             if jaccard(literals[member_idx]["keys"], candidate_keys) >= threshold:
                 return True
@@ -224,10 +260,21 @@ def _indexed_members(
     member_indices = [root_idx]
     assigned[root_idx] = True
     member_tokens: dict[str | None, list[int]] = defaultdict(list)
+    member_positions: dict[str | None, list[int]] = defaultdict(list)
+    seen = [-1] * len(literals)
     pointers: dict[str | None, int] = {}
     queued = {root_idx}
     heap: list[int] = []
-    _index_member(index, root_idx, member_tokens, pointers, queued, heap, assigned)
+    _index_member(
+        index,
+        root_idx,
+        member_tokens,
+        member_positions,
+        pointers,
+        queued,
+        heap,
+        assigned,
+    )
     while heap:
         probe_idx = heapq.heappop(heap)
         if assigned[probe_idx] or probe_idx <= member_indices[-1]:
@@ -242,6 +289,8 @@ def _indexed_members(
             sizes,
             index,
             member_tokens,
+            member_positions,
+            seen,
             threshold,
             jaccard=jaccard,
         ):
@@ -249,7 +298,14 @@ def _indexed_members(
         member_indices.append(probe_idx)
         assigned[probe_idx] = True
         _index_member(
-            index, probe_idx, member_tokens, pointers, queued, heap, assigned
+            index,
+            probe_idx,
+            member_tokens,
+            member_positions,
+            pointers,
+            queued,
+            heap,
+            assigned,
         )
     return member_indices
 

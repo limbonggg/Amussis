@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from amussis.tests.lang.common._source_writer import write_source as _write_source
+
 
 def graph_entry(*, imports: set[str] | None = None) -> dict:
     return {
@@ -15,6 +17,4 @@ def graph_entry(*, imports: set[str] | None = None) -> dict:
 
 
 def write_source(path: Path, content: str) -> str:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content)
-    return str(path)
+    return _write_source(path.parent, path.name, content)

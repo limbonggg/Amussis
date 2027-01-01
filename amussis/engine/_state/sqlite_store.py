@@ -88,35 +88,45 @@ def _prepare_rows(state: Mapping[str, Any], content_sha256: str | None):
 
 
 def _empty_file_write_mode(db_path: Path) -> bool:
+    """A zero-byte file at the state slot is an interrupted save, not data."""
     if support.is_in_state_dir(db_path):
         return True
     raise StateStorageOwnershipError(f"Refusing to claim empty file at {db_path}")
 
 
 def _raise_unreadable_header(db_path: Path) -> NoReturn:
+    """Refuse a non-SQLite file rather than adopting or rewriting it.
+
+    A header that is not a SQLite header is not an Amussis database. The write
+    path never converts a pre-existing foreign file into a state database: a
+    caller that wants SQLite state must place it at an absent or provably
+    Amussis-owned slot first, and the operator decides what happens to the
+    stranger.
+    """
     if support.is_in_state_dir(db_path):
-        raise StateStorageCorruptError(
-            f"SQLite state at {db_path} is corrupt (not a SQLite database)"
+        raise StateStorageOwnershipError(
+            f"Refusing to claim non-SQLite file at {db_path}: "
+            "it is not an Amussis SQLite state database"
         )
     raise StateStorageOwnershipError(f"Refusing to overwrite unowned file at {db_path}")
 
 
 def _unclaimed_header_is_empty(db_path: Path) -> bool:
-    if not support.is_in_state_dir(db_path):
-        raise StateStorageOwnershipError(
-            f"Refusing to claim unowned SQLite file at {db_path}"
-        )
+    """Refuse a pre-existing SQLite file whose header carries no identity.
+
+    ``application_id = user_version = 0`` is an uninitialized database:
+    SQLite created it but nobody claimed it. Amussis will not adopt or
+    rewrite such a file -- the operator decides what happens to it -- because
+    only a header carrying Amussis's application id proves the file is ours.
+    A zero-byte file (not a database at all) is handled earlier as an
+    interrupted save.
+    """
     live_header = support.probe_sqlite_header(db_path)
     if live_header.application_id == 0 and live_header.user_version == 0:
-        with contextlib.closing(
-            _open_connection(db_path, read_only=True)
-        ) as conn:
-            if _table_names(conn):
-                raise StateStorageOwnershipError(
-                    f"Refusing to claim unowned SQLite file with existing "
-                    f"tables at {db_path}"
-                )
-        return True
+        raise StateStorageOwnershipError(
+            f"Refusing to claim uninitialized SQLite file at {db_path}: "
+            "its header does not identify Amussis state"
+        )
     return False
 
 

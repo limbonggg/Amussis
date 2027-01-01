@@ -11,7 +11,7 @@ import os
 import signal
 import subprocess  # nosec B404
 import threading
-from typing import Any, Literal, TypedDict, TypeVar, Unpack, overload
+from typing import Any, Literal, TypedDict, Unpack, overload
 
 from amussis.base.exec_resolution import (
     UnsafeToolInvocationError,
@@ -25,12 +25,14 @@ from amussis.base.process_cancel import (
     ProcessCancelToken,
 )
 from amussis.base.process_result import (
-    _close_stream,
+    BoundedCompletedProcess,
     _drain_stream,
 )
 from amussis.base.process_runner_helpers import (
     _bounded_kill_root,
+    _close_owned_streams,
     _complete_bounded_io,
+    _drain_threads_done,
     _finish_bounded_run,
     _popen_capture_stream,
     _popen_stdin_stream,
@@ -39,7 +41,6 @@ from amussis.base.process_runner_helpers import (
 from amussis.base.process_runner_prep import _prepare_run_bounded
 from amussis.base.process_runner_steps import (
     _cap_communicated_outputs,
-    _close_streams,
     _expired_error,
     _install_sigterm_handler,
     _popen_platform_kwargs,
@@ -73,55 +74,36 @@ DEFAULT_MAX_INPUT_BYTES = 1_048_576
 _TASKKILL_TIMEOUT_SECONDS = 10
 _DRAIN_GRACE_SECONDS = 2.0
 
-_OutputT = TypeVar("_OutputT")
-
-
-class BoundedCompletedProcess(subprocess.CompletedProcess[_OutputT]):
-    """Completed process flagged when a captured stream hit the cap:
-    callers must not parse flagged output as complete (exit code is
-    unaffected); streams are ``str``/``bytes``, or ``None`` uncaptured.
-    """
-
-    output_truncated: bool
-    stderr_truncated: bool
-
-    def __init__(
-        self, args: list[str] | str, returncode: int,
-        stdout: _OutputT | None = None, stderr: _OutputT | None = None, *,
-        output_truncated: bool = False, stderr_truncated: bool = False,
-    ) -> None:
-        super().__init__(args, returncode, stdout, stderr)
-        self.output_truncated = output_truncated
-        self.stderr_truncated = stderr_truncated
-
-    @property
-    def truncated(self) -> bool:
-        return self.output_truncated or self.stderr_truncated
-
-
 def _join_drains(
     streams: list[Any], threads: list[threading.Thread],
 ) -> list[bool]:
-    """Join drains, closing pipes a survivor still holds; per-thread
-    still-alive flags (survivor state unpublished → flagged truncated).
+    """Join drains under one grace deadline; per-thread still-alive flags.
+
+    A drain still reading when the deadline expires owns a pipe that a
+    survivor outside the killed process group keeps open. Closing that pipe
+    from this thread can block on the in-flight read (a buffered reader's
+    close takes the same lock as its ``read1``), which is exactly how a
+    0.2-second timeout used to overrun by the survivor's lifetime. The live
+    drain keeps the pipe and is abandoned: its stream is reported unfinished
+    so the captured output is marked truncated, and the caller skips closing
+    it (see :func:`_close_owned_streams`). *streams* stays in the signature
+    because tests and doubles relay the captured pair through it.
     """
-    for thread in threads:
-        if thread.ident is not None: thread.join(timeout=_DRAIN_GRACE_SECONDS)
-    if any(thread.is_alive() for thread in threads):
-        for stream in streams:
-            _close_stream(stream)
-        for thread in threads:
-            if thread.ident is not None: thread.join(timeout=_DRAIN_GRACE_SECONDS)
+    del streams
+    _drain_threads_done(threads, _DRAIN_GRACE_SECONDS)
     return [thread.is_alive() or thread.ident is None for thread in threads]
 
 
 def _join_writer(writer: threading.Thread, stream: Any) -> None:
-    """Join the stdin writer, closing the pipe a survivor still holds."""
-    if writer.ident is None: return
-    writer.join(timeout=_DRAIN_GRACE_SECONDS)
-    if writer.is_alive():
-        _close_stream(stream)
-        writer.join(timeout=_DRAIN_GRACE_SECONDS)
+    """Join the stdin writer; only a finished writer's pipe is closed here.
+
+    A live writer is parked in ``write`` on a full pipe a survivor keeps
+    open (or blocks acquiring the same buffered handle ``close`` takes), so
+    the main thread must not close that stream: the writer owns it and closes
+    it in its own ``finally``. It is abandoned instead.
+    """
+    del stream
+    _drain_threads_done([writer], _DRAIN_GRACE_SECONDS)
 
 
 def _terminate_windows_tree(
@@ -290,6 +272,10 @@ def _cleanup_after_interrupt(
             _join_writer(writer, in_stream)
     except BaseException:
         pass
+    _close_owned_streams(
+        out_stream, err_stream, in_stream, threads, writer,
+        grace=_DRAIN_GRACE_SECONDS,
+    )
 
 
 def _bounded_spawn_command(
@@ -473,7 +459,10 @@ def run_bounded(
     finally:
         if cancel_unregister is not None:
             cancel_unregister()
-        _close_streams(out_stream, err_stream, in_stream)
+        _close_owned_streams(
+            out_stream, err_stream, in_stream, threads, writer,
+            grace=_DRAIN_GRACE_SECONDS,
+        )
         _restore_sigterm_handler(prev_sigterm)
     return _finish_bounded_run(
         proc,

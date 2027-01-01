@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from amussis.base.coercions import coerce_mapping, coerce_number
+from amussis.base.coercions import coerce_mapping, coerce_number, coerce_sequence
 from amussis.base.rounding import display_score
 from amussis.engine.contracts.review_dimensions.metadata import dimension_weight
 from .policy import (
@@ -34,15 +34,58 @@ def resolve_scorecard_lang(state: dict) -> str | None:
 def is_unassessed_subjective_placeholder(data: dict) -> bool:
     """Whether *data* is a subjective dimension with no evidence yet.
 
-    A malformed ``detectors`` value reads as absent, so the answer is ``False``:
-    "I cannot tell that this is a placeholder" must not be reported as "it is
-    one", which would hide a real measurement from the scorecard.
+    Persisted placeholder metadata is authoritative: a flagged row is
+    unassessed even when its score is non-zero or it is a collapsed aggregate.
+    An explicit ``placeholder: False`` marks a measured zero as real. Without
+    the flag, only a zero score with no failures and no checks (absent or
+    numeric zero) is a placeholder; a measured zero with checks stays visible.
+
+    A malformed ``detectors`` or ``subjective_assessment`` value reads as
+    absent, so the answer is ``False``: "I cannot tell that this is a
+    placeholder" must not be reported as "it is one", which would hide a real
+    measurement from the scorecard.
     """
-    detectors = coerce_mapping(data.get("detectors"))
+    detectors = data.get("detectors")
+    if not isinstance(detectors, dict) or "subjective_assessment" not in detectors:
+        return False
+    meta = detectors.get("subjective_assessment")
+    if not isinstance(meta, dict):
+        return False
+    if "placeholder" in meta:
+        return meta.get("placeholder") is True
+    score = coerce_number(data.get("score", 0))
+    if score != 0:
+        return False
+    failing = coerce_number(data.get("failing", 0))
+    if failing != 0:
+        return False
+    if "checks" not in data:
+        return True
+    return coerce_number(data["checks"]) == 0
+
+
+def _is_partial_aggregate_placeholder(
+    data: dict, source_dims: dict[str, dict]
+) -> bool:
+    """Whether a collapsed aggregate carries an unassessed component.
+
+    The aggregate copies the any-component placeholder flag and component
+    names but has no single-dimension key. Display keeps it visible only when
+    at least one component is measured; the suffix reports the gap.
+    """
+    meta = coerce_mapping(
+        coerce_mapping(data.get("detectors")).get("subjective_assessment")
+    )
+    components = coerce_sequence(meta.get("components"))
     return (
-        "subjective_assessment" in detectors
-        and data.get("score", 0) == 0
-        and data.get("failing", 0) == 0
+        meta.get("placeholder") is True
+        and "dimension_key" not in meta
+        and any(
+            isinstance(component, str)
+            and component in source_dims
+            and not is_unassessed_subjective_placeholder(source_dims[component])
+            for component in components
+        )
     )
 
 
@@ -110,14 +153,6 @@ def _elegance_totals(
     return checks_total, issues_total, tier
 
 
-def _elegance_placeholder(data: dict) -> bool:
-    return bool(
-        coerce_mapping(
-            coerce_mapping(data.get("detectors")).get("subjective_assessment")
-        ).get("placeholder")
-    )
-
-
 def _elegance_label(remaining_rows: list[tuple[str, dict]]) -> str:
     if any(name.lower() == "elegance" for name, _ in remaining_rows):
         return "Elegance (combined)"
@@ -142,7 +177,7 @@ def _combined_elegance_entry(
         )
     checks_total, issues_total, tier = _elegance_totals(elegance_rows)
     placeholder_flags = [
-        _elegance_placeholder(data) for _, data in elegance_rows
+        is_unassessed_subjective_placeholder(data) for _, data in elegance_rows
     ]
     pass_rate = round(score_avg / 100.0, 4)
     combined_entry: dict[str, Any] = {
@@ -283,14 +318,16 @@ def prepare_scorecard_dimensions(state: dict) -> list[tuple[str, dict]]:
 
     Dimensions are derived dynamically from what the scoring engine produced
     in ``dimension_scores`` — no per-language hard-coded dimension list.
-    Unassessed subjective placeholders (score 0, no issues) are excluded so
-    the scorecard only shows dimensions that have real data.
+    Unassessed subjective placeholders are excluded so the scorecard only
+    shows dimensions with real data; a collapsed aggregate with an unassessed
+    component stays visible because its measured components are real data.
     """
     dim_scores = coerce_mapping(state.get("dimension_scores"))
 
     all_dims = [
         (name, data) for name, data in dim_scores.items() if isinstance(data, dict)
     ]
+    source_dims = dict(all_dims)
 
     lang_key = resolve_scorecard_lang(state)
     all_dims = collapse_elegance_dimensions(all_dims, lang_key=lang_key)
@@ -298,7 +335,11 @@ def prepare_scorecard_dimensions(state: dict) -> list[tuple[str, dict]]:
     active_dims = [
         (name, data)
         for name, data in all_dims
-        if _has_scored_data(data) and not is_unassessed_subjective_placeholder(data)
+        if _has_scored_data(data)
+        and (
+            not is_unassessed_subjective_placeholder(data)
+            or _is_partial_aggregate_placeholder(data, source_dims)
+        )
     ]
     active_dims = limit_scorecard_dimensions(active_dims, lang_key=lang_key)
     active_dims.sort(key=lambda x: (0 if x[0] == "File health" else 1, x[0]))

@@ -32,7 +32,11 @@ from amussis.base.exception_sets import (
     StateStorageReadOnlyError,
     UntrustedStateDirectoryError,
 )
-from amussis.engine._state import persistence, sqlite_support as support
+from amussis.engine._state import (
+    persistence,
+    sqlite_support as support,
+    sqlite_transfer,
+)
 from amussis.engine._state.persistence import load_state, mutate_state, save_state
 from amussis.engine._state.schema import empty_state
 from amussis.engine._state.sqlite_store import (
@@ -94,9 +98,73 @@ def _checkpoint_and_remove_sidecars(db_path: Path) -> None:
             sidecar.unlink()
 
 
+def _stage_closed_wal_state(
+    tmp_path: Path, target_db: Path
+) -> tuple[bytes, bytes, bytes]:
+    """Stage a valid database whose committed state lives in WAL frames."""
+    source_db = tmp_path / "wal-source" / "state.db"
+    save_state_sqlite(source_db, _state())
+    reader = sqlite3.connect(str(source_db))
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM state_meta").fetchone()
+        save_state_sqlite(source_db, _state(scan_count=4))
+        db_bytes = source_db.read_bytes()
+        wal_bytes = Path(f"{source_db}-wal").read_bytes()
+        shm_bytes = Path(f"{source_db}-shm").read_bytes()
+    finally:
+        reader.close()
+    target_db.parent.mkdir(parents=True, exist_ok=True)
+    target_db.write_bytes(db_bytes)
+    Path(f"{target_db}-wal").write_bytes(wal_bytes)
+    Path(f"{target_db}-shm").write_bytes(shm_bytes)
+    return db_bytes, wal_bytes, shm_bytes
+
+
+def _install_second_sidecar_rename_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> dict[str, int]:
+    real_replace = os.replace
+    failed = {"count": 0}
+
+    def failing_replace(src, dst, *args, **kwargs):
+        if str(src).endswith("-shm"):
+            failed["count"] += 1
+            raise OSError("simulated ENOSPC parking a sidecar")
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite_transfer.os, "replace", failing_replace)
+    return failed
+
+
 def _set_pragma(db_path: Path, pragma: str, value: int) -> None:
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         conn.execute(f"PRAGMA {pragma} = {value}")
+
+
+def _scramble_owned_pages(db_path: Path) -> None:
+    """Scramble the pages of an existing owned database, keeping its header.
+
+    The header (application_id/user_version) stays intact so ownership is
+    still provable; only the body is damaged. This is what a real interrupted
+    or damaged owned database looks like, and it is the case the write door is
+    allowed to quarantine while reads fail closed.
+    """
+    _checkpoint_and_remove_sidecars(db_path)
+    raw = bytearray(db_path.read_bytes())
+    assert len(raw) > 4096
+    raw[4096:] = b"\xAB" * (len(raw) - 4096)
+    db_path.write_bytes(bytes(raw))
+
+
+def _corrupt_owned_db(db_path: Path) -> None:
+    save_state_sqlite(db_path, _state())
+    _scramble_owned_pages(db_path)
+
+
+def _corrupt_owned_db_for(db_path: Path, state: dict[str, object]) -> None:
+    save_state_sqlite(db_path, state)
+    _scramble_owned_pages(db_path)
 
 
 def test_state_db_path_is_per_file_and_rejects_basename_state_db(
@@ -377,14 +445,15 @@ def test_read_errors_are_typed_and_never_fall_back_to_stale_json(
     _write_json(state_json, stale)
     stale_bytes = state_json.read_bytes()
 
-    # Corrupt DB with a valid older JSON mirror: typed error, not the stale
-    # JSON and no quarantine on the read path.
-    corrupt_db = b"corrupt sqlite bytes"
-    db_path.write_bytes(corrupt_db)
+    # Corrupt owned DB with a valid older JSON mirror: typed error, not the
+    # stale JSON and no quarantine on the read path. Ownership is proven by
+    # the intact header; only the pages are damaged.
+    _corrupt_owned_db_for(db_path, stale)
+    corrupt_bytes = db_path.read_bytes()
     with pytest.raises(StateStorageCorruptError):
         load_state(state_json)
     assert state_json.read_bytes() == stale_bytes
-    assert db_path.read_bytes() == corrupt_db
+    assert db_path.read_bytes() == corrupt_bytes
     assert not list(state_dir.glob("state.db.corrupt.*"))
 
     # Unreadable permissions are a typed read-only error, never a JSON
@@ -589,7 +658,10 @@ with tempfile.TemporaryDirectory() as td:
         except CommandError:
             pass
         gc.collect()
-    save_state(empty_state(), state_json)
+    try:
+        save_state(empty_state(), state_json)
+    except CommandError:
+        pass
     gc.collect()
     db_path.write_bytes(b"corrupt again")
     try:
@@ -653,13 +725,27 @@ def test_migrate_recovers_owned_corrupt_db_and_refuses_unowned_or_future(
     state = _state()
     _write_json(state_json, state)
     db_path = state_db_path(state_json)
-    db_path.write_bytes(b"corrupt owned state.db bytes")
+    _corrupt_owned_db(db_path)
 
     written = migrate_json_to_sqlite(state_json)
     assert written == db_path
     assert read_content_sha256_sqlite(db_path) == support.state_content_sha256(state)
     assert load_state_sqlite(db_path) == state
     assert list(state_dir.glob("state.db.corrupt.*"))
+
+    # A headerless non-SQLite file is not an Amussis database: the migration
+    # refuses instead of quarantining or overwriting it.
+    headerless_dir = tmp_path / ".amussis-headerless"
+    headerless_dir.mkdir()
+    headerless_json = headerless_dir / "state.json"
+    _write_json(headerless_json, state)
+    headerless_db = state_db_path(headerless_json)
+    headerless_bytes = b"corrupt owned state.db bytes"
+    headerless_db.write_bytes(headerless_bytes)
+    with pytest.raises(StateStorageOwnershipError):
+        migrate_json_to_sqlite(headerless_json)
+    assert headerless_db.read_bytes() == headerless_bytes
+    assert not list(headerless_dir.glob("state.db.corrupt.*"))
 
     unowned_dir = tmp_path / "other"
     unowned_dir.mkdir()
@@ -762,3 +848,235 @@ def test_export_preserves_mode_and_lf_newline(tmp_path: Path) -> None:
     assert json.loads(payload.decode("utf-8")) == original
     assert backup.exists()
     assert json.loads(backup.read_text(encoding="utf-8")) == {"stale": True}
+
+
+def test_headerless_file_at_state_slot_is_not_quarantined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ownership is proven by content, not by directory membership.
+
+    A non-SQLite file sitting at ``.amussis/state.db`` is not an Amussis
+    database: a write must refuse instead of renaming it aside and writing a
+    fresh database over its slot.
+    """
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_json = state_dir / "state.json"
+    _write_json(state_json, _state())
+    db_path = state_db_path(state_json)
+    foreign_bytes = b"a foreign file that is not a sqlite database"
+    db_path.write_bytes(foreign_bytes)
+    monkeypatch.setenv("AMUSSIS_STATE_BACKEND", "sqlite")
+
+    with pytest.raises(StateStorageOwnershipError):
+        save_state(_state(), state_json)
+
+    assert db_path.read_bytes() == foreign_bytes
+    assert not list(state_dir.glob("state.db.corrupt.*"))
+
+
+def test_foreign_table_bearing_sqlite_inside_state_dir_is_inactive_and_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A foreign SQLite database inside ``.amussis`` is never active or modified.
+
+    ``application_id = 0`` with a table is somebody else's database even at the
+    state slot: auto-detection must fall back to JSON (like ``state stats``)
+    rather than failing closed on a file the command never claimed.
+    """
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_json = state_dir / "state.json"
+    _write_json(state_json, _state())
+    db_path = state_db_path(state_json)
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute("CREATE TABLE other_app (value TEXT)")
+        conn.execute("INSERT INTO other_app (value) VALUES ('foreign')")
+        conn.commit()
+    foreign_bytes = db_path.read_bytes()
+    monkeypatch.delenv("AMUSSIS_STATE_BACKEND", raising=False)
+
+    loaded = load_state(state_json)
+    assert "unused::pkg/a.py::foo" in loaded["work_items"]
+    save_state(loaded, state_json)
+
+    assert db_path.read_bytes() == foreign_bytes
+    assert not list(state_dir.glob("state.db.corrupt.*"))
+
+
+def test_pre_existing_uninitialized_sqlite_file_is_refused_not_claimed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An uninitialized (application_id=0) database is refused, not adopted.
+
+    SQLite created it and nobody claimed it. The header does not identify
+    Amussis state, so a write must fail closed and leave the file alone --
+    table-free or not -- rather than rewriting it in place.
+    """
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_json = state_dir / "state.json"
+    _write_json(state_json, _state())
+    db_path = state_db_path(state_json)
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute("CREATE TABLE scratch (value TEXT)")
+        conn.execute("DROP TABLE scratch")
+        conn.commit()
+    before_bytes = db_path.read_bytes()
+    monkeypatch.setenv("AMUSSIS_STATE_BACKEND", "sqlite")
+
+    with pytest.raises(StateStorageOwnershipError):
+        save_state(_state(), state_json)
+
+    assert db_path.read_bytes() == before_bytes
+    assert not list(state_dir.glob("state.db.corrupt.*"))
+
+
+def test_auto_mode_treats_uninitialized_sqlite_file_as_inactive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Auto-detection ignores an uninitialized database; JSON remains active."""
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_json = state_dir / "state.json"
+    _write_json(state_json, _state())
+    db_path = state_db_path(state_json)
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute("CREATE TABLE scratch (value TEXT)")
+        conn.commit()
+    before_bytes = db_path.read_bytes()
+    monkeypatch.delenv("AMUSSIS_STATE_BACKEND", raising=False)
+
+    loaded = load_state(state_json)
+    assert "unused::pkg/a.py::foo" in loaded["work_items"]
+    save_state(loaded, state_json)
+
+    assert db_path.read_bytes() == before_bytes
+    assert not list(state_dir.glob("state.db.corrupt.*"))
+
+
+def test_sidecar_parking_restores_earlier_sidecars_when_a_later_rename_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A half-parked target is restored before the error propagates.
+
+    The target has closed files, so the second-rename failure is simulated
+    deterministically on every platform. Parking the ``-wal`` then failing on
+    the ``-shm`` must not leave the committed WAL stranded under a hidden
+    name: the target has to stay loadable and no hidden
+    ``.state.db.old.*`` artifact may remain.
+    """
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    db_path = state_dir / "state.db"
+    db_before, wal_before, shm_before = _stage_closed_wal_state(tmp_path, db_path)
+    wal = Path(f"{db_path}-wal")
+    shm = Path(f"{db_path}-shm")
+    assert wal.exists() and shm.exists()
+    assert load_state_sqlite(db_path)["scan_count"] == 4
+    db_path.write_bytes(db_before)
+    wal.write_bytes(wal_before)
+    shm.write_bytes(shm_before)
+    assert wal.stat().st_size > 0
+    assert shm.stat().st_size > 0
+
+    failed = _install_second_sidecar_rename_failure(monkeypatch)
+    with pytest.raises(OSError, match="simulated ENOSPC"):
+        sqlite_transfer._park_sidecars(db_path)
+
+    assert failed["count"] == 1
+    assert db_path.read_bytes() == db_before
+    assert wal.read_bytes() == wal_before
+    assert shm.read_bytes() == shm_before
+    assert not list(state_dir.glob(".state.db.old.*"))
+    loaded = load_state_sqlite(db_path)
+    assert loaded["scan_count"] == 4
+    assert "unused::pkg/a.py::foo" in loaded["work_items"]
+
+
+def test_live_wal_sidecar_parking_fails_closed_by_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live WAL parking fails closed without losing committed state.
+
+    On Windows the open WAL handle makes the first rename fail with the real
+    sharing violation. On POSIX the first rename succeeds and the simulated
+    ``-shm`` failure rolls it back. Both must leave the sidecars, database
+    bytes, and committed WAL state intact.
+    """
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    db_path = state_dir / "state.db"
+    save_state_sqlite(db_path, _state())
+    reader = sqlite3.connect(str(db_path))
+    writer = sqlite3.connect(str(db_path), isolation_level=None)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM state_meta").fetchone()
+        writer.execute("PRAGMA wal_autocheckpoint = 0")
+        save_state_sqlite(db_path, _state(scan_count=4))
+        wal = Path(f"{db_path}-wal")
+        shm = Path(f"{db_path}-shm")
+        assert wal.exists() and shm.exists()
+        assert wal.stat().st_size > 0
+        db_before, wal_before, shm_before = (
+            db_path.read_bytes(),
+            wal.read_bytes(),
+            shm.read_bytes(),
+        )
+
+        if os.name == "nt":
+            with pytest.raises(PermissionError) as exc_info:
+                sqlite_transfer._park_sidecars(db_path)
+            assert getattr(exc_info.value, "winerror", None) == 32
+        else:
+            failed = _install_second_sidecar_rename_failure(monkeypatch)
+            with pytest.raises(OSError, match="simulated ENOSPC"):
+                sqlite_transfer._park_sidecars(db_path)
+            assert failed["count"] == 1
+
+        assert db_path.read_bytes() == db_before
+        assert wal.read_bytes() == wal_before
+        assert shm.read_bytes() == shm_before
+        assert not list(state_dir.glob(".state.db.old.*"))
+    finally:
+        writer.close()
+        reader.close()
+    loaded = load_state_sqlite(db_path)
+    assert loaded["scan_count"] == 4
+    assert "unused::pkg/a.py::foo" in loaded["work_items"]
+    assert not list(state_dir.glob(".state.db.old.*"))
+
+
+def test_auto_mode_ignores_headerless_state_db_alongside_state_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A headerless file at the state slot never becomes the active store.
+
+    With auto-detection (no ``AMUSSIS_STATE_BACKEND``), a valid JSON state
+    file and a non-SQLite ``state.db`` must resolve to the JSON backend: the
+    database is neither read nor claimed, and a write leaves its bytes alone.
+    """
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_json = state_dir / "state.json"
+    original = _state()
+    _write_json(state_json, original)
+    db_path = state_db_path(state_json)
+    foreign_bytes = b"foreign bytes that are not sqlite"
+    db_path.write_bytes(foreign_bytes)
+    monkeypatch.delenv("AMUSSIS_STATE_BACKEND", raising=False)
+
+    loaded = load_state(state_json)
+    assert "unused::pkg/a.py::foo" in loaded["work_items"]
+    loaded["work_items"]["unused::pkg/extra_1.py::fn"] = {
+        "id": "unused::pkg/extra_1.py::fn",
+        "status": "open",
+    }
+    save_state(loaded, state_json)
+
+    assert db_path.read_bytes() == foreign_bytes
+    assert "unused::pkg/extra_1.py::fn" in json.loads(
+        state_json.read_text(encoding="utf-8")
+    )["work_items"]
+    assert not list(state_dir.glob("state.db.corrupt.*"))

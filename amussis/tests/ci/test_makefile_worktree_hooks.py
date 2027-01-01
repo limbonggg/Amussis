@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from amussis.tests._git_test_support import git_env
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MAKEFILE = REPO_ROOT / "Makefile"
 HOOK_NAMES = ("pre-commit",)
@@ -31,6 +33,7 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
         text=True,
         check=True,
         encoding="utf-8",
+        env=git_env(),
     )
 
 

@@ -84,6 +84,7 @@ class _AsyncBodyScanner:
         self.square_depth = 0
         self.type_brace_depth = 0
         self.direct_object_return = direct_object_return
+        self.body_opener: int | None = None
 
     def _handle_angle(self, char: str) -> bool:
         if self.type_brace_depth != 0:
@@ -114,6 +115,7 @@ class _AsyncBodyScanner:
             self.type_brace_depth += 1
             self.direct_object_return = False
             return None
+        self.body_opener = body_cursor
         return _extract_block_body(
             self.fragment,
             body_cursor,
@@ -140,6 +142,8 @@ class _AsyncBodyScanner:
             found = self._scan_char(body_cursor)
             if found is not None:
                 return found
+            if self.body_opener is not None:
+                return None
         return None
 
 

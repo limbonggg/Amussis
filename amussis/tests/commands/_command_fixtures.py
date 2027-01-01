@@ -11,13 +11,7 @@ from amussis.tests._next_args_support import next_command_args
 
 def queue_command_args(**overrides: Any) -> SimpleNamespace:
     """Build the argparse-like namespace shared by queue command tests."""
-    base: dict[str, Any] = {
-        "lang": None,
-        "path": ".",
-        "state": None,
-    }
-    base.update(overrides)
-    return SimpleNamespace(**vars(next_command_args(**base)))
+    return SimpleNamespace(**vars(next_command_args(**overrides)))
 
 
 def call_print_score_section(flow_mod: Any) -> Any:

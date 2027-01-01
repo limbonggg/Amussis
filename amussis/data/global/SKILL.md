@@ -11,7 +11,7 @@ compatibility: Requires Python 3.11+ and the amussis CLI (the [full] extra is re
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 9 -->
+<!-- amussis-skill-version: 10 -->
 
 # Amussis
 
@@ -129,7 +129,7 @@ amussis plan triage --confirm sense-check --attestation "<statement naming a clu
 amussis plan triage --complete --strategy "same"   # or a required strategy summary describing order, clusters and verification
 ```
 
-Attestations are an audit record, not machine-trusted proof: each `--confirm` (and `--complete --attestation`) needs a substantive statement, recorded verbatim. For the optional triage stages, validation checks that the statement names the right thing (observe: a dimension; reflect: a dimension or cluster; organize/enrich/sense-check: a cluster), never that the prose is true. Operator attestations and notes elsewhere must be at least 10 characters, not an unedited placeholder (`...`, `<reason>`, `<why>`, `TBD`, etc.) and not repeated padding tokens; no magic phrase is required. Genuine completion still requires the real fix plus a rescan — attestation text alone verifies nothing and completes nothing. The completion strategy is **required** — a non-empty summary or the literal `same`. `--complete --attestation "<statement naming a cluster>"` can auto-confirm organize/enrich/sense-check if you recorded those stages but skipped their `--confirm` steps (enrich auto-confirm additionally requires no underspecified steps). `--stage-prompt <stage>` prints the full prompt for a stage — follow its template; there is no length gate on reports (see below).
+Attestations are an audit record, not machine-trusted proof: each `--confirm` (and `--complete --attestation`) requires a non-empty statement, recorded verbatim. For the optional triage stages, validation checks that the statement names the right thing (observe: a dimension; reflect: a dimension or cluster; organize/enrich/sense-check: a cluster), never that the prose is true; these triage doors do not impose a length quota. Operator attestations and notes on shared doors elsewhere must be at least 10 characters, not an unedited placeholder (`...`, `<reason>`, `<why>`, `TBD`, etc.) and not repeated padding tokens; no magic phrase is required. Genuine completion still requires the real fix plus a rescan — attestation text alone verifies nothing and completes nothing. The completion strategy is **required** — a non-empty summary or the literal `same`. `--complete --attestation "<statement naming a cluster>"` can auto-confirm organize/enrich/sense-check if you recorded those stages but skipped their `--confirm` steps (enrich auto-confirm additionally requires no underspecified steps). `--stage-prompt <stage>` prints the full prompt for a stage — follow its template; there is no length gate on reports (see below).
 
 Stage reports are simply required (non-empty where a report is taken); there is no character-count gate. Observe entries that lack a recognized verdict (`genuine`/`false-positive`/`exaggerated`/`over-engineering`/`not-worth-it`), non-empty `verdict_reasoning`, non-empty `files_read`, or non-empty `recommendation` are refused at record time, and observe confirmation requires citing at least 10% of issue IDs or 5, whichever is smaller (at least 1 when issues exist). Enrich detail is refused when it **names no file path** (a slashed path to an extension-bearing file such as `src/app.py`; extensionless paths, bare filenames, and URLs do not count, and empty detail never counts); every path in a detail must exist on disk, every step needs `--issue-refs` and `--effort`, and no step may reference a skipped/wontfixed issue. `--report-file FILE` reads a long report from a file (`--report` takes precedence).
 
@@ -217,7 +217,7 @@ dead stderr pipe on a normal return; an in-flight non-zero exit such as `2` or
 scan that runs exits `0` regardless of what it finds and is never gated on
 queue contents; queue state comes from `next`/`status`.
 
-- `amussis status --json` -> `strict_target {target, current, gap, state, blocking_open, warning}`; stop only when `state` is `at` or `above` AND `blocking_open` is `0` (or every blocker is explicitly skipped/wontfix). A met target with `blocking_open > 0` is a warning, not a stop: the strict score is a saturated per-detector pass rate that can stay high while tier-4 or security findings remain open.
+- `amussis status --json` -> `strict_target {target, current, gap, state, blocking_open, warning}`; stop only when `state` is `at` or `above` AND `blocking_open` is `0` (or every blocker is explicitly skipped/wontfix). A met target with `blocking_open > 0` is a warning, not a stop: the strict score is a saturated per-detector pass rate that can stay high while tier-4 or security findings remain open. Scoring-excluded detectors (for example `review`, `concerns`, `clippy_pedantic`) never count as blockers.
 - `amussis next --format json` / `amussis backlog --format json` -> the queue items.
 - `amussis plan resolve --json` -> the resolve outcome.
 

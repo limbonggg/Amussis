@@ -7,6 +7,8 @@ import os
 import stat
 import threading
 
+import pytest
+
 from amussis.base.discovery.source import (
     disable_file_cache,
     enable_file_cache,
@@ -97,6 +99,121 @@ def test_file_text_cache_read_result_tracks_error_kind(tmp_path):
     assert result.content is None
     assert result.error_kind == "FileNotFoundError"
     assert cache.last_error_kind(str(missing_path)) == "FileNotFoundError"
+
+
+def test_file_text_cache_ignores_process_locale_for_utf8_sources(tmp_path, monkeypatch):
+    file_path = tmp_path / "café.py"
+    file_path.write_text("café = 1\n", encoding="utf-8")
+    monkeypatch.setattr("locale.getpreferredencoding", lambda *_args, **_kwargs: "ascii")
+    cache = runtime_state.FileTextCache()
+
+    result = cache.read_result(str(file_path))
+
+    assert result.ok is True
+    assert result.content == "café = 1\n"
+
+
+def test_file_text_cache_honors_python_encoding_cookie(tmp_path):
+    file_path = tmp_path / "latin.py"
+    file_path.write_bytes(b"# -*- coding: latin-1 -*-\ncaf\xe9 = 1\n")
+    cache = runtime_state.FileTextCache()
+
+    result = cache.read_result(str(file_path))
+
+    assert result.ok is True
+    assert result.content.endswith("café = 1\n")
+
+
+def test_file_text_cache_reports_undecodable_text_as_unread(tmp_path):
+    file_path = tmp_path / "bad.txt"
+    file_path.write_bytes(b"\xff\xfe")
+    cache = runtime_state.FileTextCache()
+
+    result = cache.read_result(str(file_path))
+
+    assert result.ok is False
+    assert result.content is None
+    assert result.error_kind == "UnicodeDecodeError"
+
+
+@pytest.mark.parametrize(
+    ("filename", "raw", "expected"),
+    [
+        (
+            "utf8_crlf.txt",
+            b"caf\xc3\xa9 = 1\r\nnext = 2\r\n",
+            "café = 1\nnext = 2\n",
+        ),
+        (
+            "utf8_cr.txt",
+            b"caf\xc3\xa9 = 1\rnext = 2\r",
+            "café = 1\nnext = 2\n",
+        ),
+        (
+            "bom_crlf.py",
+            b"\xef\xbb\xbfcaf\xc3\xa9 = 1\r\n",
+            "café = 1\n",
+        ),
+        (
+            "bom_cr.py",
+            b"\xef\xbb\xbfcaf\xc3\xa9 = 1\r",
+            "café = 1\n",
+        ),
+        (
+            "latin_crlf.py",
+            b"# -*- coding: latin-1 -*-\r\ncaf\xe9 = 1\r\n",
+            "# -*- coding: latin-1 -*-\ncafé = 1\n",
+        ),
+        (
+            "latin_cr.py",
+            b"# -*- coding: latin-1 -*-\rcaf\xe9 = 1\r",
+            "# -*- coding: latin-1 -*-\ncafé = 1\n",
+        ),
+        (
+            "second_line_cr.py",
+            b"#!/usr/bin/env python\r# -*- coding: latin-1 -*-\rcaf\xe9 = 1\r",
+            "#!/usr/bin/env python\n# -*- coding: latin-1 -*-\ncafé = 1\n",
+        ),
+    ],
+)
+def test_file_text_cache_normalizes_crlf_and_lone_cr(
+    tmp_path, filename, raw, expected
+):
+    file_path = tmp_path / filename
+    file_path.write_bytes(raw)
+    cache = runtime_state.FileTextCache()
+    cache.enable()
+
+    first = cache.read_result(str(file_path))
+    file_path.write_bytes(b"changed\r\n")
+    second = cache.read_result(str(file_path))
+    cache.disable()
+
+    assert first.ok is True
+    assert first.content == expected
+    assert second.content == expected
+
+
+@pytest.mark.parametrize(
+    ("filename", "raw"),
+    [
+        ("unknown_cr.py", b"# -*- coding: no-such-codec -*-\rx = 1\r"),
+        ("malformed_cr.py", b"# -*- coding: -*-\rx = 1\r"),
+        ("malformed_crlf.py", b"# -*- coding: -*-\r\nx = 1\r\n"),
+    ],
+)
+def test_file_text_cache_rejects_unknown_or_malformed_python_cookies(
+    tmp_path, filename, raw
+):
+    file_path = tmp_path / filename
+    file_path.write_bytes(raw)
+    cache = runtime_state.FileTextCache()
+
+    result = cache.read_result(str(file_path))
+
+    assert result.ok is False
+    assert result.content is None
+    assert result.error_kind == "SyntaxError"
 
 
 def test_file_text_cache_read_result_refuses_non_regular_file(tmp_path, monkeypatch):

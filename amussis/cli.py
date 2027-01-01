@@ -15,7 +15,7 @@ from amussis.app.cli_support.lang_manifest import LANG_NAMES
 from amussis.app.cli_support.output_options import normalize_output_options
 from amussis.app.cli_support.parser import cli_version_string
 from amussis.app.cli_support.parser import create_parser as _create_parser
-from amussis.app.commands.helpers.command_runtime import CommandRuntime, read_only_mode, strip_embedded_state_config
+from amussis.app.commands.helpers.command_runtime import CommandRuntime, load_runtime_state, read_only_mode, strip_embedded_state_config
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.state import (
     refuse_empty_output_arg, refuse_empty_target_args, state_path,
@@ -52,6 +52,9 @@ from amussis.state_io import get_state_dir, load_state, resolve_state_path, stat
 from amussis.app.cli_support.dispatch import (  # noqa: F401  (re-exported: attempt telemetry)
     _attempt_outcome,
     _attempt_subcommand,
+    _command_error_document,
+    _emit_parse_error_document,
+    _first_positional_command,
     _flush_stderr_quietly,
     _invoke_handler,
     _reconfigure_standard_streams,
@@ -153,6 +156,13 @@ def _refuse_untrusted_state_dir(project_root: Path | None = None) -> None:
     refuse_nested_state_entries(project_root)
 
 
+def _plan_preflight_read_only(args: argparse.Namespace) -> bool:
+    """Keep plan mutation prerequisites read-only until their gates pass."""
+    return getattr(args, "command", None) == "plan" and getattr(
+        args, "plan_action", None
+    ) in {"resolve", "reset"}
+
+
 def _resolve_default_path(args: argparse.Namespace) -> None:
     """Fill args.path from detected language or default source path.
 
@@ -193,7 +203,9 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
                     return
         except (OSError, KeyError, ValueError, TypeError, AttributeError, CommandError) as exc:
             log_best_effort_failure(logger, "resolve default review path from saved state", exc)
-    lang = resolve_lang(args, read_only=read_only_mode(args))
+    lang = resolve_lang(
+        args, read_only=read_only_mode(args) or _plan_preflight_read_only(args)
+    )
     default_path = get_default_scan_path(
         project_root=runtime_root,
         default_src=lang.default_src if lang else None,
@@ -203,12 +215,14 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
 
 def _load_shared_runtime(args: argparse.Namespace) -> None:
     """Load config/state and attach shared objects to parsed args."""
-    if (read_only := read_only_mode(args)) and args.command != "status":
+    read_only = read_only_mode(args)
+    if read_only and args.command != "status":
         return  # read-only review modes build their own runtime
+    read_only = read_only or _plan_preflight_read_only(args)
     strip = None if read_only else strip_embedded_state_config
     config = load_config(read_only=read_only, strip_config_fn=strip)
     state_file = state_path(args)
-    state = (load_state_read_only if read_only else load_state)(state_file)
+    state = load_runtime_state(args, state_file, read_only=read_only)
     _apply_persisted_exclusions(args, config)
     _apply_gitignore_preference(config)
     args.runtime = CommandRuntime(config=config, state=state, state_path=state_file)
@@ -353,33 +367,14 @@ def _wants_error_document(
     return False
 
 
-def _command_error_document(exc: CommandError) -> dict[str, object]:
-    """The machine-readable refusal for a command that asked for JSON.
-
-    ``detect --json`` and ``backlog --format json`` refused a bad invocation
-    with prose on stderr and an *empty stdout*, so ``... | jq`` got nothing to
-    parse and a wrapper could not tell a refusal from a crash.  The shape is
-    the one ``status --json`` already writes (``app/commands/status/cmd.py``),
-    so one parser reads all of them, and the prose remedy still reaches stderr
-    through the same funnel.
-    """
-    return {
-        "error": {
-            "code": exc.code,
-            "exit_code": exc.exit_code,
-            "message": exc.message,
-            "details": dict(exc.details),
-        }
-    }
-
-
 def _resolve_handler(command: str) -> CommandHandler:
     """Resolve a CLI command name to its typed handler callable."""
     return get_command_handlers()[command]
 
 
 def _parse_invocation() -> argparse.Namespace | None:
-    if len(sys.argv) == 2 and sys.argv[1] in {"--version", "-V"}:
+    argv = list(sys.argv)
+    if len(argv) == 2 and argv[1] in {"--version", "-V"}:
         print(cli_version_string())
         return None
 
@@ -389,6 +384,7 @@ def _parse_invocation() -> argparse.Namespace | None:
     except SystemExit as exc:
         if exc.code == EXIT_USAGE:
             _record_parse_usage_attempt()
+            _emit_parse_error_document(argv)
         raise
     normalize_output_options(args)
     configure_logging(level=getattr(args, "log_level", None))

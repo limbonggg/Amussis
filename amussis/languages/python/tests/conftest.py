@@ -5,12 +5,10 @@ from pathlib import Path
 import pytest
 
 from amussis.languages.python.tests._smell_helpers import (
-    find_smell,
-    smell_ids,
     write_smell_source as _write_smell_source,
 )
 
-__all__ = ["find_smell", "smell_ids", "write_py"]
+__all__ = ["write_py"]
 
 
 @pytest.fixture()

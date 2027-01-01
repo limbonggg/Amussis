@@ -1,7 +1,7 @@
 """Shared review packet policy helpers.
 
-Both ``prepare.py`` and ``batch.py`` need the same config-redaction and
-batch-file-limit coercion.  Extracting them here prevents drift.
+Review preparation and batch assembly share config-redaction and
+batch-file-limit coercion through this module so the limits cannot drift.
 """
 
 from __future__ import annotations

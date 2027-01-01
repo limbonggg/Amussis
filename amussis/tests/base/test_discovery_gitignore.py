@@ -32,6 +32,7 @@ from amussis.base.discovery.source import (
     set_respect_gitignore,
 )
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
+from amussis.tests._git_test_support import git_env
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
 
@@ -42,6 +43,7 @@ def _git(root: Path, *args: str) -> None:
         check=True,
         capture_output=True,
         timeout=30,
+        env=git_env(),
     )
 
 
@@ -52,7 +54,16 @@ def git_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     empty_global.write_text("", encoding="utf-8")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty_global))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
+    for name in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+        "GIT_TEMPLATE_DIR",
+    ):
         monkeypatch.delenv(name, raising=False)
     _git(tmp_path, "init", "-q", ".")
     ctx = RuntimeContext(project_root=tmp_path)

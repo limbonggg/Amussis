@@ -64,7 +64,7 @@ Example: `ruby/__init__.py` — wraps rubocop and tree-sitter import/function su
 
 ### Every plugin (adapter, standard, or deep)
 - Security scanning (cross-language patterns)
-- Subjective review (LLM-powered design review)
+- Subjective review (external reviewing agent; Amussis makes no LLM call)
 - Boilerplate + duplicate detection
 - Zone classification (test/vendor/config/generated)
 - Scoring integration (automatic detector → dimension mapping)
@@ -84,7 +84,7 @@ All of the above, plus:
 ### Standard and deep plugins additionally get
 - Custom per-line smell detectors (language-specific patterns)
 - Language-aware auto-fixers when the plugin registers them (TypeScript and Rust today; Python and the standard plugins register none)
-- Custom subjective review dimensions
+- Custom subjective review dimensions and review guidance
 - Hand-tuned coupling and dependency rules
 - Framework-specific detectors (e.g., React hooks, Flutter widgets)
 

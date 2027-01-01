@@ -12,6 +12,7 @@ from amussis.base.coercions import (
     coerce_sequence,
 )
 from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
+from .dimensions import is_unassessed_subjective_placeholder
 from .rows import (
     scorecard_dimension_rows,
 )
@@ -74,20 +75,6 @@ def scorecard_dimension_cli_keys(name: str, data: dict) -> list[str]:
     return ordered
 
 
-def _numeric_or_zero(value: object) -> float:
-    return coerce_number(value, default=0.0) or 0.0
-
-
-def _is_placeholder(score: float, data: dict, assessment_meta: dict) -> bool:
-    if assessment_meta.get("placeholder"):
-        return True
-    return (
-        score == 0
-        and _numeric_or_zero(data.get("failing")) == 0
-        and _numeric_or_zero(data.get("checks")) == 0
-    )
-
-
 def _subjective_entry_stale(
     data: dict,
     *,
@@ -140,7 +127,7 @@ def _subjective_entry(
     score = 0.0 if score_value is None else score_value
     strict = coerce_percent(data["strict"]) if "strict" in data else score
     assessment_meta = _subjective_meta(data)
-    placeholder = _is_placeholder(score, data, assessment_meta)
+    placeholder = is_unassessed_subjective_placeholder(data)
     dim_key = assessment_meta.get("dimension_key", "") or dimension_cli_key(name)
     stale = _subjective_entry_stale(
         data,

@@ -10,7 +10,7 @@ Start here for the documentation tree.
 - [CLI reference](reference/cli.md) — commands, streams, exit codes, JSON output.
 - [Trust model](reference/trust.md) — operator configuration, zones, plugins.
 - [CI usage](reference/ci.md) — profiles, badge control, thresholds.
-- [Stability contract](reference/stability.md) — SemVer, CLI, JSON, SDK and state schema guarantees.
+- [Stability preview](reference/stability.md) — current CLI, JSON, SDK and state schema surfaces (preview; no compatibility promise).
 
 ## Reference and contributor documentation
 

@@ -8,13 +8,16 @@ import os
 import stat
 import threading
 import time
+import tokenize
 
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from amussis.base.runtime_caches import PathMemo, SourceFileCache
 
 _MAX_READ_BYTES = 64 * 1024 * 1024
 
@@ -42,6 +45,65 @@ class FileTextReadResult:
         return self.error_kind is None
 
 
+def _normalize_newlines(text: str) -> str:
+    """Apply universal-newline translation without copying LF-only text."""
+    if "\r" not in text:
+        return text
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _universal_byte_readline(raw: bytes) -> Callable[[], bytes]:
+    """Yield one universal-newline-terminated byte line per call.
+
+    ``BytesIO.readline`` only splits on LF, so a lone-CR file reaches
+    ``tokenize.detect_encoding`` as one raw line and fails PEP 263 checks
+    when it contains non-UTF-8 bytes. Slicing leaves ``raw`` untouched and
+    copies only the line, never the whole file.
+    """
+    position = 0
+    length = len(raw)
+
+    def readline() -> bytes:
+        nonlocal position
+        if position >= length:
+            return b""
+        start = position
+        lf = raw.find(b"\n", start)
+        cr = raw.find(b"\r", start, lf if lf != -1 else length)
+        if cr != -1:
+            end = cr + 1
+            if end < length and raw[end] == 0x0A:
+                end += 1
+        elif lf != -1:
+            end = lf + 1
+        else:
+            end = length
+        position = end
+        return raw[start:end]
+
+    return readline
+
+
+def _decode_source_text(raw: bytes, target: str) -> str:
+    """Decode one file's bytes under an explicit policy, never the locale.
+
+    ``Path.read_text()`` decodes with ``locale.getpreferredencoding()``, so a
+    scan under a POSIX/C locale read UTF-8 source as ASCII and replaced every
+    non-ASCII byte with U+FFFD -- detectors then reported a clean analysis of
+    text the file never contained. Encoding is therefore fixed here: a Python
+    source decodes exactly as the interpreter would (BOM or PEP 263 coding
+    cookie, unknown cookie rejected), and every other text file is strict
+    UTF-8. Undecodable bytes raise instead of silently degrading, so the
+    caller can report the file as unread rather than as read. Decoded text is
+    then normalized to LF, matching ``Path.read_text()`` universal-newline
+    semantics for files written with CRLF or lone CR line endings.
+    """
+    if not target.endswith(".py"):
+        return _normalize_newlines(raw.decode("utf-8"))
+    encoding, _ = tokenize.detect_encoding(_universal_byte_readline(raw))
+    return _normalize_newlines(raw.decode(encoding))
+
+
 def _read_text_outcome(target: str) -> tuple[FileTextReadResult, int]:
     try:
         st = os.stat(target)
@@ -49,10 +111,19 @@ def _read_text_outcome(target: str) -> tuple[FileTextReadResult, int]:
             raise OSError(errno.EINVAL, "refusing non-regular file", str(target))
         if st.st_size > _MAX_READ_BYTES:
             raise OSError(errno.EFBIG, "exceeds the text-read budget", str(target))
-        content = Path(target).read_text(errors="replace")
-        return FileTextReadResult(content=content, error_kind=None), max(1, st.st_size)
+        raw = Path(target).read_bytes()
     except OSError as exc:
         return FileTextReadResult(content=None, error_kind=exc.__class__.__name__), 1
+    try:
+        content = _decode_source_text(raw, target)
+    except (UnicodeDecodeError, SyntaxError) as exc:
+        # The bytes were read but are not text this policy can decode: report
+        # the file as unread so coverage accounting sees the gap.
+        return (
+            FileTextReadResult(content=None, error_kind=exc.__class__.__name__),
+            max(1, st.st_size),
+        )
+    return FileTextReadResult(content=content, error_kind=None), max(1, st.st_size)
 
 
 class FileTextCache:
@@ -200,113 +271,6 @@ class FileTextCache:
             if self._enabled and filepath in self._values:
                 return self._values[filepath].error_kind
             return None
-
-
-_PATH_MEMO_VALUE = str | Path
-
-
-class PathMemo:
-    """Scan-scoped memo for path resolution results.
-
-    Path helpers (``rel``, ``rel_to_project``, ``resolve_path``,
-    ``resolve_scan_file``) are called per file by every detector, and each
-    call runs ``Path.resolve()`` -- a stat per path component. Memoizing their
-    answers removes that repeat work within a pass.
-
-    Invalidation contract
-    ---------------------
-    Entries are only valid for the pass that produced them, exactly like
-    ``FileTextCache``: ``enable_file_cache`` enables the memo and
-    ``disable_file_cache`` drops every entry, so nothing survives into the
-    next scan or the next ``--by-language`` child. Keys carry the helper name
-    and every input that can change the answer (path spelling and the
-    effective project/scan root), so two roots can never share an entry even
-    inside one pass. ``resolve_scan_file`` also probes existence; a file
-    appearing mid-pass is seen on the next pass, not mid-pass, which matches
-    the discovery cache it feeds.
-
-    The memo holds small strings/Paths only, bounded by ``max_entries`` with
-    least-recently-used eviction, so a pathologically large tree cannot grow
-    it without bound.
-    """
-
-    def __init__(self, *, max_entries: int = 32_768) -> None:
-        self._lock = threading.RLock()
-        self._enabled = False
-        self.max_entries = max_entries
-        self._values: OrderedDict[tuple[str, ...], _PATH_MEMO_VALUE] = OrderedDict()
-
-    @property
-    def enabled(self) -> bool:
-        with self._lock:
-            return self._enabled
-
-    def enable(self) -> None:
-        with self._lock:
-            self._enabled = True
-            self._values.clear()
-
-    def disable(self) -> None:
-        with self._lock:
-            self._enabled = False
-            self._values.clear()
-
-    def clear(self) -> None:
-        with self._lock:
-            self._values.clear()
-
-    def get(self, key: tuple[str, ...]) -> _PATH_MEMO_VALUE | None:
-        with self._lock:
-            if not self._enabled:
-                return None
-            value = self._values.get(key)
-            if value is not None:
-                self._values.move_to_end(key)
-            return value
-
-    def put(self, key: tuple[str, ...], value: _PATH_MEMO_VALUE) -> None:
-        with self._lock:
-            if not self._enabled or self.max_entries <= 0:
-                return
-            if key not in self._values and len(self._values) >= self.max_entries:
-                self._values.popitem(last=False)
-            self._values[key] = value
-            self._values.move_to_end(key)
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self._values)
-
-
-class SourceFileCache:
-    """Small FIFO cache for source-file discovery results.
-
-    Invalidation contract: an entry is only valid for the scan pass that
-    produced it. ``amussis.base.discovery.source`` consults the ambient
-    cache only while a pass is open (``enable_file_cache`` /
-    ``file_cache_scope``) and clears it on the pass boundaries, so a rescan
-    after files were added or removed sees the current tree. Callers that
-    inject their own cache own its invalidation.
-    """
-
-    def __init__(self, *, max_entries: int) -> None:
-        self._lock = threading.RLock()
-        self.max_entries = max_entries
-        self.values: dict[tuple, tuple[str, ...]] = {}
-
-    def get(self, key: tuple) -> tuple[str, ...] | None:
-        with self._lock:
-            return self.values.get(key)
-
-    def put(self, key: tuple, value: tuple[str, ...]) -> None:
-        with self._lock:
-            if key not in self.values and len(self.values) >= self.max_entries:
-                self.values.pop(next(iter(self.values)))
-            self.values[key] = value
-
-    def clear(self) -> None:
-        with self._lock:
-            self.values.clear()
 
 
 @dataclass

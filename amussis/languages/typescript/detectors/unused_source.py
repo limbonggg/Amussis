@@ -86,8 +86,6 @@ def _is_vars_line(src_line: str) -> bool:
     return src_line.startswith(_VAR_PREFIXES)
 
 
-
-
 def categorize_unused(filepath: str, lineno: int) -> str:
     """Classify one diagnostic line as ``imports`` or ``vars`` from its source."""
     lines = read_source_lines(

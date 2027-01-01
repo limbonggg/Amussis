@@ -28,7 +28,9 @@ import pytest
 
 import amussis.app.commands.plan.triage.stages.strategize as strategize_mod
 import amussis.app.commands.resolve.cmd as resolve_mod
+import amussis.app.commands.resolve.output as resolve_output_mod
 from amussis.app.commands.resolve.living_plan import ClusterContext
+import amussis.intelligence.narrative.core as narrative_mod
 from amussis import state as state_mod
 from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 from amussis.engine._plan.persistence import load_plan, save_plan
@@ -117,15 +119,27 @@ def silent_resolve_command(monkeypatch: pytest.MonkeyPatch) -> None:
         "update_living_plan_after_resolve",
         lambda **_k: (None, ClusterContext(None, False, 0)),
     )
-    monkeypatch.setattr(resolve_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
-    monkeypatch.setattr(resolve_mod, "render_commit_guidance", lambda *_a, **_k: None)
-    monkeypatch.setattr(resolve_mod, "_print_subjective_reset_hint", lambda **_k: None)
-    monkeypatch.setattr(resolve_mod, "_print_next_command", lambda *_args, **_kwargs: "")
-    monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
-    monkeypatch.setattr(resolve_mod, "print_fixed_next_user_message", lambda **_k: None)
-    monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
     monkeypatch.setattr(
-        resolve_mod.narrative_mod,
+        resolve_output_mod, "show_score_with_plan_context", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        resolve_output_mod, "render_commit_guidance", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        resolve_output_mod, "_print_subjective_reset_hint", lambda **_k: None
+    )
+    monkeypatch.setattr(
+        resolve_output_mod, "_print_next_command", lambda *_args, **_kwargs: ""
+    )
+    monkeypatch.setattr(
+        resolve_output_mod, "_write_resolve_query_entry", lambda _ctx: None
+    )
+    monkeypatch.setattr(
+        resolve_output_mod, "print_fixed_next_user_message", lambda **_k: None
+    )
+    monkeypatch.setattr(resolve_output_mod, "resolve_lang", lambda _args: None)
+    monkeypatch.setattr(
+        narrative_mod,
         "compute_narrative",
         lambda *_a, **_k: {"milestone": None},
     )

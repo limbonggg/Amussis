@@ -13,12 +13,12 @@ from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.app.commands.plan.override import io as override_io
 from amussis.app.commands.plan.override import resolve_cmd as override_resolve
 from amussis.app.commands.plan.override import skip as override_skip
-from amussis.app.commands.plan.override import resolve_cmd as override_resolve
 from amussis.app.commands.plan.override import resolve_workflow as override_resolve_workflow
 from amussis.base.exception_sets import CommandError
 from amussis.engine.plan_ops import skip_items
 from amussis.engine.plan_state import (
     WORKFLOW_CREATE_PLAN_ID,
+    WORKFLOW_SCORE_CHECKPOINT_ID,
     empty_plan,
     load_plan,
     save_plan,
@@ -222,33 +222,115 @@ def test_cmd_plan_resolve_out_of_order_keeps_state_and_plan_unchanged(
     assert plan_after["execution_log"] == before_plan["execution_log"]
 
 
-def test_resolve_workflow_two_saves_keep_pretransaction_backup(tmp_path) -> None:
-    """The second save in one command must not rotate over the first.
-
-    ``plan resolve`` on a gated workflow item injects the triage stages and
-    saves, then logs the block and saves again. The first save owns the
-    rotation, so ``plan.json.bak`` holds the document the command started
-    from. A second rotation replaces it with the injected-stage intermediate,
-    which is not a recoverable pre-transaction copy.
-    """
+def test_resolve_workflow_refusal_leaves_plan_and_backup_untouched(tmp_path) -> None:
     plan = empty_plan()
     plan["queue_order"] = [WORKFLOW_CREATE_PLAN_ID]
     save_plan(plan)
     plan_file = tmp_path / ".amussis" / "state.json"
     before = plan_file.read_bytes()
+    plan_file.with_suffix(".json.lock").unlink(missing_ok=True)
 
-    args = workflow_resolve_args()
     outcome = override_resolve_workflow.resolve_workflow_patterns(
-        args,
+        workflow_resolve_args(),
         synthetic_ids=[WORKFLOW_CREATE_PLAN_ID],
         real_patterns=[],
         note=None,
     )
 
     assert outcome.status == "blocked"
+    assert outcome.save_transaction is None
+    assert plan_file.read_bytes() == before
+    assert not plan_file.with_suffix(".json.bak").exists()
+    assert not plan_file.with_suffix(".json.lock").exists()
+
+
+def test_resolve_workflow_two_saves_keep_pretransaction_backup(
+    tmp_path, monkeypatch
+) -> None:
+    """A permitted workflow save plus reconcile keeps the pre-command backup.
+
+    The force-skip audit entry belongs to the authorized locked mutation, not
+    a pre-lock save; the transaction still rotates ``.bak`` once and the later
+    reconcile save joins the same ledger with ``rotate_backup=False``.
+    """
+    plan = empty_plan()
+    plan["queue_order"] = [WORKFLOW_CREATE_PLAN_ID]
+    save_plan(plan)
+    plan_file = tmp_path / ".amussis" / "state.json"
+    before = plan_file.read_bytes()
+    saves: list[dict] = []
+    real_save = override_resolve_workflow.save_plan
+
+    def _record_save(written, *args, **kwargs):
+        saves.append(dict(kwargs))
+        real_save(written, *args, **kwargs)
+
+    monkeypatch.setattr(override_resolve_workflow, "save_plan", _record_save)
+    note = "Reviewed the workflow state and am explicitly skipping triage."
+    args = workflow_resolve_args(force_resolve=True, note=note)
+    outcome = override_resolve_workflow.resolve_workflow_patterns(
+        args,
+        synthetic_ids=[WORKFLOW_CREATE_PLAN_ID],
+        real_patterns=[],
+        note=note,
+    )
+
+    assert outcome.status == "handled"
+    assert len(saves) >= 2
+    assert saves[0].get("rotate_backup") is True
+    assert all(save.get("rotate_backup") is False for save in saves[1:])
     assert plan_file.with_suffix(".json.bak").read_bytes() == before
     written = load_plan(plan_file)
-    assert any(issue_id.startswith("triage::") for issue_id in written["queue_order"])
-    assert any(
-        entry["action"] == "workflow_blocked" for entry in written["execution_log"]
+    assert not any(issue_id.startswith("triage::") for issue_id in written["queue_order"])
+    actions = [entry["action"] for entry in written["execution_log"]]
+    assert "workflow_force_skip" in actions
+    assert "done" in actions
+
+
+def test_resolve_workflow_forced_scan_gate_audits_and_keeps_backup(
+    tmp_path, monkeypatch
+) -> None:
+    """A permitted forced scan-gate resolution logs once and rotates ``.bak``."""
+    monkeypatch.chdir(tmp_path)
+    plan = empty_plan()
+    plan["queue_order"] = [WORKFLOW_SCORE_CHECKPOINT_ID]
+    plan["epic_triage_meta"] = {
+        "triage_stages": {},
+        "last_completed_at": "2026-03-01T00:00:00+00:00",
+    }
+    plan["scan_count_at_plan_start"] = 3
+    state_file = tmp_path / ".amussis" / "state.json"
+    state = state_mod.empty_state()
+    state["scan_count"] = 3
+    state["last_scan"] = "2026-03-01T00:00:00+00:00"
+    state_mod.save_state(state, state_file)
+    save_plan(plan, state_file, rotate_backup=False)
+    before = state_file.read_bytes()
+    note = "Reviewed the scan gate manually and am explicitly skipping it."
+    args = workflow_resolve_args(force_resolve=True, note=note, state=state_file)
+
+    outcome = override_resolve_workflow.resolve_workflow_patterns(
+        args,
+        synthetic_ids=[WORKFLOW_SCORE_CHECKPOINT_ID],
+        real_patterns=[],
+        note=note,
     )
+
+    assert outcome.status == "handled"
+    assert state_file.with_suffix(".json.bak").read_bytes() == before
+    written = load_plan(state_file)
+    assert WORKFLOW_SCORE_CHECKPOINT_ID not in written["queue_order"]
+    force_entries = [
+        entry
+        for entry in written["execution_log"]
+        if entry["action"] == "scan_gate_force_skip"
+    ]
+    assert len(force_entries) == 1
+    assert force_entries[0]["issue_ids"] == [WORKFLOW_SCORE_CHECKPOINT_ID]
+    assert force_entries[0]["note"] == note
+    assert force_entries[0]["detail"] == {
+        "forced": True,
+        "scan_count_at_start": 3,
+        "current_scan_count": 3,
+    }
+    assert "done" in [entry["action"] for entry in written["execution_log"]]

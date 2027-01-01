@@ -1,6 +1,6 @@
 # How Scoring Works
 
-Amussis computes a **health score** from 0 to 100 that measures the overall quality of your codebase. A score of 100 means no known issues; lower scores reflect detected problems weighted by their severity and certainty.
+Amussis computes a **health score** from 0 to 100 that measures the overall quality of your codebase. A score of 100 means no scored mechanical issues and no penalties from scored subjective dimensions; lower scores reflect detected problems weighted by their severity and certainty. Review-imported issues are tracked work items and may remain open even when the scored dimensions are clean.
 
 ## Two pools: mechanical and subjective
 
@@ -44,7 +44,9 @@ budget, because there is no measured split to report.
 
 Within each pool, dimensions are averaged using their own configured weights (see
 below), each scaled by how much evidence backs it. A dimension where no checks ran
-contributes nothing to its pool and is marked `measured_zero`. A dimension whose
+contributes nothing to its pool: a persisted dimension with zero checks is
+skipped by the scoring engine, so the `measured_zero` label can only appear on a
+health-breakdown row built from a payload that still carries zero checks. A dimension whose
 sample size is unknown also receives no effective weight but is marked
 `evidence_missing`, never counted as measured evidence or coverage. If every
 mechanical weight vanishes, the aggregate keeps its guarded 100 fallback *with the
@@ -96,9 +98,10 @@ requires separate evidence rather than silently restoring pooled denominators.
 
 Because of that saturation, reaching the strict target is not by itself a stop
 signal. The stop gate pairs it with `blocking_open`: open, unsuppressed work
-items that are tier 4 or come from the `security` detector. A met target with
-`blocking_open > 0` reports a warning, and the remaining blockers must be
-resolved (or explicitly skipped/wontfix) before stopping.
+items that are tier 4 or come from the `security` detector, excluding detectors
+that are scoring-excluded. A met target with `blocking_open > 0` reports a
+warning, and the remaining blockers must be resolved (or explicitly
+skipped/wontfix) before stopping.
 
 Detectors are grouped into dimensions based on what they measure:
 
@@ -259,7 +262,7 @@ After the dimension is defined, no further wiring is needed -- the same loaded d
 - **Scoring.** The subjective pool whitelists against the same set, so the assessment is counted in the subjective pool -- at the pool's share of the split actually in effect, which is 75% only when both pools carry measurements.
 - **Scorecard.** The dimension is listed in the plan's health table. The scorecard image holds at most 20 rows and ranks the built-in dimensions first, so once that cap binds a custom dimension competes for the leftover slots -- and there the healthiest rows are dropped first. A well-scored custom dimension is therefore dropped in favour of a lower-scoring built-in, while a low-scoring one keeps its row. Its label is `meta.display_name` when given and the title-cased dimension name otherwise.
 
-By default a custom dimension carries a pool weight of **1.0**; set `meta.weight` in its prompt entry to change that. Both `meta.display_name` and `meta.weight` take effect once the scan has identified the project's language; with no language resolved, the dimension shows up title-cased at weight 1.0.
+By default a custom dimension carries a pool weight of **1.0**; set `meta.weight` in its prompt entry to change that. Both `meta.display_name` and `meta.weight` take effect once the scan has identified the project's language: scoring resolves the language from the majority language of the persisted findings, while scorecard display resolves `scan_history` first, then a lone `lang_capabilities` key, then the same issue majority. With no language resolved, the dimension still uses the loaded prompt metadata's `weight`, but its label falls back to the title-cased dimension name because the language-aware metadata merge is what carries `meta.display_name`.
 
 ## How confidence affects scoring
 
@@ -376,14 +379,17 @@ no report records reduced `boilerplate_duplication` coverage with confidence
 one matching warning. A completed jscpd run, even one that finds no duplicates,
 stays `full`.
 
-`status` preserves that evidence in its machine-readable outputs. The plain
-terminal command's `query.json` carries the persisted `scan_coverage` and
-`score_confidence` mappings unchanged, and the plain and by-language
-`status --json` envelopes carry the same keys, with each by-language row
-carrying its own language's evidence, so a consumer reads one shape without
-branching. Plain terminal status prints reduced-coverage caveats beside scan
-completeness, naming the reduced languages and detectors; a fully covered state
-stays quiet.
+`status` preserves that evidence in its machine-readable outputs. For an
+unscoped plain terminal command, `query.json` carries the persisted
+`scan_coverage` and `score_confidence` mappings unchanged. When an explicit
+`status --lang LANG` narrows a multi-language state, it slices `scan_coverage`
+and recomputes `score_confidence` from that language's evidence; single-language
+and unattributed state keep the whole-state view. The plain, explicit-`--lang`,
+and by-language `status --json` envelopes carry the same keys, with each
+by-language row carrying its own language's evidence, so a consumer reads one
+shape without branching. Plain terminal status prints reduced-coverage caveats
+beside scan completeness, naming the reduced languages and detectors; a fully
+covered state stays quiet.
 
 The record fields are `detector`, `status`, `confidence`, `summary`, `impact`,
 `remediation`, `tool`, and `reason`.
@@ -447,7 +453,13 @@ All five are stamped only on findings that were still `open` when the scan re-me
 
 A one-off `--exclude <pattern>` on the scan itself is not in this table. It drops the file from that scan's discovery scope, and the merge still retires the findings it strands -- nobody can act on a file the scan no longer reads -- but it stamps them `scan_excluded`, not `excluded`: the flag attests nothing about the findings behind the pattern, so those records leave the active queue and still count against strict. The stamp is not final -- when the operator records the same exclusion with `amussis exclude`, the next merge promotes the stranded records to the verified `excluded` kind, and strict stops charging them. `scan_excluded` is another value the merge writes, not a verified kind.
 
-An `auto_resolved` finding with no verified kind still counts in strict. That is the legacy shape: records resolved before `scan_absent` existed carry `resolution_kind: null` only until the next merge backfills the kind their note describes, and a disappearance no confirmed detector vouched for is never auto-resolved at all -- the finding stays `open` instead. The exemption is per-kind, not per-status -- it accepts exactly the five values above and no others, and it never reaches an `open`, `wontfix`, `deferred`, or `triaged_out` finding whatever its kind. So the exemption follows evidence, not a label: the five kinds are stamped by the scan's merge and by nothing else, and no disposition a person records earns one. In exchange, deleting dead code, rezoning it, excluding it, or fixing it so a confirmed detector stops reporting it no longer costs strict points that nothing could ever recover -- which is what the exemption exists for.
+An `auto_resolved` finding with no verified kind still counts in strict. Legacy
+integer potentials are treated as incomplete evidence rather than migrated into
+complete headlines; they are never grandfathered as full coverage. Records
+resolved before `scan_absent` existed carry `resolution_kind: null` only until
+the next merge backfills the kind their note describes, and a disappearance no
+confirmed detector vouched for is never auto-resolved at all -- the finding
+stays `open` instead. The exemption is per-kind, not per-status -- it accepts exactly the five values above and no others, and it never reaches an `open`, `wontfix`, `deferred`, or `triaged_out` finding whatever its kind. So the exemption follows evidence, not a label: the five kinds are stamped by the scan's merge and by nothing else, and no disposition a person records earns one. In exchange, deleting dead code, rezoning it, excluding it, or fixing it so a confirmed detector stops reporting it no longer costs strict points that nothing could ever recover -- which is what the exemption exists for.
 
 This is a rule about detector findings. A subjective dimension's score is the reviewer's assessment, and the failing count printed beside it is disclosure rather than a scored failure sum.
 

@@ -421,6 +421,16 @@ class TestDetectAsyncNoAwait:
         _detect_async_no_await(_ctx(content), counts)
         assert len(counts["async_no_await"]) == 1
 
+    def test_unbalanced_body_does_not_use_a_later_balanced_block(self):
+        content = (
+            "async function broken() {\n"
+            "  const x = 1;\n"
+            "  { const y = 2; }\n"
+        )
+        counts = _make_counts()
+        _detect_async_no_await(_ctx(content), counts)
+        assert len(counts["async_no_await"]) == 0
+
 
 class TestDetectErrorNoThrow:
     def test_flags_error_without_throw(self):

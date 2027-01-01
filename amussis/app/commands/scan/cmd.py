@@ -262,7 +262,7 @@ def _run_scan_by_language(args: argparse.Namespace) -> None:
             "language.",
         )
     scan_preflight_mod.warn_cargo_build_execution(
-        Path(getattr(args, "path", None) or get_project_root())
+        Path(getattr(args, "path", None) or get_project_root()), args=args
     )
     args._cargo_build_warned = True
     _cmd_scan_by_language(args)
@@ -382,7 +382,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
         return
     if not getattr(args, "_cargo_build_warned", False):
         scan_preflight_mod.warn_cargo_build_execution(
-            Path(getattr(args, "path", None) or get_project_root())
+            Path(getattr(args, "path", None) or get_project_root()), args=args
         )
     scan_preflight_mod.scan_queue_preflight(args)
     runtime = _prepare_scan_runtime(args)

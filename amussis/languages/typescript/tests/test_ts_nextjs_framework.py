@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -828,4 +829,240 @@ def test_rule_edge_runtime_route_handler_reports_node_builtin_import(tmp_path: P
     assert len(entries) == 1
     kinds = [finding["kind"] for finding in entries[0]["findings"]]
     assert "edge_runtime_node_builtin_import::node:fs" in kinds
+
+
+def test_rule_middleware_misuse_summary_and_detail_reason_are_concrete(
+    tmp_path: Path,
+):
+    _write(
+        tmp_path,
+        "app/api/route.ts",
+        "'use client'\nimport React from 'react'\n"
+        "export async function GET(){ return null }\n",
+    )
+    _write(
+        tmp_path,
+        "middleware.ts",
+        "'use client'\nimport React from 'react'\n"
+        "export function middleware(){ return null }\n",
+    )
+    info = _info_for(tmp_path, ["app"])
+    entries, scanned = scan_nextjs_route_handlers_and_middleware_misuse(tmp_path, info)
+    assert scanned == 2
+    assert len(entries) == 2
+
+    issues = [_rule_issue("middleware_misuse", entry) for entry in entries]
+    assert {issue["summary"] for issue in issues} == {
+        "Next.js route_handler misuses route context (use_client, react_import).",
+        "Next.js middleware misuses route context (use_client, react_import).",
+    }
+    assert all(issue["detail"]["reason"] == "use_client, react_import" for issue in issues)
+    assert all("(None)" not in issue["summary"] for issue in issues)
+
+
+def test_rule_middleware_misuse_matches_nested_package_root(tmp_path: Path):
+    _write(
+        tmp_path,
+        "packages/web/package.json",
+        '{"dependencies": {"next": "14.0.0"}}\n',
+    )
+    _write(
+        tmp_path,
+        "packages/web/app/api/route.ts",
+        "'use client'\nimport React from 'react'\n"
+        "export async function GET(){ return null }\n",
+    )
+    _write(
+        tmp_path,
+        "packages/web/middleware.ts",
+        "'use client'\nimport React from 'react'\n"
+        "export function middleware(){ return null }\n",
+    )
+    package_path = tmp_path / "packages" / "web"
+    detection = detect_ecosystem_frameworks(package_path, None, "node")
+    info = nextjs_info_from_evidence(
+        detection.present["nextjs"],
+        package_root=detection.package_root,
+        package_json_relpath=detection.package_json_relpath,
+    )
+
+    entries, scanned = scan_nextjs_route_handlers_and_middleware_misuse(
+        package_path, info
+    )
+
+    assert scanned == 2
+    assert sorted(entry["file"] for entry in entries) == [
+        "packages/web/app/api/route.ts",
+        "packages/web/middleware.ts",
+    ]
+
+
+def _monorepo_fixture(root: Path) -> Path:
+    _write(root, "package.json", '{"name": "root", "dependencies": {"left-pad": "1.0.0"}}\n')
+    _write(
+        root,
+        "packages/web/package.json",
+        '{"dependencies": {"next": "14.0.0"}}\n',
+    )
+    _write(
+        root,
+        "packages/web/app/api/route.ts",
+        "'use client'\nimport React from 'react'\n"
+        "export async function GET(){ return null }\n",
+    )
+    _write(
+        root,
+        "packages/web/middleware.ts",
+        "'use client'\nimport React from 'react'\n"
+        "export function middleware(){ return null }\n",
+    )
+    return root / "packages" / "web"
+
+
+def _nextjs_info_from_detection(detection):
+    return nextjs_info_from_evidence(
+        detection.present.get("nextjs", {}),
+        package_root=detection.package_root,
+        package_json_relpath=detection.package_json_relpath,
+        package_roots=tuple(
+            package.package_root
+            for package in detection.packages
+            if "nextjs" in package.present
+        ),
+    )
+
+
+def test_root_scan_discovers_nested_nextjs_package_and_middleware(tmp_path: Path):
+    package_path = _monorepo_fixture(tmp_path)
+    detection = detect_ecosystem_frameworks(tmp_path, None, "node")
+
+    assert detection.package_root == tmp_path.resolve()
+    assert detection.package_json_relpath == "package.json"
+    assert "nextjs" in detection.present
+    assert [(package.package_json_relpath, sorted(package.present)) for package in detection.packages] == [
+        ("package.json", []),
+        ("packages/web/package.json", ["nextjs"]),
+    ]
+    assert detection.packages[1].present["nextjs"]["dep_hits"] == ["next"]
+    assert detection.packages[1].present["nextjs"]["marker_dir_hits"] == ["packages/web/app"]
+
+    root_entries, root_scanned = scan_nextjs_route_handlers_and_middleware_misuse(
+        tmp_path, _nextjs_info_from_detection(detection)
+    )
+    nested_detection = detect_ecosystem_frameworks(package_path, None, "node")
+    nested_entries, nested_scanned = scan_nextjs_route_handlers_and_middleware_misuse(
+        package_path, _nextjs_info_from_detection(nested_detection)
+    )
+
+    expected_files = ["packages/web/app/api/route.ts", "packages/web/middleware.ts"]
+    assert root_scanned == nested_scanned == 2
+    assert sorted(entry["file"] for entry in root_entries) == expected_files
+    assert sorted(entry["file"] for entry in nested_entries) == expected_files
+
+    phase = next(
+        phase
+        for phase in TypeScriptConfig().phases
+        if getattr(phase, "label", "") == "Next.js framework smells"
+    )
+    root_issues, root_potentials = phase.run(tmp_path, _FakeLang())
+    nested_issues, nested_potentials = phase.run(package_path, _FakeLang())
+    expected_ids = {
+        "nextjs::packages/web/app/api/route.ts::middleware_misuse::route_handler",
+        "nextjs::packages/web/middleware.ts::middleware_misuse::middleware",
+    }
+    assert root_potentials == nested_potentials == {"nextjs": 2}
+    assert {issue["id"] for issue in root_issues} == expected_ids
+    assert {issue["id"] for issue in nested_issues} == expected_ids
+
+
+def test_root_level_nextjs_package_keeps_route_and_middleware_scan(tmp_path: Path):
+    _write(tmp_path, "package.json", '{"dependencies": {"next": "14.0.0"}}\n')
+    _write(
+        tmp_path,
+        "app/api/route.ts",
+        "'use client'\nimport React from 'react'\n"
+        "export async function GET(){ return null }\n",
+    )
+    _write(
+        tmp_path,
+        "middleware.ts",
+        "'use client'\nimport React from 'react'\n"
+        "export function middleware(){ return null }\n",
+    )
+    detection = detect_ecosystem_frameworks(tmp_path, None, "node")
+    entries, scanned = scan_nextjs_route_handlers_and_middleware_misuse(
+        tmp_path, _nextjs_info_from_detection(detection)
+    )
+
+    assert detection.package_root == tmp_path.resolve()
+    assert "nextjs" in detection.present
+    assert scanned == 2
+    assert sorted(entry["file"] for entry in entries) == [
+        "app/api/route.ts",
+        "middleware.ts",
+    ]
+
+
+@pytest.mark.parametrize("excluded", ["node_modules", ".git", "dist", "build", "vendor"])
+def test_nested_package_discovery_skips_excluded_directories(
+    tmp_path: Path, excluded: str
+):
+    _write(tmp_path, "package.json", '{"dependencies": {"left-pad": "1.0.0"}}\n')
+    _write(
+        tmp_path,
+        f"{excluded}/package.json",
+        '{"dependencies": {"next": "14.0.0"}}\n',
+    )
+    _write(
+        tmp_path,
+        f"{excluded}/app/api/route.ts",
+        "export async function GET(){ return null }\n",
+    )
+    _write(
+        tmp_path,
+        f"{excluded}/middleware.ts",
+        "export function middleware(){ return null }\n",
+    )
+
+    detection = detect_ecosystem_frameworks(tmp_path, None, "node")
+
+    assert "nextjs" not in detection.present
+    assert len(detection.packages) == 1
+
+
+def test_nested_package_discovery_rejects_symlink_escape(tmp_path: Path):
+    _write(tmp_path, "package.json", '{"dependencies": {"left-pad": "1.0.0"}}\n')
+    outside = tmp_path.parent / f"{tmp_path.name}-next-outside"
+    shutil.rmtree(outside, ignore_errors=True)
+    outside.mkdir(parents=True)
+    try:
+        _write(
+            outside,
+            "package.json",
+            '{"dependencies": {"next": "14.0.0"}}\n',
+        )
+        _write(outside, "app/api/route.ts", "export async function GET(){ return null }\n")
+        _write(outside, "middleware.ts", "export function middleware(){ return null }\n")
+        packages_dir = tmp_path / "packages"
+        packages_dir.mkdir()
+        try:
+            (packages_dir / "web").symlink_to(outside, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"symlinks unavailable: {exc}")
+
+        detection = detect_ecosystem_frameworks(tmp_path, None, "node")
+
+        assert "nextjs" not in detection.present
+        assert len(detection.packages) == 1
+    finally:
+        shutil.rmtree(outside, ignore_errors=True)
+
+
+def test_framework_detection_cache_key_keeps_resolved_scan_path_contract(tmp_path: Path):
+    _monorepo_fixture(tmp_path)
+    lang = SimpleNamespace(runtime_cache={})
+    detection = detect_ecosystem_frameworks(tmp_path, lang, "node")
+
+    key = f"frameworks.ecosystem.present:node:{tmp_path.resolve().as_posix()}"
+    assert lang.runtime_cache[key] is detection
 

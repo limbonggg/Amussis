@@ -24,11 +24,18 @@ _GIT_PLACEMENT_KEYS = frozenset(
         "GIT_OBJECT_DIRECTORY",
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "GIT_NAMESPACE",
+        "GIT_TEMPLATE_DIR",
     }
 )
 
 
 def git_env() -> dict[str, str]:
+    """Return a Git-safe environment: no inherited placement, pinned identity.
+
+    Placement overrides (``GIT_DIR``, ``GIT_WORK_TREE``, …) are dropped so a
+    ``git init`` under a test can only write inside the path the test passed,
+    never into a directory the caller's shell happened to export.
+    """
     env = {
         key: value
         for key, value in os.environ.items()

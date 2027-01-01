@@ -34,16 +34,9 @@ if TYPE_CHECKING:
 EVIDENCE_FILES_CAP: int = 100
 # Per-dimension quota below the family cap, pool-scaled: emit at most
 # ``min(EVIDENCE_DIMENSION_QUOTA, ceil(pool / 2))`` files (see
-# ``_dimension_quota``). Fixed quotas were simulated on the frozen baseline
-# protocol (pytest fixture, 81 files, pools 54/37/27/24/17/14/12/6): a fixed
-# 28 leaves four same-family groups set-identical (small pools never bind)
-# and squeaks max cross-family Jaccard under the baseline by 0.003, while
-# halving every pool discriminates at every scale — no identical groups,
-# max cross-family Jaccard 0.375 vs baseline 0.455, median 0.107 vs 0.224
-# (shipped measurement, report `local/reports/d2-completion.md`).
-# Half-pool also answers the Django-scale shape: the ranker still sees the
-# full uncapped pool, and the 25 ceiling keeps large-pool emission bounded
-# well under the 100 cap.
+# ``_dimension_quota``). Half-pool keeps small pools discriminating while the
+# ranker still sees the full uncapped pool; the 25 ceiling keeps large-pool
+# emission bounded well under the 100-file family cap.
 EVIDENCE_DIMENSION_QUOTA: int = 25
 
 

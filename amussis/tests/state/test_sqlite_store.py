@@ -354,10 +354,13 @@ class TestSQLiteStore(unittest.TestCase):
         from amussis.engine._state import sqlite_store
 
         db_path = self.state_dir / STATE_DB_FILENAME
-        with contextlib.closing(sqlite_store._open_connection(db_path, read_only=False)) as conn:
+        probe_path = self.state_dir / "pragma-probe.db"
+        with contextlib.closing(sqlite_store._open_connection(probe_path, read_only=False)) as conn:
             sync_mode = conn.execute("PRAGMA synchronous").fetchone()[0]
         # PRAGMA synchronous = FULL corresponds to integer 2 in SQLite.
         self.assertEqual(sync_mode, 2)
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            Path(f"{probe_path}{suffix}").unlink(missing_ok=True)
 
         # Non-finite floats are rejected by _as_optional_float and allow_nan=False.
         self.assertIsNone(sqlite_store._as_optional_float(float("nan")))
@@ -435,17 +438,30 @@ class TestSQLiteStore(unittest.TestCase):
         shm_path = Path(f"{db_path}-shm")
         initial = _sample_state()
 
-        # Corrupt state.db + sidecars: save_state must quarantine and retry cleanly.
-        db_path.write_bytes(b"corrupt sqlite primary")
+        # An owned database whose pages are damaged (header intact) plus its
+        # sidecars: save_state quarantines and retries cleanly.
+        save_state_sqlite(db_path, initial)
+        with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = Path(f"{db_path}{suffix}")
+            if sidecar.exists():
+                sidecar.unlink()
+        raw = bytearray(db_path.read_bytes())
+        raw[4096:] = b"\xAB" * (len(raw) - 4096)
+        db_path.write_bytes(bytes(raw))
         wal_path.write_bytes(b"corrupt wal")
         shm_path.write_bytes(b"corrupt shm")
 
         with mock.patch.dict(os.environ, {"AMUSSIS_STATE_BACKEND": "sqlite"}, clear=False):
             save_state(initial, state_json)
             quarantined = list(self.state_dir.glob("state.db.corrupt.*"))
-            self.assertTrue(any(p.name.count("-wal") == 0 and p.name.count("-shm") == 0 for p in quarantined))
-            self.assertTrue(any(p.name.endswith("-wal") for p in quarantined))
-            self.assertTrue(any(p.name.endswith("-shm") for p in quarantined))
+            # The corrupt owned primary is preserved under the quarantine name;
+            # invalid sidecars are discarded by SQLite itself on open.
+            self.assertTrue(
+                any(p.name.count("-wal") == 0 and p.name.count("-shm") == 0 for p in quarantined)
+            )
+            self.assertFalse(db_path.with_name("state.db-wal").exists())
 
             reloaded = load_state_sqlite(db_path)
             self.assertEqual(len(reloaded["work_items"]), len(initial["work_items"]))

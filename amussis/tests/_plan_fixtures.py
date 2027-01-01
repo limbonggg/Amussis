@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis.engine._plan.schema import empty_plan
+from amussis.engine.contracts.issues import ensure_work_item_semantics
 
 
 def _plan_with_queue(*ids: str) -> dict:
@@ -16,7 +17,7 @@ def _state_with_issues(*ids: str, status: str = "open") -> dict:
     for fid in ids:
         parts = fid.split("::")
         detector = parts[0] if len(parts) > 1 else "test"
-        issues[fid] = {
+        issue = {
             "id": fid,
             "status": status,
             "detector": detector,
@@ -25,6 +26,8 @@ def _state_with_issues(*ids: str, status: str = "open") -> dict:
             "confidence": "high",
             "summary": f"Issue {fid}",
         }
+        ensure_work_item_semantics(issue)
+        issues[fid] = issue
     return {
         "work_items": issues,
         "issues": issues,

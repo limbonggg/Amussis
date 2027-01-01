@@ -10,14 +10,13 @@ every advisory goes to stderr so stdout stays a clean machine channel under
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import amussis.engine._scoring.results.core as scoring_mod
 from amussis.app.commands.review.preflight import review_rerun_preflight
 from amussis.app.commands.scan.reporting import agent_context
 from amussis.app.output import presentation as presentation_mod
 from amussis.app.commands.show import render as show_render
 from amussis.base.output.terminal import safe_display
+from amussis.tests.commands.review._preflight_args import preflight_args
 
 _HOSTILE = "\x1b[2J\x1b[1;31mFAKE\x07\u202e\nx"
 _CLEAN = safe_display(_HOSTILE, limit=0)
@@ -209,14 +208,8 @@ def test_render_issues_sanitizes_zone_tier_confidence_detector(capsys):
     assert f"{_CLEAN}:+2" in out
 
 
-def _preflight_args(**overrides) -> SimpleNamespace:
-    defaults = {"force_review_rerun": False, "dimensions": None}
-    defaults.update(overrides)
-    return SimpleNamespace(**defaults)
-
-
 def test_force_review_rerun_advisory_goes_to_stderr(capsys):
-    review_rerun_preflight({}, _preflight_args(force_review_rerun=True))
+    review_rerun_preflight({}, preflight_args(force_review_rerun=True))
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "bypassing rerun backlog checks" in captured.err
@@ -235,7 +228,7 @@ def test_cleared_markers_advisory_goes_to_stderr(tmp_path, capsys):
     }
     review_rerun_preflight(
         state,
-        _preflight_args(),
+        preflight_args(),
         state_file=tmp_path / "state.json",
         save_fn=lambda *_a: None,
     )

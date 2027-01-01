@@ -921,7 +921,7 @@ class TestBoundaryPurity:
 
 
 class TestSilentExceptTupleLabels:
-    def test_tuple_except_keeps_placeholder_for_attribute_error(self, tmp_path):
+    def test_tuple_except_omits_non_name_elements(self, tmp_path):
         path = _write_smell_source(
             tmp_path,
             """\
@@ -934,4 +934,4 @@ class TestSilentExceptTupleLabels:
         entries, _ = detect_smells(path)
         matches = _smell_matches(entries, "silent_except")
         assert len(matches) == 1
-        assert "except (ValueError, ...): pass" in matches[0]["content"]
+        assert "except (ValueError): pass" in matches[0]["content"]

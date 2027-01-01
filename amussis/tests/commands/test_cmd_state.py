@@ -54,6 +54,24 @@ def _populate_state() -> dict[str, object]:
     return state
 
 
+
+def _corrupt_owned_db(db_path: Path, state: dict[str, object]) -> None:
+    """Write an owned database then scramble its pages, keeping the header."""
+    from amussis.engine._state.sqlite_store import save_state_sqlite
+    import sqlite3
+
+    save_state_sqlite(db_path, state)
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = Path(f"{db_path}{suffix}")
+        if sidecar.exists():
+            sidecar.unlink()
+    raw = bytearray(db_path.read_bytes())
+    raw[4096:] = b"\xAB" * (len(raw) - 4096)
+    db_path.write_bytes(bytes(raw))
+
+
 class TestCmdState(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
@@ -159,8 +177,8 @@ class TestCmdState(unittest.TestCase):
             save_state(_populate_state(), self.state_json)
             self._run_cmd(state_action="migrate", to="sqlite", compact=False)
 
-            # Corrupt state.db -> verify exits 1 (CommandError with EXIT_FAILURE).
-            self.state_db.write_bytes(b"not a valid sqlite database")
+            # Corrupt owned state.db -> verify exits 1 (CommandError with EXIT_FAILURE).
+            _corrupt_owned_db(self.state_db, _populate_state())
             with self.assertRaises(CommandError) as ctx:
                 self._run_cmd(state_action="verify")
             self.assertEqual(ctx.exception.exit_code, EXIT_FAILURE)
@@ -272,12 +290,15 @@ class TestCmdState(unittest.TestCase):
                 self._run_cmd(state_action="stats")
             self.assertEqual(ctx_json.exception.exit_code, EXIT_FAILURE)
 
-            # Corrupt state.db -> stats raises CommandError without deleting state.db.
+            # Corrupt owned state.db -> stats raises CommandError without
+            # deleting or rewriting the database.
             self.state_json.unlink()
-            self.state_db.write_bytes(b"not a valid sqlite database")
+            _corrupt_owned_db(self.state_db, _populate_state())
+            corrupt_bytes = self.state_db.read_bytes()
             with self.assertRaises(CommandError) as ctx_db:
                 self._run_cmd(state_action="stats")
             self.assertEqual(ctx_db.exception.exit_code, EXIT_FAILURE)
+            self.assertEqual(self.state_db.read_bytes(), corrupt_bytes)
             self.assertTrue(self.state_db.exists())
 
         # Forced AMUSSIS_STATE_BACKEND=json with absent state.json must not crash.

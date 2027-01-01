@@ -137,10 +137,9 @@ def _measurement_freshness_line(state: dict) -> str | None:
 
 
 def _scan_fallback_line(state: dict) -> str:
-    return (
-        f"  Scans: {scan_count_total(state) or 0} | "
-        f"Last: {last_scan_for_lang(state) or 'never'}"
-    )
+    count = scan_count_total(state)
+    count_text = "n/a" if count is None else str(count)
+    return f"  Scans: {count_text} | Last: {last_scan_for_lang(state) or 'never'}"
 
 
 def _print_unavailable_scan_metrics(state: dict) -> None:

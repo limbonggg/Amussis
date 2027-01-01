@@ -192,10 +192,11 @@ jobs:
           cache-dependency-path: |
             pyproject.toml
             requirements/ci.txt
+            requirements/full.txt
       - name: Install CI tools (pinned, full extras)
         run: |
           python -m pip install -r requirements/ci.txt
-          python -m pip install -e ".[full]" -c requirements/ci.txt
+          python -m pip install -e ".[full]" -c requirements/full.txt
       - name: Run full tests (with optional deps)
         run: make tests-full PYTEST_XML=pytest-full.xml
       - name: Publish test counts to the job summary
@@ -293,10 +294,11 @@ jobs:
           cache-dependency-path: |
             pyproject.toml
             requirements/ci.txt
+            requirements/full.txt
       - name: Install CI tools (pinned, full extras)
         run: |
           python -m pip install -r requirements/ci.txt
-          python -m pip install -e ".[full]" -c requirements/ci.txt
+          python -m pip install -e ".[full]" -c requirements/full.txt
       - name: Run full tests (with optional deps)
         run: make tests-py313 PYTEST_XML=pytest-py313.xml
       - name: Publish test counts to the job summary
@@ -395,10 +397,11 @@ jobs:
           cache-dependency-path: |
             pyproject.toml
             requirements/ci.txt
+            requirements/full.txt
       - name: Install (editable + full extras + pinned tools)
         run: |
           python -m pip install -r requirements/ci.txt
-          python -m pip install -e ".[full]" -c requirements/ci.txt
+          python -m pip install -e ".[full]" -c requirements/full.txt
       - name: Enable long paths
         # Covers git operations only. Python's own long-path handling is an OS
         # setting on the runner, not something git config can turn on.
@@ -486,6 +489,7 @@ jobs:
           cache-dependency-path: |
             pyproject.toml
             requirements/ci.txt
+            requirements/full.txt
       - name: Install CI tools (pinned)
         run: |
           python -m pip install -r requirements/ci.txt

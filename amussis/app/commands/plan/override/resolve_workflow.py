@@ -20,29 +20,35 @@ from amussis.engine.plan_ops import (
     blocked_triage_stages,
     collect_known_issue_ids,
     current_lifecycle_phase,
-    ensure_triage_queue,
     finalize_workflow_resolution,
     missing_triage_stages,
     reconcile_plan,
-    required_triage_stages,
-    lifecycle_scan_count, scan_gate_status,
     triage_gate_stage_order,
 )
 from amussis.state_ops import maybe_append_entered_planning, maybe_append_execution_drain
-from amussis.engine.plan_triage import (
-    TRIAGE_STAGE_NAMES,
-    has_open_review_issues,
-    triage_manual_stage_command,
-    triage_stage_prompt_command,
-)
+from amussis.engine.plan_triage import has_open_review_issues
 from amussis.engine.work_queue import queue_boundary_ready
 
-from .resolve_workflow_guard import prepare_resolution_targets
+from . import resolve_workflow_guard as workflow_guard
+from .resolve_workflow_guard import (
+    _WORKFLOW_PLAN_JUST_RESOLVED_KEY,
+    _forced_scan_gate_bypass,
+    _record_forced_scan_gate_override,
+    _scan_gate_status,
+    plan_with_preview_fallback,
+    prepare_resolution_targets,
+)
+from .resolve_workflow_messages import (
+    STAGE_COACHING,
+    StageCoaching,
+    _print_scan_gate_block,
+    _print_stage_coaching,
+    _print_stage_prompt_guidance,
+    _print_triage_gate_block,
+)
 from ..save_transaction import PlanSaveTransaction
 
 _logger = logging.getLogger(__name__)
-
-_WORKFLOW_PLAN_JUST_RESOLVED_KEY = "workflow_plan_just_resolved"
 
 
 @dataclass(frozen=True)
@@ -60,139 +66,12 @@ class WorkflowResolveOutcome:
     save_transaction: PlanSaveTransaction | None = None
 
 
-@dataclass(frozen=True)
-class StageCoaching:
-    headline: str
-    details: tuple[str, ...] = ()
-    commands: tuple[str, ...] = ()
-    footer: tuple[str, ...] = ()
-
-
-# Coaching covers every gate-required stage, in the canonical vocabulary
-# order. The engine module owns which stages are required; this tuple only
-# keeps the message order aligned with ``TRIAGE_STAGE_NAMES``.
-_TRIAGE_GATE_REQUIRED_STAGES: tuple[str, ...] = tuple(
-    name for name in TRIAGE_STAGE_NAMES if name in required_triage_stages()
-)
-_STAGE_COACHING_VALUES: tuple[StageCoaching, ...] = (
-    StageCoaching(
-        headline="  Start with the strategist briefing before issue triage.",
-        details=("  Review cross-cycle history, score churn, and rework loops first:",),
-        footer=("  The report must be valid strategist JSON.",),
-    ),
-    StageCoaching(
-        headline="  You must analyze the findings before resolving this.",
-        details=("  Start by examining themes, root causes, and contradictions:",),
-        footer=("  The report must describe what you found.",),
-    ),
-    StageCoaching(
-        headline="  Observe is done. Now compare against previously completed work:",
-        footer=("  The report must mention recurring dimensions if any exist.",),
-    ),
-    StageCoaching(
-        headline="  Reflect is done. Now create clusters and prioritize:",
-        commands=(
-            '    amussis plan cluster create <name> --description "..."',
-            "    amussis plan cluster add <name> <issue-patterns>",
-            '    amussis plan cluster update <name> --steps "step1" "step2"',
-            "    {organize_manual_command}",
-        ),
-        footer=("  All manual clusters must have descriptions and action_steps.",),
-    ),
-    StageCoaching(
-        headline="  Organize is done. Now enrich steps with detail and issue refs:",
-        commands=(
-            '    amussis plan cluster update <name> --update-step N --detail "sub-details"',
-        ),
-    ),
-    StageCoaching(headline="  Enrich is done. Finalize the execution plan:"),
-)
-STAGE_COACHING = dict(
-    zip(_TRIAGE_GATE_REQUIRED_STAGES, _STAGE_COACHING_VALUES, strict=True)
-)
-
-
-def _print_stage_prompt_guidance(next_stage: str) -> None:
-    if next_stage == "commit":
-        print(colorize("  Finalize the execution plan:", "yellow"))
-        print(colorize(f"    {triage_manual_stage_command('commit')}", "dim"))
-        return
-    print(colorize("  Stage workflow:", "yellow"))
-    print(colorize(f"    Prompt: {triage_stage_prompt_command(next_stage)}", "dim"))
-    print(colorize(f"    Ingest: {triage_manual_stage_command(next_stage)}", "dim"))
-
-
-def _print_stage_coaching(next_stage: str) -> None:
-    coaching = STAGE_COACHING.get(next_stage)
-    if coaching is None:
-        return
-
-    print(colorize(coaching.headline, "yellow"))
-    for line in coaching.details:
-        print(colorize(line, "dim"))
-    for command in coaching.commands:
-        resolved = command.format(
-            organize_manual_command=triage_manual_stage_command("organize")
-        )
-        print(colorize(resolved, "dim"))
-    if coaching.footer:
-        print()
-        for line in coaching.footer:
-            print(colorize(line, "dim"))
-
-
-def _log_workflow_blocked(
-    plan: PlanModel,
-    *,
-    gated_ids: list[str],
-    note: str | None,
-    missing: set[str],
-    next_stage: str,
-    save: PlanSaveTransaction,
-) -> None:
-    append_log_entry(
-        plan,
-        "workflow_blocked",
-        issue_ids=gated_ids,
-        actor="user",
-        note=note,
-        detail={"missing_stages": sorted(missing), "next_stage": next_stage},
-    )
-    save(plan)
-
-
-def _print_triage_gate_block(
-    gated_ids: list[str], *, missing: set[str], next_stage: str
-) -> None:
-    for workflow_id in gated_ids:
-        print(colorize(f"  Cannot resolve {workflow_id} — triage not complete.", "red"))
-    print()
-    _print_stage_prompt_guidance(next_stage)
-    print(
-        colorize(
-            f"  Manual fallback: {triage_manual_stage_command(next_stage)}",
-            "dim",
-        )
-    )
-    print()
-    _print_stage_coaching(next_stage)
-    print()
-    print(colorize(f"  Remaining stages: {', '.join(sorted(missing))}", "dim"))
-    print(
-        colorize(
-            "  To skip triage: --force-resolve --note 'reason for skipping triage'",
-            "dim",
-        )
-    )
-
-
 def _handle_missing_triage_stages(
     plan: PlanModel,
     *,
     gated_ids: list[str],
     note: str | None,
     force: bool,
-    save: PlanSaveTransaction,
 ) -> WorkflowResolveOutcome | None:
     missing = missing_triage_stages(plan)
     if not missing:
@@ -207,79 +86,45 @@ def _handle_missing_triage_stages(
                 )
             )
             return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
+        return None
+
+    stage_order = triage_gate_stage_order()
+    next_stage = next((stage for stage in stage_order if stage in missing), "observe")
+    _print_triage_gate_block(gated_ids, missing=missing, next_stage=next_stage)
+    return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
+
+
+def _apply_force_skip(
+    plan: PlanModel,
+    synthetic_ids: list[str],
+    *,
+    note: str | None,
+    force: bool,
+    emit: bool = True,
+) -> bool:
+    if not force:
+        return False
+    gated_ids = [sid for sid in synthetic_ids if sid in WORKFLOW_GATE_IDS]
+    if not gated_ids:
+        return False
+    missing = missing_triage_stages(plan)
+    if not missing:
+        return False
+    if emit:
         print(
             colorize(
                 "  WARNING: Skipping triage requirement — this is logged.", "yellow"
             )
         )
-        append_log_entry(
-            plan,
-            "workflow_force_skip",
-            issue_ids=gated_ids,
-            actor="user",
-            note=note,
-            detail={"forced": True, "missing_stages": sorted(missing)},
-        )
-        save(plan)
-        return None
-
-    if ensure_triage_queue(plan):
-        save(plan)
-    stage_order = triage_gate_stage_order()
-    next_stage = next((stage for stage in stage_order if stage in missing), "observe")
-    _print_triage_gate_block(gated_ids, missing=missing, next_stage=next_stage)
-    _log_workflow_blocked(
+    append_log_entry(
         plan,
-        gated_ids=gated_ids,
+        "workflow_force_skip",
+        issue_ids=gated_ids,
+        actor="user",
         note=note,
-        missing=missing,
-        next_stage=next_stage,
-        save=save,
+        detail={"forced": True, "missing_stages": sorted(missing)},
     )
-    return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
-
-
-def _scan_gate_status(
-    args: argparse.Namespace, plan: PlanModel
-) -> tuple[bool, int, int] | None:
-    if plan.get("scan_count_at_plan_start") is None:
-        return None
-    state_data = state_mod.load_state(state_path(args))
-    return scan_gate_status(plan, lifecycle_scan_count(state_data))
-
-
-def _print_scan_gate_block(
-    gated_ids: list[str],
-    *,
-    scan_count_at_start: int,
-    current_scan_count: int,
-) -> None:
-    for workflow_id in gated_ids:
-        print(
-            colorize(
-                f"  Cannot resolve {workflow_id} — no scan has run this cycle.",
-                "red",
-            )
-        )
-    print()
-    print(colorize("  You must run a scan before resolving workflow items:", "yellow"))
-    print(colorize("    amussis scan", "dim"))
-    print()
-    print(
-        colorize(
-            f"  Scans at cycle start: {scan_count_at_start}  "
-            f"Current: {current_scan_count}",
-            "dim",
-        )
-    )
-    print(
-        colorize(
-            "  To skip scan requirement: amussis plan scan-gate --skip "
-            '--note "reason for skipping scan"',
-            "dim",
-        )
-    )
-    print(colorize("  Or use: --force-resolve --note 'reason for skipping'", "dim"))
+    return True
 
 
 def _handle_scan_gate(
@@ -287,11 +132,10 @@ def _handle_scan_gate(
     plan: PlanModel,
     *,
     gated_ids: list[str],
-    note: str | None,
     force: bool,
-    save: PlanSaveTransaction,
+    state: dict | None = None,
 ) -> WorkflowResolveOutcome | None:
-    status = _scan_gate_status(args, plan)
+    status = _scan_gate_status(args, plan, state=state)
     if status is None:
         return None
     scan_ran, scan_count_at_start, current_scan_count = status
@@ -304,18 +148,6 @@ def _handle_scan_gate(
         scan_count_at_start=scan_count_at_start,
         current_scan_count=current_scan_count,
     )
-    append_log_entry(
-        plan,
-        "scan_gate_blocked",
-        issue_ids=gated_ids,
-        actor="user",
-        note=note,
-        detail={
-            "scan_count_at_start": scan_count_at_start,
-            "current_scan_count": current_scan_count,
-        },
-    )
-    save(plan)
     return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
 
 
@@ -377,6 +209,7 @@ def resolve_workflow_patterns(
     real_patterns: list[str],
     note: str | None,
     state: dict | None = None,
+    real_args: argparse.Namespace | None = None,
 ) -> WorkflowResolveOutcome:
     """Resolve synthetic workflow IDs and return whether normal resolution should continue.
 
@@ -390,16 +223,30 @@ def resolve_workflow_patterns(
             status="fall_through", remaining_patterns=real_patterns
         )
 
+    requested_synthetic_ids = list(synthetic_ids)
+    # A rejected target must not create the state directory just to lock it.
+    plan = plan_with_preview_fallback(args, load_plan(read_only=True))
+    expanded_ids = prepare_resolution_targets(
+        args, plan, requested_synthetic_ids, real_patterns,
+        state=state, note=note, real_args=real_args,
+    )
+    force = getattr(args, "force_resolve", False)
+    blocked = _workflow_blocker_outcome(args, plan, expanded_ids, note=note, force=force)
+    if blocked is not None:
+        return blocked
     save_once = PlanSaveTransaction(save_plan)
     with plan_lock():
         outcome = _resolve_workflow_patterns_locked(
             args,
-            synthetic_ids=synthetic_ids,
+            synthetic_patterns=requested_synthetic_ids,
             real_patterns=real_patterns,
             note=note,
             state=state,
+            real_args=real_args,
             save_transaction=save_once,
         )
+    if outcome.status == "blocked":
+        return outcome
     return replace(outcome, save_transaction=save_once)
 
 
@@ -407,6 +254,8 @@ def _blocked_triage_outcome(
     plan: PlanModel, synthetic_ids: list[str], *, force: bool
 ) -> WorkflowResolveOutcome | None:
     blocked_map = blocked_triage_stages(plan)
+    if force:
+        return None
     for synthetic_id in synthetic_ids:
         if synthetic_id not in blocked_map:
             continue
@@ -419,8 +268,7 @@ def _blocked_triage_outcome(
         print(colorize(
             "  Complete those stages first, or use --force-resolve to override.", "dim"
         ))
-        if not force:
-            return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
+        return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
     return None
 
 
@@ -430,15 +278,16 @@ def _run_workflow_gates(
     gated_ids: list[str],
     note: str | None,
     force: bool,
-    save: PlanSaveTransaction,
+    *,
+    state: dict | None = None,
 ) -> WorkflowResolveOutcome | None:
     blocked = _handle_missing_triage_stages(
-        plan, gated_ids=gated_ids, note=note, force=force, save=save
+        plan, gated_ids=gated_ids, note=note, force=force
     )
     if blocked is not None:
         return blocked
     return _handle_scan_gate(
-        args, plan, gated_ids=gated_ids, note=note, force=force, save=save
+        args, plan, gated_ids=gated_ids, force=force, state=state
     )
 
 
@@ -448,7 +297,8 @@ def _workflow_blocker_outcome(
     synthetic_ids: list[str],
     note: str | None,
     force: bool,
-    save: PlanSaveTransaction,
+    *,
+    state: dict | None = None,
 ) -> WorkflowResolveOutcome | None:
     blocked = _blocked_triage_outcome(plan, synthetic_ids, force=force)
     if blocked is not None:
@@ -456,29 +306,43 @@ def _workflow_blocker_outcome(
     gated_ids = [sid for sid in synthetic_ids if sid in WORKFLOW_GATE_IDS]
     if not gated_ids:
         return None
-    return _run_workflow_gates(args, plan, gated_ids, note, force, save)
+    return _run_workflow_gates(args, plan, gated_ids, note, force, state=state)
 
 
 def _resolve_workflow_patterns_locked(
     args: argparse.Namespace,
     *,
-    synthetic_ids: list[str],
+    synthetic_patterns: list[str],
     real_patterns: list[str],
     note: str | None,
     state: dict | None = None,
+    real_args: argparse.Namespace | None = None,
     save_transaction: PlanSaveTransaction | None = None,
 ) -> WorkflowResolveOutcome:
-    plan = load_plan()
-    force = getattr(args, "force_resolve", False)
-    save_once = save_transaction or PlanSaveTransaction(save_plan)
-    synthetic_ids = prepare_resolution_targets(
-        args, plan, synthetic_ids, real_patterns, state=state
+    plan = plan_with_preview_fallback(args, load_plan(read_only=True))
+    locked_state = (
+        state if isinstance(state, dict)
+        else workflow_guard.load_state_preview(state_path(args))
     )
+    synthetic_ids = prepare_resolution_targets(
+        args, plan, synthetic_patterns, real_patterns,
+        state=locked_state, note=note, real_args=real_args,
+    )
+    force = getattr(args, "force_resolve", False)
     blocked = _workflow_blocker_outcome(
-        args, plan, synthetic_ids, note=note, force=force, save=save_once
+        args, plan, synthetic_ids, note=note, force=force, state=locked_state
     )
     if blocked is not None:
         return blocked
+    scan_bypass = _forced_scan_gate_bypass(
+        args, plan, synthetic_ids, force=force, state=locked_state
+    )
+    _apply_force_skip(plan, synthetic_ids, note=note, force=force)
+    if scan_bypass is not None:
+        _record_forced_scan_gate_override(
+            plan, scan_bypass, note=note, append=append_log_entry
+        )
+    save_once = save_transaction or PlanSaveTransaction(save_plan)
     phase_before = current_lifecycle_phase(plan)
     step_messages = finalize_workflow_resolution(plan, synthetic_ids, note)
     for message in step_messages:

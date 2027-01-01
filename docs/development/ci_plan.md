@@ -55,13 +55,17 @@ does not require downloading artifacts.
 ## Dependency Updates and Supply Chain
 
 Every third-party action reference is pinned to a full-length commit SHA with
-its version tag in a trailing comment, and `requirements/ci.txt` freezes the
-full CI toolchain closure (including `pip` itself) to exact `==` pins.
-Dependabot (`.github/dependabot.yml`) proposes weekly grouped updates for
-both the `github-actions` and `pip` ecosystems; nothing auto-merges, so an
-upstream breakage surfaces in a reviewable pull request rather than in a
-contributor's CI run. The pip cache key includes `requirements/ci.txt`
-alongside `pyproject.toml`, so a pin bump busts the cache.
+its version tag in a trailing comment. `requirements/ci.txt` freezes the core
+CI toolchain closure (including `pip` itself) to exact `==` pins, and
+`requirements/full.txt` freezes the `[full]` extras and their transitives on
+top of it. Core-profile lanes install and constrain with `requirements/ci.txt`;
+full-profile lanes (`tests-full`, `tests-py313`, `tests-windows`) constrain
+`.[full]` with `requirements/full.txt`. Dependabot (`.github/dependabot.yml`)
+proposes weekly grouped updates for both the `github-actions` and `pip`
+ecosystems; nothing auto-merges, so an upstream breakage surfaces in a
+reviewable pull request rather than in a contributor's CI run. The pip cache
+key includes both requirements files alongside `pyproject.toml`, so a pin bump
+busts the cache.
 
 ### 2) Integration (`.github/workflows/integration.yml`)
 

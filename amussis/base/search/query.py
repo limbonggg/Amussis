@@ -312,7 +312,7 @@ def _stderr_best_effort(message: str) -> None:
     This runs inside best-effort query writes whose whole contract is
     "failure here does not move the command's exit code" -- an unguarded
     ``print(file=sys.stderr)`` on a full disk raised ENOSPC straight
-    through that contract (final-gate C12 hole on ``plan resolve --json``).
+    through that contract on ``plan resolve --json``.
     """
     try:
         print(message, file=sys.stderr)

@@ -168,10 +168,7 @@ def _except_clause_label(node: ast.ExceptHandler) -> str:
     if isinstance(node.type, ast.Name):
         return f"except {node.type.id}:"
     if isinstance(node.type, ast.Tuple):
-        names = [
-            elt.id if isinstance(elt, ast.Name) else "..."
-            for elt in node.type.elts
-        ]
+        names = [elt.id for elt in node.type.elts if isinstance(elt, ast.Name)]
         return f"except ({', '.join(names)}):"
     return "except ...:"
 

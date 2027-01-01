@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from amussis.engine.contracts.issues import make_issue as _production_make_issue
+
 
 def make_issue(
     detector: str,
@@ -11,22 +13,17 @@ def make_issue(
     detail: dict | None = None,
     status: str = "open",
 ) -> dict:
-    fid = f"{detector}::{file}::{name}"
-    return {
-        "id": fid,
-        "detector": detector,
-        "file": file,
-        "tier": 3,
-        "confidence": "high",
-        "summary": f"test issue {name}",
-        "detail": detail or {},
-        "status": status,
-        "note": None,
-        "first_seen": "2026-01-01T00:00:00+00:00",
-        "last_seen": "2026-01-01T00:00:00+00:00",
-        "resolved_at": None,
-        "reopen_count": 0,
-    }
+    issue = _production_make_issue(
+        detector,
+        file,
+        name,
+        tier=3,
+        confidence="high",
+        summary=f"test issue {name}",
+        detail=dict(detail) if detail else {},
+    )
+    issue["status"] = status
+    return issue
 
 
 def state_with_issues(*issues: dict) -> dict:

@@ -67,7 +67,7 @@ def _fake_repo_read(payload: str):
         return real_stat(path, *args, **kwargs)
 
     with patch("os.stat", side_effect=_stat), patch.object(
-        Path, "read_text", return_value=payload
+        Path, "read_bytes", return_value=payload.encode("utf-8")
     ):
         yield
 
@@ -433,7 +433,7 @@ class TestCrossLangZoneFiltering:
 
 class TestTsReadFailures:
     def test_read_failures_are_reported_in_entries(self):
-        with patch.object(Path, "read_text", side_effect=OSError("permission denied")):
+        with patch.object(Path, "read_bytes", side_effect=OSError("permission denied")):
             entries, scanned = _detect_ts_security(["/fake/src/client.ts"], None)
         assert scanned == 0
         assert any(e["detail"]["kind"] == "scan_read_error" for e in entries)

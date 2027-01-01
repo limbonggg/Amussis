@@ -125,7 +125,7 @@ def _is_countable_cluster_update_entry(
 def _count_mutating_cluster_updates_since(plan: dict, since: str | None) -> int:
     """Count ``cluster_update`` entries that provably mutated step content.
 
-    Post-F2 entries carry per-op records; only a changed
+    Entries carry per-op records; only a changed
     add/update/set-steps op counts, so no-op churn (re-setting identical
     detail, metadata-only updates) cannot satisfy the anti-shallow gate.
     Legacy entries whose detail predates the mutation marker carry no ops

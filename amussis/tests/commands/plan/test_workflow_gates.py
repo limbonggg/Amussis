@@ -18,6 +18,7 @@ import pytest
 import amussis.app.commands.plan.override.plan_verbs as misc_mod
 import amussis.app.commands.plan.override.resolve_cmd as resolve_mod
 import amussis.app.commands.plan.override.resolve_workflow as resolve_workflow_mod
+import amussis.app.commands.plan.override.resolve_workflow_guard as resolve_workflow_guard_mod
 import amussis.app.commands.scan.plan_reconcile as reconcile_mod
 from amussis import state as state_mod
 from amussis.base.exception_sets import (
@@ -119,6 +120,7 @@ def _mock_state(monkeypatch, state):
     monkeypatch.setattr(misc_mod, "state_path", lambda args: None)
     monkeypatch.setattr(state_mod_real, "load_state", lambda path=None: state)
     monkeypatch.setattr(resolve_workflow_mod.state_mod, "load_state", lambda path=None: state)
+    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state_preview", lambda path=None: state)
     monkeypatch.setattr(misc_mod, "load_state", lambda path=None: state)
 
 
@@ -309,6 +311,66 @@ class TestScanGateBlocksWorkflow:
         out = capsys.readouterr().out
         assert "Resolved" in out
         assert len(saved) >= 1
+        force_entries = [
+            entry
+            for entry in plan["execution_log"]
+            if entry.get("action") == "scan_gate_force_skip"
+        ]
+        assert len(force_entries) == 1
+        assert force_entries[0]["issue_ids"] == [WORKFLOW_SCORE_CHECKPOINT_ID]
+        assert force_entries[0]["note"] == long_note
+        assert force_entries[0]["detail"] == {
+            "forced": True,
+            "scan_count_at_start": 5,
+            "current_scan_count": 5,
+        }
+
+    def test_force_resolve_normal_scan_pass_does_not_log_force_skip(
+        self, monkeypatch, capsys
+    ):
+        plan = _plan_with_workflow_item(
+            triage_complete=True,
+            scan_count_at_start=5,
+        )
+        state = _state_with_scan_count(6)
+        _mock_plan_io(monkeypatch, plan)
+        _mock_state(monkeypatch, state)
+
+        resolve_mod.cmd_plan_resolve(
+            _args(
+                force_resolve=True,
+                note="The scan ran this cycle and the operator still supplied a note.",
+                confirm=True,
+            )
+        )
+
+        assert "Resolved" in capsys.readouterr().out
+        actions = [entry["action"] for entry in plan["execution_log"]]
+        assert "scan_gate_force_skip" not in actions
+
+    def test_force_resolve_skipped_scan_gate_does_not_log_force_skip(
+        self, monkeypatch, capsys
+    ):
+        plan = _plan_with_workflow_item(
+            triage_complete=True,
+            scan_count_at_start=5,
+            scan_gate_skipped=True,
+        )
+        state = _state_with_scan_count(5)
+        _mock_plan_io(monkeypatch, plan)
+        _mock_state(monkeypatch, state)
+
+        resolve_mod.cmd_plan_resolve(
+            _args(
+                force_resolve=True,
+                note="The operator already recorded the scan-gate skip manually.",
+                confirm=True,
+            )
+        )
+
+        assert "Resolved" in capsys.readouterr().out
+        actions = [entry["action"] for entry in plan["execution_log"]]
+        assert "scan_gate_force_skip" not in actions
 
     def test_no_scan_count_at_start_skips_gate(self, monkeypatch, capsys):
         """When scan_count_at_plan_start is not set, scan gate doesn't apply."""
@@ -489,7 +551,9 @@ class TestScanGateCycleBoundary:
         )
         save_plan(next_plan)
 
+        before_refusal = load_plan()
         _resolve_expecting_refusal(_args(state=state_file, lang="python", path="."))
+        assert load_plan() == before_refusal
         assert "scan_gate_skipped" not in load_plan()
 
         second_note = (
@@ -515,7 +579,9 @@ class TestScanGateCycleBoundary:
             if entry["action"] == "scan_gate_skip"
         ]
         assert skip_notes == [first_note, second_note]
-        assert any(entry["action"] == "scan_gate_blocked" for entry in execution_log)
+        assert not any(
+            entry["action"] == "scan_gate_blocked" for entry in execution_log
+        )
 
 
 class TestBothGatesInteraction:

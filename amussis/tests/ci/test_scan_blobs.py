@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from amussis.tests._git_test_support import git_env
 from amussis.tests.ci._script_loader import load_script_module
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -140,15 +141,16 @@ def test_invalid_utf8_is_rejected(scanner) -> None:
 
 
 def _git_env() -> dict[str, str]:
-    return {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_NOSYSTEM": "1",
-    }
+    env = git_env()
+    env.update(
+        {
+            "GIT_AUTHOR_NAME": "test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        }
+    )
+    return env
 
 
 def _git(repo: Path, *args: str) -> str:

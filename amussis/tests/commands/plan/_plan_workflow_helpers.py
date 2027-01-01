@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import amussis.app.commands.plan.override.resolve_workflow as resolve_workflow_mod
+import amussis.app.commands.plan.override.resolve_workflow_guard as resolve_workflow_guard_mod
 import amussis.engine._plan.operations.workflow_resolution as workflow_resolution_mod
 
 
@@ -36,7 +37,7 @@ def patch_workflow_resolution(
     auto_complete_messages: list[str] | None = None,
     patch_queue_boundary_ready: bool = False,
 ) -> None:
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda **_kwargs: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
         workflow_resolution_mod,
@@ -57,6 +58,7 @@ def patch_workflow_resolution(
     monkeypatch.setattr(
         resolve_workflow_mod.state_mod, "load_state", lambda *_a, **_k: {}
     )
+    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state_preview", lambda _path: {})
     monkeypatch.setattr(
         resolve_workflow_mod,
         "collect_known_issue_ids",
@@ -108,7 +110,7 @@ def patch_workflow_plan_refusal(
     Passing a mapping installs those blocked stages; the legacy boolean form
     stubs ``blocked_triage_stages`` to an empty mapping.
     """
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda **_kwargs: plan)
     if isinstance(blocked_triage, dict):
         blocked = dict(blocked_triage)
         monkeypatch.setattr(
@@ -171,7 +173,7 @@ def run_resolved_workflow_case(
 def patch_workflow_pending_refusal(
     monkeypatch, plan: dict, calls: list[str]
 ) -> None:
-    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda **_kwargs: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
         workflow_resolution_mod,
@@ -202,13 +204,16 @@ def patch_workflow_plan_refusal_string_calls(
     _patch_seams(
         monkeypatch,
         resolve_workflow_mod,
-        load_plan=lambda: plan,
+        load_plan=lambda **_kwargs: plan,
         append_log_entry=lambda *_a, **_k: calls.append("log"),
         save_plan=lambda *_a, **_k: calls.append("save"),
         queue_boundary_ready=lambda *_a, **_k: _append_then(
             calls, "boundary_ready", True
         ),
         state_path=lambda _args: Path("state.json"),
+        collect_known_issue_ids=lambda *_a, **_k: _append_then(
+            calls, "known_ids", (set(), False)
+        ),
         has_open_review_issues=lambda *_a, **_k: _append_then(
             calls, "open_review", False
         ),
@@ -229,10 +234,11 @@ def patch_workflow_creation_reconcile(
     _patch_seams(
         monkeypatch,
         resolve_workflow_mod,
-        load_plan=lambda: plan,
+        load_plan=lambda **_kwargs: plan,
         blocked_triage_stages=lambda _plan: {},
         save_plan=lambda *_a, **_k: seen.append("save"),
         state_path=lambda _args: Path("state.json"),
+        collect_known_issue_ids=lambda *_a, **_k: (set(), False),
         append_log_entry=lambda *_a, **_k: None,
         queue_boundary_ready=lambda *_a, **_k: True,
         has_open_review_issues=lambda *_a, **_k: True,
@@ -257,6 +263,7 @@ def patch_workflow_creation_reconcile(
         resolve_workflow_mod.state_mod,
         load_state=lambda _path: state_data,
     )
+    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state_preview", lambda _path: state_data)
 
 
 def patch_workflow_closed_queue_reconcile(
@@ -269,7 +276,7 @@ def patch_workflow_closed_queue_reconcile(
     _patch_seams(
         monkeypatch,
         resolve_workflow_mod,
-        load_plan=lambda: plan,
+        load_plan=lambda **_kwargs: plan,
         blocked_triage_stages=lambda _plan: {},
         save_plan=lambda *_a, **_k: None,
         state_path=lambda _args: state_file,
@@ -287,6 +294,7 @@ def patch_workflow_closed_queue_reconcile(
         resolve_workflow_mod.state_mod,
         load_state=lambda _path: state_data,
     )
+    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state_preview", lambda _path: state_data)
 
 
 def patch_workflow_absent_sibling_reconcile(
@@ -299,7 +307,7 @@ def patch_workflow_absent_sibling_reconcile(
     _patch_seams(
         monkeypatch,
         resolve_workflow_mod,
-        load_plan=lambda: plan,
+        load_plan=lambda **_kwargs: plan,
         blocked_triage_stages=lambda _plan: {},
         save_plan=lambda *_a, **_k: None,
         state_path=lambda _args: state_file,
@@ -312,3 +320,4 @@ def patch_workflow_absent_sibling_reconcile(
         resolve_workflow_mod.state_mod,
         load_state=lambda _path: state_data,
     )
+    monkeypatch.setattr(resolve_workflow_guard_mod, "load_state_preview", lambda _path: state_data)

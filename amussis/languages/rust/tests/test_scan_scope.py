@@ -359,7 +359,9 @@ def test_consolidated_rustdoc_command_scopes_to_member(tmp_path):
 
 def test_rustdoc_nested_member_scan_does_not_leak_ancestor_package(tmp_path):
     """§7.1: scan inside a nested member selects only that member."""
-    from amussis.languages.rust.tools import _extract_workspace_rustdoc_packages
+    from amussis.languages.rust.support_manifest import (
+        _extract_workspace_rustdoc_packages,
+    )
 
     root = tmp_path / "ws"
     inner = root / "outer" / "inner"

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
 from amussis.base.process_cancel import ProcessCancelError
-from amussis.base.process_result import _write_stdin
+from amussis.base.process_result import _close_stream_nonblocking, _write_stdin
 from amussis.base.process_runner_steps import (
     _decode_drained_outputs,
     _expired_error,
@@ -191,3 +192,62 @@ def _finish_bounded_run(
         output_truncated=out_truncated,
         stderr_truncated=err_truncated,
     )
+
+
+def _drain_threads_done(threads: list[threading.Thread], grace: float) -> None:
+    """Wait at most *grace* seconds in total for every drain to finish.
+
+    One shared deadline, not a per-thread timeout: a detached descendant can
+    outlive the killed process group while still holding the inherited pipe,
+    and two sequential grace waits multiplied the cleanup overrun. Every
+    thread still alive after the deadline is abandoned (reported unfinished).
+    """
+    deadline = time.monotonic() + grace
+    for thread in threads:
+        if thread.ident is None:
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        thread.join(timeout=remaining)
+
+
+def _close_streams_bounded(streams: list[Any], grace: float) -> None:
+    """Close every stream in *streams* within one shared *grace* deadline."""
+    deadline = time.monotonic() + grace
+    for stream in streams:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        _close_stream_nonblocking(stream, remaining)
+
+
+def _close_owned_streams(
+    out_stream: Any,
+    err_stream: Any,
+    in_stream: Any,
+    drains: list[threading.Thread],
+    writer: threading.Thread | None,
+    *,
+    grace: float,
+) -> None:
+    """Close captured streams whose drain/writer thread has finished.
+
+    A stream still owned by a live daemon thread is skipped: closing it from
+    the main thread would wait on the same read/write that thread is parked
+    in, turning a bounded timeout into an unbounded one. The owner closes its
+    own stream, or the process exits and the daemon dies with it. The
+    remaining closes run on helper threads under one grace deadline, so a
+    stream that looks free but whose close still stalls (a just-finished
+    drain holding the buffer lock) can never extend wall time either.
+    """
+    free = [
+        stream
+        for stream, thread in (
+            (out_stream, drains[0] if drains else None),
+            (err_stream, drains[1] if len(drains) > 1 else None),
+            (in_stream, writer),
+        )
+        if thread is None or not thread.is_alive()
+    ]
+    _close_streams_bounded(free, grace)

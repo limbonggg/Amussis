@@ -276,12 +276,15 @@ class StateSnapshotView:
         )
 
     def open_items(self) -> tuple[WorkItemRecord, ...]:
+        """Return items with status ``open``, excluding suppressed records."""
         return tuple(i for i in self.work_items if i.status == "open" and not i.suppressed)
 
     def items_by_detector(self, detector: str) -> tuple[WorkItemRecord, ...]:
+        """Return all items whose detector name matches exactly (any status)."""
         return tuple(i for i in self.work_items if i.detector == detector)
 
     def coverage_warnings(self) -> tuple[ScanCoverageRecord, ...]:
+        """Return coverage records whose trimmed, lowercased status is non-empty and not ``full``."""
         return tuple(
             r for r in self.scan_coverage
             if (status := r.status.strip().lower()) and status != "full"
